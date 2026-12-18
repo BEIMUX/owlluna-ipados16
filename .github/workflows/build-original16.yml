@@ -28,6 +28,11 @@ jobs:
           add = 'extension LegacyPanelSection where Header == EmptyView {\n    init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {\n        self.init(content: content, header: { EmptyView() }, footer: footer)\n    }\n}\n\n'
           assert marker in s
           p.write_text(s.replace(marker, add + marker, 1))
+          p = Path('Backport/OwlLuna/Library/PDFImportRun.swift')
+          s = p.read_text()
+          s = s.replace('        self.noun = noun\n', '', 1)
+          s = s.replace('    init(noun: Noun = .pdfs) {\n', '    init(noun: Noun = .pdfs) {\n        self.noun = noun\n', 1)
+          p.write_text(s)
           PY
           for patch in compat-fixes-*.py; do if test -f "$patch"; then python3 "$patch" Backport; fi; done
       - name: Build unsigned device IPA
