@@ -16,6 +16,20 @@ jobs:
           mkdir Backport
           unzip -q owlluna-original-compat-ci.zip -d Backport
           if test -f compat-fixes.py; then python3 compat-fixes.py Backport; fi
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('Backport/OwlLuna/Design')
+          p = root / 'Buttons.swift'
+          s = p.read_text()
+          p.write_text(s.replace('.contentShape([.interaction, .accessibility], Rectangle())', '.contentShape(.interaction, Rectangle())'))
+          p = root / 'LegacyPanelChildren.swift'
+          s = p.read_text().replace('let render: @MainActor (', 'let render: @MainActor @Sendable (').replace('@ViewBuilder render: @escaping (', '@ViewBuilder render: @escaping @MainActor @Sendable (')
+          marker = 'extension LegacyPanelSection where Header == Text'
+          add = 'extension LegacyPanelSection where Header == EmptyView {\n    init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {\n        self.init(content: content, header: { EmptyView() }, footer: footer)\n    }\n}\n\n'
+          assert marker in s
+          p.write_text(s.replace(marker, add + marker, 1))
+          PY
+          for patch in compat-fixes-*.py; do if test -f "$patch"; then python3 "$patch" Backport; fi; done
       - name: Build unsigned device IPA
         run: bash Backport/Build-Legacy.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
