@@ -1,0 +1,26 @@
+name: Build OwlLuna for iPadOS 16.6
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build unsigned device IPA
+        run: |
+          unzip -q OwlLuna-iPadOS16.6-cloud-build.zip
+          cd OwlLuna-iPadOS16.6
+          bash Scripts/build-ipad.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OwlLuna16-unsigned
+          path: OwlLuna-iPadOS16.6/dist/OwlLuna16-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
