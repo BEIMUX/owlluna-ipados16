@@ -33,6 +33,22 @@ jobs:
           s = s.replace('        self.noun = noun\n', '', 1)
           s = s.replace('    init(noun: Noun = .pdfs) {\n', '    init(noun: Noun = .pdfs) {\n        self.noun = noun\n', 1)
           p.write_text(s)
+          import json
+          file = Path('Backport/OwlLuna/Resources/AppShortcuts.xcstrings')
+          catalog = json.loads(file.read_text())
+          phrases = {}
+          for key, item in catalog['strings'].items():
+              loc = item['localizations']
+              source = loc['en']['stringSet']['values']
+              for locale, entry in loc.items():
+                  values = entry['stringSet']['values']
+                  assert len(values) == len(source), (locale, key)
+                  phrases.setdefault(locale, []).extend(zip(source, values))
+          for locale, pairs in phrases.items():
+              out = file.parent / (locale + '.lproj') / 'AppShortcuts.strings'
+              out.parent.mkdir(exist_ok=True)
+              out.write_text(''.join(json.dumps(k, ensure_ascii=False) + ' = ' + json.dumps(v, ensure_ascii=False) + ';\n' for k, v in pairs))
+          file.unlink()
           PY
           for patch in compat-fixes-*.py; do if test -f "$patch"; then python3 "$patch" Backport; fi; done
       - name: Build unsigned device IPA
