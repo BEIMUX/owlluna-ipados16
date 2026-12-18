@@ -17,6 +17,14 @@ jobs:
         run: |
           unzip -q OwlLuna-iPadOS16.6-cloud-build.zip
           cd OwlLuna-iPadOS16.6
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Scripts/build-ipad.sh')
+          s = p.read_text()
+          old = 'xcrun lipo -verify_arch arm64 "$app/OwlLuna16"'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, 'xcrun lipo "$app/OwlLuna16" -verify_arch arm64'))
+          PY
           bash Scripts/build-ipad.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
