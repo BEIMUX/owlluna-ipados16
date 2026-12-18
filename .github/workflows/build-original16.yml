@@ -1,0 +1,29 @@
+name: Build original OwlLuna for iPadOS 16.6
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare faithful port
+        run: |
+          mkdir Backport
+          unzip -q owlluna-original-compat-ci.zip -d Backport
+          if test -f compat-fixes.py; then python3 compat-fixes.py Backport; fi
+      - name: Build unsigned device IPA
+        run: bash Backport/Build-Legacy.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: OwlLuna-original16-build
+          path: |
+            Backport/OwlLuna-original16-unsigned.ipa
+            Backport/legacy-build.log
+          if-no-files-found: warn
+          retention-days: 7
