@@ -412,6 +412,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                       """)
     }
 
+    /// Click whatever the built-in player shows at that point, so its
+    /// own play button and menus work under our gesture surface.
+    func tapWeb(at point: CGPoint) {
+        guard isWeb else { return }
+        let x = Double(point.x), y = Double(point.y)
+        Task {
+            _ = await run(bili: "const e = document.elementFromPoint(\(x), \(y)); if (e) e.click(); return true",
+                          yt: "const e = document.elementFromPoint(\(x), \(y)); if (e) e.click(); return true")
+        }
+    }
+
     func setRate(_ speed: Double) {
         guard [0.5, 0.75, 1, 1.25, 1.5, 2].contains(speed) else { return }
         rate = speed
@@ -986,7 +997,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 /// by mode: long-press first = move the window; otherwise, while controls
 /// are up, swipe = scrub/volume/brightness. Pinch resizes, tap toggles.
 private struct OwlVideoGestureSurface: UIViewRepresentable {
-    var onTap: () -> Void
+    var onTap: (CGPoint) -> Void
     var onDoubleTap: () -> Void
     var onLongPress: () -> Void
     var onPan: (_ translation: CGSize, _ start: CGPoint, _ ended: Bool) -> Void
@@ -996,7 +1007,7 @@ private struct OwlVideoGestureSurface: UIViewRepresentable {
         let view = UIView()
         view.backgroundColor = .clear
         let c = context.coordinator
-        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped))
+        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped(_:)))
         let doubleTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.doubleTapped))
         doubleTap.numberOfTapsRequired = 2
         let press = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.pressed(_:)))
@@ -1033,7 +1044,7 @@ private struct OwlVideoGestureSurface: UIViewRepresentable {
                 && !(other is UITapGestureRecognizer)
         }
 
-        @objc func tapped() { parent.onTap() }
+        @objc func tapped(_ recognizer: UITapGestureRecognizer) { parent.onTap(recognizer.location(in: recognizer.view)) }
         @objc func doubleTapped() { parent.onDoubleTap() }
 
         @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
@@ -1217,7 +1228,8 @@ struct OwlVideoFloatingPlayer: View {
                         // the built-in player's own bottom controls
                         // (subtitles, settings, progress) stay tappable.
                         OwlVideoGestureSurface(
-                            onTap: {
+                            onTap: { point in
+                                playback.tapWeb(at: point)
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     controlsVisible.toggle()
                                 }

@@ -333,6 +333,7 @@ struct ZoomToolStrip: View {
     var layers: () -> Void
     @ObservedObject private var toolbox = Toolbox.shared
     @State private var showingCollections = false
+    @State private var showingPenSettings = false
 
     private let blue = Color(red: 0.25, green: 0.5, blue: 0.95)
     private let swatches: [UInt32] = [
@@ -343,8 +344,15 @@ struct ZoomToolStrip: View {
     var body: some View {
         HStack(spacing: 2) {
             tool("pencil.tip", active: isPen) {
-                if let pen = toolbox.shelf.usable.first { toolbox.take(.pen(pen.id)) }
+                // ZoomNotes logic: press the current tool again for its
+                // settings; otherwise take the tool up.
+                if isPen { showingPenSettings = true }
+                else if let pen = toolbox.shelf.usable.first { toolbox.take(.pen(pen.id)) }
             }
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                showingPenSettings = true
+            })
+            .popover(isPresented: $showingPenSettings) { PenSettingsPopover() }
             tool("textformat", active: false) { use(.text) }
             tool("eraser", active: toolbox.choice == .eraser) { toolbox.take(.eraser) }
             tool("lasso", active: toolbox.choice == .lasso) { toolbox.take(.lasso) }
@@ -431,5 +439,61 @@ struct ZoomPageRail: View {
                 .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// ZoomNotes-style side settings for the current pen: shown by pressing
+/// the pen button again or long-pressing it. Pen types, thickness slider
+/// over a preview, opacity, save current pen.
+struct PenSettingsPopover: View {
+    @ObservedObject private var toolbox = Toolbox.shared
+    @State private var saved = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("笔设置").font(.headline)
+            if let pen = toolbox.pen {
+                HStack(spacing: 8) {
+                    ForEach(toolbox.shelf.usable) { preset in
+                        Button { toolbox.take(.pen(preset.id)) } label: {
+                            ToolSwatch(preset: preset, inUse: preset.id == pen.id,
+                                       onDark: false, turned: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                // Preview line, thickness follows the slider.
+                Capsule()
+                    .fill(Color(uiColor: pen.uiColor))
+                    .frame(height: max(1, min(pen.width, 24)))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                HStack {
+                    Text("粗细").font(.caption)
+                    Slider(value: Binding(
+                        get: { pen.width },
+                        set: { value in toolbox.changePen(pen.id) { $0.width = value } }),
+                        in: 0.25...30)
+                    Text(String(format: "%.1f", pen.width)).font(.caption.monospacedDigit())
+                }
+                HStack {
+                    Text("不透明").font(.caption)
+                    Slider(value: Binding(
+                        get: { pen.opacity },
+                        set: { value in toolbox.changePen(pen.id) { $0.opacity = value } }),
+                        in: ToolPreset.leastOpacity...1)
+                    Text(pen.opacityName).font(.caption.monospacedDigit())
+                }
+                Button(saved ? "已保存到笔集合" : "保存当前笔") {
+                    PenCollections.shared.saveCurrent(named: "")
+                    saved = true
+                }
+                .disabled(saved)
+            } else {
+                Text("先选一支笔").foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
     }
 }
