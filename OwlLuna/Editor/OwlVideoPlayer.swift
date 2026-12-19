@@ -611,7 +611,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 
     // MARK: Navigation policy
 
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    nonisolated func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         // Subframes (the YouTube embed, Bilibili player internals) load freely.
         guard action.targetFrame?.isMainFrame == true else {
