@@ -22,11 +22,12 @@ enum OwlPlaybackTarget: Equatable, Sendable {
 
 /// Playback engine for the floating window.
 ///
-/// Web videos play in a WKWebView and are driven through the page's own
-/// player: Bilibili via its official embed page (falling back to the normal
-/// video page if the embed never produces a controllable <video>), YouTube
-/// via the IFrame API in a small wrapper page. No stream extraction.
-/// The website data store is persistent so a Bilibili/YouTube login survives.
+/// Bilibili plays in the app's own AVPlayer: the plain-MP4 (html5) form of
+/// the part is fetched via the public playurl API and played natively, so
+/// no Bilibili built-in player UI ever appears (Cynthia's explicit ask).
+/// Anonymous html5 tops out at 720p; login/region/copyright-restricted
+/// videos may refuse and surface an error instead. YouTube still uses its
+/// IFrame embed in a WKWebView (no native route exists for it).
 @MainActor
 final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var isOpen = false
@@ -50,7 +51,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     /// Why the last 截图 attempt failed, in plain words, for the alert.
     private(set) var lastCaptureDiagnostic: String?
 
-    let localPlayer = AVPlayer()
+    let localPlayer = AVQueuePlayer()
     fileprivate var webView: WKWebView?
 
     private enum Kind { case av, bilibili, youtube }
@@ -73,6 +74,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     private var usedFallbackPage = false
     private var applyingSeek = false
 
+    /// Native Bilibili playback: MP4 segments (usually one) queued in order,
+    /// with durations for position/seek mapping across segments.
+    private var segments: [(url: URL, seconds: Double)] = []
+    private var segmentItems: [AVPlayerItem] = []
+
     private static let safariUA =
         "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 " +
         "(KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
@@ -86,10 +92,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         // never detected) because SwiftUI does not remake the representable.
         let newKind: Kind
         switch target {
-        case .local, .direct: newKind = .av
-        case .bilibili: newKind = .bilibili
+        case .local, .direct, .bilibili: newKind = .av
         case .youtube: newKind = .youtube
         }
+        // Keep the chosen speed across episode switches.
+        let keptRate = isOpen ? rate : 1
         let reuseWeb = isOpen && isWeb && webView != nil && kind == newKind && newKind != .av
         if reuseWeb {
             loadToken = UUID()
@@ -125,14 +132,18 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             isSeeking = true
             seekRequestedAt = .now
         }
+        rate = keptRate
         switch target {
         case .local(let url), .direct(let url):
             kind = .av
-            localPlayer.replaceCurrentItem(with: AVPlayerItem(url: url))
+            localPlayer.removeAllItems()
+            localPlayer.insert(AVPlayerItem(url: url), after: nil)
             if autoplay, pendingSeek == nil { localPlayer.playImmediately(atRate: Float(rate)) }
-        case .bilibili:
-            kind = .bilibili
-            if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
+        case .bilibili(let bvid, let episode):
+            kind = .av
+            isWeb = false
+            let token = loadToken
+            Task { await loadBilibiliNative(bvid: bvid, episode: episode, token: token) }
         case .youtube:
             kind = .youtube
             if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
@@ -160,6 +171,88 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         loadWebPage(startAt: pendingSeek)
     }
 
+    /// Fetch the part's plain-MP4 form and queue it in the app player.
+    /// No web view, no Bilibili player chrome.
+    private func loadBilibiliNative(bvid: String, episode: Int, token: UUID) async {
+        do {
+            let cid = try await OwlVideoNet.bilibiliCID(bvid: bvid, episode: episode)
+            let play = try await OwlVideoNet.bilibiliPlayURL(bvid: bvid, cid: cid)
+            guard token == loadToken, isOpen else { return }
+            segments = play.segments
+            segmentItems = segments.map { segment in
+                AVPlayerItem(asset: AVURLAsset(url: segment.url, options: [
+                    AVURLAssetHTTPHeaderFieldsKey: [
+                        "Referer": "https://www.bilibili.com/",
+                        "User-Agent": Self.safariUA
+                    ]
+                ]))
+            }
+            let total = segments.reduce(0) { $0 + $1.seconds }
+            if total > 0 { duration = total }
+            localPlayer.removeAllItems()
+            for item in segmentItems { localPlayer.insert(item, after: nil) }
+            if pendingSeek != nil {
+                await applyPendingSeek()
+            } else if playIntent {
+                localPlayer.playImmediately(atRate: Float(rate))
+            }
+        } catch {
+            guard token == loadToken, isOpen else { return }
+            let detail = (error as? OwlVideoInputError)?.errorDescription
+                ?? error.localizedDescription
+            error = "这个视频没法用软件自带的播放器播放。\(detail) 可能是需要登录、地区或版权限制的视频。"
+        }
+    }
+
+    /// Offset of a segment's start within the whole part.
+    private func segmentStart(_ index: Int) -> Double {
+        segments.prefix(index).reduce(0) { $0 + $1.seconds }
+    }
+
+    /// Current position across segments, or nil when not native-segmented.
+    private func segmentedPosition() -> Double? {
+        guard !segments.isEmpty, let item = localPlayer.currentItem,
+              let index = segmentItems.firstIndex(where: { $0 === item }) else { return nil }
+        let within = localPlayer.currentTime().seconds
+        guard within.isFinite, within >= 0 else { return nil }
+        return segmentStart(index) + within
+    }
+
+    /// Seek within the queued segments, rebuilding the queue tail when the
+    /// target lands in a different segment.
+    private func seekSegmented(to seconds: Double) async -> Bool {
+        guard !segments.isEmpty else { return false }
+        var index = segments.count - 1
+        var offset = max(0, seconds - segmentStart(index))
+        for i in segments.indices {
+            let length = segments[i].seconds
+            if length <= 0 || seconds < segmentStart(i) + length {
+                index = i
+                offset = max(0, seconds - segmentStart(i))
+                break
+            }
+        }
+        if localPlayer.currentItem !== segmentItems[index] {
+            let tail = segments[index...].map { segment in
+                AVPlayerItem(asset: AVURLAsset(url: segment.url, options: [
+                    AVURLAssetHTTPHeaderFieldsKey: [
+                        "Referer": "https://www.bilibili.com/",
+                        "User-Agent": Self.safariUA
+                    ]
+                ]))
+            }
+            segmentItems.replaceSubrange(index..., with: tail)
+            localPlayer.removeAllItems()
+            for item in tail { localPlayer.insert(item, after: nil) }
+        }
+        let time = CMTime(seconds: offset, preferredTimescale: 600)
+        return await withCheckedContinuation { cont in
+            localPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+                cont.resume(returning: $0)
+            }
+        }
+    }
+
     func updateTitle(_ newTitle: String) {
         if isOpen, !newTitle.isEmpty { title = newTitle }
     }
@@ -167,7 +260,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     func close() {
         loadToken = UUID()
         localPlayer.pause()
-        localPlayer.replaceCurrentItem(with: nil)
+        localPlayer.removeAllItems()
+        segments = []
+        segmentItems = []
         if let view = webView {
             view.navigationDelegate = nil
             view.stopLoading()
@@ -304,6 +399,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             needsTapToPlay = false
             playAttempts = 0
             lastPlayAttempt = nil
+            if ended, !isWeb {
+                ended = false
+                seek(to: 0)
+                return
+            }
             ended = false
             if isWeb { Task { await attemptPlay() } }
             else { localPlayer.playImmediately(atRate: Float(rate)) }
@@ -360,6 +460,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             return ready ? position : nil
         }
         guard localPlayer.currentItem?.status == .readyToPlay else { return nil }
+        if let segmented = segmentedPosition() { return segmented }
         let seconds = localPlayer.currentTime().seconds
         return seconds.isFinite && seconds >= 0 ? seconds : nil
     }
@@ -380,21 +481,28 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     ///    player renders in software).
     /// 4. Bilibili's progress-bar preview tile nearest the moment —
     ///    only ~160×90, blurry, but a real frame.
-    /// Playback itself always stays in the official web player; routes 2/4
-    /// fetch a still only. Local/direct media uses its own asset; YouTube
-    /// only has route 3 (its embed gives no frame access).
+    /// Bilibili now plays natively, so route 0 is the playing asset itself.
+    /// Local/direct media uses its own asset; YouTube only has route 3
+    /// (its embed gives no frame access).
     func captureFrame() async -> UIImage? {
         let token = loadToken
         guard isOpen else { return nil }
         lastCaptureDiagnostic = nil
 
-        if kind == .bilibili, let target, case .bilibili(let bvid, let episode) = target {
+        if let target, case .bilibili(let bvid, let episode) = target {
             let seconds = await currentTime() ?? position
             guard token == loadToken else { return nil }
             var notes: [String] = []
 
-            if let frame = await canvasFrame(), token == loadToken { return frame }
-            notes.append("页面取帧被拦")
+            if let item = localPlayer.currentItem {
+                let within = localPlayer.currentTime().seconds
+                if within.isFinite, within >= 0,
+                   let frame = await assetFrame(item.asset, at: within),
+                   token == loadToken {
+                    return frame
+                }
+            }
+            notes.append("播放器取帧失败")
 
             var cid: Int64?
             do {
@@ -414,8 +522,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                              ?? error.localizedDescription)
             }
             guard token == loadToken else { return nil }
-            if let frame = await webSnapshot(), token == loadToken { return frame }
-            notes.append("网页快照是黑屏")
             if let cid,
                let shot = try? await OwlVideoNet.bilibiliVideoshot(bvid: bvid, cid: cid),
                token == loadToken,
@@ -475,6 +581,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 "User-Agent": Self.safariUA
             ]
         ])
+        return await assetFrame(asset, at: seconds)
+    }
+
+    private func assetFrame(_ asset: AVAsset, at seconds: Double) async -> UIImage? {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 1600, height: 1600)
@@ -610,16 +720,40 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         } else if let item = localPlayer.currentItem {
             ready = item.status == .readyToPlay
             if ready { everReady = true }
-            if item.status == .failed { error = "无法播放此视频。请检查格式或文件是否仍在。" }
-            if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
-            if pendingSeek == nil, localPlayer.currentTime().seconds.isFinite {
-                position = max(0, localPlayer.currentTime().seconds)
+            if item.status == .failed {
+                error = segments.isEmpty
+                    ? "无法播放此视频。请检查格式或文件是否仍在。"
+                    : "这个视频没法用软件自带的播放器播放，可能是需要登录、地区或版权限制的视频，或网络不通。"
+            }
+            if segments.isEmpty {
+                if item.duration.seconds.isFinite, item.duration.seconds > 0 {
+                    duration = item.duration.seconds
+                }
+            } else {
+                let total = segments.reduce(0) { $0 + $1.seconds }
+                if total > 0 { duration = total }
+                else if item.duration.seconds.isFinite, item.duration.seconds > 0 {
+                    duration = item.duration.seconds
+                }
+            }
+            if pendingSeek == nil {
+                if let segmented = segmentedPosition() {
+                    position = segmented
+                } else if localPlayer.currentTime().seconds.isFinite {
+                    position = max(0, localPlayer.currentTime().seconds)
+                }
             }
             playing = localPlayer.rate != 0
-            if playIntent, ready, !playing, pendingSeek == nil,
+            if playing { needsTapToPlay = false }
+            if playIntent, ready, !playing, pendingSeek == nil, !ended,
                let duration, position < duration - 0.5 {
                 localPlayer.playImmediately(atRate: Float(rate))
             }
+        } else if !isWeb, everReady, !segments.isEmpty {
+            // Queue drained: the part finished.
+            ended = true
+            playing = false
+            if let duration { position = duration }
         }
         await applyPendingSeek()
         upkeepPlayIntent()
@@ -731,13 +865,16 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             loadWebPage(startAt: requested)
             return
         }
-        if waited > 12 {
+        if waited > (isWeb ? 12 : 25) {
             let far = abs(position - requested) > 5
             pendingSeek = nil
             isSeeking = false
             seekApplied = false
             if far { error = "没能跳到保存的时间点，可以拖下面的进度条。" }
-            if playIntent, !playing { Task { await attemptPlay() } }
+            if playIntent, !playing {
+                if isWeb { Task { await attemptPlay() } }
+                else { localPlayer.playImmediately(atRate: Float(rate)) }
+            }
             return
         }
         guard ready else { return }
@@ -761,9 +898,16 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 if kind == .youtube { finishSeek() }
             }
         } else {
-            let time = CMTime(seconds: value, preferredTimescale: 600)
-            let finished: Bool = await withCheckedContinuation { cont in
-                localPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { cont.resume(returning: $0) }
+            let finished: Bool
+            if segments.isEmpty {
+                let time = CMTime(seconds: value, preferredTimescale: 600)
+                finished = await withCheckedContinuation { cont in
+                    localPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+                        cont.resume(returning: $0)
+                    }
+                }
+            } else {
+                finished = await seekSegmented(to: value)
             }
             guard token == loadToken, pendingSeek == requested, finished else { return }
             seekApplied = true
