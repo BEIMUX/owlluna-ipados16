@@ -37,14 +37,19 @@ struct EditorPanes: View {
     private var hasRoomBeside: Bool { window.beside == nil && sizeClass != .compact && size.width >= Self.narrowWidth && !Device.isPhone }
 
     var body: some View {
-        VStack(spacing: 0) {
+        // One top row, browser-style: the tab strip stands in the editor
+        // toolbar's row (back button left, tool buttons right) instead of
+        // taking a second row of its own.
+        ZStack(alignment: .topLeading) {
+            panes
             if showsTabs {
                 TabStrip(select: selectTab, close: closeTab, closeOthers: closeOtherTabs, openBeside: hasRoomBeside ? { openBeside($0) } : nil)
                     .disabled(window.isLeaving)
                     .makesRoomForTrafficLights()
+                    .padding(.leading, 52)
+                    .padding(.trailing, 420)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            panes
         }
         .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: showsTabs)
         .background(Color.desk.ignoresSafeArea())

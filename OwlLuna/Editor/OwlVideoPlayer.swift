@@ -313,13 +313,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 : Self.bilibiliEmbedURL(bvid: bvid, episode: episode, start: start, autoplay: playIntent)
             view.load(URLRequest(url: url))
         case .youtube(let videoID, let playlistID, let index):
-            // Load YouTube's real embed page. The previous loadHTMLString
-            // wrapper had a fake origin and YouTube refused to play in it.
-            // Our own floating controls drive its <video> element, and
-            // controls=0 keeps YouTube's chrome out of the way.
-            view.load(URLRequest(url: Self.youtubeEmbedURL(
+            // Load YouTube's real embed page, with a Referer identifying
+            // this app: without one YouTube answers error 153 ("video
+            // player configuration error") and refuses to play. Our own
+            // floating controls drive its <video> element, and controls=0
+            // keeps YouTube's chrome out of the way.
+            var request = URLRequest(url: Self.youtubeEmbedURL(
                 videoID: videoID, playlistID: playlistID,
-                index: index, start: start, autoplay: playIntent)))
+                index: index, start: start, autoplay: playIntent))
+            let appID = (Bundle.main.bundleIdentifier ?? "com.owais.owlluna").lowercased()
+            request.setValue("https://\(appID)", forHTTPHeaderField: "Referer")
+            view.load(request)
         case .local, .direct:
             break
         }
@@ -430,6 +434,20 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                                  yt: "v.playbackRate = \(speed); return true") }
         } else if playing {
             localPlayer.rate = Float(speed)
+        }
+    }
+
+    /// 0...1, for the right-edge vertical swipe.
+    @Published private(set) var volume: Double = 1
+
+    func setVolume(_ value: Double) {
+        volume = min(max(value, 0), 1)
+        if isWeb {
+            let v = volume
+            Task { _ = await run(bili: "v.volume = \(v); v.muted = \(v == 0); return true",
+                                 yt: "v.volume = \(v); v.muted = \(v == 0); return true") }
+        } else {
+            localPlayer.volume = Float(volume)
         }
     }
 
@@ -996,6 +1014,19 @@ struct OwlVideoFloatingPlayer: View {
     /// Overlay controls: shown on tap / pause / episode switch, auto-hidden
     /// a few seconds into playback.
     @State private var controlsVisible = true
+    /// Long-press drag moves the window; plain swipes scrub / volume /
+    /// brightness, so the two never fight.
+    @State private var moving = false
+    @State private var swipe: SwipeState?
+    @State private var swipeIndicator: String?
+
+    private struct SwipeState {
+        enum Kind { case seek, volume, brightness }
+        var kind: Kind
+        var startPosition: Double
+        var startVolume: Double
+        var startBrightness: Double
+    }
 
     init(playback: OwlVideoPlayback, episodeLabel: String, dockText: String,
          hasEpisodes: Bool, canPrev: Bool, canNext: Bool,
@@ -1094,7 +1125,10 @@ struct OwlVideoFloatingPlayer: View {
             } else {
                 ZStack {
                     videoArea(height: frame.videoHeight)
-                    // Tap the video to show/hide the floating controls.
+                    // Tap toggles the top controls; swipes scrub (left/
+                    // right), set volume (right side up/down) and
+                    // brightness (left side up/down); a long press picks
+                    // the window up to move it.
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -1102,12 +1136,25 @@ struct OwlVideoFloatingPlayer: View {
                                 controlsVisible.toggle()
                             }
                         }
-                        // A finger anywhere on the video drags it, controls
-                        // showing or not; a plain tap still toggles them.
-                        .gesture(dragGesture(container: container, width: frame.width))
+                        .simultaneousGesture(swipeGesture(width: frame.width))
+                        .gesture(moveGesture(container: container, width: frame.width))
                     controlsOverlay(container: container, width: frame.width)
                         .opacity(controlsVisible ? 1 : 0)
                         .allowsHitTesting(controlsVisible)
+                    // The bottom row (progress, play, screenshot, mark,
+                    // fullscreen) is always on show.
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        bottomChrome
+                    }
+                    .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
+                    if let swipeIndicator {
+                        Text(swipeIndicator)
+                            .font(.headline.monospacedDigit())
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .allowsHitTesting(false)
+                    }
                 }
                 .frame(width: frame.width, height: frame.videoHeight)
             }
@@ -1149,11 +1196,11 @@ struct OwlVideoFloatingPlayer: View {
                 .onTapGesture {
                     withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = false }
                 }
-                .gesture(dragGesture(container: container, width: width))
+                .simultaneousGesture(swipeGesture(width: width))
+                .gesture(moveGesture(container: container, width: width))
             VStack(spacing: 0) {
                 header(container: container, width: width)
                 Spacer(minLength: 0)
-                bottomChrome
             }
             if hasEpisodes {
                 HStack {
@@ -1211,33 +1258,89 @@ struct OwlVideoFloatingPlayer: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
-        // Drag the player by its top strip (buttons stay tappable above it).
         .background {
             Color.clear
                 .contentShape(Rectangle())
-                .gesture(dragGesture(container: container, width: width))
+                .gesture(moveGesture(container: container, width: width))
         }
     }
 
-    private func dragGesture(container: CGSize, width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+    /// Long-press (about 0.8s, with a tap of haptics) picks the window up;
+    /// then dragging moves it. A plain swipe never moves it.
+    private func moveGesture(container: CGSize, width: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.8)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
             .onChanged { value in
                 guard !fullscreen else { return }
-                if dragStart == nil { dragStart = CGPoint(x: storedX, y: storedY) }
-                guard let start = dragStart else { return }
-                liveOrigin = CGPoint(
-                    x: min(max(0, start.x + value.translation.width),
-                           max(0, container.width - width)),
-                    y: min(max(0, start.y + value.translation.height),
-                           max(0, container.height - 160)))
+                switch value {
+                case .first(true):
+                    if !moving {
+                        moving = true
+                        dragStart = CGPoint(x: storedX, y: storedY)
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                case .second(true, let drag):
+                    guard moving, let start = dragStart, let drag else { return }
+                    liveOrigin = CGPoint(
+                        x: min(max(0, start.x + drag.translation.width),
+                               max(0, container.width - width)),
+                        y: min(max(0, start.y + drag.translation.height),
+                               max(0, container.height - 160)))
+                default:
+                    break
+                }
             }
             .onEnded { _ in
-                if let liveOrigin {
+                if moving, let liveOrigin {
                     storedX = Double(liveOrigin.x)
                     storedY = Double(liveOrigin.y)
                 }
+                moving = false
                 dragStart = nil
                 liveOrigin = nil
+            }
+    }
+
+    /// The usual player swipes: left/right scrubs, up/down on the right
+    /// half is volume, up/down on the left half is screen brightness.
+    private func swipeGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .local)
+            .onChanged { value in
+                guard !moving, playback.ready else { return }
+                if swipe == nil {
+                    let horizontal = abs(value.translation.width) >= abs(value.translation.height)
+                    let kind: SwipeState.Kind = horizontal ? .seek
+                        : (value.startLocation.x > width / 2 ? .volume : .brightness)
+                    swipe = SwipeState(kind: kind, startPosition: playback.position,
+                                       startVolume: playback.volume,
+                                       startBrightness: Double(UIScreen.main.brightness))
+                }
+                guard let swipe else { return }
+                switch swipe.kind {
+                case .seek:
+                    // A full-width swipe scrubs two minutes.
+                    let delta = Double(value.translation.width / max(width, 1)) * 120
+                    let target = min(max(swipe.startPosition + delta, 0),
+                                     playback.duration ?? .greatestFiniteMagnitude)
+                    sliderPosition = target
+                    swipeIndicator = "\(Self.clock(target))  \(delta >= 0 ? "+" : "")\(Int(delta.rounded()))s"
+                case .volume:
+                    let value = min(max(swipe.startVolume - Double(value.translation.height) / 220, 0), 1)
+                    playback.setVolume(value)
+                    swipeIndicator = "音量 \(Int((value * 100).rounded()))%"
+                case .brightness:
+                    let value = min(max(swipe.startBrightness - Double(value.translation.height) / 220, 0.05), 1)
+                    UIScreen.main.brightness = CGFloat(value)
+                    swipeIndicator = "亮度 \(Int((value * 100).rounded()))%"
+                }
+            }
+            .onEnded { _ in
+                if swipe?.kind == .seek, let target = sliderPosition {
+                    playback.seek(to: target)
+                }
+                sliderPosition = nil
+                swipe = nil
+                swipeIndicator = nil
             }
     }
 
@@ -1405,28 +1508,36 @@ struct OwlVideoFloatingPlayer: View {
         }
     }
 
+    /// Slim progress bar with a small thumb; drag anywhere on it to scrub.
     private var progressSlider: some View {
-        Group {
-            if let length = playback.duration, length > 0 {
-                Slider(value: Binding(
-                    get: { min(max(sliderPosition ?? playback.position, 0), length) },
-                    set: { sliderPosition = $0 }), in: 0...length) { editing in
-                    if !editing, let value = sliderPosition {
-                        playback.seek(to: value)
-                        sliderPosition = nil
-                    }
-                }
-                .disabled(!playback.ready)
-                .accessibilityLabel("播放进度")
-            } else {
-                Slider(value: .constant(0), in: 0...1)
-                    .disabled(true).opacity(0.35)
-                    .accessibilityLabel("播放进度（时长未知）")
+        GeometryReader { geo in
+            let length = playback.duration ?? 0
+            let fraction = length > 0
+                ? min(max((sliderPosition ?? playback.position) / length, 0), 1) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.35)).frame(height: 3)
+                Capsule().fill(Color.white)
+                    .frame(width: max(geo.size.width * fraction, 3), height: 3)
+                Circle().fill(Color.white)
+                    .frame(width: 10, height: 10)
+                    .offset(x: min(max(geo.size.width * fraction - 5, 0), geo.size.width - 10))
             }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard playback.ready, length > 0 else { return }
+                    let f = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+                    sliderPosition = f * length
+                }
+                .onEnded { _ in
+                    if let value = sliderPosition { playback.seek(to: value) }
+                    sliderPosition = nil
+                })
+            .accessibilityLabel("播放进度")
         }
-        .tint(.white)
         .padding(.horizontal, 12)
-        .frame(height: 26)
+        .frame(height: 22)
     }
 
     private var clockText: String {

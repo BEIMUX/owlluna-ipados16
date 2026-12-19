@@ -905,7 +905,9 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44)) }
+        if window == nil || pane == .secondary {
+            ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44)) }
+        }
         if isNarrow {
             ToolbarItem(placement: .navigationBarTrailing) {
                 BarGroup {
@@ -937,6 +939,7 @@ fileprivate struct EditorContent: View {
                     recordingsButton
                     owlVideoButton
                     toolsButton
+                    focusButton
                     AnyView(exportMenu)
                     AnyView(moreMenu)
                 }
@@ -1038,6 +1041,14 @@ fileprivate struct EditorContent: View {
             let buttons = isNarrow ? bar.buttons : bar.undo + bar.buttons + Space.x4 + (boardMenu ? 52 + Space.x4 : 0)
             return BarRoom.title(pane: paneWidth, trailing: buttons, leading: leaveBoard ? bar.leaveBoard + Space.x2 : 0, lights: lights)
         }
+    }
+
+    private var focusButton: some View {
+        Button { enter(session.mode == .focus ? .writing : .focus) } label: {
+            Label("专注模式", systemImage: session.mode == .focus
+                  ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+        }
+        .accessibilityIdentifier("editor.focus")
     }
 
     private var toolsButton: some View {
