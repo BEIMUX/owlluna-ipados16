@@ -309,9 +309,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 : Self.bilibiliEmbedURL(bvid: bvid, episode: episode, start: start, autoplay: playIntent)
             view.load(URLRequest(url: url))
         case .youtube(let videoID, let playlistID, let index):
-            let html = Self.youtubeWrapperHTML(videoID: videoID, playlistID: playlistID,
-                                               index: index, start: start, autoplay: playIntent)
-            view.loadHTMLString(html, baseURL: URL(string: "https://www.youtube.com"))
+            // Load YouTube's real embed page. The previous loadHTMLString
+            // wrapper had a fake origin and YouTube refused to play in it.
+            // Our own floating controls drive its <video> element, and
+            // controls=0 keeps YouTube's chrome out of the way.
+            view.load(URLRequest(url: Self.youtubeEmbedURL(
+                videoID: videoID, playlistID: playlistID,
+                index: index, start: start, autoplay: playIntent)))
         case .local, .direct:
             break
         }
@@ -345,33 +349,30 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         return info.url!
     }
 
-    static func youtubeWrapperHTML(videoID: String, playlistID: String?, index: Int,
-                                   start: Int, autoplay: Bool) -> String {
-        // IDs are validated to [A-Za-z0-9_-] before they reach here.
-        var vars = "'playsinline':1,'rel':0,'modestbranding':1,'autoplay':\(autoplay ? 1 : 0)"
-        if start > 0 { vars += ",'start':\(start)" }
+    static func youtubeEmbedURL(videoID: String, playlistID: String?, index: Int,
+                                start: Int, autoplay: Bool) -> URL {
+        var info = URLComponents()
+        info.scheme = "https"
+        info.host = "www.youtube-nocookie.com"
+        info.path = "/embed/\(videoID)"
+        var items = [
+            URLQueryItem(name: "playsinline", value: "1"),
+            URLQueryItem(name: "rel", value: "0"),
+            URLQueryItem(name: "modestbranding", value: "1"),
+            URLQueryItem(name: "controls", value: "0"),
+            URLQueryItem(name: "disablekb", value: "1"),
+            URLQueryItem(name: "fs", value: "0"),
+            URLQueryItem(name: "iv_load_policy", value: "3"),
+            URLQueryItem(name: "autoplay", value: autoplay ? "1" : "0")
+        ]
+        if start > 0 { items.append(URLQueryItem(name: "start", value: String(start))) }
         if let playlistID {
-            vars += ",'listType':'playlist','list':'\(playlistID)','index':\(max(0, index - 1))"
+            items.append(URLQueryItem(name: "listType", value: "playlist"))
+            items.append(URLQueryItem(name: "list", value: playlistID))
+            items.append(URLQueryItem(name: "index", value: String(max(0, index - 1))))
         }
-        return """
-        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
-        #player{position:absolute;inset:0;width:100%;height:100%}</style></head>
-        <body><div id="player"></div>
-        <script src="https://www.youtube.com/iframe_api"></script>
-        <script>
-        window.owlReady=false; window.owlError=0; window.owlPlayer=null;
-        function onYouTubeIframeAPIReady(){
-          window.owlPlayer=new YT.Player('player',{
-            videoId:'\(videoID)',
-            playerVars:{\(vars)},
-            events:{
-              onReady:function(e){window.owlReady=true; if(\(autoplay ? "true" : "false")){try{e.target.playVideo();}catch(_){}}},
-              onError:function(e){window.owlError=e.data||-1;}
-            }});
-        }
-        </script></body></html>
-        """
+        info.queryItems = items
+        return info.url!
     }
 
     /// Embed never produced a controllable player: try the normal video page.
@@ -391,7 +392,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         if playing {
             playIntent = false
             needsTapToPlay = false
-            if isWeb { Task { _ = await run(bili: "v.pause(); return true", yt: "p.pauseVideo(); return true") } }
+            if isWeb { Task { _ = await run(bili: "v.pause(); return true", yt: "v.pause(); return true") } }
             else { localPlayer.pause() }
             playing = false
         } else {
@@ -414,7 +415,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         playAttempts += 1
         lastPlayAttempt = .now
         _ = await run(bili: "v.play().catch(() => {}); return true",
-                      yt: "p.playVideo(); return true")
+                      yt: "v.play().catch(() => {}); return true")
     }
 
     func setRate(_ speed: Double) {
@@ -422,7 +423,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         rate = speed
         if isWeb {
             Task { _ = await run(bili: "v.playbackRate = \(speed); return true",
-                                 yt: "p.setPlaybackRate(\(speed)); return true") }
+                                 yt: "v.playbackRate = \(speed); return true") }
         } else if playing {
             localPlayer.rate = Float(speed)
         }
@@ -453,7 +454,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         if isWeb {
             if let seconds = await run(
                 bili: "return v.readyState >= 1 && Number.isFinite(v.currentTime) ? v.currentTime : null",
-                yt: "const t = p.getCurrentTime(); return Number.isFinite(t) ? t : null") as? Double,
+                yt: "return v.readyState >= 1 && Number.isFinite(v.currentTime) ? v.currentTime : null") as? Double,
                seconds.isFinite, seconds >= 0 {
                 return seconds
             }
@@ -677,35 +678,27 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 
     // MARK: JS bridge
 
-    /// Run a statement with `v` bound to the largest visible <video> (Bilibili)
-    /// or `p` bound to the YT.Player (YouTube). Statements must return a value.
+    /// Run a statement with `v` bound to the largest visible <video> in the
+    /// page (YouTube embed page). Statements must return a value.
     private func run(bili: String, yt: String) async -> Any? {
         guard let view = webView, isWeb else { return nil }
         let token = loadToken
-        let script: String
+        let statement: String
         switch kind {
-        case .bilibili:
-            script = """
-            (() => {
-              const nodes = Array.from(document.querySelectorAll('video')).map(v => {
-                const r = v.getBoundingClientRect(), s = getComputedStyle(v);
-                return [v, s.visibility === 'hidden' || s.display === 'none' ? 0 : r.width * r.height];
-              }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-              const v = nodes[0] && nodes[0][0]; if (!v) return null;
-              \(bili)
-            })()
-            """
-        case .youtube:
-            script = """
-            (() => {
-              const p = window.owlPlayer;
-              if (!p || !window.owlReady) return null;
-              try { \(yt) } catch (e) { return null; }
-            })()
-            """
-        case .av:
-            return nil
+        case .bilibili: statement = bili
+        case .youtube: statement = yt
+        case .av: return nil
         }
+        let script = """
+        (() => {
+          const nodes = Array.from(document.querySelectorAll('video')).map(v => {
+            const r = v.getBoundingClientRect(), s = getComputedStyle(v);
+            return [v, s.visibility === 'hidden' || s.display === 'none' ? 0 : r.width * r.height];
+          }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+          const v = nodes[0] && nodes[0][0]; if (!v) return null;
+          try { \(statement) } catch (e) { return null; }
+        })()
+        """
         let output = try? await view.evaluateJavaScript(script)
         guard token == loadToken, isOpen else { return nil }
         return output
@@ -770,23 +763,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                   rate: v.playbackRate, ready: v.readyState >= 1 };
                 """, yt: "return null") as? [String: Any]
         case .youtube:
-            // State is readable even before onReady via window flags, so this
-            // one bypasses run()'s ready guard.
-            object = await evaluateRaw("""
-                (() => {
-                  const p = window.owlPlayer;
-                  if (!p || !window.owlReady) return { ready: false, error: window.owlError || 0 };
-                  try {
-                    const list = p.getPlaylist ? p.getPlaylist() : null;
-                    return { ready: true, time: p.getCurrentTime() || 0,
-                      duration: p.getDuration() || 0, state: p.getPlayerState(),
-                      rate: p.getPlaybackRate() || 1,
-                      index: p.getPlaylistIndex ? p.getPlaylistIndex() : -1,
-                      total: list ? list.length : 0,
-                      vid: (p.getVideoData && p.getVideoData().video_id) || '',
-                      error: window.owlError || 0 };
-                  } catch (e) { return { ready: false, error: window.owlError || 0 }; }
-                })()
+            object = await run(bili: "return null", yt: """
+                return { time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+                  duration: Number.isFinite(v.duration) ? v.duration : 0,
+                  playing: !v.paused && !v.ended, ended: v.ended,
+                  rate: v.playbackRate, ready: v.readyState >= 1 };
                 """) as? [String: Any]
         case .av:
             object = nil
@@ -806,35 +787,19 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             }
             if let length = object["duration"] as? Double, length > 0 { duration = length }
             if let speed = object["rate"] as? Double, speed > 0 { rate = speed }
-            if kind == .bilibili {
-                playing = object["playing"] as? Bool ?? false
-                ended = object["ended"] as? Bool ?? false
-            } else {
-                let state = object["state"] as? Int ?? -1
-                playing = state == 1
-                ended = state == 0
-                if let index = object["index"] as? Int, index >= 0,
-                   let target, case .youtube(_, let playlist, _) = target, playlist != nil {
-                    episode = index + 1
-                }
-                if let total = object["total"] as? Int, total > 0 { playlistTotal = total }
-                if let vid = object["vid"] as? String, !vid.isEmpty { webVideoID = vid }
-            }
+            playing = object["playing"] as? Bool ?? false
+            ended = object["ended"] as? Bool ?? false
             if playing { needsTapToPlay = false }
         } else {
             ready = false
-            if kind == .youtube, let code = object?["error"] as? Int, code != 0 {
-                error = (code == 101 || code == 150)
-                    ? "这个 YouTube 视频不允许在其他应用里嵌入播放。可以换一个链接，或在浏览器里看。"
-                    : "YouTube 播放器出错（\(code)）。可以检查网络后重开。"
-            } else if !everReady {
+            if !everReady {
                 let waited = Date().timeIntervalSince(openDate)
                 if kind == .bilibili, !usedFallbackPage, waited > 7 {
                     switchToFallbackPage()
                 } else if waited > 15, error == nil {
                     error = kind == .bilibili
                         ? "未检测到可控制的播放器。可以直接点页面里的播放按钮，或检查网络后重开。"
-                        : "未检测到 YouTube 播放器。可以检查网络后重开。"
+                        : "YouTube 播放器没加载出来。先确认 iPad 能打开 YouTube（可能需要开 VPN），再重开这个视频；也可能是这个视频不允许嵌入播放。"
                 }
             }
         }
@@ -889,13 +854,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 if (Math.abs(v.currentTime - \(value)) > 0.3) v.currentTime = \(value);
                 return true;
                 """,
-                yt: "p.seekTo(\(value), true); return true") as? Bool
+                yt: "if (v.readyState < 1) return false; v.currentTime = \(value); return true") as? Bool
             guard token == loadToken, pendingSeek == requested else { return }
             if done == true {
                 seekApplied = true
                 position = value
                 // Give the page a moment to land, then verify in refresh().
-                if kind == .youtube { finishSeek() }
+                // Verified against position in refresh().
             }
         } else {
             let finished: Bool
