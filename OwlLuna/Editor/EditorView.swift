@@ -177,6 +177,9 @@ fileprivate struct EditorContent: View {
     @AppStorage(SettingsKey.whiteboardTipSeen) private var boardTipSeen = false
     /// Which edge the pen tray stands on: bottom, top, leading or trailing.
     @AppStorage("owlToolTrayEdge") private var trayEdge = "bottom"
+    /// Where along its edge the tray stands, as an offset from the middle:
+    /// snapping sticks it to the edge, it keeps the place it was dropped.
+    @AppStorage("owlToolTrayAlong") private var trayAlong: Double = 0
     @State private var trayDrag: CGSize = .zero
     @AppStorage(SettingsKey.leftHanded) private var leftHanded = false
     @State private var highlightColor = HighlightColor.last
@@ -688,11 +691,15 @@ fileprivate struct EditorContent: View {
            session.mode != .presenting, session.mode != .replaying {
             GeometryReader { geo in
                 trayWithGrip(in: geo)
+                    .offset(x: trayEdge == "top" || trayEdge == "bottom"
+                            ? min(max(CGFloat(trayAlong), -geo.size.width / 2 + 280), geo.size.width / 2 - 280) : 0,
+                            y: trayEdge == "leading" || trayEdge == "trailing"
+                            ? min(max(CGFloat(trayAlong), -geo.size.height / 2 + 220), geo.size.height / 2 - 220) : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: trayAlignment)
                     .padding(.bottom, trayEdge == "bottom" ? ToolTray.gap + session.zoomPanelLift : 0)
-                    .padding(.top, trayEdge == "top" ? 54 : 0)
-                    .padding(.leading, trayEdge == "leading" ? 8 : 0)
-                    .padding(.trailing, trayEdge == "trailing" ? 8 : 0)
+                    .padding(.top, trayEdge == "top" ? 6 : 0)
+                    .padding(.leading, trayEdge == "leading" ? 6 : 0)
+                    .padding(.trailing, trayEdge == "trailing" ? 6 : 0)
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: trayEdge)
@@ -719,6 +726,11 @@ fileprivate struct EditorContent: View {
                     ]
                     if let nearest = distances.min(by: { $0.1 < $1.1 }) {
                         trayEdge = nearest.0
+                        // Keep the dropped place along the edge; only the
+                        // distance to the edge itself is snapped away.
+                        trayAlong = nearest.0 == "top" || nearest.0 == "bottom"
+                            ? Double(point.x - geo.size.width / 2)
+                            : Double(point.y - geo.size.height / 2)
                         session.canvas?.toolTrayDidChange()
                     }
                 })
@@ -905,9 +917,7 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        if window == nil || pane == .secondary {
-            ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44)) }
-        }
+        ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44)) }
         if isNarrow {
             ToolbarItem(placement: .navigationBarTrailing) {
                 BarGroup {
@@ -940,6 +950,7 @@ fileprivate struct EditorContent: View {
                     owlVideoButton
                     toolsButton
                     focusButton
+                    tabsToggleButton
                     AnyView(exportMenu)
                     AnyView(moreMenu)
                 }
@@ -1041,6 +1052,16 @@ fileprivate struct EditorContent: View {
             let buttons = isNarrow ? bar.buttons : bar.undo + bar.buttons + Space.x4 + (boardMenu ? 52 + Space.x4 : 0)
             return BarRoom.title(pane: paneWidth, trailing: buttons, leading: leaveBoard ? bar.leaveBoard + Space.x2 : 0, lights: lights)
         }
+    }
+
+    @AppStorage("owlShowTabs") private var tabRowShown = true
+
+    private var tabsToggleButton: some View {
+        Button { withAnimation { tabRowShown.toggle() } } label: {
+            Label("标签页", systemImage: tabRowShown
+                  ? "rectangle.topthird.inset.filled" : "rectangle.topthird.inset")
+        }
+        .accessibilityIdentifier("editor.tabs.toggle")
     }
 
     private var focusButton: some View {

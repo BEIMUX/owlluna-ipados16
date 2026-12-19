@@ -1013,10 +1013,11 @@ struct OwlVideoFloatingPlayer: View {
     @State private var showStatus = true
     /// Overlay controls: shown on tap / pause / episode switch, auto-hidden
     /// a few seconds into playback.
-    @State private var controlsVisible = true
+    @State private var controlsVisible = false
     /// Long-press drag moves the window; plain swipes scrub / volume /
     /// brightness, so the two never fight.
     @State private var moving = false
+    @State private var pinchStartWidth: CGFloat?
     @State private var swipe: SwipeState?
     @State private var swipeIndicator: String?
 
@@ -1065,7 +1066,7 @@ struct OwlVideoFloatingPlayer: View {
         .task(id: playback.isOpen) {
             if !playback.isOpen { fullscreen = false; sliderPosition = nil }
             showStatus = true
-            controlsVisible = true
+            controlsVisible = false
             while !Task.isCancelled, playback.isOpen {
                 await playback.refresh()
                 try? await Task.sleep(nanoseconds: 450_000_000)
@@ -1082,11 +1083,7 @@ struct OwlVideoFloatingPlayer: View {
                 withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
             }
         }
-        .onChange(of: playback.playing) { playing in
-            if !playing { controlsVisible = true }
-        }
         .onChange(of: playback.episode) { _ in
-            controlsVisible = true
             showStatus = true
         }
     }
@@ -1137,7 +1134,23 @@ struct OwlVideoFloatingPlayer: View {
                             }
                         }
                         .simultaneousGesture(swipeGesture(width: frame.width))
+                        .simultaneousGesture(pinchGesture(container: container))
                         .gesture(moveGesture(container: container, width: frame.width))
+                    // Corner stretch zones sit under the buttons, so the
+                    // corner buttons stay tappable and the rest of each
+                    // corner still stretches the window.
+                    if !fullscreen {
+                        ZStack {
+                            cornerHandle(.topLeading, container: container)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            cornerHandle(.topTrailing, container: container)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            cornerHandle(.bottomLeading, container: container)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            cornerHandle(.bottomTrailing, container: container)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        }
+                    }
                     controlsOverlay(container: container, width: frame.width)
                         .opacity(controlsVisible ? 1 : 0)
                         .allowsHitTesting(controlsVisible)
@@ -1165,22 +1178,6 @@ struct OwlVideoFloatingPlayer: View {
         .background(Color.black, in: RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .clipShape(RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .shadow(color: .black.opacity(0.26), radius: 12, y: 5)
-        .overlay {
-            // Any corner stretches the window. The zones stand down while
-            // the controls are up so the corner buttons stay tappable.
-            if !collapsed, !fullscreen, !controlsVisible {
-                ZStack {
-                    cornerHandle(.topLeading, container: container)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    cornerHandle(.topTrailing, container: container)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    cornerHandle(.bottomLeading, container: container)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    cornerHandle(.bottomTrailing, container: container)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                }
-            }
-        }
         .offset(x: frame.origin.x, y: frame.origin.y)
         .animation(.easeInOut(duration: 0.22), value: collapsed)
         .animation(.easeInOut(duration: 0.22), value: fullscreen)
@@ -1306,7 +1303,10 @@ struct OwlVideoFloatingPlayer: View {
     private func swipeGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 14, coordinateSpace: .local)
             .onChanged { value in
-                guard !moving, playback.ready else { return }
+                // Scrub/volume/brightness swipes only work while the
+                // controls are up (tap the video first); otherwise the
+                // finger is free to long-press-move and stretch corners.
+                guard !moving, pinchStartWidth == nil, controlsVisible, playback.ready else { return }
                 if swipe == nil {
                     let horizontal = abs(value.translation.width) >= abs(value.translation.height)
                     let kind: SwipeState.Kind = horizontal ? .seek
@@ -1341,6 +1341,23 @@ struct OwlVideoFloatingPlayer: View {
                 sliderPosition = nil
                 swipe = nil
                 swipeIndicator = nil
+            }
+    }
+
+    /// Two-finger pinch stretches the window too.
+    private func pinchGesture(container: CGSize) -> some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                guard !fullscreen, !collapsed else { return }
+                if pinchStartWidth == nil { pinchStartWidth = liveWidth ?? CGFloat(storedWidth) }
+                guard let start = pinchStartWidth else { return }
+                liveWidth = min(max(start * value, 240),
+                                min(920, max(240, container.width - 16)))
+            }
+            .onEnded { _ in
+                if let liveWidth { storedWidth = Double(liveWidth) }
+                pinchStartWidth = nil
+                liveWidth = nil
             }
     }
 
@@ -1470,7 +1487,7 @@ struct OwlVideoFloatingPlayer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
             }
-            progressSlider
+            if controlsVisible { progressSlider }
             HStack(spacing: 4) {
                 compact("gobackward.10", "后退 10 秒") { playback.jump(by: -10) }
                     .disabled(!playback.ready)

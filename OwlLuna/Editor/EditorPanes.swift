@@ -29,27 +29,25 @@ struct EditorPanes: View {
     /// The tab on show; a notebook on its own is the one the library opened. On the way out it is still the notebook that was on show.
     private var current: OpenNotebook { leaving ?? window.tabs.first { $0.id == window.selected } ?? primary }
 
-    /// Always on show, browser-style: the strip's + is how another notebook
-    /// joins as a tab, so it has to be visible with just one open.
-    private var showsTabs: Bool { !window.hidesChrome }
+    /// The tab row under the toolbar, shown or hidden by the top row's
+    /// toggle button.
+    @AppStorage("owlShowTabs") private var tabRowShown = true
+    private var showsTabs: Bool { tabRowShown && !window.hidesChrome }
 
     /// A tab can move beside the first pane wherever the title menu would offer to open a notebook there.
     private var hasRoomBeside: Bool { window.beside == nil && sizeClass != .compact && size.width >= Self.narrowWidth && !Device.isPhone }
 
     var body: some View {
-        // One top row, browser-style: the tab strip stands in the editor
-        // toolbar's row (back button left, tool buttons right) instead of
-        // taking a second row of its own.
-        ZStack(alignment: .topLeading) {
-            panes
+        // First row: the resident toolbar buttons. Second row: the
+        // notebook tabs, one after another, ZoomNotes-style.
+        VStack(spacing: 0) {
             if showsTabs {
                 TabStrip(select: selectTab, close: closeTab, closeOthers: closeOtherTabs, openBeside: hasRoomBeside ? { openBeside($0) } : nil)
                     .disabled(window.isLeaving)
                     .makesRoomForTrafficLights()
-                    .padding(.leading, 52)
-                    .padding(.trailing, 420)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            panes
         }
         .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: showsTabs)
         .background(Color.desk.ignoresSafeArea())
