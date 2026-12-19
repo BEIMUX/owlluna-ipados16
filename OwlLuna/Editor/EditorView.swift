@@ -1152,7 +1152,7 @@ fileprivate struct EditorContent: View {
     private var toolsButton: some View {
         Button { session.toggleTools() } label: {
             Label(session.showsTools ? "Hide Tools" : "Show Tools",
-                  systemImage: session.showsTools ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                  systemImage: session.showsTools ? "pencil.circle.fill" : "pencil.circle")
         }
         .disabled(document.isReadOnly)
     }

@@ -311,17 +311,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
                 : Self.bilibiliEmbedURL(bvid: bvid, episode: episode, start: start, autoplay: playIntent)
             view.load(URLRequest(url: url))
         case .youtube(let videoID, let playlistID, let index):
-            // Load YouTube's real embed page, with a Referer identifying
-            // this app: without one YouTube answers error 153 ("video
-            // player configuration error") and refuses to play. Our own
-            // floating controls drive its <video> element, and controls=0
-            // keeps YouTube's chrome out of the way.
-            var request = URLRequest(url: Self.youtubeEmbedURL(
-                videoID: videoID, playlistID: playlistID,
-                index: index, start: start, autoplay: playIntent))
-            let appID = (Bundle.main.bundleIdentifier ?? "com.owais.owlluna").lowercased()
-            request.setValue("https://\(appID)", forHTTPHeaderField: "Referer")
-            view.load(request)
+            // YouTube's own watch page: the built-in player with all its
+            // features, and no embed restriction ("owner has disabled
+            // playback on other websites" never applies here).
+            view.load(URLRequest(url: Self.youtubeWatchURL(
+                videoID: videoID, playlistID: playlistID, index: index, start: start)))
         case .local, .direct:
             break
         }
@@ -355,27 +349,18 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         return info.url!
     }
 
-    static func youtubeEmbedURL(videoID: String, playlistID: String?, index: Int,
-                                start: Int, autoplay: Bool) -> URL {
+    static func youtubeWatchURL(videoID: String, playlistID: String?,
+                                index: Int, start: Int) -> URL {
         var info = URLComponents()
         info.scheme = "https"
-        info.host = "www.youtube-nocookie.com"
-        info.path = "/embed/\(videoID)"
-        var items = [
-            URLQueryItem(name: "playsinline", value: "1"),
-            URLQueryItem(name: "rel", value: "0"),
-            URLQueryItem(name: "modestbranding", value: "1"),
-            URLQueryItem(name: "controls", value: "1"),
-            URLQueryItem(name: "fs", value: "1"),
-            URLQueryItem(name: "iv_load_policy", value: "3"),
-            URLQueryItem(name: "autoplay", value: autoplay ? "1" : "0")
-        ]
-        if start > 0 { items.append(URLQueryItem(name: "start", value: String(start))) }
+        info.host = "m.youtube.com"
+        info.path = "/watch"
+        var items = [URLQueryItem(name: "v", value: videoID)]
         if let playlistID {
-            items.append(URLQueryItem(name: "listType", value: "playlist"))
             items.append(URLQueryItem(name: "list", value: playlistID))
-            items.append(URLQueryItem(name: "index", value: String(max(0, index - 1))))
+            items.append(URLQueryItem(name: "index", value: String(max(1, index))))
         }
+        if start > 0 { items.append(URLQueryItem(name: "t", value: "\(start)s")) }
         info.queryItems = items
         return info.url!
     }
