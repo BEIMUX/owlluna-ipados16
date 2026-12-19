@@ -372,9 +372,9 @@ final class PageEndPull: UIView {
             PagePaperView.image(of: page, assets: FileManager.default.temporaryDirectory, unit: key.scale, density: key.density,
                                 pixels: pixels, night: isNight).map(SharedImage.init)
         }
-        Task { @MainActor [weak self] in
+        Task { [weak self] in
             let image = await render.value
-            self?.show(image, density: key.density, order: order)
+            await self?.show(image, density: key.density, order: order)
         }
     }
 

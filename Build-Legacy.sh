@@ -8,7 +8,7 @@ xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
     -resultBundlePath "$scratch/LegacyBuild.xcresult" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=16.6 build 2>&1 | tee "$PWD/legacy-build.log"
+    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental build 2>&1 | tee "$PWD/legacy-build.log"
 app="$scratch/build/Build/Products/Release-iphoneos/OwlLuna.app"
 p="$app/Info.plist"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p")"
