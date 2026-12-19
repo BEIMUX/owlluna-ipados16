@@ -588,7 +588,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
               c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
               return c.toDataURL('image/jpeg', 0.88);
             } catch (e) { return null; }
-            """, yt: "return null") as? String
+            """, yt: """
+            try {
+              if (!v.videoWidth || !v.videoHeight) return null;
+              const scale = Math.min(1, 1280 / v.videoWidth);
+              const c = document.createElement('canvas');
+              c.width = Math.round(v.videoWidth * scale);
+              c.height = Math.round(v.videoHeight * scale);
+              c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+              return c.toDataURL('image/jpeg', 0.88);
+            } catch (e) { return null; }
+            """) as? String
         guard let dataURL, let comma = dataURL.firstIndex(of: ","),
               let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
               let image = UIImage(data: data), Self.hasPicture(image) else { return nil }
@@ -646,17 +656,21 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     private func webSnapshot() async -> UIImage? {
         guard let view = webView else { return nil }
         var rect = view.bounds
-        if kind == .bilibili,
+        if kind != .av,
            let box = await run(bili: """
                const r = v.getBoundingClientRect(), l = Math.max(0, r.left), t = Math.max(0, r.top);
                return [l, t, Math.min(innerWidth, r.right) - l, Math.min(innerHeight, r.bottom) - t];
-               """, yt: "return null") as? [Double],
+               """, yt: """
+               const r = v.getBoundingClientRect(), l = Math.max(0, r.left), t = Math.max(0, r.top);
+               return [l, t, Math.min(innerWidth, r.right) - l, Math.min(innerHeight, r.bottom) - t];
+               """) as? [Double],
            box.count == 4, box.allSatisfy(\.isFinite), box[2] >= 16, box[3] >= 16 {
             rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).intersection(view.bounds)
         }
         guard !rect.isNull, rect.width >= 16, rect.height >= 16 else { return nil }
         let config = WKSnapshotConfiguration()
         config.rect = rect
+        config.afterScreenUpdates = true
         let captured: UIImage? = await withCheckedContinuation { cont in
             view.takeSnapshot(with: config) { image, _ in cont.resume(returning: image) }
         }
@@ -695,7 +709,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             Int(pixels[i * 4]) + Int(pixels[i * 4 + 1]) + Int(pixels[i * 4 + 2])
         }
         guard let light = samples.max(), let dark = samples.min() else { return false }
-        return light > 27 && light - dark > 18
+        let mean = samples.reduce(0, +) / max(samples.count, 1)
+        return mean > 24 && light > 60 && light - dark > 30
     }
 
     // MARK: JS bridge
@@ -977,6 +992,92 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     }
 }
 
+
+// MARK: - Gesture surface (UIKit recognizers: predictable where layered
+// SwiftUI gestures fought each other)
+
+/// Transparent surface over the video. One pan recognizer does everything
+/// by mode: long-press first = move the window; otherwise, while controls
+/// are up, swipe = scrub/volume/brightness. Pinch resizes, tap toggles.
+private struct OwlVideoGestureSurface: UIViewRepresentable {
+    var onTap: () -> Void
+    var onLongPress: () -> Void
+    var onPan: (_ translation: CGSize, _ start: CGPoint, _ ended: Bool) -> Void
+    var onPinch: (_ scale: CGFloat, _ ended: Bool) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let c = context.coordinator
+        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped))
+        let press = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.pressed(_:)))
+        press.minimumPressDuration = 0.8
+        press.allowableMovement = 12
+        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinched(_:)))
+        for recognizer in [tap, press, pan, pinch] {
+            recognizer.delegate = c
+            view.addGestureRecognizer(recognizer)
+        }
+        tap.require(toFail: pan)
+        tap.require(toFail: press)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: OwlVideoGestureSurface
+        private var panStart: CGPoint = .zero
+        init(parent: OwlVideoGestureSurface) { self.parent = parent }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            // Pan + pinch + long-press must coexist; tap waits for them.
+            !(gestureRecognizer is UITapGestureRecognizer)
+                && !(other is UITapGestureRecognizer)
+        }
+
+        @objc func tapped() { parent.onTap() }
+
+        @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
+            if recognizer.state == .began { parent.onLongPress() }
+        }
+
+        @objc func panned(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            switch recognizer.state {
+            case .began:
+                panStart = recognizer.location(in: view)
+            case .changed:
+                let t = recognizer.translation(in: view)
+                parent.onPan(CGSize(width: t.x, height: t.y), panStart, false)
+            case .ended, .cancelled, .failed:
+                let t = recognizer.translation(in: view)
+                parent.onPan(CGSize(width: t.x, height: t.y), panStart, true)
+            default:
+                break
+            }
+        }
+
+        @objc func pinched(_ recognizer: UIPinchGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed:
+                parent.onPinch(recognizer.scale, false)
+            case .ended, .cancelled, .failed:
+                parent.onPinch(recognizer.scale, true)
+            default:
+                break
+            }
+        }
+    }
+}
+
 // MARK: - Floating window chrome
 //
 // Controls float transparently over the video (no bars, no button
@@ -1122,20 +1223,20 @@ struct OwlVideoFloatingPlayer: View {
             } else {
                 ZStack {
                     videoArea(height: frame.videoHeight)
-                    // Tap toggles the top controls; swipes scrub (left/
-                    // right), set volume (right side up/down) and
-                    // brightness (left side up/down); a long press picks
-                    // the window up to move it.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
+                    OwlVideoGestureSurface(
+                        onTap: {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 controlsVisible.toggle()
                             }
-                        }
-                        .simultaneousGesture(swipeGesture(width: frame.width))
-                        .simultaneousGesture(pinchGesture(container: container))
-                        .gesture(moveGesture(container: container, width: frame.width))
+                        },
+                        onLongPress: { beginMove() },
+                        onPan: { translation, start, ended in
+                            handlePan(translation: translation, start: start,
+                                      ended: ended, container: container, width: frame.width)
+                        },
+                        onPinch: { scale, ended in
+                            handlePinch(scale: scale, ended: ended, container: container)
+                        })
                     // Corner stretch zones sit under the buttons, so the
                     // corner buttons stay tappable and the rest of each
                     // corner still stretches the window.
@@ -1188,13 +1289,7 @@ struct OwlVideoFloatingPlayer: View {
     private func controlsOverlay(container: CGSize, width: CGFloat) -> some View {
         ZStack {
             // Empty overlay area: tap to hide again (buttons sit above this).
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = false }
-                }
-                .simultaneousGesture(swipeGesture(width: width))
-                .gesture(moveGesture(container: container, width: width))
+            Color.clear.allowsHitTesting(false)
             VStack(spacing: 0) {
                 header(container: container, width: width)
                 Spacer(minLength: 0)
@@ -1255,40 +1350,28 @@ struct OwlVideoFloatingPlayer: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
-        .background {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(moveGesture(container: container, width: width))
-        }
+
     }
 
-    /// Long-press (about 0.8s, with a tap of haptics) picks the window up;
-    /// then dragging moves it. A plain swipe never moves it.
-    private func moveGesture(container: CGSize, width: CGFloat) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-            .onChanged { value in
-                guard !fullscreen else { return }
-                switch value {
-                case .first(true):
-                    if !moving {
-                        moving = true
-                        dragStart = CGPoint(x: storedX, y: storedY)
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                case .second(true, let drag):
-                    guard moving, let start = dragStart, let drag else { return }
-                    liveOrigin = CGPoint(
-                        x: min(max(0, start.x + drag.translation.width),
-                               max(0, container.width - width)),
-                        y: min(max(0, start.y + drag.translation.height),
-                               max(0, container.height - 160)))
-                default:
-                    break
-                }
+    private func beginMove() {
+        guard !fullscreen, !collapsed else { return }
+        moving = true
+        dragStart = CGPoint(x: storedX, y: storedY)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func handlePan(translation: CGSize, start: CGPoint, ended: Bool,
+                           container: CGSize, width: CGFloat) {
+        if moving {
+            if let origin = dragStart {
+                liveOrigin = CGPoint(
+                    x: min(max(0, origin.x + translation.width),
+                           max(0, container.width - width)),
+                    y: min(max(0, origin.y + translation.height),
+                           max(0, container.height - 160)))
             }
-            .onEnded { _ in
-                if moving, let liveOrigin {
+            if ended {
+                if let liveOrigin {
                     storedX = Double(liveOrigin.x)
                     storedY = Double(liveOrigin.y)
                 }
@@ -1296,69 +1379,64 @@ struct OwlVideoFloatingPlayer: View {
                 dragStart = nil
                 liveOrigin = nil
             }
+            return
+        }
+        // Scrub/volume/brightness only while the controls are up.
+        guard controlsVisible, pinchStartWidth == nil else {
+            if ended { swipe = nil; swipeIndicator = nil; sliderPosition = nil }
+            return
+        }
+        if swipe == nil {
+            guard abs(translation.width) > 8 || abs(translation.height) > 8 else {
+                if ended { swipeIndicator = nil }
+                return
+            }
+            let horizontal = abs(translation.width) >= abs(translation.height)
+            let kind: SwipeState.Kind = horizontal ? .seek
+                : (start.x > width / 2 ? .volume : .brightness)
+            swipe = SwipeState(kind: kind, startPosition: playback.position,
+                               startVolume: playback.volume,
+                               startBrightness: Double(UIScreen.main.brightness))
+        }
+        guard let swipe else { return }
+        switch swipe.kind {
+        case .seek:
+            let delta = Double(translation.width / max(width, 1)) * 120
+            let target = min(max(swipe.startPosition + delta, 0),
+                             playback.duration ?? .greatestFiniteMagnitude)
+            sliderPosition = target
+            swipeIndicator = "\(Self.clock(target))  \(delta >= 0 ? "+" : "")\(Int(delta.rounded()))s"
+        case .volume:
+            let value = min(max(swipe.startVolume - Double(translation.height) / 220, 0), 1)
+            playback.setVolume(value)
+            swipeIndicator = "音量 \(Int((value * 100).rounded()))%"
+        case .brightness:
+            let value = min(max(swipe.startBrightness - Double(translation.height) / 220, 0.05), 1)
+            UIScreen.main.brightness = CGFloat(value)
+            swipeIndicator = "亮度 \(Int((value * 100).rounded()))%"
+        }
+        if ended {
+            if swipe.kind == .seek, let target = sliderPosition {
+                playback.seek(to: target)
+            }
+            sliderPosition = nil
+            self.swipe = nil
+            swipeIndicator = nil
+        }
     }
 
-    /// The usual player swipes: left/right scrubs, up/down on the right
-    /// half is volume, up/down on the left half is screen brightness.
-    private func swipeGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .local)
-            .onChanged { value in
-                // Scrub/volume/brightness swipes only work while the
-                // controls are up (tap the video first); otherwise the
-                // finger is free to long-press-move and stretch corners.
-                guard !moving, pinchStartWidth == nil, controlsVisible, playback.ready else { return }
-                if swipe == nil {
-                    let horizontal = abs(value.translation.width) >= abs(value.translation.height)
-                    let kind: SwipeState.Kind = horizontal ? .seek
-                        : (value.startLocation.x > width / 2 ? .volume : .brightness)
-                    swipe = SwipeState(kind: kind, startPosition: playback.position,
-                                       startVolume: playback.volume,
-                                       startBrightness: Double(UIScreen.main.brightness))
-                }
-                guard let swipe else { return }
-                switch swipe.kind {
-                case .seek:
-                    // A full-width swipe scrubs two minutes.
-                    let delta = Double(value.translation.width / max(width, 1)) * 120
-                    let target = min(max(swipe.startPosition + delta, 0),
-                                     playback.duration ?? .greatestFiniteMagnitude)
-                    sliderPosition = target
-                    swipeIndicator = "\(Self.clock(target))  \(delta >= 0 ? "+" : "")\(Int(delta.rounded()))s"
-                case .volume:
-                    let value = min(max(swipe.startVolume - Double(value.translation.height) / 220, 0), 1)
-                    playback.setVolume(value)
-                    swipeIndicator = "音量 \(Int((value * 100).rounded()))%"
-                case .brightness:
-                    let value = min(max(swipe.startBrightness - Double(value.translation.height) / 220, 0.05), 1)
-                    UIScreen.main.brightness = CGFloat(value)
-                    swipeIndicator = "亮度 \(Int((value * 100).rounded()))%"
-                }
-            }
-            .onEnded { _ in
-                if swipe?.kind == .seek, let target = sliderPosition {
-                    playback.seek(to: target)
-                }
-                sliderPosition = nil
-                swipe = nil
-                swipeIndicator = nil
-            }
-    }
-
-    /// Two-finger pinch stretches the window too.
-    private func pinchGesture(container: CGSize) -> some Gesture {
-        MagnificationGesture()
-            .onChanged { value in
-                guard !fullscreen, !collapsed else { return }
-                if pinchStartWidth == nil { pinchStartWidth = liveWidth ?? CGFloat(storedWidth) }
-                guard let start = pinchStartWidth else { return }
-                liveWidth = min(max(start * value, 240),
-                                min(920, max(240, container.width - 16)))
-            }
-            .onEnded { _ in
-                if let liveWidth { storedWidth = Double(liveWidth) }
-                pinchStartWidth = nil
-                liveWidth = nil
-            }
+    private func handlePinch(scale: CGFloat, ended: Bool, container: CGSize) {
+        guard !fullscreen, !collapsed else { return }
+        if pinchStartWidth == nil { pinchStartWidth = liveWidth ?? CGFloat(storedWidth) }
+        if let start = pinchStartWidth {
+            liveWidth = min(max(start * scale, 240),
+                            min(920, max(240, container.width - 16)))
+        }
+        if ended {
+            if let liveWidth { storedWidth = Double(liveWidth) }
+            pinchStartWidth = nil
+            liveWidth = nil
+        }
     }
 
     private enum Corner { case topLeading, topTrailing, bottomLeading, bottomTrailing }
