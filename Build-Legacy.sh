@@ -12,8 +12,11 @@ xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental build 2>&1 | tee "$PWD/legacy-build.log"
 build_status=${PIPESTATUS[0]}
 set -e
-echo "=== error summary (xcodebuild exit $build_status) ==="
-grep -E "error:|fatal error|Stack dump|While emitting|While compiling|Command .* failed|report_at_maximum" "$PWD/legacy-build.log" | head -80 || true
+{
+  echo "=== error summary (xcodebuild exit $build_status) ==="
+  grep -E "error:|fatal error|Stack dump|While emitting|While compiling|Command .* failed|report_at_maximum" "$PWD/legacy-build.log" | head -80 || true
+} >> "$PWD/legacy-build.log"
+tail -90 "$PWD/legacy-build.log"
 test "$build_status" -eq 0
 app="$scratch/build/Build/Products/Release-iphoneos/OwlLuna.app"
 p="$app/Info.plist"
