@@ -1,0 +1,7 @@
+"Continue writing in ${applicationName}" = "继续在 ${applicationName} 书写";
+"New quick note in ${applicationName}" = "在 ${applicationName} 新建速记";
+"Open ${notebook} in ${applicationName}" = "在 ${applicationName} 打开 ${notebook}";
+"Open a notebook in ${applicationName}" = "在 ${applicationName} 打开笔记本";
+"Open today's page in ${applicationName}" = "在 ${applicationName} 打开今天的页面";
+"Start a note in ${applicationName}" = "用 ${applicationName} 开始记笔记";
+"Write in my ${applicationName} journal" = "用 ${applicationName} 写日记";

@@ -1,0 +1,7 @@
+"Continue writing in ${applicationName}" = "In ${applicationName} weiterschreiben";
+"New quick note in ${applicationName}" = "Neue Schnellnotiz in ${applicationName}";
+"Start a note in ${applicationName}" = "Notiz in ${applicationName} beginnen";
+"Open a notebook in ${applicationName}" = "Notizbuch in ${applicationName} öffnen";
+"Open ${notebook} in ${applicationName}" = "${notebook} in ${applicationName} öffnen";
+"Open today's page in ${applicationName}" = "Heutige Seite in ${applicationName} öffnen";
+"Write in my ${applicationName} journal" = "In mein ${applicationName} Tagebuch schreiben";
