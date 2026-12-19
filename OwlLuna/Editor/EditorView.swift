@@ -818,11 +818,7 @@ fileprivate struct EditorContent: View {
                 ToolTray(session: session, room: paneWidth, use: use)
             }
         }
-        .background {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(trayDragGesture(in: geo))
-        }
+        .simultaneousGesture(trayDragGesture(in: geo))
         .offset(trayDrag)
         .accessibilityLabel(Text("长按笔栏拖动到上、下、左、右边"))
     }

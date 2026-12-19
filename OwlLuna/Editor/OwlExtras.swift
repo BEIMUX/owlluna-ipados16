@@ -48,58 +48,95 @@ final class PenCollections: ObservableObject {
 
 struct PenCollectionsPanel: View {
     @ObservedObject private var store = PenCollections.shared
-    @State private var newName = ""
+    @ObservedObject private var toolbox = Toolbox.shared
+    @State private var index = 0
+    @State private var managing = false
     @Environment(\.dismiss) private var dismiss
 
+    private var current: PenCollection? {
+        guard !store.collections.isEmpty else { return nil }
+        return store.collections[min(index, store.collections.count - 1)]
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section("我的笔集合") {
-                    if store.collections.isEmpty {
-                        Text("还没有集合。把常用笔调好后，在下面保存成一个集合。")
-                            .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Text(current?.name ?? "笔集合").font(.headline)
+                Spacer()
+                Button("下一组") {
+                    if !store.collections.isEmpty {
+                        index = (index + 1) % store.collections.count
                     }
-                    ForEach(store.collections) { collection in
-                        Button {
-                            store.openID = collection.id
-                            dismiss()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(collection.name).foregroundStyle(.primary)
-                                    Text("\(collection.pens.count) 支笔").font(.caption).foregroundStyle(.secondary)
-                                }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider()
+            if let current {
+                Text("SAVED STYLES - \(current.name)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                List {
+                    ForEach(current.pens) { pen in
+                        Button { toolbox.takeExternal(pen) } label: {
+                            HStack(spacing: 12) {
+                                WavePreview(pen: pen).frame(width: 64, height: 24)
+                                Text(String(format: "%.1f 铅%@",
+                                            pen.width,
+                                            pen.opacity < 0.99 ? String(format: ", Op %.2f", pen.opacity) : ""))
+                                    .font(.caption).foregroundStyle(.secondary)
                                 Spacer()
-                                if store.openID == collection.id {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                }
-                            }
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { store.delete(collection) } label: {
-                                Label("删除", systemImage: "trash")
+                                Image(systemName: "info.circle").foregroundStyle(.tint)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    if store.openID != nil {
-                        Button("关闭集合笔栏") { store.openID = nil; dismiss() }
+                    if managing {
+                        Button(role: .destructive) { store.delete(current) } label: {
+                            Label("删除这个集合", systemImage: "trash")
+                        }
                     }
                 }
-                Section("保存当前笔栏为集合") {
-                    TextField("集合名称", text: $newName)
-                    Button("保存") {
-                        store.saveCurrent(named: newName.trimmingCharacters(in: .whitespaces))
-                        newName = ""
-                    }
-                }
+                .listStyle(.plain)
+            } else {
+                Text("还没有集合。把常用笔调好后点下面 + 保存。")
+                    .foregroundStyle(.secondary).padding()
+                Spacer()
             }
-            .navigationTitle("笔集合")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+            Divider()
+            HStack {
+                Button("集合") {
+                    if let current { store.openID = current.id }
+                    dismiss()
                 }
+                Spacer()
+                Button { store.saveCurrent(named: "") } label: {
+                    Image(systemName: "plus").font(.title3)
+                }
+                Spacer()
+                Button("管理") { managing.toggle() }
             }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .frame(width: 380, height: 520)
+    }
+}
+
+/// The wavy line preview of a saved pen.
+struct WavePreview: View {
+    let pen: ToolPreset
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            let mid = size.height / 2
+            path.move(to: CGPoint(x: 2, y: mid))
+            for x in stride(from: 2.0, through: Double(size.width - 2), by: 2.0) {
+                let y = mid + sin(x / 9) * Double(size.height) * 0.28
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+            context.stroke(path, with: .color(Color(uiColor: pen.uiColor)),
+                           style: StrokeStyle(lineWidth: max(1.5, min(pen.width, 8)), lineCap: .round))
         }
     }
 }
@@ -179,63 +216,96 @@ enum OwlLayers {
 struct OwlLayersPanel: View {
     @ObservedObject var session: EditorSession
     @State private var layers: [OwlLayer] = []
-    @State private var newName = ""
+    @State private var search = ""
+    @State private var managing = false
+    @State private var backgroundOpacity = 1.0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Button("完成") { dismiss() }
+                Spacer()
+                Text("Master layers").foregroundStyle(.tint)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider()
+            HStack(spacing: 18) {
+                Button {
+                    layers.append(OwlLayer(name: "\(layers.count + 1)"))
+                    persist()
+                } label: { Image(systemName: "plus").font(.title3) }
+                Image(systemName: "line.3.horizontal").foregroundStyle(.tint)
+                Spacer()
+                Button("管理") { managing.toggle() }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索", text: $search)
+            }
+            .padding(8)
+            .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            Text("页面图层").font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 6)
             List {
-                Section("图层（点眼睛显示/隐藏）") {
-                    ForEach(layers) { layer in
+                ForEach(layers.filter { search.isEmpty || $0.name.contains(search) }) { layer in
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(layer.name)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 0.7))
                             Spacer()
                             if session.selection != nil {
-                                Button("选中内容放此层") {
-                                    session.setSelectedLayer(layer.id)
-                                }
-                                .font(.caption)
+                                Button("放此层") { session.setSelectedLayer(layer.id) }
+                                    .font(.caption)
                             }
-                            Button {
-                                toggle(layer)
-                            } label: {
-                                Image(systemName: layer.visible ? "eye" : "eye.slash")
-                                    .foregroundStyle(layer.visible ? Color.accentColor : .secondary)
+                            Text("当前").foregroundStyle(.tint)
+                            Image(systemName: "checkmark.circle").foregroundStyle(.tint)
+                        }
+                        HStack {
+                            Text("显示").foregroundStyle(.tint)
+                            Button { toggle(layer) } label: {
+                                Image(systemName: layer.visible ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(.tint)
                             }
                             .buttonStyle(.plain)
+                            Spacer()
+                            Image(systemName: layer.visible ? "eye" : "eye.slash").foregroundStyle(.secondary)
+                            Image(systemName: "lock.open").foregroundStyle(.secondary)
                         }
-                        .swipeActions {
-                            if layers.count > 1 {
-                                Button(role: .destructive) { remove(layer) } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
+                        Slider(value: .constant(layer.visible ? 1.0 : 0.0), in: 0...1)
+                            .disabled(true)
+                        if managing, layers.count > 1 {
+                            Button(role: .destructive) { remove(layer) } label: {
+                                Label("删除图层", systemImage: "trash")
                             }
+                            .font(.caption)
                         }
                     }
-                }
-                Section("新建图层") {
-                    TextField("图层名称", text: $newName)
-                    Button("添加") {
-                        let name = newName.trimmingCharacters(in: .whitespaces)
-                        layers.append(OwlLayer(name: name.isEmpty ? "图层 \(layers.count + 1)" : name))
-                        newName = ""
-                        persist()
-                    }
-                }
-                if session.selection == nil {
-                    Section {
-                        Text("先在页面上选中图片、截图或文字，再打开图层，就可以把它放到某个图层。隐藏图层后，它上面的内容不显示。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("图层")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            .listStyle(.plain)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("背景").font(.caption).foregroundStyle(.secondary)
+                Text("背景不透明度").foregroundStyle(.tint)
+                Slider(value: $backgroundOpacity, in: 0...1)
             }
-            .onAppear { layers = OwlLayers.layers(notebook: session.document.id) }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Pin") {}.foregroundStyle(.tint)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
         }
+        .frame(width: 400, height: 640)
+        .onAppear { layers = OwlLayers.layers(notebook: session.document.id) }
     }
 
     private func toggle(_ layer: OwlLayer) {
