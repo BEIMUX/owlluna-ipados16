@@ -1,0 +1,535 @@
+import Foundation
+
+/// Video metadata is independent of OwlLuna's existing ink, PDF and audio records.
+/// This file stays Foundation-only so Verification/OwlVideoModelsTests.swift can
+/// compile it standalone with swiftc. Networking lives in OwlBilibiliAPI.swift.
+struct OwlVideoLibrary: Codable, Equatable, Sendable {
+    var sources: [OwlVideoSource] = []
+    var bookmarks: [OwlVideoBookmark] = []
+
+    func source(_ id: UUID) -> OwlVideoSource? { sources.first { $0.id == id } }
+
+    func bookmarks(for pageID: UUID) -> [OwlVideoBookmark] {
+        bookmarks.filter { $0.pageID == pageID }
+    }
+}
+
+/// One part of a multi-part video, as reported by the Bilibili view API.
+struct OwlEpisodeInfo: Codable, Equatable, Sendable, Identifiable {
+    var page: Int
+    var title: String
+    var duration: Int?
+    var id: Int { page }
+}
+
+struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
+    enum Location: Codable, Equatable, Sendable {
+        case local(filename: String)
+        case direct(url: URL)
+        case bilibili(videoID: String, initialEpisode: Int)
+        /// index is the 1-based playlist position the link pointed at (1 when absent).
+        case youtube(videoID: String, playlistID: String?, initialIndex: Int)
+    }
+
+    let id: UUID
+    var title: String
+    var location: Location
+    // Fields added after the first shipped format. All optional so libraries
+    // written by older builds keep decoding.
+    /// Real title fetched from the site; shown unless the user renamed the source.
+    var remoteTitle: String?
+    /// True once the user renames, so a later metadata fetch never overwrites it.
+    var customTitle: Bool?
+    var favorite: Bool?
+    /// Cached part list from the Bilibili API (nil = not fetched yet).
+    var episodes: [OwlEpisodeInfo]?
+    /// The link exactly as pasted (after share-text extraction), for display/copy.
+    var originalURL: String?
+    /// Start offset carried by the pasted link (t= / start=), in seconds.
+    var initialSeconds: Double?
+
+    init(id: UUID, title: String, location: Location,
+         remoteTitle: String? = nil, customTitle: Bool? = nil, favorite: Bool? = nil,
+         episodes: [OwlEpisodeInfo]? = nil, originalURL: String? = nil,
+         initialSeconds: Double? = nil) {
+        self.id = id
+        self.title = title
+        self.location = location
+        self.remoteTitle = remoteTitle
+        self.customTitle = customTitle
+        self.favorite = favorite
+        self.episodes = episodes
+        self.originalURL = originalURL
+        self.initialSeconds = initialSeconds
+    }
+
+    private static let localExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    private static let remoteExtensions: Set<String> = ["mp4", "mov", "m4v", "m3u8"]
+    static let biliHosts: Set<String> = ["www.bilibili.com", "m.bilibili.com", "bilibili.com"]
+    static let youtubeHosts: Set<String> = ["www.youtube.com", "youtube.com", "m.youtube.com",
+                                            "music.youtube.com", "www.youtube-nocookie.com",
+                                            "youtube-nocookie.com"]
+
+    var displayTitle: String {
+        if customTitle == true { return title }
+        if let remoteTitle, !remoteTitle.isEmpty { return remoteTitle }
+        return title
+    }
+
+    var isFavorite: Bool { favorite == true }
+
+    /// The part/index the link originally pointed at, for episodic sources.
+    var initialEpisode: Int? {
+        switch location {
+        case .bilibili(_, let episode): return episode
+        case .youtube(_, let playlist, let index): return playlist == nil ? nil : index
+        case .local, .direct: return nil
+        }
+    }
+
+    var isBilibili: Bool {
+        if case .bilibili = location { return true }
+        return false
+    }
+
+    var isYouTube: Bool {
+        if case .youtube = location { return true }
+        return false
+    }
+
+    var bilibiliID: String? {
+        if case .bilibili(let videoID, _) = location { return videoID }
+        return nil
+    }
+
+    var youtubeIDs: (videoID: String, playlistID: String?)? {
+        if case .youtube(let videoID, let playlistID, _) = location { return (videoID, playlistID) }
+        return nil
+    }
+
+    /// True when switching parts makes sense (multi-part Bilibili or a YouTube playlist).
+    var hasEpisodes: Bool {
+        switch location {
+        case .bilibili: return (episodes?.count ?? 0) > 1
+        case .youtube(_, let playlist, _): return playlist != nil
+        case .local, .direct: return false
+        }
+    }
+
+    /// Known total part count; nil until the API/playlist has reported it.
+    var episodeTotal: Int? {
+        guard isBilibili, let episodes, !episodes.isEmpty else { return nil }
+        return episodes.count
+    }
+
+    func episodeTitle(_ episode: Int) -> String? {
+        episodes?.first { $0.page == episode }?.title
+    }
+
+    static func local(filename: String, title: String) throws -> Self {
+        guard validLocalFilename(filename) else { throw OwlVideoInputError.invalidLocalFilename }
+        return Self(id: UUID(), title: shortTitle(title, otherwise: (filename as NSString).deletingPathExtension),
+                    location: .local(filename: filename), customTitle: true)
+    }
+
+    /// Parse a pasted link. Short links and av… links need one network round
+    /// trip before they become a source; see OwlVideoLinkParse.
+    static func parseLink(_ text: String, title: String? = nil) throws -> OwlVideoLinkParse {
+        let clean = extractLink(from: text)
+        guard clean.utf8.count <= 4_096, clean.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              clean.rangeOfCharacter(from: .controlCharacters) == nil, !clean.contains("\\"),
+              let info = URLComponents(string: clean), validHTTPS(info),
+              let host = info.host?.lowercased() else { throw OwlVideoInputError.invalidLink }
+
+        if host == "b23.tv" || host == "www.b23.tv" {
+            guard let url = info.url else { throw OwlVideoInputError.invalidLink }
+            return .shortLink(url)
+        }
+
+        if biliHosts.contains(host) {
+            let parts = info.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            guard parts.count == 2, parts[0] == "video" else {
+                throw OwlVideoInputError.invalidBilibiliLink
+            }
+            let episode = try episodeParam(info)
+            let seconds = secondsParam(info)
+            if validVideoID(parts[1]) {
+                return .source(Self(id: UUID(),
+                                    title: shortTitle(title, otherwise: "B站视频 " + parts[1]),
+                                    location: .bilibili(videoID: parts[1], initialEpisode: episode),
+                                    customTitle: title != nil ? true : nil,
+                                    originalURL: clean, initialSeconds: seconds))
+            }
+            if let aid = avNumber(parts[1]) {
+                return .bilibiliAID(aid: aid, episode: episode, seconds: seconds, originalURL: clean)
+            }
+            throw OwlVideoInputError.invalidBilibiliLink
+        }
+
+        if youtubeHosts.contains(host) || host == "youtu.be" {
+            return .source(try youtubeSource(info: info, host: host, clean: clean, title: title))
+        }
+
+        // No arbitrary webpage execution or storage of credential-bearing links.
+        // Direct media URLs are limited to public, queryless HTTPS links.
+        guard info.query == nil, info.fragment == nil, let url = info.url,
+              remoteExtensions.contains(url.pathExtension.lowercased()) else {
+            throw OwlVideoInputError.unsupportedLink
+        }
+        return .source(Self(id: UUID(), title: shortTitle(title, otherwise: url.deletingPathExtension().lastPathComponent),
+                            location: .direct(url: url), customTitle: title != nil ? true : nil,
+                            originalURL: clean))
+    }
+
+    /// Convenience for links that need no resolution (used by tests and any
+    /// caller that cannot do async work). Throws for b23.tv / av… links.
+    static func fromLink(_ text: String, title: String? = nil) throws -> Self {
+        switch try parseLink(text, title: title) {
+        case .source(let source): return source
+        case .shortLink: throw OwlVideoInputError.shortLinkNeedsResolution
+        case .bilibiliAID: throw OwlVideoInputError.avLinkNeedsResolution
+        }
+    }
+
+    /// Build a source once an av… link has been resolved to a BV id.
+    static func bilibili(videoID: String, episode: Int, seconds: Double?,
+                         originalURL: String?, title: String? = nil) -> Self {
+        Self(id: UUID(), title: shortTitle(title, otherwise: "B站视频 " + videoID),
+             location: .bilibili(videoID: videoID, initialEpisode: episode),
+             customTitle: title != nil ? true : nil,
+             originalURL: originalURL, initialSeconds: seconds)
+    }
+
+    private static func youtubeSource(info: URLComponents, host: String, clean: String,
+                                      title: String?) throws -> Self {
+        let parts = info.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let query = info.queryItems ?? []
+        func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        var videoID: String?
+        if host == "youtu.be" {
+            videoID = parts.first
+        } else if parts == ["watch"] {
+            videoID = param("v")
+        } else if parts.count == 2, ["shorts", "live", "embed", "v"].contains(parts[0]) {
+            videoID = parts[1]
+        }
+        let playlistID = param("list").flatMap { validPlaylistID($0) ? $0 : nil }
+        guard let videoID, validYouTubeID(videoID) else {
+            throw OwlVideoInputError.invalidYouTubeLink
+        }
+        var index = 1
+        if let raw = param("index"), let value = Int(raw), validEpisode(value) { index = value }
+        return Self(id: UUID(), title: shortTitle(title, otherwise: "YouTube 视频 " + videoID),
+                    location: .youtube(videoID: videoID, playlistID: playlistID, initialIndex: index),
+                    customTitle: title != nil ? true : nil,
+                    originalURL: clean, initialSeconds: secondsParam(info))
+    }
+
+    /// Share sheets paste text like “【标题】 https://b23.tv/xxxx 复制打开…”.
+    /// Pull the first HTTPS URL out of surrounding text; the extracted URL
+    /// still goes through every validation below.
+    static func extractLink(from text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil,
+              let start = trimmed.range(of: "https://") else { return trimmed }
+        var link = ""
+        for character in trimmed[start.lowerBound...] {
+            if character.isWhitespace || character == "\"" || character == "'" ||
+               character == "”" || character == "’" || character == "」" || character == "】" {
+                break
+            }
+            link.append(character)
+        }
+        // Trailing CJK punctuation from share text is never part of the URL.
+        while let last = link.last, "。，、；：！？…·".contains(last) { link.removeLast() }
+        return link.isEmpty ? trimmed : link
+    }
+
+    private static func episodeParam(_ info: URLComponents) throws -> Int {
+        let requested = (info.queryItems ?? []).filter { $0.name == "p" }
+        if requested.isEmpty { return 1 }
+        guard requested.count == 1, let value = requested[0].value,
+              let index = Int(value), validEpisode(index),
+              value.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            throw OwlVideoInputError.invalidEpisode
+        }
+        return index
+    }
+
+    /// t=96, t=1m30s, t=1h2m3s (Bilibili/YouTube) or start=96 (YouTube).
+    static func secondsParam(_ info: URLComponents) -> Double? {
+        let query = info.queryItems ?? []
+        for name in ["t", "start"] {
+            if let raw = query.first(where: { $0.name == name })?.value,
+               let seconds = parseTimeOffset(raw) {
+                return seconds
+            }
+        }
+        return nil
+    }
+
+    static func parseTimeOffset(_ raw: String) -> Double? {
+        let text = raw.lowercased()
+        if let plain = Double(text), plain >= 0, plain <= 315_360_000 { return plain }
+        var total = 0.0
+        var number = ""
+        var sawUnit = false
+        for character in text {
+            if character.isNumber || character == "." {
+                number.append(character)
+            } else if character == "h" || character == "m" || character == "s" {
+                guard let value = Double(number) else { return nil }
+                total += value * (character == "h" ? 3600 : character == "m" ? 60 : 1)
+                number = ""
+                sawUnit = true
+            } else {
+                return nil
+            }
+        }
+        if !number.isEmpty {
+            guard sawUnit, let value = Double(number) else { return nil }
+            total += value
+        }
+        guard sawUnit, total >= 0, total <= 315_360_000 else { return nil }
+        return total
+    }
+
+    /// Canonical watch-page URL (panel display / copy link), or the file URL
+    /// for local sources. Episode defaults to the one the link pointed at.
+    func url(in mediaDirectory: URL, episode: Int? = nil) -> URL? {
+        switch location {
+        case .local(let filename):
+            guard episode == nil, mediaDirectory.isFileURL, Self.validLocalFilename(filename) else { return nil }
+            return mediaDirectory.appendingPathComponent(filename, isDirectory: false)
+        case .direct(let url):
+            guard episode == nil, let info = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  Self.validHTTPS(info), info.query == nil, info.fragment == nil,
+                  Self.remoteExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+            return url
+        case .bilibili(let videoID, let initial):
+            let page = episode ?? initial
+            guard Self.validVideoID(videoID), Self.validEpisode(page) else { return nil }
+            var info = URLComponents()
+            info.scheme = "https"
+            info.host = "www.bilibili.com"
+            info.path = "/video/\(videoID)/"
+            info.queryItems = [URLQueryItem(name: "p", value: String(page))]
+            return info.url
+        case .youtube(let videoID, let playlistID, let initial):
+            guard Self.validYouTubeID(videoID) else { return nil }
+            var info = URLComponents()
+            info.scheme = "https"
+            info.host = "www.youtube.com"
+            info.path = "/watch"
+            var items = [URLQueryItem(name: "v", value: videoID)]
+            if let playlistID {
+                items.append(URLQueryItem(name: "list", value: playlistID))
+                let index = episode ?? initial
+                if Self.validEpisode(index), index > 1 {
+                    items.append(URLQueryItem(name: "index", value: String(index)))
+                }
+            }
+            info.queryItems = items
+            return info.url
+        }
+    }
+
+    /// Link worth copying/sharing; nil for local files.
+    func shareURL(episode: Int? = nil) -> URL? {
+        if case .local = location { return nil }
+        return url(in: URL(fileURLWithPath: "/"), episode: episode)
+    }
+
+    /// Subtitle line for the video panel: where it came from + which part.
+    var panelSubtitle: String {
+        switch location {
+        case .local(let filename):
+            return "本地文件 · \(filename)"
+        case .direct(let url):
+            return url.absoluteString
+        case .bilibili(let videoID, let initial):
+            var text = "bilibili.com/video/\(videoID)"
+            if let total = episodeTotal, total > 1 {
+                text += " · 第\(initial)集 / 共\(total)集"
+            } else if initial > 1 {
+                text += " · 第\(initial)集"
+            }
+            return text
+        case .youtube(let videoID, let playlistID, let initial):
+            var text = "youtube.com/watch?v=\(videoID)"
+            if playlistID != nil { text += initial > 1 ? " · 播放列表第\(initial)个" : " · 播放列表" }
+            return text
+        }
+    }
+
+    private static func validHTTPS(_ info: URLComponents) -> Bool {
+        guard info.scheme?.lowercased() == "https", let host = info.host, !host.isEmpty,
+              host.contains("."), info.user == nil, info.password == nil, info.port == nil else { return false }
+        return !host.hasSuffix(".local") && !host.hasSuffix(".localhost") && !host.hasSuffix(".internal")
+    }
+
+    private static func validLocalFilename(_ name: String) -> Bool {
+        let invalid = CharacterSet(charactersIn: "/\\:%").union(.controlCharacters)
+        return !name.hasPrefix(".") && name.utf8.count <= 255
+            && name.rangeOfCharacter(from: invalid) == nil
+            && localExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    static func validVideoID(_ id: String) -> Bool {
+        id.hasPrefix("BV") && id.utf8.count == 12 && id.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+        }
+    }
+
+    static func avNumber(_ text: String) -> Int64? {
+        guard text.hasPrefix("av") || text.hasPrefix("AV") else { return nil }
+        let digits = text.dropFirst(2)
+        guard !digits.isEmpty, digits.count <= 15,
+              digits.allSatisfy({ $0.isNumber }), let value = Int64(digits), value > 0 else { return nil }
+        return value
+    }
+
+    static func validYouTubeID(_ id: String) -> Bool {
+        (6...20).contains(id.count) && id.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                || $0 == 45 || $0 == 95 // - _
+        }
+    }
+
+    static func validPlaylistID(_ id: String) -> Bool {
+        (10...64).contains(id.count) && id.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                || $0 == 45 || $0 == 95
+        }
+    }
+
+    static func validEpisode(_ index: Int) -> Bool { (1...10_000).contains(index) }
+
+    private static func shortTitle(_ proposed: String?, otherwise fallback: String) -> String {
+        let title = proposed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return String((title.isEmpty ? fallback : title).prefix(256))
+    }
+}
+
+/// Result of parsing a pasted link; two shapes need a network round trip first.
+enum OwlVideoLinkParse: Equatable, Sendable {
+    case source(OwlVideoSource)
+    case shortLink(URL)
+    case bilibiliAID(aid: Int64, episode: Int, seconds: Double?, originalURL: String)
+}
+
+struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let sourceID: UUID
+    let episode: Int?
+    let milliseconds: Int64
+    let pageID: UUID
+    var label: String?
+
+    init(id: UUID = UUID(), sourceID: UUID, episode: Int? = nil,
+         milliseconds: Int64, pageID: UUID, label: String? = nil) {
+        self.id = id
+        self.sourceID = sourceID
+        self.episode = episode
+        self.milliseconds = max(0, milliseconds)
+        self.pageID = pageID
+        let text = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.label = text.isEmpty ? nil : String(text.prefix(256))
+    }
+
+    var seconds: TimeInterval { Double(max(0, milliseconds)) / 1_000 }
+    var timeLabel: String {
+        let s = max(0, milliseconds) / 1_000
+        if s >= 3_600 {
+            return String(format: "%lld:%02lld:%02lld", s / 3_600, s / 60 % 60, s % 60)
+        }
+        return String(format: "%02lld:%02lld", s / 60, s % 60)
+    }
+
+    /// Chip text on the page, e.g. “第7集 12:35” (the ▶ is added by PageLink).
+    var chipLabel: String {
+        if let episode { return "第\(episode)集 \(timeLabel)" }
+        return timeLabel
+    }
+}
+
+// MARK: - Remote metadata shapes (decoded here so tests can cover them)
+
+/// GET https://api.bilibili.com/x/web-interface/view?bvid=… (or ?aid=…)
+struct OwlBilibiliViewResponse: Decodable, Equatable, Sendable {
+    var code: Int
+    var message: String?
+    var data: Payload?
+
+    struct Payload: Decodable, Equatable, Sendable {
+        var bvid: String?
+        var aid: Int64?
+        var title: String
+        var pages: [Page]?
+
+        struct Page: Decodable, Equatable, Sendable {
+            var page: Int
+            var part: String
+            var duration: Int?
+        }
+    }
+
+    /// Normalized metadata, or nil when the API reported an error.
+    var info: OwlBilibiliInfo? {
+        guard code == 0, let data else { return nil }
+        let episodes = (data.pages ?? [])
+            .filter { OwlVideoSource.validEpisode($0.page) }
+            .map { OwlEpisodeInfo(page: $0.page,
+                                  title: String($0.part.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256)),
+                                  duration: $0.duration) }
+            .sorted { $0.page < $1.page }
+        return OwlBilibiliInfo(bvid: data.bvid,
+                               title: String(data.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256)),
+                               episodes: episodes)
+    }
+}
+
+struct OwlBilibiliInfo: Equatable, Sendable {
+    var bvid: String?
+    var title: String
+    var episodes: [OwlEpisodeInfo]
+}
+
+/// GET https://www.youtube.com/oembed?url=…&format=json
+struct OwlYouTubeOEmbedResponse: Decodable, Equatable, Sendable {
+    var title: String
+    var authorName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case authorName = "author_name"
+    }
+}
+
+enum OwlVideoInputError: LocalizedError, Equatable {
+    case invalidLink
+    case invalidBilibiliLink
+    case invalidYouTubeLink
+    case invalidEpisode
+    case unsupportedLink
+    case invalidLocalFilename
+    case shortLinkNeedsResolution
+    case avLinkNeedsResolution
+    case shortLinkFailed(String)
+    case metadataFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidLink: return "请输入不含用户名或密码的 HTTPS 视频链接。"
+        case .invalidBilibiliLink: return "这不是 B 站视频链接。请粘贴视频页地址（带 BV 号或 av 号）或 b23.tv 短链接。"
+        case .invalidYouTubeLink: return "这不是 YouTube 视频链接。请粘贴 watch、youtu.be 或 shorts 地址。"
+        case .invalidEpisode: return "链接里的分集编号不正确。"
+        case .unsupportedLink: return "请使用 B 站或 YouTube 视频链接，或公开的 MP4、MOV、M4V、M3U8 播放地址。"
+        case .invalidLocalFilename: return "只能导入 MP4、MOV 或 M4V 视频文件。"
+        case .shortLinkNeedsResolution: return "b23.tv 短链接需要联网解析。"
+        case .avLinkNeedsResolution: return "av 号链接需要联网换算成 BV 号。"
+        case .shortLinkFailed(let detail): return "短链接解析失败：\(detail)"
+        case .metadataFailed(let detail): return "没能获取视频信息：\(detail)"
+        }
+    }
+}
