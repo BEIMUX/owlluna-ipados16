@@ -9,7 +9,7 @@ xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
     -resultBundlePath "$scratch/LegacyBuild.xcresult" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-Onone build 2>&1 | tee "$PWD/legacy-build.log"
+    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_VERSION=5.0 build 2>&1 | tee "$PWD/legacy-build.log"
 build_status=${PIPESTATUS[0]}
 set -e
 {
