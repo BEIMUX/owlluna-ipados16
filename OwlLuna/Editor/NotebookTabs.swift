@@ -89,19 +89,27 @@ struct TabStrip: View {
         let selected = id == window.selected
         let title = record.map { $0.title.orUntitled } ?? String(localized: "Notebook")
         let index = number - 1
+        // ZoomNotes-style tabs: wide flat segments in one row, each with
+        // its own × at the left and the notebook's name centred.
         return HStack(spacing: 0) {
+            Button { close(id) } label: {
+                Image(systemName: "xmark.circle")
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(selected ? Color.ink : Color.textSecondary)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Close \(title)"))
+            .accessibilityShowsLargeContentViewer { Label("Close \(title)", systemImage: "xmark") }
+            .accessibilityIdentifier("tabs.close.\(title)")
             Button { select(id) } label: {
-                HStack(spacing: Space.x2) {
-                    SpineChip(cloth: record?.cloth ?? .slate)
-                    Text(title)
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.ink : Color.textSecondary)
-                        .lineLimit(1)
-                }
-                .padding(.leading, Space.x4)
-                .frame(minWidth: 72, maxWidth: 220, minHeight: 44, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-                .contentShape(Rectangle())
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.ink : Color.textSecondary)
+                    .lineLimit(1)
+                    .frame(minWidth: 120, maxWidth: 230, minHeight: 44, alignment: .center)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(title))
@@ -113,18 +121,9 @@ struct TabStrip: View {
             }
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: "book.closed") }
             .accessibilityIdentifier("tabs.tab.\(title)")
-            Button { close(id) } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(selected ? Color.ink : Color.textSecondary)
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Close \(title)"))
-            .accessibilityShowsLargeContentViewer { Label("Close \(title)", systemImage: "xmark") }
-            .accessibilityIdentifier("tabs.close.\(title)")
+            Spacer(minLength: 0).frame(width: 12)
         }
+        .background(selected ? Color.board : Color.gray.opacity(0.28))
         .contentShape(.hoverEffect, RoundedRectangle.thumb.inset(by: 4))
         .hoverEffect(.highlight)
         .overlay { if dropTarget == id, dragging != id { insertionRule(at: index, of: count) } }
