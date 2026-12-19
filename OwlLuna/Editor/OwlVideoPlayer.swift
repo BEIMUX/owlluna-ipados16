@@ -79,6 +79,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     private var segments: [(url: URL, seconds: Double)] = []
     private var segmentItems: [AVPlayerItem] = []
 
+    /// AVURLAsset option key for custom HTTP headers (Referer for the
+    /// Bilibili CDN). Not exposed as a public Swift symbol, hence the literal.
+    private static let httpHeaderFieldsKey = "AVURLAssetHTTPHeaderFieldsKey"
+
     private static let safariUA =
         "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 " +
         "(KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
@@ -181,7 +185,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             segments = play.segments
             segmentItems = segments.map { segment in
                 AVPlayerItem(asset: AVURLAsset(url: segment.url, options: [
-                    AVURLAssetHTTPHeaderFieldsKey: [
+                    Self.httpHeaderFieldsKey: [
                         "Referer": "https://www.bilibili.com/",
                         "User-Agent": Self.safariUA
                     ]
@@ -200,7 +204,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             guard token == loadToken, isOpen else { return }
             let detail = (error as? OwlVideoInputError)?.errorDescription
                 ?? error.localizedDescription
-            error = "这个视频没法用软件自带的播放器播放。\(detail) 可能是需要登录、地区或版权限制的视频。"
+            self.error = "这个视频没法用软件自带的播放器播放。\(detail) 可能是需要登录、地区或版权限制的视频。"
         }
     }
 
@@ -235,7 +239,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         if localPlayer.currentItem !== segmentItems[index] {
             let tail = segments[index...].map { segment in
                 AVPlayerItem(asset: AVURLAsset(url: segment.url, options: [
-                    AVURLAssetHTTPHeaderFieldsKey: [
+                    Self.httpHeaderFieldsKey: [
                         "Referer": "https://www.bilibili.com/",
                         "User-Agent": Self.safariUA
                     ]
@@ -577,7 +581,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     /// a stuck CDN request cannot leave 截图 hanging forever.
     private func remoteFrame(url: URL, at seconds: Double) async -> UIImage? {
         let asset = AVURLAsset(url: url, options: [
-            AVURLAssetHTTPHeaderFieldsKey: [
+            Self.httpHeaderFieldsKey: [
                 "Referer": "https://www.bilibili.com/",
                 "User-Agent": Self.safariUA
             ]
