@@ -52,6 +52,84 @@ enum OwlVideoNet {
         return info
     }
 
+    // MARK: Bilibili screenshot frame sources
+
+    /// cid for one part, needed by the playurl / videoshot endpoints.
+    static func bilibiliCID(bvid: String, episode: Int) async throws -> Int64 {
+        let data = try await bilibiliGET(path: "/x/player/pagelist",
+                                         query: [URLQueryItem(name: "bvid", value: bvid)])
+        let response: OwlBilibiliPagelistResponse
+        do {
+            response = try JSONDecoder().decode(OwlBilibiliPagelistResponse.self, from: data)
+        } catch {
+            throw OwlVideoInputError.metadataFailed("B 站返回的数据看不懂。")
+        }
+        guard let cid = response.cid(forEpisode: episode) else {
+            let detail = response.message.flatMap { $0.isEmpty ? nil : $0 } ?? "错误码 \(response.code)"
+            throw OwlVideoInputError.metadataFailed("找不到第\(episode)集（\(detail)）")
+        }
+        return cid
+    }
+
+    /// Plain-MP4 (html5) form of the video, only to extract a still frame
+    /// for 截图； playback stays in the official web player.
+    static func bilibiliPlayURL(bvid: String, cid: Int64) async throws -> OwlBilibiliPlayURLResponse {
+        let data = try await bilibiliGET(path: "/x/player/playurl", query: [
+            URLQueryItem(name: "bvid", value: bvid),
+            URLQueryItem(name: "cid", value: String(cid)),
+            URLQueryItem(name: "qn", value: "80"),
+            URLQueryItem(name: "fnval", value: "1"),
+            URLQueryItem(name: "platform", value: "html5"),
+            URLQueryItem(name: "high_quality", value: "1")
+        ])
+        let response: OwlBilibiliPlayURLResponse
+        do {
+            response = try JSONDecoder().decode(OwlBilibiliPlayURLResponse.self, from: data)
+        } catch {
+            throw OwlVideoInputError.metadataFailed("B 站返回的数据看不懂。")
+        }
+        guard !response.segments.isEmpty else {
+            let detail = response.message.flatMap { $0.isEmpty ? nil : $0 } ?? "错误码 \(response.code)"
+            throw OwlVideoInputError.metadataFailed("拿不到可截图的视频源（\(detail)）")
+        }
+        return response
+    }
+
+    /// Progress-bar preview tiles, the blurry last resort for 截图.
+    static func bilibiliVideoshot(bvid: String, cid: Int64) async throws -> OwlBilibiliVideoshotResponse {
+        let data = try await bilibiliGET(path: "/x/player/videoshot", query: [
+            URLQueryItem(name: "bvid", value: bvid),
+            URLQueryItem(name: "cid", value: String(cid)),
+            URLQueryItem(name: "index", value: "1")
+        ])
+        do {
+            return try JSONDecoder().decode(OwlBilibiliVideoshotResponse.self, from: data)
+        } catch {
+            throw OwlVideoInputError.metadataFailed("B 站返回的数据看不懂。")
+        }
+    }
+
+    /// Download an image (videoshot sprite sheet) with the referer the CDN wants.
+    static func download(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        return try await fetch(request)
+    }
+
+    private static func bilibiliGET(path: String, query: [URLQueryItem]) async throws -> Data {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.bilibili.com"
+        components.path = path
+        components.queryItems = query
+        guard let url = components.url else {
+            throw OwlVideoInputError.metadataFailed("链接不正确。")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        return try await fetch(request)
+    }
+
     // MARK: YouTube title
 
     static func youtubeTitle(videoID: String) async throws -> String {

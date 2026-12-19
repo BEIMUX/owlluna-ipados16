@@ -47,6 +47,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var playlistTotal: Int?
     /// Video id currently loaded in the YouTube player (changes within a playlist).
     @Published private(set) var webVideoID: String?
+    /// Why the last 截图 attempt failed, in plain words, for the alert.
+    private(set) var lastCaptureDiagnostic: String?
 
     let localPlayer = AVPlayer()
     fileprivate var webView: WKWebView?
@@ -78,7 +80,40 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     // MARK: Open / close
 
     func open(target: OwlPlaybackTarget, title: String, at seconds: Double? = nil, autoplay: Bool = true) {
-        close()
+        // Switching parts (or videos) of the same web kind reuses the mounted
+        // WKWebView and just loads the new page in it. Recreating the view
+        // left the old, blanked web view on screen (white screen, player
+        // never detected) because SwiftUI does not remake the representable.
+        let newKind: Kind
+        switch target {
+        case .local, .direct: newKind = .av
+        case .bilibili: newKind = .bilibili
+        case .youtube: newKind = .youtube
+        }
+        let reuseWeb = isOpen && isWeb && webView != nil && kind == newKind && newKind != .av
+        if reuseWeb {
+            loadToken = UUID()
+            ready = false
+            everReady = false
+            ended = false
+            playing = false
+            position = 0
+            duration = nil
+            error = nil
+            needsTapToPlay = false
+            pendingSeek = nil
+            seekApplied = false
+            seekReloaded = false
+            isSeeking = false
+            playAttempts = 0
+            lastPlayAttempt = nil
+            usedFallbackPage = false
+            playlistTotal = nil
+            webVideoID = nil
+            lastCaptureDiagnostic = nil
+        } else {
+            close()
+        }
         self.target = target
         self.title = title
         episode = target.episode
@@ -97,10 +132,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             if autoplay, pendingSeek == nil { localPlayer.playImmediately(atRate: Float(rate)) }
         case .bilibili:
             kind = .bilibili
-            openWeb()
+            if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
         case .youtube:
             kind = .youtube
-            openWeb()
+            if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
         }
     }
 
@@ -164,6 +199,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         playAttempts = 0
         lastPlayAttempt = nil
         usedFallbackPage = false
+        lastCaptureDiagnostic = nil
     }
 
     // MARK: Web page loading
@@ -330,31 +366,74 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 
     // MARK: Screenshot
 
-    /// A frame from a local asset or a snapshot cropped to the web player's
-    /// video area. Some web players render a black surface: no hidden frame
-    /// recovery in that case, the caller explains.
+    /// A still frame for 截图到笔记页.
+    ///
+    /// Bilibili's web player renders video on a hardware surface, so a
+    /// WKWebView snapshot comes back black (confirmed on device). Routes,
+    /// best first:
+    /// 1. Canvas drawImage of the page's <video> — exact frame, but the
+    ///    canvas is usually tainted by the cross-origin stream.
+    /// 2. The plain-MP4 (html5) form of the same part via the public
+    ///    playurl API, frame-extracted natively with AVFoundation. This is
+    ///    the route expected to work: 720p, exact second.
+    /// 3. WKWebView snapshot cropped to the video area (in case a future
+    ///    player renders in software).
+    /// 4. Bilibili's progress-bar preview tile nearest the moment —
+    ///    only ~160×90, blurry, but a real frame.
+    /// Playback itself always stays in the official web player; routes 2/4
+    /// fetch a still only. Local/direct media uses its own asset; YouTube
+    /// only has route 3 (its embed gives no frame access).
     func captureFrame() async -> UIImage? {
         let token = loadToken
         guard isOpen else { return nil }
-        if let view = webView {
-            var rect = view.bounds
-            if kind == .bilibili,
-               let box = await run(bili: """
-                   const r = v.getBoundingClientRect(), l = Math.max(0, r.left), t = Math.max(0, r.top);
-                   return [l, t, Math.min(innerWidth, r.right) - l, Math.min(innerHeight, r.bottom) - t];
-                   """, yt: "return null") as? [Double],
-               box.count == 4, box.allSatisfy(\.isFinite), box[2] >= 16, box[3] >= 16 {
-                rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).intersection(view.bounds)
+        lastCaptureDiagnostic = nil
+
+        if kind == .bilibili, let target, case .bilibili(let bvid, let episode) = target {
+            let seconds = await currentTime() ?? position
+            guard token == loadToken else { return nil }
+            var notes: [String] = []
+
+            if let frame = await canvasFrame(), token == loadToken { return frame }
+            notes.append("页面取帧被拦")
+
+            var cid: Int64?
+            do {
+                cid = try await OwlVideoNet.bilibiliCID(bvid: bvid, episode: episode)
+                if let cid {
+                    let play = try await OwlVideoNet.bilibiliPlayURL(bvid: bvid, cid: cid)
+                    guard token == loadToken else { return nil }
+                    if let segment = play.segment(at: seconds),
+                       let frame = await remoteFrame(url: segment.url, at: segment.offset),
+                       token == loadToken {
+                        return frame
+                    }
+                }
+                notes.append("原视频取帧失败")
+            } catch {
+                notes.append((error as? OwlVideoInputError)?.errorDescription
+                             ?? error.localizedDescription)
             }
-            guard token == loadToken, !rect.isNull, rect.width >= 16, rect.height >= 16 else { return nil }
-            let config = WKSnapshotConfiguration()
-            config.rect = rect
-            let captured: UIImage? = await withCheckedContinuation { cont in
-                view.takeSnapshot(with: config) { image, _ in cont.resume(returning: image) }
+            guard token == loadToken else { return nil }
+            if let frame = await webSnapshot(), token == loadToken { return frame }
+            notes.append("网页快照是黑屏")
+            if let cid,
+               let shot = try? await OwlVideoNet.bilibiliVideoshot(bvid: bvid, cid: cid),
+               token == loadToken,
+               let tile = shot.tile(at: seconds),
+               let frame = await videoshotFrame(tile), token == loadToken {
+                return frame
             }
-            guard token == loadToken, let captured, Self.hasPicture(captured) else { return nil }
-            return captured
+            notes.append("预览图也拿不到")
+            lastCaptureDiagnostic = notes.joined(separator: "；")
+            return nil
         }
+
+        if webView != nil {
+            if let frame = await webSnapshot(), token == loadToken { return frame }
+            lastCaptureDiagnostic = "这个播放器不提供可截取的画面（快照是黑的）"
+            return nil
+        }
+
         guard let asset = localPlayer.currentItem?.asset,
               let time = await currentTime(), token == loadToken else { return nil }
         let gen = AVAssetImageGenerator(asset: asset)
@@ -365,6 +444,110 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         guard let capture = try? await gen.image(at: CMTime(seconds: time, preferredTimescale: 600)),
               token == loadToken else { return nil }
         return UIImage(cgImage: capture.image)
+    }
+
+    /// Route 1: draw the page's <video> into a canvas. Returns nil when the
+    /// canvas is tainted (the usual case for cross-origin streams).
+    private func canvasFrame() async -> UIImage? {
+        let dataURL = await run(bili: """
+            try {
+              if (!v.videoWidth || !v.videoHeight) return null;
+              const scale = Math.min(1, 1280 / v.videoWidth);
+              const c = document.createElement('canvas');
+              c.width = Math.round(v.videoWidth * scale);
+              c.height = Math.round(v.videoHeight * scale);
+              c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+              return c.toDataURL('image/jpeg', 0.88);
+            } catch (e) { return null; }
+            """, yt: "return null") as? String
+        guard let dataURL, let comma = dataURL.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+              let image = UIImage(data: data), Self.hasPicture(image) else { return nil }
+        return image
+    }
+
+    /// Route 2: frame-extract the plain MP4 at `seconds`, with a timeout so
+    /// a stuck CDN request cannot leave 截图 hanging forever.
+    private func remoteFrame(url: URL, at seconds: Double) async -> UIImage? {
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetHTTPHeaderFieldsKey: [
+                "Referer": "https://www.bilibili.com/",
+                "User-Agent": Self.safariUA
+            ]
+        ])
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 1600, height: 1600)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.3, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = gen.requestedTimeToleranceBefore
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        return await withCheckedContinuation { cont in
+            let gate = CaptureGate(cont)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 25) {
+                gen.cancelAllCGImageGeneration()
+                gate.resume(nil)
+            }
+            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cg, _, result, _ in
+                gate.resume(result == .succeeded ? cg.map { UIImage(cgImage: $0) } : nil)
+            }
+        }
+    }
+
+    /// One-shot continuation guard for the timeout race above.
+    private final class CaptureGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<UIImage?, Never>?
+        init(_ continuation: CheckedContinuation<UIImage?, Never>) {
+            self.continuation = continuation
+        }
+        func resume(_ image: UIImage?) {
+            lock.lock()
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(returning: image)
+        }
+    }
+
+    /// Route 3: WKWebView snapshot cropped to the video area; nil if black.
+    private func webSnapshot() async -> UIImage? {
+        guard let view = webView else { return nil }
+        var rect = view.bounds
+        if kind == .bilibili,
+           let box = await run(bili: """
+               const r = v.getBoundingClientRect(), l = Math.max(0, r.left), t = Math.max(0, r.top);
+               return [l, t, Math.min(innerWidth, r.right) - l, Math.min(innerHeight, r.bottom) - t];
+               """, yt: "return null") as? [Double],
+           box.count == 4, box.allSatisfy(\.isFinite), box[2] >= 16, box[3] >= 16 {
+            rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).intersection(view.bounds)
+        }
+        guard !rect.isNull, rect.width >= 16, rect.height >= 16 else { return nil }
+        let config = WKSnapshotConfiguration()
+        config.rect = rect
+        let captured: UIImage? = await withCheckedContinuation { cont in
+            view.takeSnapshot(with: config) { image, _ in cont.resume(returning: image) }
+        }
+        guard let captured, Self.hasPicture(captured) else { return nil }
+        return captured
+    }
+
+    /// Route 4: crop the preview tile out of its sprite sheet and upscale
+    /// it smoothly so it does not look pixelated on the page.
+    private func videoshotFrame(_ tile: OwlBilibiliVideoshotResponse.Tile) async -> UIImage? {
+        guard let data = try? await OwlVideoNet.download(tile.sheet),
+              let sheet = UIImage(data: data), let cg = sheet.cgImage else { return nil }
+        let rect = CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
+        guard rect.maxX <= CGFloat(cg.width), rect.maxY <= CGFloat(cg.height),
+              let cropped = cg.cropping(to: rect) else { return nil }
+        let image = UIImage(cgImage: cropped)
+        guard Self.hasPicture(image) else { return nil }
+        let size = CGSize(width: tile.width * 4, height: tile.height * 4)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.interpolationQuality = .high
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 
     private static func hasPicture(_ image: UIImage) -> Bool {
@@ -477,8 +660,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 
         guard isOpen else { return }
         if let object, (object["ready"] as? Bool) == true {
+            let firstReady = !everReady
             ready = true
             everReady = true
+            // A fresh page starts at 1x; restore the chosen speed after an
+            // episode switch.
+            if firstReady, rate != 1 { setRate(rate) }
             if error?.hasPrefix("未检测到") == true { error = nil }
             if pendingSeek == nil || seekApplied {
                 position = object["time"] as? Double ?? position
@@ -684,6 +871,10 @@ struct OwlVideoFloatingPlayer: View {
     @State private var fullscreen = false
     @State private var dragStart: CGPoint?
     @State private var resizeStart: CGFloat?
+    /// Live position/width while dragging; persisted to AppStorage only on
+    /// release. Writing UserDefaults on every drag frame made dragging lag.
+    @State private var liveOrigin: CGPoint?
+    @State private var liveWidth: CGFloat?
     @State private var sliderPosition: Double?
     @State private var showStatus = true
 
@@ -737,10 +928,10 @@ struct OwlVideoFloatingPlayer: View {
             return (container.width, max(120, container.height - chromeHeight), .zero)
         }
         if collapsed {
-            let y = min(max(0, CGFloat(storedY)), max(0, container.height - 330))
+            let y = min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - 330))
             return (54, 96, CGPoint(x: 0, y: y))
         }
-        var width = min(max(CGFloat(storedWidth), 320), max(320, container.width - 16))
+        var width = min(max(liveWidth ?? CGFloat(storedWidth), 320), max(320, container.width - 16))
         var videoHeight = width * 9 / 16
         let maxVideo = max(120, container.height - chromeHeight - 16)
         if videoHeight > maxVideo {
@@ -748,8 +939,8 @@ struct OwlVideoFloatingPlayer: View {
             width = min(width, videoHeight * 16 / 9)
         }
         let origin = CGPoint(
-            x: min(max(0, CGFloat(storedX)), max(0, container.width - width)),
-            y: min(max(0, CGFloat(storedY)), max(0, container.height - videoHeight - chromeHeight)))
+            x: min(max(0, liveOrigin?.x ?? CGFloat(storedX)), max(0, container.width - width)),
+            y: min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - videoHeight - chromeHeight)))
         return (width, videoHeight, origin)
     }
 
@@ -768,7 +959,11 @@ struct OwlVideoFloatingPlayer: View {
         .clipShape(RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .shadow(color: .black.opacity(0.26), radius: 12, y: 5)
         .overlay(alignment: .bottomTrailing) {
-            if !collapsed, !fullscreen { resizeHandle(container: container) }
+            // Above the bottom bar, clear of the fullscreen button in the
+            // corner: the two used to overlap and steal each other's taps.
+            if !collapsed, !fullscreen {
+                resizeHandle(container: container).padding(.bottom, 46)
+            }
         }
         .offset(x: frame.origin.x, y: frame.origin.y)
         .animation(.easeInOut(duration: 0.22), value: collapsed)
@@ -817,28 +1012,42 @@ struct OwlVideoFloatingPlayer: View {
                 guard !fullscreen else { return }
                 if dragStart == nil { dragStart = CGPoint(x: storedX, y: storedY) }
                 guard let start = dragStart else { return }
-                storedX = Double(min(max(0, start.x + value.translation.width),
-                                     max(0, container.width - width)))
-                storedY = Double(min(max(0, start.y + value.translation.height),
-                                     max(0, container.height - 160)))
+                liveOrigin = CGPoint(
+                    x: min(max(0, start.x + value.translation.width),
+                           max(0, container.width - width)),
+                    y: min(max(0, start.y + value.translation.height),
+                           max(0, container.height - 160)))
             }
-            .onEnded { _ in dragStart = nil }
+            .onEnded { _ in
+                if let liveOrigin {
+                    storedX = Double(liveOrigin.x)
+                    storedY = Double(liveOrigin.y)
+                }
+                dragStart = nil
+                liveOrigin = nil
+            }
     }
 
+    /// Grip on the right edge: drag sideways to resize. Kept clear of the
+    /// bottom-right fullscreen button so the two never overlap.
     private func resizeHandle(container: CGSize) -> some View {
-        Image(systemName: "arrow.up.left.and.arrow.down.right")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.75))
-            .frame(width: 30, height: 30)
+        Capsule()
+            .fill(Color.white.opacity(0.45))
+            .frame(width: 5, height: 44)
+            .frame(width: 20, height: 64)
             .contentShape(Rectangle())
             .gesture(DragGesture(coordinateSpace: .global)
                 .onChanged { value in
-                    if resizeStart == nil { resizeStart = CGFloat(storedWidth) }
+                    if resizeStart == nil { resizeStart = liveWidth ?? CGFloat(storedWidth) }
                     guard let start = resizeStart else { return }
-                    storedWidth = Double(min(max(start + value.translation.width, 320),
-                                             min(920, max(320, container.width - 16))))
+                    liveWidth = min(max(start + value.translation.width, 320),
+                                    min(920, max(320, container.width - 16)))
                 }
-                .onEnded { _ in resizeStart = nil })
+                .onEnded { _ in
+                    if let liveWidth { storedWidth = Double(liveWidth) }
+                    resizeStart = nil
+                    liveWidth = nil
+                })
             .accessibilityLabel("拖动调整浮窗大小")
     }
 
@@ -870,10 +1079,16 @@ struct OwlVideoFloatingPlayer: View {
             .onChanged { value in
                 if dragStart == nil { dragStart = CGPoint(x: storedX, y: storedY) }
                 guard let start = dragStart else { return }
-                storedY = Double(min(max(0, start.y + value.translation.height),
-                                     max(0, container.height - 330)))
+                liveOrigin = CGPoint(
+                    x: start.x,
+                    y: min(max(0, start.y + value.translation.height),
+                           max(0, container.height - 330)))
             }
-            .onEnded { _ in dragStart = nil })
+            .onEnded { _ in
+                if let liveOrigin { storedY = Double(liveOrigin.y) }
+                dragStart = nil
+                liveOrigin = nil
+            })
         .accessibilityLabel("视频已收起，\(text)，点按展开")
     }
 
@@ -966,9 +1181,17 @@ struct OwlVideoFloatingPlayer: View {
                 }
                 .disabled(!playback.ready)
                 .accessibilityLabel("记时间点")
-                compact(fullscreen ? "arrow.down.right.and.arrow.up.left"
-                                   : "arrow.up.left.and.arrow.down.right",
-                        fullscreen ? "退出全屏" : "全屏") { fullscreen.toggle() }
+                Button { fullscreen.toggle() } label: {
+                    Image(systemName: fullscreen
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 36, height: 30)
+                        .background(Color.white.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
             }
             .padding(.horizontal, 7)
             .frame(height: 38)
@@ -1027,10 +1250,37 @@ struct OwlVideoFloatingPlayer: View {
     }
 }
 
+/// Hosts the playback WKWebView. The container swaps its subview when the
+/// web view instance changes — SwiftUI reuses the representable across
+/// episode/source switches, so returning the view from makeUIView alone
+/// left the old (blanked) web view on screen: white screen, no player.
 private struct HostedPublicPlayer: UIViewRepresentable {
     let view: WKWebView
-    func makeUIView(context: Context) -> WKWebView { view }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .black
+        install(in: container)
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        if container.subviews.first !== view {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            install(in: container)
+        }
+    }
+
+    private func install(in container: UIView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+    }
 }
 
 private struct LocalMovieSurface: UIViewRepresentable {

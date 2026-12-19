@@ -495,6 +495,136 @@ struct OwlBilibiliInfo: Equatable, Sendable {
     var episodes: [OwlEpisodeInfo]
 }
 
+/// GET https://api.bilibili.com/x/player/pagelist?bvid=…
+/// Maps a part number to the cid the playurl / videoshot endpoints need.
+struct OwlBilibiliPagelistResponse: Decodable, Equatable, Sendable {
+    var code: Int
+    var message: String?
+    var data: [Page]?
+
+    struct Page: Decodable, Equatable, Sendable {
+        var cid: Int64
+        var page: Int
+    }
+
+    func cid(forEpisode episode: Int) -> Int64? {
+        guard code == 0 else { return nil }
+        return data?.first { $0.page == episode }?.cid
+    }
+}
+
+/// GET https://api.bilibili.com/x/player/playurl?bvid=…&cid=…&fnval=1&platform=html5
+/// The html5 MP4 form: one or more plain MP4 segments (durl), used only to
+/// pull a still frame for 截图 when the web player snapshot comes back black.
+/// Playback itself stays in the official web player.
+struct OwlBilibiliPlayURLResponse: Decodable, Equatable, Sendable {
+    var code: Int
+    var message: String?
+    var data: Payload?
+
+    struct Payload: Decodable, Equatable, Sendable {
+        var durl: [Segment]?
+    }
+
+    struct Segment: Decodable, Equatable, Sendable {
+        var order: Int?
+        /// Segment length in milliseconds.
+        var length: Int64?
+        var url: String
+        var backupURL: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case order, length, url
+            case backupURL = "backup_url"
+        }
+    }
+
+    /// Validated HTTPS segments in play order, with durations in seconds.
+    var segments: [(url: URL, seconds: Double)] {
+        guard code == 0, let durl = data?.durl else { return [] }
+        return durl.sorted { ($0.order ?? 0) < ($1.order ?? 0) }.compactMap { segment in
+            guard let url = URL(string: segment.url), url.scheme == "https",
+                  url.host != nil, url.user == nil, url.password == nil else { return nil }
+            let seconds = Double(max(0, segment.length ?? 0)) / 1_000
+            return (url, seconds)
+        }
+    }
+
+    /// The segment containing `seconds`, and the offset inside it.
+    func segment(at seconds: Double) -> (url: URL, offset: Double)? {
+        let all = segments
+        guard let first = all.first else { return nil }
+        var start = 0.0
+        for segment in all {
+            if segment.seconds <= 0 || seconds < start + segment.seconds {
+                return (segment.url, max(0, seconds - start))
+            }
+            start += segment.seconds
+        }
+        let last = all[all.count - 1]
+        return (last.url, max(0, min(seconds - (start - last.seconds), last.seconds)))
+    }
+}
+
+/// GET https://api.bilibili.com/x/player/videoshot?bvid=…&cid=…&index=1
+/// Progress-bar preview tiles (usually 160×90) packed into sprite sheets.
+/// Last-resort screenshot source: blurry, but a real frame near the moment.
+struct OwlBilibiliVideoshotResponse: Decodable, Equatable, Sendable {
+    var code: Int
+    var message: String?
+    var data: Payload?
+
+    struct Payload: Decodable, Equatable, Sendable {
+        var imgXLen: Int
+        var imgYLen: Int
+        var imgXSize: Int
+        var imgYSize: Int
+        var image: [String]
+        /// Capture times in seconds; index[0] is a placeholder 0, frame i
+        /// (0-based) was captured at index[i + 1].
+        var index: [Int]?
+
+        enum CodingKeys: String, CodingKey {
+            case image, index
+            case imgXLen = "img_x_len"
+            case imgYLen = "img_y_len"
+            case imgXSize = "img_x_size"
+            case imgYSize = "img_y_size"
+        }
+    }
+
+    struct Tile: Equatable, Sendable {
+        var sheet: URL
+        var x: Int
+        var y: Int
+        var width: Int
+        var height: Int
+    }
+
+    func tile(at seconds: Double) -> Tile? {
+        guard code == 0, let data, data.imgXLen > 0, data.imgYLen > 0,
+              data.imgXSize > 0, data.imgYSize > 0,
+              let index = data.index, index.count > 1 else { return nil }
+        let times = Array(index.dropFirst())
+        // Latest frame at or before the moment; the first frame if earlier.
+        var frame = 0
+        for (i, time) in times.enumerated() where Double(time) <= seconds {
+            frame = i
+        }
+        let perSheet = data.imgXLen * data.imgYLen
+        let sheetIndex = frame / perSheet
+        guard data.image.indices.contains(sheetIndex) else { return nil }
+        var raw = data.image[sheetIndex]
+        if raw.hasPrefix("//") { raw = "https:" + raw }
+        guard let sheet = URL(string: raw), sheet.scheme == "https" else { return nil }
+        let within = frame % perSheet
+        return Tile(sheet: sheet,
+                    x: (within % data.imgXLen) * data.imgXSize,
+                    y: (within / data.imgXLen) * data.imgYSize,
+                    width: data.imgXSize, height: data.imgYSize)
+    }
+}
+
 /// GET https://www.youtube.com/oembed?url=…&format=json
 struct OwlYouTubeOEmbedResponse: Decodable, Equatable, Sendable {
     var title: String

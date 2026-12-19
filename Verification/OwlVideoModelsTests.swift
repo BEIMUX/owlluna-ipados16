@@ -151,6 +151,43 @@ struct OwlVideoModelsTests {
         precondition(legacy.sources.first?.favorite == nil && legacy.sources.first?.episodes == nil)
         precondition(legacy.bookmarks.first?.chipLabel == "第7集 12:34")
 
-        print("PASS: Bilibili/YouTube/b23.tv/av parsing, share-text extraction, API + oEmbed decoding, chip labels, persistence + back-compat")
+        // Screenshot frame sources: pagelist cid, playurl segments, videoshot tiles.
+        let pagelist = try JSONDecoder().decode(
+            OwlBilibiliPagelistResponse.self,
+            from: Data(#"{"code":0,"message":"0","data":[{"cid":111,"page":1},{"cid":222,"page":2}]}"#.utf8))
+        precondition(pagelist.cid(forEpisode: 2) == 222 && pagelist.cid(forEpisode: 3) == nil)
+
+        let play = try JSONDecoder().decode(
+            OwlBilibiliPlayURLResponse.self,
+            from: Data(#"""
+            {"code":0,"message":"0","data":{"quality":64,"format":"mp4720","durl":[
+            {"order":2,"length":60000,"url":"https://upos.example.bilivideo.com/b.mp4?e=x"},
+            {"order":1,"length":120000,"url":"https://upos.example.bilivideo.com/a.mp4?e=x"}]}}
+            """#.utf8))
+        precondition(play.segments.count == 2 && play.segments.first?.seconds == 120)
+        precondition(play.segment(at: 30)?.offset == 30)
+        precondition(play.segment(at: 150)?.offset == 30)
+        precondition(play.segment(at: 150)?.url.lastPathComponent == "b.mp4")
+        let playError = try JSONDecoder().decode(
+            OwlBilibiliPlayURLResponse.self,
+            from: Data(#"{"code":-404,"message":"啥都木有","data":null}"#.utf8))
+        precondition(playError.segments.isEmpty && playError.segment(at: 0) == nil)
+
+        let shot = try JSONDecoder().decode(
+            OwlBilibiliVideoshotResponse.self,
+            from: Data(#"""
+            {"code":0,"message":"OK","data":{"pvdata":"//i0.hdslb.com/bfs/videoshot/1.bin",
+            "img_x_len":10,"img_y_len":10,"img_x_size":160,"img_y_size":90,
+            "image":["//i0.hdslb.com/bfs/videoshot/1.jpg","//i0.hdslb.com/bfs/videoshot/1-1.jpg"],
+            "index":[0,0,8,14,19,25,34,40,46,56,63,70]}}
+            """#.utf8))
+        // 20s → frame captured at 19s (frame 4): column 4, row 0.
+        let tile = shot.tile(at: 20)
+        precondition(tile?.x == 640 && tile?.y == 0 && tile?.width == 160 && tile?.height == 90)
+        precondition(tile?.sheet.absoluteString == "https://i0.hdslb.com/bfs/videoshot/1.jpg")
+        precondition(shot.tile(at: 0)?.x == 0)
+        precondition(shot.tile(at: 999)?.x == 0 && shot.tile(at: 999)?.y == 90)
+
+        print("PASS: Bilibili/YouTube/b23.tv/av parsing, share-text extraction, API + oEmbed decoding, chip labels, persistence + back-compat, screenshot frame sources")
     }
 }

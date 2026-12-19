@@ -422,14 +422,19 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "还读不到这段视频的播放位置。请先播放视频，再试一次。"
             return
         }
+        // A failed screenshot must not lose the moment: record the timestamp
+        // chip either way, then explain the screenshot part.
+        var captureFailure: String?
         if capture {
-            guard let picture = await playback.captureFrame() else {
-                issue = "这个播放器没有提供可插入的截图（画面可能是黑的）。可以用「记时间点」保留播放位置。"
-                return
+            if let picture = await playback.captureFrame() {
+                guard sourceID == source, episode == selected,
+                      let index = document.index(of: page) else { return }
+                do { try await session.addPicture(picture, onPage: index) }
+                catch { captureFailure = "没能插入截图：\(error.localizedDescription)。" }
+            } else {
+                let detail = playback.lastCaptureDiagnostic.map { "（\($0)）" } ?? ""
+                captureFailure = "截图没成功\(detail)。"
             }
-            guard sourceID == source, episode == selected, let index = document.index(of: page) else { return }
-            do { try await session.addPicture(picture, onPage: index) }
-            catch { issue = "没能插入截图：\(error.localizedDescription)"; return }
         }
         guard let index = document.index(of: page), sourceID == source, episode == selected else { return }
         let time = OwlVideoBookmark(sourceID: source, episode: selected,
@@ -438,6 +443,9 @@ final class OwlNotebookVideo: ObservableObject {
         let link = PageLink.owlVideo(time.id, label: time.chipLabel)
         session.addItem(.link(link), size: PageLinkArt.size(for: link.label), onPage: index,
                         actionName: "添加视频时间点")
+        if let captureFailure {
+            issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
+        }
     }
 }
 

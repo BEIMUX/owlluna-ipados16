@@ -707,7 +707,7 @@ fileprivate struct EditorContent: View {
                 onDismiss: { owlVideos.closePlayer() },
                 storageKey: document.id.uuidString
             )
-            if owlVideos.busy, !owlVideos.playback.isOpen {
+            if owlVideos.busy {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("正在处理视频…").font(.callout)
