@@ -43,18 +43,21 @@ struct PageNavigator: View {
     /// The foot bar's actions keep their words where all four fit, and show their symbols where they don't.
     private var footWordsFit: Bool { barRoom >= footWidth + 64 }
 
+    @ViewBuilder
+    private var tabContent: some View {
+        switch tab {
+        case .pages:
+            PageGrid(session: session, selection: $selection, landings: landings, open: open, delete: { pendingDelete = $0 },
+                     tag: { tagging = .page($0) })
+                .safeAreaInset(edge: .top, spacing: 0) { if !goToFitsBar, !selecting { goToRow } }
+        case .bookmarks: NotebookBookmarks(session: session, open: open)
+        case .contents: NotebookContents(session: session, folds: $folds, open: open)
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                switch tab {
-                case .pages:
-                    PageGrid(session: session, selection: $selection, landings: landings, open: open, delete: { pendingDelete = $0 },
-                             tag: { tagging = .page($0) })
-                        .safeAreaInset(edge: .top, spacing: 0) { if !goToFitsBar, !selecting { goToRow } }
-                case .bookmarks: NotebookBookmarks(session: session, open: open)
-                case .contents: NotebookContents(session: session, folds: $folds, open: open)
-                }
-            }
+            tabContent
             .safeAreaInset(edge: .top, spacing: 0) { if !tabsFitBar, !selecting { tabsRow } }
             .background(Color.desk)
             .background {

@@ -71,6 +71,7 @@ struct VerticalBarReader: View {
         #if targetEnvironment(macCatalyst)
         return nil
         #else
+        #if OWL_SDK27
         guard #available(iOS 27.1, *) else { return nil }
         let edge: HorizontalEdge
         switch window.traitCollection.verticalBarEdge {
@@ -86,6 +87,9 @@ struct VerticalBarReader: View {
         let margin = onRight ? region.right : region.left
         guard width - margin >= ToolTray.button else { return nil }
         return VerticalBar(edge: edge, width: width, margin: margin, top: region.top, bottom: region.bottom)
+        #else
+        return nil
+        #endif
         #endif
     }
 }
@@ -100,6 +104,7 @@ struct TopBandReader: View {
         #if targetEnvironment(macCatalyst)
         return nil
         #else
+        #if OWL_SDK27
         let traits = window.traitCollection
         // Only an iPhone Duo opened out is a phone that is regular both ways; sideways it keeps the column instead.
         guard #available(iOS 27.1, *), Device.isPhone, traits.horizontalSizeClass == .regular, traits.verticalSizeClass == .regular,
@@ -110,6 +115,9 @@ struct TopBandReader: View {
         let rightToLeft = window.effectiveUserInterfaceLayoutDirection == .rightToLeft
         return TopBand(height: height, top: region.top, leading: rightToLeft ? region.right : region.left,
                        trailing: rightToLeft ? region.left : region.right)
+        #else
+        return nil
+        #endif
         #endif
     }
 }
@@ -139,7 +147,9 @@ private struct WindowReader<Value: Equatable>: UIViewRepresentable {
             if #available(iOS 17, *) {
                 var traits: [UITrait] = [UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]
                 #if !targetEnvironment(macCatalyst)
+                #if OWL_SDK27
                 if #available(iOS 27.1, *) { traits += UITraitCollection.systemTraitsAffectingVerticalBarEdge }
+                #endif
                 #endif
                 // A turn can move the safe area before the vertical bar's edge changes, so read again when it does.
                 registerForTraitChanges(traits) { (view: ReaderView, _: UITraitCollection) in view.report() }

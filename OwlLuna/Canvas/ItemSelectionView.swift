@@ -199,7 +199,8 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
 
     private func report(_ changed: PageItem, state: UIGestureRecognizer.State) {
         let changed = keptOnPage(changed)
-        let others = (recognizers + [handlePan, turnPan] + grips.map(\.pan)).contains { $0.state == .began || $0.state == .changed }
+        let allRecognizers: [UIGestureRecognizer] = recognizers + [handlePan, turnPan] + grips.map(\.pan)
+        let others = allRecognizers.contains { $0.state == .began || $0.state == .changed }
         switch state {
         case .changed:
             onChange?(changed, false)

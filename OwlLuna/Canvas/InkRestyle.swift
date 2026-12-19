@@ -314,10 +314,12 @@ private extension PKStrokePoint {
     func sized(_ wanted: CGSize) -> PKStrokePoint {
         var size = wanted
         if size.width > 0, size.height > 0 { size.height = size.width * ((size.height / size.width * 1000).rounded() + 0.25) / 1000 }
+        #if OWL_SDK27
         if #available(iOS 27.0, *) {
             return PKStrokePoint(location: location, timeOffset: timeOffset, size: size, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude,
                                  secondaryScale: secondaryScale, threshold: threshold, lateralJitter: lateralJitter)
         }
+        #endif
         if #available(iOS 26.0, *) {
             return PKStrokePoint(location: location, timeOffset: timeOffset, size: size, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude,
                                  secondaryScale: secondaryScale, threshold: threshold)

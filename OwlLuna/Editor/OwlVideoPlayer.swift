@@ -645,7 +645,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError failure: Error) {
-        webView(webView, didFailProvisionalNavigation: navigation, withError: failure)
+        handleNavigationFailure(webView, failure: failure)
+    }
+
+    private func handleNavigationFailure(_ webView: WKWebView, failure: Error) {
+        guard webView === self.webView, (failure as NSError).code != NSURLErrorCancelled else { return }
+        if kind == .bilibili, !usedFallbackPage {
+            switchToFallbackPage()
+        } else if error == nil {
+            error = kind == .youtube ? "YouTube 页面加载失败。可以检查网络后重开。"
+                                     : "B 站页面加载失败。可以检查网络后重开。"
+        }
     }
 }
 

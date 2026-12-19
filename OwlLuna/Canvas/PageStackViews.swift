@@ -367,10 +367,12 @@ final class PageCanvasView: PKCanvasView {
     /// The stroke as one PencilKit has not met, in the render group it was drawn in.
     private static func anew(_ stroke: PKStroke) -> PKStroke {
         var copy = PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+        #if OWL_SDK27
         if #available(iOS 27.0, *) {
             copy.renderGroupID = stroke.renderGroupID
             copy.renderState = stroke.renderState
         }
+        #endif
         return copy
     }
 

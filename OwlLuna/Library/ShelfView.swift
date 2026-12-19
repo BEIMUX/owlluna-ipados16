@@ -1355,10 +1355,14 @@ private struct HiddenBar: ViewModifier {
 
     func body(content: Content) -> some View {
         let bar = content.toolbar(hidden ? .hidden : .automatic, for: .navigationBar)
+        #if OWL_SDK27
         if #available(iOS 27.0, *) {
             bar.toolbarMinimizationBehavior(hidden ? .never : .automatic, for: .navigationBar)
         } else {
             bar
         }
+        #else
+        bar
+        #endif
     }
 }
