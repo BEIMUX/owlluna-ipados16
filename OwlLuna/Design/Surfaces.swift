@@ -159,7 +159,7 @@ let barTextLimit = DynamicTypeSize.xxxLarge
 
 /// A bar's controls are drawn 40 points tall and touched at 44.
 enum BarMetrics {
-    static let height: CGFloat = 40
+    static let height: CGFloat = 36
     static let inset: CGFloat = 2
 }
 

@@ -265,7 +265,12 @@ fileprivate struct EditorContent: View {
         NavigationStack {
             HStack(spacing: 0) {
                 if side == .leading { AnyView(sidePanels) }
-                pageStack
+                VStack(spacing: 0) {
+                    if session.mode == .writing {
+                        ZoomToolStrip(session: session, use: use) { showingLayers = true }
+                    }
+                    pageStack
+                }
                 if side == .trailing { AnyView(sidePanels) }
             }
             .background {
@@ -391,6 +396,11 @@ fileprivate struct EditorContent: View {
                 } else if session.isEditingText, session.mode == .writing || session.mode == .focus, !isCovered, let box = session.selectedItem?.text {
                     TypeStrip(session: session, box: box, room: paneWidth)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .leading) {
+                if session.mode == .writing {
+                    ZoomPageRail(session: session).padding(.leading, 2)
                 }
             }
             .overlay { trayLayer }

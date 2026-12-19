@@ -321,3 +321,115 @@ struct RecordingPlaybackBar: View {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
+
+// MARK: - ZoomNotes-style tool strip & page rail
+
+/// The third row under the tabs, the way ZoomNotes lays it out: tools on
+/// the left in small circles, layers and saved pens in the middle, colour
+/// swatches on the right. Thin blue line icons on a light bar.
+struct ZoomToolStrip: View {
+    @ObservedObject var session: EditorSession
+    var use: (ToolExtra) -> Void
+    var layers: () -> Void
+    @ObservedObject private var toolbox = Toolbox.shared
+    @State private var showingCollections = false
+
+    private let blue = Color(red: 0.25, green: 0.5, blue: 0.95)
+    private let swatches: [UInt32] = [
+        0x000000FF, 0x1D3557FF, 0x6C8EBFFF, 0xFFFFFFFF, 0xB91C1CFF,
+        0xE5989BFF, 0x84A98CFF, 0x22D3EEFF, 0xF59E0BFF, 0x7C3AEDFF
+    ]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tool("pencil.tip", active: isPen) {
+                if let pen = toolbox.shelf.usable.first { toolbox.take(.pen(pen.id)) }
+            }
+            tool("textformat", active: false) { use(.text) }
+            tool("eraser", active: toolbox.choice == .eraser) { toolbox.take(.eraser) }
+            tool("lasso", active: toolbox.choice == .lasso) { toolbox.take(.lasso) }
+            tool("square.on.circle", active: toolbox.shape != nil) { use(.shapes) }
+            tool("photo", active: false) { use(.picture) }
+            tool("face.smiling", active: false) { use(.sticker) }
+            tool("ruler", active: toolbox.isRulerActive) { use(.ruler) }
+            tool("plus.magnifyingglass", active: session.isZoomWindowOpen) { use(.zoomWindow) }
+            Spacer(minLength: 8)
+            tool("square.3.layers.3d", active: false) { layers() }
+            tool("square.stack.3d.up", active: PenCollections.shared.openID != nil) {
+                showingCollections = true
+            }
+            ForEach(swatches, id: \.self) { swatch in
+                Button { setColor(swatch) } label: {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(uiColor: ToolPreset.uiColor(swatch)))
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black.opacity(0.18), lineWidth: 0.5))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .frame(width: 30, height: 34)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 38)
+        .background(Color(red: 0.93, green: 0.93, blue: 0.92))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.12)).frame(height: 0.5) }
+        .sheet(isPresented: $showingCollections) { PenCollectionsPanel() }
+    }
+
+    private var isPen: Bool {
+        if case .pen = toolbox.choice { return true }
+        return false
+    }
+
+    private func setColor(_ swatch: UInt32) {
+        guard let pen = toolbox.pen else { return }
+        toolbox.changePen(pen.id) { $0.setTint(swatch) }
+    }
+
+    private func tool(_ symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .light))
+                .foregroundStyle(active ? Color.white : blue)
+                .frame(width: 32, height: 32)
+                .background(active ? blue : Color.clear, in: Circle())
+                .overlay(Circle().stroke(blue.opacity(active ? 0 : 0.55), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .frame(width: 36, height: 38)
+    }
+}
+
+/// The slim page rail down the left edge: previous/next page, page count,
+/// add page — like ZoomNotes' side strip.
+struct ZoomPageRail: View {
+    @ObservedObject var session: EditorSession
+
+    var body: some View {
+        VStack(spacing: 2) {
+            railButton("doc.badge.arrow.up") {
+                session.go(to: max(session.currentPage - 1, 0))
+            }
+            Text("\(session.currentPage + 1)/\(session.document.pages.count)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Color(red: 0.25, green: 0.5, blue: 0.95))
+            railButton("doc.badge.plus") { session.addPage(after: session.currentPage) }
+            railButton("doc.badge.arrow.down") {
+                session.go(to: min(session.currentPage + 1, session.document.pages.count - 1))
+            }
+        }
+        .padding(.vertical, 6).padding(.horizontal, 3)
+        .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(red: 0.25, green: 0.5, blue: 0.95).opacity(0.5), lineWidth: 0.5))
+    }
+
+    private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .light))
+                .foregroundStyle(Color(red: 0.25, green: 0.5, blue: 0.95))
+                .frame(width: 34, height: 34)
+        }
+        .buttonStyle(.plain)
+    }
+}
