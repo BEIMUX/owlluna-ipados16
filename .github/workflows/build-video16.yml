@@ -1,0 +1,36 @@
+name: Build OwlLuna Video for iPadOS 16.6
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack and test video bookmark data
+        run: |
+          set -euo pipefail
+          unzip -q owlluna-video16-cn-source.zip -d Backport
+          cd Backport
+          swiftc OwlLuna/Editor/OwlVideoModels.swift Verification/OwlVideoModelsTests.swift -o "$RUNNER_TEMP/owl-video-tests"
+          "$RUNNER_TEMP/owl-video-tests"
+      - name: Build unsigned original OwlLuna with videos
+        run: |
+          set -euo pipefail
+          bash Backport/Build-Legacy.sh
+          mv Backport/OwlLuna-original16-unsigned.ipa OwlLuna-Video-iPadOS16.6-zh-Hans-unsigned.ipa
+          unzip -tq OwlLuna-Video-iPadOS16.6-zh-Hans-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OwlLuna-Video-iPadOS16.6-zh-Hans-unsigned
+          path: OwlLuna-Video-iPadOS16.6-zh-Hans-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: video-build-log
+          path: Backport/legacy-build.log
+          if-no-files-found: warn
+          retention-days: 3
