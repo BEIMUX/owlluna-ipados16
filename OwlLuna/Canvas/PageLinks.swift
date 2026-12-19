@@ -68,6 +68,15 @@ enum PageLinkArt {
                                                               .paragraphStyle: paragraph])
     }
 
+    /// Video timestamp chips are small and plain: no tab, no glyph, just
+    /// “P07 12:35” sitting tight above its screenshot.
+    static let compactHeight: CGFloat = 20
+
+    static func compactSize(for title: String) -> CGSize {
+        let text = label(title, size: 10.5, color: ArtPalette.ink).size().width.rounded(.up)
+        return CGSize(width: text + 16, height: compactHeight)
+    }
+
     /// The size a new link is placed at, wide enough for its title.
     static func size(for title: String) -> CGSize {
         let text = label(title, size: 14, color: ArtPalette.ink).size().width.rounded(.up)
@@ -110,7 +119,31 @@ enum PageLinkArt {
     }
 
     /// Draws in a y-down context. The tab is as wide as the chip is tall; the title shrinks before it is cut short.
-    static func draw(title: String, kind: PageLink.Kind = .page, resolved: Bool, in ctx: CGContext, rect: CGRect) {
+    /// Compact chips (video timestamps) skip the tab and glyph entirely.
+    static func draw(title: String, kind: PageLink.Kind = .page, resolved: Bool, compact: Bool = false,
+                     in ctx: CGContext, rect: CGRect) {
+        if compact {
+            let chip = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5, cornerHeight: 5, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(chip)
+            ctx.setFillColor(ArtPalette.cream.cgColor)
+            ctx.fillPath()
+            ctx.addPath(chip)
+            ctx.setStrokeColor(ArtPalette.ink.withAlphaComponent(0.3).cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+            ctx.restoreGState()
+            let fontSize = min(rect.height * 0.52, 11)
+            let text = label(title, size: fontSize,
+                             color: resolved ? ArtPalette.ink : ArtPalette.ink.withAlphaComponent(0.6))
+            let line = text.size().height
+            UIGraphicsPushContext(ctx)
+            text.draw(with: CGRect(x: rect.minX + 8, y: rect.midY - line / 2,
+                                   width: max(rect.width - 12, 4), height: line),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            UIGraphicsPopContext()
+            return
+        }
         let unit = rect.height / height
         let chip = CGPath(roundedRect: rect.insetBy(dx: unit, dy: unit), cornerWidth: 6 * unit, cornerHeight: 6 * unit, transform: nil)
         ctx.saveGState()

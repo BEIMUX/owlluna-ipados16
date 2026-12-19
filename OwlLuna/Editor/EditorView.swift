@@ -175,6 +175,9 @@ fileprivate struct EditorContent: View {
     @State private var showingBoardGuide = false
     @State private var tagging: TagTarget?
     @AppStorage(SettingsKey.whiteboardTipSeen) private var boardTipSeen = false
+    /// Which edge the pen tray stands on: bottom, top, leading or trailing.
+    @AppStorage("owlToolTrayEdge") private var trayEdge = "bottom"
+    @State private var trayDrag: CGSize = .zero
     @AppStorage(SettingsKey.leftHanded) private var leftHanded = false
     @State private var highlightColor = HighlightColor.last
     @State private var findText = ""
@@ -377,18 +380,12 @@ fileprivate struct EditorContent: View {
                         .floatingBar()
                         .padding(.bottom, Space.x5)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if session.showsToolTray, !isCovered, !inStrip {
-                    // The tray keeps its place when a keyboard comes up; it is put away while a text box is typed in.
-                    ToolTray(session: session, room: paneWidth, use: use)
-                        .padding(.bottom, ToolTray.gap + session.zoomPanelLift)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .ignoresSafeArea(.keyboard, edges: .bottom)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if session.isEditingText, session.mode == .writing || session.mode == .focus, !isCovered, let box = session.selectedItem?.text {
                     TypeStrip(session: session, box: box, room: paneWidth)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .overlay { trayLayer }
             .overlay {
                 if let point = session.dish, session.mode == .writing || session.mode == .focus, !isCovered {
                     InkDish(session: session, point: point)
@@ -675,6 +672,75 @@ fileprivate struct EditorContent: View {
         knownPages = Set(ids)
     }
 
+    // MARK: Pen tray placement (drag the grip, it snaps to an edge)
+
+    private var trayAlignment: Alignment {
+        switch trayEdge {
+        case "top": .top
+        case "leading": .leading
+        case "trailing": .trailing
+        default: .bottom
+        }
+    }
+
+    @ViewBuilder private var trayLayer: some View {
+        if session.showsToolTray, !isCovered, !inStrip,
+           session.mode != .presenting, session.mode != .replaying {
+            GeometryReader { geo in
+                trayWithGrip(in: geo)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: trayAlignment)
+                    .padding(.bottom, trayEdge == "bottom" ? ToolTray.gap + session.zoomPanelLift : 0)
+                    .padding(.top, trayEdge == "top" ? 54 : 0)
+                    .padding(.leading, trayEdge == "leading" ? 8 : 0)
+                    .padding(.trailing, trayEdge == "trailing" ? 8 : 0)
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: trayEdge)
+        }
+    }
+
+    @ViewBuilder private func trayWithGrip(in geo: GeometryProxy) -> some View {
+        let vertical = trayEdge == "leading" || trayEdge == "trailing"
+        let grip = Image(systemName: "line.3.horizontal")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color.textSecondary)
+            .frame(width: vertical ? 44 : 24, height: vertical ? 24 : 44)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                .onChanged { trayDrag = $0.translation }
+                .onEnded { value in
+                    trayDrag = .zero
+                    let frame = geo.frame(in: .global)
+                    let point = CGPoint(x: value.location.x - frame.minX,
+                                        y: value.location.y - frame.minY)
+                    let distances: [(String, CGFloat)] = [
+                        ("top", point.y), ("bottom", geo.size.height - point.y),
+                        ("leading", point.x), ("trailing", geo.size.width - point.x)
+                    ]
+                    if let nearest = distances.min(by: { $0.1 < $1.1 }) {
+                        trayEdge = nearest.0
+                        session.canvas?.toolTrayDidChange()
+                    }
+                })
+            .accessibilityLabel(Text("拖动笔栏到上、下、左、右边"))
+        Group {
+            if vertical {
+                VStack(spacing: 0) {
+                    grip
+                    ToolTray(session: session, room: paneWidth, vertical: true, use: use)
+                }
+                .padding(.vertical, 4)
+                .board(in: RoundedRectangle.bar)
+            } else {
+                HStack(spacing: 0) {
+                    grip
+                    ToolTray(session: session, room: paneWidth, use: use)
+                }
+            }
+        }
+        .offset(trayDrag)
+    }
+
     private var owlVideoButton: some View {
         Button {
             owlVideos.pruneOrphanBookmarks(document: document)
@@ -686,27 +752,42 @@ fileprivate struct EditorContent: View {
     /// The floating player stays mounted while sheets are up (episode list,
     /// video panel): removing it would tear down the WKWebView and stop
     /// playback. Sheets present above it.
+    private var owlVideoPlayer: some View {
+        OwlVideoFloatingPlayer(
+            playback: owlVideos.playback,
+            episodeLabel: owlVideos.episodeLabel,
+            dockText: owlVideos.dockText,
+            hasEpisodes: owlVideos.hasEpisodes,
+            canPrev: owlVideos.canPrev,
+            canNext: owlVideos.canNext,
+            onPrev: { owlVideos.stepEpisode(-1, document: document) },
+            onNext: { owlVideos.stepEpisode(1, document: document) },
+            onShowEpisodes: { showOwlSheet { showingOwlEpisodes = true } },
+            onShowList: {
+                owlVideos.pruneOrphanBookmarks(document: document)
+                showOwlSheet { showingOwlVideos = true }
+            },
+            onMark: { document.perform { await owlVideos.mark(session, capture: false) } },
+            onCapture: { document.perform { await owlVideos.mark(session, capture: true) } },
+            onDismiss: { owlVideos.closePlayer() },
+            storageKey: document.id.uuidString,
+            fullscreen: $owlVideos.fullscreen
+        )
+    }
+
+    /// Sheets can't present over the fullscreen cover; step out first.
+    private func showOwlSheet(_ show: @escaping () -> Void) {
+        if owlVideos.fullscreen {
+            owlVideos.fullscreen = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { show() }
+        } else {
+            show()
+        }
+    }
+
     @ViewBuilder private var owlVideoOverlay: some View {
-        if session.mode == .writing || session.mode == .focus {
-            OwlVideoFloatingPlayer(
-                playback: owlVideos.playback,
-                episodeLabel: owlVideos.episodeLabel,
-                dockText: owlVideos.dockText,
-                hasEpisodes: owlVideos.hasEpisodes,
-                canPrev: owlVideos.canPrev,
-                canNext: owlVideos.canNext,
-                onPrev: { owlVideos.stepEpisode(-1, document: document) },
-                onNext: { owlVideos.stepEpisode(1, document: document) },
-                onShowEpisodes: { showingOwlEpisodes = true },
-                onShowList: {
-                    owlVideos.pruneOrphanBookmarks(document: document)
-                    showingOwlVideos = true
-                },
-                onMark: { document.perform { await owlVideos.mark(session, capture: false) } },
-                onCapture: { document.perform { await owlVideos.mark(session, capture: true) } },
-                onDismiss: { owlVideos.closePlayer() },
-                storageKey: document.id.uuidString
-            )
+        if (session.mode == .writing || session.mode == .focus), !owlVideos.fullscreen {
+            owlVideoPlayer
             if owlVideos.busy {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -721,6 +802,17 @@ fileprivate struct EditorContent: View {
 
     private func owlVideoSheets<V: View>(_ base: V) -> some View {
         base
+            // True fullscreen: the video alone over the whole screen — no
+            // tab strip, no toolbar, no pen tray. Controls still float
+            // over the video and hide themselves while it plays.
+            .fullScreenCover(isPresented: $owlVideos.fullscreen) {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    owlVideoPlayer
+                }
+                .ignoresSafeArea()
+                .statusBarHidden(true)
+            }
             .sheet(isPresented: $showingOwlVideos, onDismiss: presentQueuedOwlVideoInput) {
                 OwlNotebookVideoList(
                     library: document.manifest.owlVideoLibrary ?? OwlVideoLibrary(),

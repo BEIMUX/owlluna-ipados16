@@ -19,7 +19,7 @@ extension PageLink {
 
     static func owlVideo(_ id: UUID, label: String) -> PageLink {
         let url = URL(string: "https://\(owlVideoHost)/\(id.uuidString)")!
-        return PageLink(.web(url), label: "▶ \(label)")
+        return PageLink(.web(url), label: label)
     }
 
     var owlVideoLink: Bool {
@@ -46,6 +46,8 @@ final class OwlNotebookVideo: ObservableObject {
     @Published private(set) var metadataError: String?
     @Published var issue: String?
     @Published var busy = false
+    /// True fullscreen: the editor presents the player over everything.
+    @Published var fullscreen = false
 
     private var cancellables: Set<AnyCancellable> = []
     private var fetchedYouTubeTitleFor: String?
@@ -146,6 +148,7 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     func closePlayer() {
+        fullscreen = false
         playback.close()
         sourceID = nil
         currentSource = nil
@@ -425,13 +428,10 @@ final class OwlNotebookVideo: ObservableObject {
         // A failed screenshot must not lose the moment: record the timestamp
         // chip either way, then explain the screenshot part.
         var captureFailure: String?
+        var picture: UIImage?
         if capture {
-            if let picture = await playback.captureFrame() {
-                guard sourceID == source, episode == selected,
-                      let index = document.index(of: page) else { return }
-                do { try await session.addPicture(picture, onPage: index) }
-                catch { captureFailure = "没能插入截图：\(error.localizedDescription)。" }
-            } else {
+            picture = await playback.captureFrame()
+            if picture == nil {
                 let detail = playback.lastCaptureDiagnostic.map { "（\($0)）" } ?? ""
                 captureFailure = "截图没成功\(detail)。"
             }
@@ -441,8 +441,12 @@ final class OwlNotebookVideo: ObservableObject {
                                     milliseconds: Int64((seconds * 1000).rounded()), pageID: page)
         guard change(document, { $0.bookmarks.append(time) }) else { return }
         let link = PageLink.owlVideo(time.id, label: time.chipLabel)
-        session.addItem(.link(link), size: PageLinkArt.size(for: link.label), onPage: index,
-                        actionName: "添加视频时间点")
+        do {
+            try await session.addVideoMark(picture: picture, link: link, onPage: index)
+        } catch {
+            captureFailure = "没能插入截图：\(error.localizedDescription)。"
+            try? await session.addVideoMark(picture: nil, link: link, onPage: index)
+        }
         if let captureFailure {
             issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
         }
@@ -479,6 +483,16 @@ struct OwlNotebookVideoList: View {
             .map(\.element)
     }
 
+    /// The name of the part the mark is in, not the whole video's title.
+    private func episodeTitle(for mark: OwlVideoBookmark) -> String {
+        guard let source = library.sources.first(where: { $0.id == mark.sourceID }) else { return "视频" }
+        if let episode = mark.episode {
+            if let title = source.episodeTitle(episode), !title.isEmpty { return title }
+            return String(format: "P%02d", episode)
+        }
+        return source.displayTitle
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -505,9 +519,9 @@ struct OwlNotebookVideoList: View {
                         ForEach(library.bookmarks) { mark in
                             Button { onFollow(mark.id) } label: {
                                 HStack(spacing: 8) {
-                                    Text("▶ \(mark.chipLabel)").monospacedDigit()
+                                    Text(mark.chipLabel).monospacedDigit()
                                     Spacer()
-                                    Text(library.sources.first { $0.id == mark.sourceID }?.displayTitle ?? "视频")
+                                    Text(episodeTitle(for: mark))
                                         .lineLimit(1).foregroundStyle(.secondary)
                                 }
                             }

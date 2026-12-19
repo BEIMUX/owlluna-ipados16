@@ -30,7 +30,7 @@ enum PageItemRenderer {
                 PageLinkArt.drawWash(kind: link.kind, resolved: links?.resolves(link) ?? true, in: ctx, rect: rect)
             case .link(let link):
                 let title = links?.title(for: link) ?? (link.target == nil ? LinkTitles().title(for: link) : link.label.isEmpty ? String(localized: "Page") : link.label)
-                PageLinkArt.draw(title: title, kind: link.kind, resolved: links?.resolves(link) ?? true, in: ctx, rect: rect)
+                PageLinkArt.draw(title: title, kind: link.kind, resolved: links?.resolves(link) ?? true, compact: link.owlVideoLink, in: ctx, rect: rect)
             case .tape(let color):
                 TapeArt.draw(color, in: ctx, rect: rect)
             case .unknown:

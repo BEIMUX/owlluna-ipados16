@@ -556,6 +556,66 @@ final class EditorSession: ObservableObject {
                 onPage: index, at: point)
     }
 
+    /// A video timestamp chip, with its screenshot tight underneath when
+    /// there is one, appended below the marks already on the page so they
+    /// line up in the order they were taken (wrapping to a fresh column at
+    /// the foot of the page). Nothing is selected afterwards: no edit bar
+    /// pops up over a screenshot the user only meant to file away.
+    func addVideoMark(picture: UIImage?, link: PageLink, onPage index: Int) async throws {
+        guard !document.isReadOnly, document.pages.indices.contains(index) else { return }
+        var image: (file: String, size: CGSize)?
+        if let picture {
+            let stored = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(picture) }.value
+            let file = try await document.package.writeAsset(stored.data, ext: stored.ext)
+            let sheet = document.pages[index].sheetSize
+            let fit = min(sheet.width * 0.52 / stored.size.width, sheet.height * 0.36 / stored.size.height)
+            image = (file, CGSize(width: (stored.size.width * fit).rounded(),
+                                  height: (stored.size.height * fit).rounded()))
+        }
+        guard document.pages.indices.contains(index) else { return }
+        let page = document.pages[index]
+        let sheet = page.sheetSize
+        let chipSize = PageLinkArt.compactSize(for: link.label)
+        let blockWidth = max(chipSize.width, image?.size.width ?? 0)
+        let blockHeight = chipSize.height + (image.map { 2 + $0.size.height } ?? 0)
+        let margin: CGFloat = 44, gap: CGFloat = 18
+        // Marks placed by this version carry a source tag; older ones are
+        // recognised by their chip (and the screenshot under it).
+        let tagged = page.items.filter { $0.source == "owlVideoMark" }
+        let previous = tagged.isEmpty ? page.items.filter { item in
+            if let itemLink = item.link { return itemLink.owlVideoLink }
+            return item.assetFile != nil
+        } : tagged
+        var x = margin, y = margin
+        if let last = previous.max(by: { $0.center.y + $0.size.height / 2 < $1.center.y + $1.size.height / 2 }) {
+            x = min(max(last.center.x - last.size.width / 2, margin),
+                    max(margin, sheet.width - margin - blockWidth))
+            y = last.center.y + last.size.height / 2 + gap
+        }
+        if y + blockHeight > sheet.height - margin {
+            let nextX = x + blockWidth + 28
+            if nextX + blockWidth <= sheet.width - margin {
+                x = nextX
+                y = margin
+            }
+        }
+        var chip = PageItem(content: .link(link),
+                            center: CGPoint(x: x + chipSize.width / 2, y: y + chipSize.height / 2),
+                            size: chipSize)
+        chip.source = "owlVideoMark"
+        var placed = [chip]
+        if let image {
+            var shot = PageItem(content: .image(file: image.file),
+                                center: CGPoint(x: x + image.size.width / 2,
+                                                y: y + chipSize.height + 2 + image.size.height / 2),
+                                size: image.size)
+            shot.source = "owlVideoMark"
+            placed.append(shot)
+        }
+        document.updateItems(onPage: page.id, actionName: "添加视频时间点") { $0.append(contentsOf: placed) }
+        canvas?.select(nil)
+    }
+
     /// Stores each picture in the notebook and makes it a page of its own at `position`, as one undo step.
     func addPicturePages(_ images: [UIImage], at position: Int) async throws {
         var pages: [NotebookPage] = []

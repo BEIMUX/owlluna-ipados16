@@ -984,9 +984,9 @@ struct OwlVideoFloatingPlayer: View {
     @AppStorage private var storedWidth: Double
     @AppStorage private var collapsed: Bool
 
-    @State private var fullscreen = false
+    @Binding var fullscreen: Bool
     @State private var dragStart: CGPoint?
-    @State private var resizeStart: CGFloat?
+    @State private var resizeStart: (width: CGFloat, origin: CGPoint)?
     /// Live position/width while dragging; persisted to AppStorage only on
     /// release. Writing UserDefaults on every drag frame made dragging lag.
     @State private var liveOrigin: CGPoint?
@@ -1002,7 +1002,9 @@ struct OwlVideoFloatingPlayer: View {
          onPrev: @escaping () -> Void, onNext: @escaping () -> Void,
          onShowEpisodes: @escaping () -> Void, onShowList: @escaping () -> Void,
          onMark: @escaping () -> Void, onCapture: @escaping () -> Void,
-         onDismiss: @escaping () -> Void, storageKey: String) {
+         onDismiss: @escaping () -> Void, storageKey: String,
+         fullscreen: Binding<Bool>) {
+        self._fullscreen = fullscreen
         self.playback = playback
         self.episodeLabel = episodeLabel
         self.dockText = dockText
@@ -1066,7 +1068,7 @@ struct OwlVideoFloatingPlayer: View {
             let y = min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - 330))
             return (54, 96, CGPoint(x: 0, y: y))
         }
-        var width = min(max(liveWidth ?? CGFloat(storedWidth), 320), max(320, container.width - 16))
+        var width = min(max(liveWidth ?? CGFloat(storedWidth), 240), max(240, container.width - 16))
         var videoHeight = width * 9 / 16
         let maxVideo = max(120, container.height - 16)
         if videoHeight > maxVideo {
@@ -1100,6 +1102,9 @@ struct OwlVideoFloatingPlayer: View {
                                 controlsVisible.toggle()
                             }
                         }
+                        // A finger anywhere on the video drags it, controls
+                        // showing or not; a plain tap still toggles them.
+                        .gesture(dragGesture(container: container, width: frame.width))
                     controlsOverlay(container: container, width: frame.width)
                         .opacity(controlsVisible ? 1 : 0)
                         .allowsHitTesting(controlsVisible)
@@ -1113,11 +1118,20 @@ struct OwlVideoFloatingPlayer: View {
         .background(Color.black, in: RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .clipShape(RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .shadow(color: .black.opacity(0.26), radius: 12, y: 5)
-        .overlay(alignment: .bottomTrailing) {
-            // Right-edge resize grip, above the bottom controls and clear
-            // of the fullscreen button in the corner.
-            if !collapsed, !fullscreen, controlsVisible {
-                resizeHandle(container: container).padding(.bottom, 76)
+        .overlay {
+            // Any corner stretches the window. The zones stand down while
+            // the controls are up so the corner buttons stay tappable.
+            if !collapsed, !fullscreen, !controlsVisible {
+                ZStack {
+                    cornerHandle(.topLeading, container: container)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    cornerHandle(.topTrailing, container: container)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    cornerHandle(.bottomLeading, container: container)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    cornerHandle(.bottomTrailing, container: container)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
             }
         }
         .offset(x: frame.origin.x, y: frame.origin.y)
@@ -1135,6 +1149,7 @@ struct OwlVideoFloatingPlayer: View {
                 .onTapGesture {
                     withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = false }
                 }
+                .gesture(dragGesture(container: container, width: width))
             VStack(spacing: 0) {
                 header(container: container, width: width)
                 Spacer(minLength: 0)
@@ -1205,7 +1220,7 @@ struct OwlVideoFloatingPlayer: View {
     }
 
     private func dragGesture(container: CGSize, width: CGFloat) -> some Gesture {
-        DragGesture(coordinateSpace: .global)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
                 guard !fullscreen else { return }
                 if dragStart == nil { dragStart = CGPoint(x: storedX, y: storedY) }
@@ -1226,26 +1241,45 @@ struct OwlVideoFloatingPlayer: View {
             }
     }
 
-    /// Grip on the right edge: drag sideways to resize.
-    private func resizeHandle(container: CGSize) -> some View {
-        Capsule()
-            .fill(Color.white.opacity(0.45))
-            .frame(width: 5, height: 44)
-            .frame(width: 20, height: 64)
+    private enum Corner { case topLeading, topTrailing, bottomLeading, bottomTrailing }
+
+    /// An invisible corner zone: drag it to stretch the window from that
+    /// corner, the opposite corner staying put.
+    private func cornerHandle(_ corner: Corner, container: CGSize) -> some View {
+        Color.clear
+            .frame(width: 48, height: 48)
             .contentShape(Rectangle())
-            .gesture(DragGesture(coordinateSpace: .global)
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
                 .onChanged { value in
-                    if resizeStart == nil { resizeStart = liveWidth ?? CGFloat(storedWidth) }
+                    if resizeStart == nil {
+                        resizeStart = (liveWidth ?? CGFloat(storedWidth),
+                                       liveOrigin ?? CGPoint(x: storedX, y: storedY))
+                    }
                     guard let start = resizeStart else { return }
-                    liveWidth = min(max(start + value.translation.width, 320),
-                                    min(920, max(320, container.width - 16)))
+                    let sideways = (corner == .topLeading || corner == .bottomLeading)
+                        ? -value.translation.width : value.translation.width
+                    let width = min(max(start.width + sideways, 240),
+                                    min(920, max(240, container.width - 16)))
+                    let delta = width - start.width
+                    var origin = start.origin
+                    if corner == .topLeading || corner == .bottomLeading { origin.x -= delta }
+                    if corner == .topLeading || corner == .topTrailing { origin.y -= delta * 9 / 16 }
+                    origin.x = min(max(0, origin.x), max(0, container.width - width))
+                    origin.y = min(max(0, origin.y), max(0, container.height - width * 9 / 16))
+                    liveWidth = width
+                    liveOrigin = origin
                 }
                 .onEnded { _ in
                     if let liveWidth { storedWidth = Double(liveWidth) }
+                    if let liveOrigin {
+                        storedX = Double(liveOrigin.x)
+                        storedY = Double(liveOrigin.y)
+                    }
                     resizeStart = nil
                     liveWidth = nil
+                    liveOrigin = nil
                 })
-            .accessibilityLabel("拖动调整浮窗大小")
+            .accessibilityLabel("拖动角落调整浮窗大小")
     }
 
     // MARK: Collapsed dock (web view stays mounted, video keeps playing)

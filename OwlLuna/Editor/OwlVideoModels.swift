@@ -446,9 +446,9 @@ struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
         return String(format: "%02lld:%02lld", s / 60, s % 60)
     }
 
-    /// Chip text on the page, e.g. “第7集 12:35” (the ▶ is added by PageLink).
+    /// Chip text on the page: just the part and the time, e.g. “P07 12:35”.
     var chipLabel: String {
-        if let episode { return "第\(episode)集 \(timeLabel)" }
+        if let episode { return String(format: "P%02d %@", episode, timeLabel) }
         return timeLabel
     }
 }

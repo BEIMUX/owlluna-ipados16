@@ -29,7 +29,9 @@ struct EditorPanes: View {
     /// The tab on show; a notebook on its own is the one the library opened. On the way out it is still the notebook that was on show.
     private var current: OpenNotebook { leaving ?? window.tabs.first { $0.id == window.selected } ?? primary }
 
-    private var showsTabs: Bool { window.tabs.count > 1 && !window.hidesChrome }
+    /// Always on show, browser-style: the strip's + is how another notebook
+    /// joins as a tab, so it has to be visible with just one open.
+    private var showsTabs: Bool { !window.hidesChrome }
 
     /// A tab can move beside the first pane wherever the title menu would offer to open a notebook there.
     private var hasRoomBeside: Bool { window.beside == nil && sizeClass != .compact && size.width >= Self.narrowWidth && !Device.isPhone }

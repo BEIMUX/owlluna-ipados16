@@ -86,7 +86,7 @@ struct OwlVideoModelsTests {
         let page = UUID()
         let mark = OwlVideoBookmark(sourceID: clip.id, episode: 7, milliseconds: 754_250, pageID: page, label: "  重点  ")
         precondition(mark.seconds == 754.25 && mark.timeLabel == "12:34" && mark.label == "重点")
-        precondition(mark.chipLabel == "第7集 12:34")
+        precondition(mark.chipLabel == "P07 12:34")
         precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 754_000, pageID: page).chipLabel == "12:34")
         precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 3_661_000, pageID: page).timeLabel == "1:01:01")
         precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: -1, pageID: page).timeLabel == "00:00")
@@ -149,7 +149,7 @@ struct OwlVideoModelsTests {
         precondition(legacy.sources.first?.initialEpisode == 7)
         precondition(legacy.sources.first?.displayTitle == "B站视频 BV1qW4y1a7fU")
         precondition(legacy.sources.first?.favorite == nil && legacy.sources.first?.episodes == nil)
-        precondition(legacy.bookmarks.first?.chipLabel == "第7集 12:34")
+        precondition(legacy.bookmarks.first?.chipLabel == "P07 12:34")
 
         // Screenshot frame sources: pagelist cid, playurl segments, videoshot tiles.
         let pagelist = try JSONDecoder().decode(
