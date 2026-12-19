@@ -181,9 +181,9 @@ struct OwlVideoModelsTests {
             "image":["//i0.hdslb.com/bfs/videoshot/1.jpg","//i0.hdslb.com/bfs/videoshot/1-1.jpg"],
             "index":[0,0,8,14,19,25,34,40,46,56,63,70]}}
             """#.utf8))
-        // 20s → frame captured at 19s (frame 4): column 4, row 0.
+        // 20s → frame captured at 19s (frame 3): column 3, row 0.
         let tile = shot.tile(at: 20)
-        precondition(tile?.x == 640 && tile?.y == 0 && tile?.width == 160 && tile?.height == 90)
+        precondition(tile?.x == 480 && tile?.y == 0 && tile?.width == 160 && tile?.height == 90)
         precondition(tile?.sheet.absoluteString == "https://i0.hdslb.com/bfs/videoshot/1.jpg")
         precondition(shot.tile(at: 0)?.x == 0)
         precondition(shot.tile(at: 999)?.x == 0 && shot.tile(at: 999)?.y == 90)
