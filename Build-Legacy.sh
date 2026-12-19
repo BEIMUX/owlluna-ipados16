@@ -4,11 +4,17 @@ cd "$(dirname "$0")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 xcodebuild -version
+set +e
 xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
     -resultBundlePath "$scratch/LegacyBuild.xcresult" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
     IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental build 2>&1 | tee "$PWD/legacy-build.log"
+build_status=${PIPESTATUS[0]}
+set -e
+echo "=== error summary (xcodebuild exit $build_status) ==="
+grep -E "error:|fatal error|Stack dump|While emitting|While compiling|Command .* failed|report_at_maximum" "$PWD/legacy-build.log" | head -80 || true
+test "$build_status" -eq 0
 app="$scratch/build/Build/Products/Release-iphoneos/OwlLuna.app"
 p="$app/Info.plist"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p")"
