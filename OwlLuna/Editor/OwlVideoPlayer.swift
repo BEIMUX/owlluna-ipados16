@@ -847,6 +847,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 }
 
 // MARK: - Floating window chrome
+//
+// Controls float transparently over the video (no bars, no button
+// backgrounds), hide themselves while playing, and come back on tap.
 
 struct OwlVideoFloatingPlayer: View {
     @ObservedObject var playback: OwlVideoPlayback
@@ -877,6 +880,9 @@ struct OwlVideoFloatingPlayer: View {
     @State private var liveWidth: CGFloat?
     @State private var sliderPosition: Double?
     @State private var showStatus = true
+    /// Overlay controls: shown on tap / pause / episode switch, auto-hidden
+    /// a few seconds into playback.
+    @State private var controlsVisible = true
 
     init(playback: OwlVideoPlayback, episodeLabel: String, dockText: String,
          hasEpisodes: Bool, canPrev: Bool, canNext: Bool,
@@ -913,19 +919,35 @@ struct OwlVideoFloatingPlayer: View {
         .task(id: playback.isOpen) {
             if !playback.isOpen { fullscreen = false; sliderPosition = nil }
             showStatus = true
+            controlsVisible = true
             while !Task.isCancelled, playback.isOpen {
                 await playback.refresh()
                 try? await Task.sleep(nanoseconds: 450_000_000)
             }
         }
+        // Auto-hide while playing; any pause, error or slider drag keeps
+        // the controls up. Tapping the video toggles them manually.
+        .task(id: controlsVisible && playback.playing
+              && playback.error == nil && sliderPosition == nil) {
+            guard controlsVisible, playback.playing,
+                  playback.error == nil, sliderPosition == nil else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled, playback.playing, sliderPosition == nil {
+                withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
+            }
+        }
+        .onChange(of: playback.playing) { playing in
+            if !playing { controlsVisible = true }
+        }
+        .onChange(of: playback.episode) { _ in
+            controlsVisible = true
+            showStatus = true
+        }
     }
-
-    // Chrome heights: header 36 + status 24 + slider 24 + bottom 38.
-    private var chromeHeight: CGFloat { 36 + 24 + 24 + 38 }
 
     private func layout(container: CGSize) -> (width: CGFloat, videoHeight: CGFloat, origin: CGPoint) {
         if fullscreen {
-            return (container.width, max(120, container.height - chromeHeight), .zero)
+            return (container.width, container.height, .zero)
         }
         if collapsed {
             let y = min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - 330))
@@ -933,36 +955,56 @@ struct OwlVideoFloatingPlayer: View {
         }
         var width = min(max(liveWidth ?? CGFloat(storedWidth), 320), max(320, container.width - 16))
         var videoHeight = width * 9 / 16
-        let maxVideo = max(120, container.height - chromeHeight - 16)
+        let maxVideo = max(120, container.height - 16)
         if videoHeight > maxVideo {
             videoHeight = maxVideo
             width = min(width, videoHeight * 16 / 9)
         }
         let origin = CGPoint(
             x: min(max(0, liveOrigin?.x ?? CGFloat(storedX)), max(0, container.width - width)),
-            y: min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - videoHeight - chromeHeight)))
+            y: min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - videoHeight)))
         return (width, videoHeight, origin)
     }
 
     private func panel(container: CGSize) -> some View {
         let frame = layout(container: container)
-        return VStack(spacing: 0) {
-            if collapsed { dockTop } else { header(container: container, width: frame.width) }
-            videoArea(height: frame.videoHeight)
-            if collapsed { dockBottom(container: container) } else { bottomChrome }
+        return Group {
+            if collapsed {
+                VStack(spacing: 0) {
+                    dockTop
+                    videoArea(height: frame.videoHeight)
+                    dockBottom(container: container)
+                }
+                .frame(width: frame.width)
+            } else {
+                ZStack {
+                    videoArea(height: frame.videoHeight)
+                    // Tap the video to show/hide the floating controls.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                controlsVisible.toggle()
+                            }
+                        }
+                    controlsOverlay(container: container, width: frame.width)
+                        .opacity(controlsVisible ? 1 : 0)
+                        .allowsHitTesting(controlsVisible)
+                }
+                .frame(width: frame.width, height: frame.videoHeight)
+            }
         }
-        .frame(width: frame.width)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .buttonStyle(.plain)
-        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
+        .background(Color.black, in: RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .clipShape(RoundedRectangle(cornerRadius: collapsed ? 12 : 15))
         .shadow(color: .black.opacity(0.26), radius: 12, y: 5)
         .overlay(alignment: .bottomTrailing) {
-            // Above the bottom bar, clear of the fullscreen button in the
-            // corner: the two used to overlap and steal each other's taps.
-            if !collapsed, !fullscreen {
-                resizeHandle(container: container).padding(.bottom, 46)
+            // Right-edge resize grip, above the bottom controls and clear
+            // of the fullscreen button in the corner.
+            if !collapsed, !fullscreen, controlsVisible {
+                resizeHandle(container: container).padding(.bottom, 76)
             }
         }
         .offset(x: frame.origin.x, y: frame.origin.y)
@@ -970,23 +1012,59 @@ struct OwlVideoFloatingPlayer: View {
         .animation(.easeInOut(duration: 0.22), value: fullscreen)
     }
 
-    // MARK: Header (close / collapse-to-left … playlist / all videos / speed)
+    // MARK: Floating controls (transparent, over the video)
+
+    private func controlsOverlay(container: CGSize, width: CGFloat) -> some View {
+        ZStack {
+            // Empty overlay area: tap to hide again (buttons sit above this).
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = false }
+                }
+            VStack(spacing: 0) {
+                header(container: container, width: width)
+                Spacer(minLength: 0)
+                bottomChrome
+            }
+            if hasEpisodes {
+                HStack {
+                    edgeArrow("chevron.left", "上一集", enabled: canPrev, action: onPrev)
+                    Spacer()
+                    edgeArrow("chevron.right", "下一集", enabled: canNext, action: onNext)
+                }
+                .padding(.horizontal, 2)
+            }
+            if playback.needsTapToPlay {
+                Button(action: playback.togglePlay) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 44, weight: .semibold))
+                        .frame(width: 76, height: 76)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("播放")
+            } else if !playback.ready, playback.error == nil {
+                ProgressView().tint(.white)
+            }
+        }
+        // No backgrounds: a soft shadow keeps white icons readable on
+        // bright frames.
+        .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
+    }
 
     private func header(container: CGSize, width: CGFloat) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             compact("xmark", "关闭浮窗", action: onDismiss)
             compact("sidebar.left", "收起到左侧") { collapsed = true }
             Text(playback.title)
                 .font(.footnote).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .gesture(dragGesture(container: container, width: width))
             if hasEpisodes {
                 Button(action: onShowEpisodes) {
                     Text(episodeLabel.isEmpty ? "分集" : episodeLabel)
                         .font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
-                        .padding(.horizontal, 6).frame(minHeight: 26)
-                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                        .padding(.horizontal, 4).frame(minHeight: 30)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("打开分集列表，当前 \(episodeLabel)")
             }
@@ -998,12 +1076,19 @@ struct OwlVideoFloatingPlayer: View {
             } label: {
                 Text(Self.rateLabel(playback.rate))
                     .font(.footnote.weight(.semibold)).monospacedDigit()
-                    .padding(.horizontal, 4).frame(minWidth: 34, minHeight: 26)
+                    .padding(.horizontal, 4).frame(minWidth: 34, minHeight: 30)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("播放倍速，当前 \(Self.rateLabel(playback.rate))")
         }
-        .padding(.horizontal, 8)
-        .frame(height: 36)
+        .padding(.horizontal, 6)
+        .frame(height: 38)
+        // Drag the player by its top strip (buttons stay tappable above it).
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(dragGesture(container: container, width: width))
+        }
     }
 
     private func dragGesture(container: CGSize, width: CGFloat) -> some Gesture {
@@ -1028,8 +1113,7 @@ struct OwlVideoFloatingPlayer: View {
             }
     }
 
-    /// Grip on the right edge: drag sideways to resize. Kept clear of the
-    /// bottom-right fullscreen button so the two never overlap.
+    /// Grip on the right edge: drag sideways to resize.
     private func resizeHandle(container: CGSize) -> some View {
         Capsule()
             .fill(Color.white.opacity(0.45))
@@ -1092,7 +1176,7 @@ struct OwlVideoFloatingPlayer: View {
         .accessibilityLabel("视频已收起，\(text)，点按展开")
     }
 
-    // MARK: Video area + edge arrows + big play
+    // MARK: Video surface
 
     private func videoArea(height: CGFloat) -> some View {
         ZStack {
@@ -1101,27 +1185,6 @@ struct OwlVideoFloatingPlayer: View {
                 HostedPublicPlayer(view: view)
             } else {
                 LocalMovieSurface(player: playback.localPlayer)
-            }
-            if !collapsed {
-                if hasEpisodes {
-                    HStack {
-                        edgeArrow("chevron.left", "上一集", enabled: canPrev, action: onPrev)
-                        Spacer()
-                        edgeArrow("chevron.right", "下一集", enabled: canNext, action: onNext)
-                    }
-                    .padding(.horizontal, 6)
-                }
-                if playback.needsTapToPlay {
-                    Button(action: playback.togglePlay) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 30, weight: .semibold))
-                            .frame(width: 68, height: 68)
-                            .background(Color.black.opacity(0.55), in: Circle())
-                    }
-                    .accessibilityLabel("播放")
-                } else if !playback.ready, playback.error == nil {
-                    ProgressView().tint(.white)
-                }
             }
         }
         .frame(height: height)
@@ -1132,17 +1195,16 @@ struct OwlVideoFloatingPlayer: View {
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .bold))
-                .frame(width: 34, height: 52)
-                .background(Color.black.opacity(enabled ? 0.45 : 0.18),
-                            in: RoundedRectangle(cornerRadius: 9))
-                .opacity(enabled ? 1 : 0.45)
+                .font(.system(size: 20, weight: .bold))
+                .frame(width: 38, height: 60)
+                .contentShape(Rectangle())
+                .opacity(enabled ? 1 : 0.35)
         }
         .disabled(!enabled)
         .accessibilityLabel(label)
     }
 
-    // MARK: Status / progress / bottom bar
+    // MARK: Status / progress / bottom controls
 
     private var bottomChrome: some View {
         VStack(spacing: 0) {
@@ -1152,14 +1214,14 @@ struct OwlVideoFloatingPlayer: View {
                     Spacer(minLength: 2)
                     compact("xmark", "收起提示") { showStatus = false }
                 }
-                .padding(.horizontal, 8).frame(height: 24)
+                .padding(.horizontal, 10)
             } else if playback.isSeeking {
-                Text("正在定位…").font(.caption2).frame(height: 24)
-            } else {
-                Color.clear.frame(height: 24)
+                Text("正在定位…").font(.caption2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
             }
             progressSlider
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 compact("gobackward.10", "后退 10 秒") { playback.jump(by: -10) }
                     .disabled(!playback.ready)
                 compact(playback.playing ? "pause.fill" : "play.fill",
@@ -1176,8 +1238,8 @@ struct OwlVideoFloatingPlayer: View {
                         Image(systemName: "bookmark.fill").font(.system(size: 12, weight: .semibold))
                         Text("记时间点").font(.caption.weight(.semibold))
                     }
-                    .padding(.horizontal, 7).frame(minHeight: 28)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal, 5).frame(minHeight: 32)
+                    .contentShape(Rectangle())
                 }
                 .disabled(!playback.ready)
                 .accessibilityLabel("记时间点")
@@ -1186,15 +1248,13 @@ struct OwlVideoFloatingPlayer: View {
                           ? "arrow.down.right.and.arrow.up.left"
                           : "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 36, height: 30)
-                        .background(Color.white.opacity(0.14),
-                                    in: RoundedRectangle(cornerRadius: 8))
+                        .frame(width: 36, height: 32)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
             }
-            .padding(.horizontal, 7)
-            .frame(height: 38)
+            .padding(.horizontal, 6)
+            .frame(height: 40)
         }
     }
 
@@ -1218,8 +1278,8 @@ struct OwlVideoFloatingPlayer: View {
             }
         }
         .tint(.white)
-        .padding(.horizontal, 10)
-        .frame(height: 24)
+        .padding(.horizontal, 12)
+        .frame(height: 26)
     }
 
     private var clockText: String {
@@ -1231,8 +1291,8 @@ struct OwlVideoFloatingPlayer: View {
 
     private func compact(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                .frame(minWidth: 26, minHeight: 28)
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
+                .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
