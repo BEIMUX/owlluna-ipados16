@@ -520,9 +520,21 @@ final class Toolbox: ObservableObject {
     }
 
     /// The pen in hand; nil while it is the eraser or the lasso.
+    /// Pens taken from a collection, which live outside the shelf.
+    private var externalPens: [UUID: ToolPreset] = [:]
+
     var pen: ToolPreset? {
         guard case .pen(let id) = choice else { return nil }
-        return shelf.usable.first { $0.id == id }
+        return shelf.usable.first { $0.id == id } ?? externalPens[id]
+    }
+
+    /// Take up a pen from a collection without adding it to the main tray.
+    func takeExternal(_ preset: ToolPreset) {
+        externalPens[preset.id] = preset
+        if case .pen(let id) = choice { lastPen = id }
+        memory.select(.pen(preset.id), isEraser: false)
+        choice = .pen(preset.id)
+        post()
     }
 
     /// The tool in hand, as a canvas takes it.

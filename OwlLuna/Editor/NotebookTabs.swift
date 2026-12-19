@@ -75,8 +75,8 @@ struct TabStrip: View {
         }
         .padding(.horizontal, Space.x4)
         .clearsTrafficLights()
-        .padding(.top, Space.x1)
-        .padding(.bottom, Space.x2)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background { shortcuts }
         .task(id: records.count) {
@@ -96,7 +96,7 @@ struct TabStrip: View {
                 Image(systemName: "xmark.circle")
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(selected ? Color.ink : Color.textSecondary)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 32, height: 34)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -108,7 +108,7 @@ struct TabStrip: View {
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Color.ink : Color.textSecondary)
                     .lineLimit(1)
-                    .frame(minWidth: 120, maxWidth: 230, minHeight: 44, alignment: .center)
+                    .frame(minWidth: 110, maxWidth: 220, minHeight: 34, alignment: .center)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -42,6 +42,7 @@ final class PageItemView: UIView {
         let title = newItem.link.map(links.title(for:)) ?? "", resolved = newItem.link.map(links.resolves) ?? true
         let changed = newItem.content != item.content || onDark != self.onDark || title != linkTitle || resolved != linkResolved || lifted != isLifted
         item = newItem
+        isHidden = OwlLayers.isHidden(newItem)
         self.onDark = onDark
         linkTitle = title
         linkResolved = resolved
@@ -166,7 +167,7 @@ final class PageItemView: UIView {
         case .link(let link) where item.isPDFLink:
             PageLinkArt.drawWash(kind: link.kind, resolved: linkResolved, in: ctx, rect: rect)
         case .link(let link):
-            PageLinkArt.draw(title: linkTitle, kind: link.kind, resolved: linkResolved, compact: link.owlVideoLink, in: ctx, rect: rect)
+            PageLinkArt.draw(title: linkTitle, kind: link.kind, resolved: linkResolved, compact: link.owlVideoLink || link.owlRecordingLink, in: ctx, rect: rect)
         case .tape(let color):
             TapeArt.draw(color, lifted: isLifted, in: ctx, rect: rect)
         case .image, .unknown:

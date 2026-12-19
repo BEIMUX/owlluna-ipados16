@@ -1549,6 +1549,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// After any change to the pages: slots pick up their page's current items, and the selection follows its item.
     /// A page that moved or was renamed changes what the links to it say, so then every slot is gone over.
+    func refreshItemViews() { refreshItems(all: true) }
+
     private func refreshItems(all: Bool = false) {
         for (id, slot) in slots {
             guard let index = index(of: id) else { continue }

@@ -18,6 +18,7 @@ struct ToolTray: View {
     @State private var editing: UUID?
     @State private var editingEraser = false
     @State private var customising = false
+    @State private var showingCollections = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 48
@@ -107,6 +108,12 @@ struct ToolTray: View {
             lassoButton
             rule
             ForEach(extras.prefix(plan.extras)) { extraButton($0) }
+            Button { showingCollections = true } label: {
+                Label("笔集合", systemImage: "square.stack.3d.up")
+            }
+            .buttonStyle(.barIcon)
+            .sheet(isPresented: $showingCollections) { PenCollectionsPanel() }
+            .accessibilityIdentifier("editor.tools.collections")
             customiseButton
         }
         .padding(.horizontal, Self.inset)

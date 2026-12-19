@@ -134,6 +134,11 @@ fileprivate struct EditorContent: View {
     @State private var pickingBeside = false
     @StateObject private var owlVideos = OwlNotebookVideo()
     @State private var showingOwlVideos = false
+    @State private var showingLayers = false
+    @ObservedObject private var penCollections = PenCollections.shared
+    @AppStorage("owlCollectionTrayEdge") private var collectionEdge = "bottom"
+    @AppStorage("owlCollectionTrayAlong") private var collectionAlong = 0.0
+    @State private var collectionDrag: CGSize = .zero
     @State private var showingOwlEpisodes = false
     @State private var importingOwlVideo = false
     @State private var addingOwlVideoLink = false
@@ -389,6 +394,11 @@ fileprivate struct EditorContent: View {
                 }
             }
             .overlay { trayLayer }
+            .overlay { collectionTrayLayer }
+            .overlay(alignment: .bottom) {
+                RecordingPlaybackBar(recorder: session.recorder)
+                    .padding(.bottom, 64)
+            }
             .overlay {
                 if let point = session.dish, session.mode == .writing || session.mode == .focus, !isCovered {
                     InkDish(session: session, point: point)
@@ -562,6 +572,14 @@ fileprivate struct EditorContent: View {
         .legacyOnChange(of: isPresentingModal) { _, presenting in session.canvas?.setModalShowing(presenting) }
         .legacyOnChange(of: session.recorder.isRecording) { _, recording in
             announce(recording ? String(localized: "Recording started") : String(localized: "Recording saved"))
+            if !recording, let latest = session.recorder.recordings.last {
+                // A finished recording leaves its marker on the current page.
+                let total = max(0, Int(latest.duration.rounded()))
+                let label = String(format: "录音 %d:%02d", total / 60, total % 60)
+                Task { try? await session.addVideoMark(picture: nil,
+                                     link: .owlRecording(id: latest.id, label: label),
+                                     onPage: session.currentPage) }
+            }
         }
         .legacyOnChange(of: document.pages.count) { old, new in announcePages(from: old, to: new) }
         .onAppear {
@@ -686,6 +704,49 @@ fileprivate struct EditorContent: View {
         }
     }
 
+    @ViewBuilder private var collectionTrayLayer: some View {
+        if session.mode == .writing, let collection = penCollections.open {
+            GeometryReader { geo in
+                let vertical = collectionEdge == "leading" || collectionEdge == "trailing"
+                PenCollectionTray(collection: collection)
+                    .background {
+                        Color.clear.contentShape(Rectangle())
+                            .gesture(LongPressGesture(minimumDuration: 0.5)
+                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                                .onChanged { value in
+                                    if case .second(true, let drag) = value, let drag {
+                                        collectionDrag = drag.translation
+                                    }
+                                }
+                                .onEnded { value in
+                                    collectionDrag = .zero
+                                    guard case .second(true, let drag) = value, let drag else { return }
+                                    let frame = geo.frame(in: .global)
+                                    let point = CGPoint(x: drag.location.x - frame.minX,
+                                                        y: drag.location.y - frame.minY)
+                                    let distances: [(String, CGFloat)] = [
+                                        ("top", point.y), ("bottom", geo.size.height - point.y),
+                                        ("leading", point.x), ("trailing", geo.size.width - point.x)
+                                    ]
+                                    if let nearest = distances.min(by: { $0.1 < $1.1 }) {
+                                        collectionEdge = nearest.0
+                                        collectionAlong = nearest.0 == "top" || nearest.0 == "bottom"
+                                            ? Double(point.x - geo.size.width / 2)
+                                            : Double(point.y - geo.size.height / 2)
+                                    }
+                                })
+                    }
+                    .offset(collectionDrag)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: collectionEdge == "top" ? .top
+                               : collectionEdge == "leading" ? .leading
+                               : collectionEdge == "trailing" ? .trailing : .bottom)
+                    .offset(x: vertical ? 0 : CGFloat(collectionAlong),
+                            y: vertical ? CGFloat(collectionAlong) : (collectionEdge == "bottom" ? -64 : 0))
+            }
+        }
+    }
+
     @ViewBuilder private var trayLayer: some View {
         if session.showsToolTray, !isCovered, !inStrip,
            session.mode != .presenting, session.mode != .replaying {
@@ -697,60 +758,72 @@ fileprivate struct EditorContent: View {
                             ? min(max(CGFloat(trayAlong), -geo.size.height / 2 + 220), geo.size.height / 2 - 220) : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: trayAlignment)
                     .padding(.bottom, trayEdge == "bottom" ? ToolTray.gap + session.zoomPanelLift : 0)
-                    .padding(.top, trayEdge == "top" ? 6 : 0)
-                    .padding(.leading, trayEdge == "leading" ? 6 : 0)
-                    .padding(.trailing, trayEdge == "trailing" ? 6 : 0)
+                    .padding(.top, 0)
+                    .padding(.leading, 0)
+                    .padding(.trailing, 0)
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: trayEdge)
         }
     }
 
-    @ViewBuilder private func trayWithGrip(in geo: GeometryProxy) -> some View {
-        let vertical = trayEdge == "leading" || trayEdge == "trailing"
-        let grip = Image(systemName: "line.3.horizontal")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Color.textSecondary)
-            .frame(width: vertical ? 44 : 24, height: vertical ? 24 : 44)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { trayDrag = $0.translation }
-                .onEnded { value in
-                    trayDrag = .zero
-                    let frame = geo.frame(in: .global)
-                    let point = CGPoint(x: value.location.x - frame.minX,
-                                        y: value.location.y - frame.minY)
-                    let distances: [(String, CGFloat)] = [
-                        ("top", point.y), ("bottom", geo.size.height - point.y),
-                        ("leading", point.x), ("trailing", geo.size.width - point.x)
-                    ]
-                    if let nearest = distances.min(by: { $0.1 < $1.1 }) {
-                        trayEdge = nearest.0
-                        // Keep the dropped place along the edge; only the
-                        // distance to the edge itself is snapped away.
-                        trayAlong = nearest.0 == "top" || nearest.0 == "bottom"
-                            ? Double(point.x - geo.size.width / 2)
-                            : Double(point.y - geo.size.height / 2)
-                        session.canvas?.toolTrayDidChange()
-                    }
-                })
-            .accessibilityLabel(Text("拖动笔栏到上、下、左、右边"))
-        Group {
-            if vertical {
-                VStack(spacing: 0) {
-                    grip
-                    ToolTray(session: session, room: paneWidth, vertical: true, use: use)
-                }
-                .padding(.vertical, 4)
-                .board(in: RoundedRectangle.bar)
-            } else {
-                HStack(spacing: 0) {
-                    grip
-                    ToolTray(session: session, room: paneWidth, use: use)
+    /// Long-press the tray itself (its blank areas) and drag: it snaps
+    /// flush to the nearest edge, keeping its place along that edge.
+    private func trayDragGesture(in geo: GeometryProxy) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.5)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+            .onChanged { value in
+                if case .second(true, let drag) = value, let drag {
+                    trayDrag = drag.translation
                 }
             }
+            .onEnded { value in
+                trayDrag = .zero
+                guard case .second(true, let drag) = value, let drag else { return }
+                let frame = geo.frame(in: .global)
+                let point = CGPoint(x: drag.location.x - frame.minX,
+                                    y: drag.location.y - frame.minY)
+                let distances: [(String, CGFloat)] = [
+                    ("top", point.y), ("bottom", geo.size.height - point.y),
+                    ("leading", point.x), ("trailing", geo.size.width - point.x)
+                ]
+                if let nearest = distances.min(by: { $0.1 < $1.1 }) {
+                    trayEdge = nearest.0
+                    trayAlong = nearest.0 == "top" || nearest.0 == "bottom"
+                        ? Double(point.x - geo.size.width / 2)
+                        : Double(point.y - geo.size.height / 2)
+                    session.canvas?.toolTrayDidChange()
+                }
+            }
+    }
+
+    @ViewBuilder private func trayWithGrip(in geo: GeometryProxy) -> some View {
+        let vertical = trayEdge == "leading" || trayEdge == "trailing"
+        Group {
+            if vertical {
+                ToolTray(session: session, room: paneWidth, vertical: true, use: use)
+                    .padding(.vertical, 4)
+                    .board(in: RoundedRectangle.bar)
+            } else {
+                ToolTray(session: session, room: paneWidth, use: use)
+            }
+        }
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(trayDragGesture(in: geo))
         }
         .offset(trayDrag)
+        .accessibilityLabel(Text("长按笔栏拖动到上、下、左、右边"))
+    }
+
+    private var layersButton: some View {
+        Button { showingLayers = true } label: {
+            Label("图层", systemImage: "square.3.layers.3d")
+        }
+        .buttonStyle(.barIcon)
+        .sheet(isPresented: $showingLayers) { OwlLayersPanel(session: session) }
+        .accessibilityIdentifier("editor.layers")
     }
 
     private var owlVideoButton: some View {
@@ -917,6 +990,20 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
+        if !isNarrow {
+            ToolbarItem(placement: .navigationBarLeading) {
+                BarGroup {
+                    undoButtons
+                    AnyView(addMenu)
+                    if PhotoCamera.isAvailable { cameraButton }
+                    recordButton
+                    recordingsButton
+                    owlVideoButton
+                    toolsButton
+                }
+            }
+            .boardBackground()
+        }
         ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44)) }
         if isNarrow {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -937,20 +1024,10 @@ fileprivate struct EditorContent: View {
                 .boardBackground()
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                BarGroup { undoButtons }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.undo = $0 }
-            }
-            .boardBackground()
-            ToolbarItem(placement: .navigationBarTrailing) {
                 BarGroup {
-                    AnyView(addMenu)
-                    if PhotoCamera.isAvailable { cameraButton }
-                    recordButton
-                    recordingsButton
-                    owlVideoButton
-                    toolsButton
                     focusButton
                     tabsToggleButton
+                    layersButton
                     AnyView(exportMenu)
                     AnyView(moreMenu)
                 }
@@ -2017,6 +2094,11 @@ extension EditorContent {
             guard let window, let open = window.openNotebook, !window.goesToItsWindow(notebook, page: page) else { return }
             window.linkReturn = NotebookReturn(origin: id, page: origin, title: session.document.title, destination: notebook)
             open(notebook, page)
+        }
+        session.openRecording = { [weak session] id in
+            guard let session,
+                  let recording = session.recorder.recordings.first(where: { $0.id == id }) else { return }
+            session.recorder.togglePlayback(recording)
         }
         session.openOwlVideoBookmark = { [weak session, weak owlVideos] id in
             guard let session else { return }

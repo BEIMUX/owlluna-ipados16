@@ -186,6 +186,7 @@ final class EditorSession: ObservableObject {
     /// Opens another notebook, at a page if the link names one; the last value is the page the link sits on.
     var openNotebook: ((UUID, UUID?, UUID) -> Void)?
     var openOwlVideoBookmark: ((UUID) -> Void)?
+    var openRecording: ((UUID) -> Void)?
     /// The last page that isn't a whiteboard, for leaving a whiteboard by.
     private var lastPage: UUID?
 
@@ -401,6 +402,7 @@ final class EditorSession: ObservableObject {
         case .web(let url):
             canvas?.select(nil)
             if link.owlVideoLink { if let id = link.owlVideoID { openOwlVideoBookmark?(id) } }
+            else if link.owlRecordingLink { if let id = link.owlRecordingID { openRecording?(id) } }
             else { openURL(url) }
         case .notebook(let notebook, let page, _):
             canvas?.select(nil)
@@ -421,6 +423,13 @@ final class EditorSession: ObservableObject {
         } else {
             go(to: index)
         }
+    }
+
+    func setSelectedLayer(_ layerID: UUID) {
+        updateSelectedItem(actionName: "图层") { item in
+            item.raw["layer"] = .string(layerID.uuidString)
+        }
+        canvas?.refreshItemViews()
     }
 
     func setLinkLabel(_ label: String) {
@@ -579,18 +588,29 @@ final class EditorSession: ObservableObject {
         let blockWidth = max(chipSize.width, image?.size.width ?? 0)
         let blockHeight = chipSize.height + (image.map { 2 + $0.size.height } ?? 0)
         let margin: CGFloat = 44, gap: CGFloat = 18
-        // Marks placed by this version carry a source tag; older ones are
-        // recognised by their chip (and the screenshot under it).
-        let tagged = page.items.filter { $0.source == "owlVideoMark" }
-        let previous = tagged.isEmpty ? page.items.filter { item in
-            if let itemLink = item.link { return itemLink.owlVideoLink }
-            return item.assetFile != nil
-        } : tagged
+        // Append after the last thing on THIS page, whatever it was:
+        // handwriting, something she added, or the previous screenshot.
+        // Other pages never count, so coming back to an early page to add
+        // a screenshot continues from that page's own last content.
+        var candidates: [(left: CGFloat, bottom: CGFloat)] = page.items.map {
+            ($0.center.x - $0.size.width / 2, $0.center.y + $0.size.height / 2)
+        }
+        if let ink = document.loadedInk(page.id), !ink.strokes.isEmpty {
+            let bounds = ink.bounds
+            if bounds.width > 0, bounds.height > 0 {
+                candidates.append((bounds.minX, bounds.maxY))
+            }
+            if let lastStroke = ink.strokes.last {
+                let stroke = lastStroke.renderBounds
+                if stroke.width > 0, stroke.height > 0 {
+                    candidates.append((stroke.minX, stroke.maxY))
+                }
+            }
+        }
         var x = margin, y = margin
-        if let last = previous.max(by: { $0.center.y + $0.size.height / 2 < $1.center.y + $1.size.height / 2 }) {
-            x = min(max(last.center.x - last.size.width / 2, margin),
-                    max(margin, sheet.width - margin - blockWidth))
-            y = last.center.y + last.size.height / 2 + gap
+        if let last = candidates.max(by: { $0.bottom < $1.bottom }) {
+            x = min(max(last.left, margin), max(margin, sheet.width - margin - blockWidth))
+            y = last.bottom + gap
         }
         if y + blockHeight > sheet.height - margin {
             let nextX = x + blockWidth + 28

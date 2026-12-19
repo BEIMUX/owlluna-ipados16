@@ -74,7 +74,7 @@ enum PageLinkArt {
 
     static func compactSize(for title: String) -> CGSize {
         let text = label(title, size: 10.5, color: ArtPalette.ink).size().width.rounded(.up)
-        return CGSize(width: text + 16, height: compactHeight)
+        return CGSize(width: text + 12, height: compactHeight)
     }
 
     /// The size a new link is placed at, wide enough for its title.
@@ -138,8 +138,8 @@ enum PageLinkArt {
                              color: resolved ? ArtPalette.ink : ArtPalette.ink.withAlphaComponent(0.6))
             let line = text.size().height
             UIGraphicsPushContext(ctx)
-            text.draw(with: CGRect(x: rect.minX + 8, y: rect.midY - line / 2,
-                                   width: max(rect.width - 12, 4), height: line),
+            text.draw(with: CGRect(x: rect.minX + 6, y: rect.midY - line / 2,
+                                   width: max(rect.width - 10, 4), height: line),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             UIGraphicsPopContext()
             return

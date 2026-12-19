@@ -143,11 +143,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             localPlayer.removeAllItems()
             localPlayer.insert(AVPlayerItem(url: url), after: nil)
             if autoplay, pendingSeek == nil { localPlayer.playImmediately(atRate: Float(rate)) }
-        case .bilibili(let bvid, let episode):
-            kind = .av
-            isWeb = false
-            let token = loadToken
-            Task { await loadBilibiliNative(bvid: bvid, episode: episode, token: token) }
+        case .bilibili:
+            kind = .bilibili
+            if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
         case .youtube:
             kind = .youtube
             if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
@@ -338,7 +336,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             URLQueryItem(name: "bvid", value: bvid),
             URLQueryItem(name: "page", value: String(episode)),
             URLQueryItem(name: "high_quality", value: "1"),
-            URLQueryItem(name: "danmaku", value: "0"),
+            URLQueryItem(name: "danmaku", value: "1"),
             URLQueryItem(name: "autoplay", value: autoplay ? "1" : "0")
         ]
         if start > 0 { items.append(URLQueryItem(name: "t", value: String(start))) }
@@ -367,9 +365,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
             URLQueryItem(name: "playsinline", value: "1"),
             URLQueryItem(name: "rel", value: "0"),
             URLQueryItem(name: "modestbranding", value: "1"),
-            URLQueryItem(name: "controls", value: "0"),
-            URLQueryItem(name: "disablekb", value: "1"),
-            URLQueryItem(name: "fs", value: "0"),
+            URLQueryItem(name: "controls", value: "1"),
+            URLQueryItem(name: "fs", value: "1"),
             URLQueryItem(name: "iv_load_policy", value: "3"),
             URLQueryItem(name: "autoplay", value: autoplay ? "1" : "0")
         ]
@@ -1001,6 +998,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
 /// are up, swipe = scrub/volume/brightness. Pinch resizes, tap toggles.
 private struct OwlVideoGestureSurface: UIViewRepresentable {
     var onTap: () -> Void
+    var onDoubleTap: () -> Void
     var onLongPress: () -> Void
     var onPan: (_ translation: CGSize, _ start: CGPoint, _ ended: Bool) -> Void
     var onPinch: (_ scale: CGFloat, _ ended: Bool) -> Void
@@ -1010,18 +1008,21 @@ private struct OwlVideoGestureSurface: UIViewRepresentable {
         view.backgroundColor = .clear
         let c = context.coordinator
         let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped))
+        let doubleTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.doubleTapped))
+        doubleTap.numberOfTapsRequired = 2
         let press = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.pressed(_:)))
         press.minimumPressDuration = 0.8
         press.allowableMovement = 12
         let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinched(_:)))
-        for recognizer in [tap, press, pan, pinch] {
+        for recognizer in [tap, doubleTap, press, pan, pinch] {
             recognizer.delegate = c
             view.addGestureRecognizer(recognizer)
         }
         tap.require(toFail: pan)
         tap.require(toFail: press)
+        tap.require(toFail: doubleTap)
         return view
     }
 
@@ -1044,6 +1045,7 @@ private struct OwlVideoGestureSurface: UIViewRepresentable {
         }
 
         @objc func tapped() { parent.onTap() }
+        @objc func doubleTapped() { parent.onDoubleTap() }
 
         @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
             if recognizer.state == .began { parent.onLongPress() }
@@ -1175,12 +1177,10 @@ struct OwlVideoFloatingPlayer: View {
         }
         // Auto-hide while playing; any pause, error or slider drag keeps
         // the controls up. Tapping the video toggles them manually.
-        .task(id: controlsVisible && playback.playing
-              && playback.error == nil && sliderPosition == nil) {
-            guard controlsVisible, playback.playing,
-                  playback.error == nil, sliderPosition == nil else { return }
+        .task(id: controlsVisible && playback.error == nil && sliderPosition == nil) {
+            guard controlsVisible, playback.error == nil, sliderPosition == nil else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if !Task.isCancelled, playback.playing, sliderPosition == nil {
+            if !Task.isCancelled, sliderPosition == nil {
                 withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
             }
         }
@@ -1191,7 +1191,7 @@ struct OwlVideoFloatingPlayer: View {
 
     private func layout(container: CGSize) -> (width: CGFloat, videoHeight: CGFloat, origin: CGPoint) {
         if fullscreen {
-            return (container.width, container.height, .zero)
+            return (container.width, max(container.height - 40, 120), .zero)
         }
         if collapsed {
             let y = min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - 330))
@@ -1221,26 +1221,51 @@ struct OwlVideoFloatingPlayer: View {
                 }
                 .frame(width: frame.width)
             } else {
-                ZStack {
-                    videoArea(height: frame.videoHeight)
-                    OwlVideoGestureSurface(
-                        onTap: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                controlsVisible.toggle()
-                            }
-                        },
-                        onLongPress: { beginMove() },
-                        onPan: { translation, start, ended in
-                            handlePan(translation: translation, start: start,
-                                      ended: ended, container: container, width: frame.width)
-                        },
-                        onPinch: { scale, ended in
-                            handlePinch(scale: scale, ended: ended, container: container)
-                        })
-                    // Corner stretch zones sit under the buttons, so the
-                    // corner buttons stay tappable and the rest of each
-                    // corner still stretches the window.
-                    if !fullscreen {
+                VStack(spacing: 0) {
+                    ZStack {
+                        videoArea(height: frame.videoHeight)
+                        // Gestures live on the upper part of the video so
+                        // the built-in player's own bottom controls
+                        // (subtitles, settings, progress) stay tappable.
+                        OwlVideoGestureSurface(
+                            onTap: {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    controlsVisible.toggle()
+                                }
+                            },
+                            onDoubleTap: { playback.togglePlay() },
+                            onLongPress: { beginMove() },
+                            onPan: { translation, start, ended in
+                                handlePan(translation: translation, start: start,
+                                          ended: ended, container: container, width: frame.width)
+                            },
+                            onPinch: { scale, ended in
+                                handlePinch(scale: scale, ended: ended, container: container)
+                            })
+                        .frame(height: frame.videoHeight * 0.72)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        controlsOverlay(container: container, width: frame.width)
+                            .opacity(controlsVisible ? 1 : 0)
+                            .allowsHitTesting(controlsVisible)
+                        if let swipeIndicator {
+                            Text(swipeIndicator)
+                                .font(.headline.monospacedDigit())
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.black.opacity(0.55), in: Capsule())
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(width: frame.width, height: frame.videoHeight)
+                    // Our buttons sit in their own bar under the video,
+                    // outside the built-in player.
+                    bottomChrome
+                        .frame(width: frame.width)
+                        .background(Color.black)
+                }
+                .overlay {
+                    // Corner stretch zones on top while our controls are
+                    // hidden; tap the video to bring buttons back.
+                    if !fullscreen, !controlsVisible {
                         ZStack {
                             cornerHandle(.topLeading, container: container)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1252,26 +1277,7 @@ struct OwlVideoFloatingPlayer: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         }
                     }
-                    controlsOverlay(container: container, width: frame.width)
-                        .opacity(controlsVisible ? 1 : 0)
-                        .allowsHitTesting(controlsVisible)
-                    // The bottom row (progress, play, screenshot, mark,
-                    // fullscreen) is always on show.
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        bottomChrome
-                    }
-                    .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
-                    if let swipeIndicator {
-                        Text(swipeIndicator)
-                            .font(.headline.monospacedDigit())
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(.black.opacity(0.55), in: Capsule())
-                            .allowsHitTesting(false)
-                    }
                 }
-                .frame(width: frame.width, height: frame.videoHeight)
-            }
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
@@ -1381,8 +1387,7 @@ struct OwlVideoFloatingPlayer: View {
             }
             return
         }
-        // Scrub/volume/brightness only while the controls are up.
-        guard controlsVisible, pinchStartWidth == nil else {
+        guard pinchStartWidth == nil else {
             if ended { swipe = nil; swipeIndicator = nil; sliderPosition = nil }
             return
         }
@@ -1565,7 +1570,7 @@ struct OwlVideoFloatingPlayer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
             }
-            if controlsVisible { progressSlider }
+            if controlsVisible, !playback.isWeb { progressSlider }
             HStack(spacing: 4) {
                 compact("gobackward.10", "后退 10 秒") { playback.jump(by: -10) }
                     .disabled(!playback.ready)
