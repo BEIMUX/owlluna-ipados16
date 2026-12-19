@@ -55,9 +55,8 @@ struct PageNavigator: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            tabContent
+    private var measuredContent: some View {
+        tabContent
             .safeAreaInset(edge: .top, spacing: 0) { if !tabsFitBar, !selecting { tabsRow } }
             .background(Color.desk)
             .background {
@@ -76,6 +75,11 @@ struct PageNavigator: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barRoom = $0 }
+    }
+
+    var body: some View {
+        NavigationStack {
+            measuredContent
             .task(id: document.pages.count) { await session.readContents() }
             .legacyOnChange(of: session.contents, initial: true) { _, entries in
                 var fresh = OutlineFolds(entries)

@@ -46,19 +46,27 @@ struct InkDish: View {
         }
     }
 
+    private var backdrop: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { close() }
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in close() })
+            .accessibilityHidden(true)
+    }
+
+    private func positionedDish(in size: CGSize) -> some View {
+        let foot: CGFloat = session.showsToolTray ? ToolTray.height + ToolTray.gap * 2 + session.zoomPanelLift : 0
+        return dish
+            .scaleEffect(isOut || reduceMotion ? 1 : 0.6)
+            .opacity(isOut ? 1 : 0)
+            .position(Self.centre(for: point, in: size, foot: foot))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let foot: CGFloat = session.showsToolTray ? ToolTray.height + ToolTray.gap * 2 + session.zoomPanelLift : 0
             ZStack {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { close() }
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in close() })
-                    .accessibilityHidden(true)
-                dish
-                    .scaleEffect(isOut || reduceMotion ? 1 : 0.6)
-                    .opacity(isOut ? 1 : 0)
-                    .position(Self.centre(for: point, in: proxy.size, foot: foot))
+                backdrop
+                positionedDish(in: proxy.size)
             }
         }
         .onAppear {
@@ -66,13 +74,7 @@ struct InkDish: View {
         }
     }
 
-    private var dish: some View {
-        let pens = toolbox.shelf.usable, spots = Self.wells(pens.count)
-        return ZStack {
-            Circle().strokeBorder(Color.hairline, lineWidth: 1).frame(width: 128, height: 128)
-            ForEach(Array(pens.enumerated()), id: \.element.id) { index, pen in
-                wellButton(pen, at: index).offset(x: spots[index].x, y: spots[index].y)
-            }
+    private var centreGrid: some View {
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     toolButton(.eraser, "Eraser", symbol: "eraser", identifier: "editor.dish.eraser")
@@ -89,6 +91,17 @@ struct InkDish: View {
                         .accessibilityIdentifier("editor.dish.redo")
                 }
             }
+    }
+
+    private var dish: some View {
+        let pens: [ToolPreset] = toolbox.shelf.usable
+        let spots: [CGPoint] = Self.wells(pens.count)
+        return ZStack {
+            Circle().strokeBorder(Color.hairline, lineWidth: 1).frame(width: 128, height: 128)
+            ForEach(Array(pens.enumerated()), id: \.element.id) { index, pen in
+                wellButton(pen, at: index).offset(x: spots[index].x, y: spots[index].y)
+            }
+            centreGrid
         }
         .frame(width: Self.diameter, height: Self.diameter)
         .board(in: Circle())
