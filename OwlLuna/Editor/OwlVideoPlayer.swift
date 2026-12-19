@@ -405,7 +405,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate {
         playAttempts += 1
         lastPlayAttempt = .now
         _ = await run(bili: "v.play().catch(() => {}); return true",
-                      yt: "v.play().catch(() => {}); return true")
+                      yt: """
+                      const b = document.querySelector('.ytp-large-play-button, button[aria-label^="Play"], button[aria-label^="播放"]');
+                      if (b) b.click();
+                      v.play().catch(() => {}); return true
+                      """)
     }
 
     func setRate(_ speed: Double) {

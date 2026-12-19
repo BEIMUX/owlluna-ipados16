@@ -119,8 +119,8 @@ private extension View {
     /// An icon button's glyph: the icon alone, medium and large.
     func iconGlyph() -> some View {
         labelStyle(.iconOnly)
-            .font(.body.weight(.medium))
-            .imageScale(.large)
+            .font(.subheadline.weight(.medium))
+            .imageScale(.medium)
     }
 
     /// An icon button's hover plate, its cap on text size, and its whole label for the Large Content Viewer.

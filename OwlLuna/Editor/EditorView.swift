@@ -832,7 +832,7 @@ fileprivate struct EditorContent: View {
             Label("图层", systemImage: "square.3.layers.3d")
         }
         .buttonStyle(.barIcon)
-        .sheet(isPresented: $showingLayers) { OwlLayersPanel(session: session) }
+        .popover(isPresented: $showingLayers) { OwlLayersPanel(session: session).frame(width: 360, height: 480) }
         .accessibilityIdentifier("editor.layers")
     }
 

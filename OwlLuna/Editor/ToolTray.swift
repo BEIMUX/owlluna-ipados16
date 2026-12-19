@@ -112,7 +112,7 @@ struct ToolTray: View {
                 Label("笔集合", systemImage: "square.stack.3d.up")
             }
             .buttonStyle(.barIcon)
-            .sheet(isPresented: $showingCollections) { PenCollectionsPanel() }
+            .popover(isPresented: $showingCollections) { PenCollectionsPanel().frame(width: 340, height: 440) }
             .accessibilityIdentifier("editor.tools.collections")
             customiseButton
         }

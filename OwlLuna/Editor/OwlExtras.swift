@@ -373,7 +373,7 @@ struct ZoomToolStrip: View {
         .frame(height: 38)
         .background(Color(red: 0.93, green: 0.93, blue: 0.92))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.12)).frame(height: 0.5) }
-        .sheet(isPresented: $showingCollections) { PenCollectionsPanel() }
+        .popover(isPresented: $showingCollections) { PenCollectionsPanel().frame(width: 340, height: 440) }
     }
 
     private var isPen: Bool {
