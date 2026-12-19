@@ -24,6 +24,7 @@ protocol EditorCanvasControlling: AnyObject {
     func endCrop(keeping: Bool)
     func resetCrop()
     func linksDidChange()
+    func refreshItemViews()
     func showReplay(_ timeline: ReplayTimeline?, at time: TimeInterval)
     func paneBecameActive()
     func setSelectingInk(_ selecting: Bool)
