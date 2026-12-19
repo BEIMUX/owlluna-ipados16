@@ -1278,6 +1278,7 @@ struct OwlVideoFloatingPlayer: View {
                         }
                     }
                 }
+            }
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
