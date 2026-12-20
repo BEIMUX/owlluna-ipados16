@@ -59,7 +59,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: OwlLuna-iPadOS16.6-unsigned-ipa
-          path: OwlLuna-Video-iPadOS16.6-unsigned.ipa
+          path: OwlLuna-original16-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
       - name: Upload build log
