@@ -1,0 +1,143 @@
+import Foundation
+
+/// The image and the seeking link remain ordinary PageItems for older builds.
+/// The link chip alone carries an optional pointer to the image; neither their
+/// order nor the media bookmark/asset identity is part of that relationship.
+struct OwlVideoItemPairs {
+    static let markSource = "owlVideoMark"
+    private let shotsByChip: [UUID: UUID]
+    private let chipsByShot: [UUID: UUID]
+
+    init(_ items: [PageItem]) {
+        let candidates = items.filter { Self.isChip($0) || Self.isScreenshot($0) }
+        guard !candidates.isEmpty else { shotsByChip = [:]; chipsByShot = [:]; return }
+        let distinct = Dictionary(grouping: candidates, by: \.id).compactMapValues { $0.count == 1 ? $0.first : nil }
+        let claims = Dictionary(grouping: distinct.values.filter(Self.isChip).compactMap { chip in
+            chip.owlVideoShotID.map { (shot: $0, chip: chip.id) }
+        }, by: { $0.shot })
+        var shots: [UUID: UUID] = [:], chips: [UUID: UUID] = [:]
+        for (shotID, matches) in claims where matches.count == 1 && distinct[shotID].map(Self.isScreenshot) == true {
+            let chipID = matches[0].chip
+            shots[chipID] = shotID
+            chips[shotID] = chipID
+        }
+
+        // Build18 inserted an unrotated link immediately before its unrotated image:
+        // same left edge, exactly two page points of gap. Don't guess after a
+        // reorder, rotation, resize or separate drag. Reject ambiguous geometry
+        // even if just one of the candidates happens to be adjacent.
+        let legacyChips = Dictionary(grouping: distinct.values.filter { Self.isChip($0) && !$0.hasOwlVideoShotMetadata },
+                                     by: { LegacyCell(Self.chipAnchor($0)) })
+        let legacyShots = Dictionary(grouping: distinct.values.filter { Self.isScreenshot($0) && claims[$0.id] == nil },
+                                     by: { LegacyCell(Self.upperLeft($0)) })
+        for (chip, shot) in zip(items, items.dropFirst()) {
+            guard Self.isChip(chip), !chip.hasOwlVideoShotMetadata, Self.isScreenshot(shot),
+                  distinct[chip.id] != nil, distinct[shot.id] != nil, claims[shot.id] == nil,
+                  Self.legacyGeometry(chip: chip, shot: shot) else { continue }
+            let other = LegacyCell(Self.upperLeft(shot)).neighbors.lazy.flatMap { legacyChips[$0] ?? [] }
+            let images = LegacyCell(Self.chipAnchor(chip)).neighbors.lazy.flatMap { legacyShots[$0] ?? [] }
+            guard other.lazy.filter({ Self.legacyGeometry(chip: $0, shot: shot) }).prefix(2).count == 1,
+                  images.lazy.filter({ Self.legacyGeometry(chip: chip, shot: $0) }).prefix(2).count == 1 else { continue }
+            shots[chip.id] = shot.id
+            chips[shot.id] = chip.id
+        }
+        shotsByChip = shots
+        chipsByShot = chips
+    }
+
+    func screenshot(forChip chip: UUID) -> UUID? { shotsByChip[chip] }
+    func chip(forScreenshot shot: UUID) -> UUID? { chipsByShot[shot] }
+    func companion(of item: UUID) -> UUID? { shotsByChip[item] ?? chipsByShot[item] }
+    /// A cross-page drop is decided by the screenshot's centre. Never let the
+    /// thumbnail go to one page and its chip (which can straddle the edge) to another.
+    func anchor(for item: UUID) -> UUID { shotsByChip[item] ?? item }
+
+    func expanded(_ ids: Set<UUID>) -> Set<UUID> {
+        ids.union(ids.compactMap { companion(of: $0) })
+    }
+
+    /// Writes a known legacy pairing only when placing/editing it, not while
+    /// decoding or viewing a notebook. Newly cloned items point to the clone.
+    func retargeted(_ item: PageItem, copyIDs: [UUID: UUID]? = nil) -> PageItem {
+        var placed = item
+        if let screenshot = screenshot(forChip: item.id) {
+            placed.owlVideoShotID = copyIDs == nil ? screenshot : copyIDs?[screenshot]
+        } else if copyIDs != nil, Self.isChip(item), item.owlVideoShotID != nil {
+            // Malformed/missing partner: a cloned chip must not claim the old ID.
+            placed.owlVideoShotID = nil
+        }
+        if let id = copyIDs?[item.id] {
+            placed.id = id
+            placed.raw["agenda"] = nil
+        }
+        return placed
+    }
+
+    /// A single-item gesture edits the anchor and companion together. Moving
+    /// either moves both; resizing/cropping/rotating the shot tracks its rotated
+    /// top-left bounds while keeping the time label at a readable, fixed size.
+    func arranging(_ changed: PageItem, in items: [PageItem]) -> [PageItem] {
+        guard let previous = items.first(where: { $0.id == changed.id }), previous != changed else { return [] }
+        var result = [retargeted(changed)]
+        guard let otherID = companion(of: changed.id), let original = items.first(where: { $0.id == otherID }) else { return result }
+        var other = retargeted(original)
+        let was = chip(forScreenshot: changed.id) == nil ? previous.center : Self.upperLeft(previous)
+        let now = chip(forScreenshot: changed.id) == nil ? changed.center : Self.upperLeft(changed)
+        other.center = CGPoint(x: other.center.x + now.x - was.x, y: other.center.y + now.y - was.y)
+        result.append(other)
+        return result
+    }
+
+    static func apply(_ replacements: [PageItem], to items: inout [PageItem]) {
+        for item in replacements {
+            if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = item }
+        }
+    }
+
+    private static func isChip(_ item: PageItem) -> Bool {
+        item.source == markSource && item.link?.owlVideoID != nil
+    }
+
+    private static func isScreenshot(_ item: PageItem) -> Bool {
+        item.source == markSource && item.assetFile != nil
+    }
+
+    private static func upperLeft(_ item: PageItem) -> CGPoint {
+        let c = abs(cos(item.rotation)), s = abs(sin(item.rotation))
+        return CGPoint(x: item.center.x - (item.size.width * c + item.size.height * s) / 2,
+                       y: item.center.y - (item.size.width * s + item.size.height * c) / 2)
+    }
+
+    /// One-point buckets keep inference near-linear, even scanning a page with
+    /// hundreds of timestamps. Check neighboring buckets for rounding at edges.
+    private struct LegacyCell: Hashable {
+        let x: CGFloat
+        let y: CGFloat
+
+        init(_ corner: CGPoint) {
+            x = floor(corner.x)
+            y = floor(corner.y)
+        }
+
+        var neighbors: Set<Self> {
+            var cells: Set<Self> = []
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    cells.insert(Self(CGPoint(x: x + CGFloat(dx), y: y + CGFloat(dy))))
+                }
+            }
+            return cells
+        }
+    }
+
+    private static func chipAnchor(_ chip: PageItem) -> CGPoint {
+        let left = upperLeft(chip)
+        return CGPoint(x: left.x, y: left.y + chip.size.height + 2)
+    }
+
+    private static func legacyGeometry(chip: PageItem, shot: PageItem) -> Bool {
+        guard abs(chip.rotation) < 0.0001, abs(shot.rotation) < 0.0001 else { return false }
+        let left = chipAnchor(chip), other = upperLeft(shot)
+        return abs(left.x - other.x) < 0.01 && abs(left.y - other.y) < 0.01
+    }
+}
