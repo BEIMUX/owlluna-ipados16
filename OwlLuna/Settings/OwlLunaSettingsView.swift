@@ -20,7 +20,7 @@ struct OwlLunaSettingsView: View {
     @AppStorage(SettingsKey.scribbleErases) private var scribbleErases = false
     @AppStorage(SettingsKey.scribbleSensitivity) private var scribbleSensitivity: ScribbleSensitivity = .standard
     @AppStorage(SettingsKey.circleSelects) private var circleSelects = true
-    @AppStorage(SettingsKey.pencilDoubleTap) private var pencilDoubleTap: GestureAction = .system
+    @AppStorage(SettingsKey.pencilDoubleTap) private var pencilDoubleTap: GestureAction = .temporaryEraser
     @AppStorage(SettingsKey.pencilSqueeze) private var pencilSqueeze: GestureAction = .system
     @AppStorage(SettingsKey.fingerDoubleTap) private var fingerDoubleTap = FingerTap.doubleTap.initial
     @AppStorage(SettingsKey.twoFingerTap) private var twoFingerTap = FingerTap.twoFingers.initial

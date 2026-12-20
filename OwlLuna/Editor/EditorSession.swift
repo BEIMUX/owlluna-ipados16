@@ -132,6 +132,9 @@ final class EditorSession: ObservableObject {
     @Published var paperIsNight = false
     /// How far the zoom window stands above the foot of the editor's safe area, for the tray to stand on it.
     @Published var zoomPanelLift: CGFloat = 0
+    /// Quick Zoom: a two-finger pinch while a writing tool is in hand temporarily zooms.
+    /// The tool itself never changes, so letting go restores it exactly as it was.
+    @Published var isQuickZooming = false
     /// Tracks this edit's floating toolbar without invalidating the whole editor while it scrolls.
     let textToolbar = TextToolbarAnchor()
     private var sizeSteps: (run: UUID, last: ContinuousClock.Instant)?
@@ -141,6 +144,14 @@ final class EditorSession: ObservableObject {
     @Published var selectedText: String?
     /// The page a link was followed from, while the page it opened is still showing.
     @Published private(set) var linkReturn: UUID?
+    /// Parent pages drilled through to reach the sub-page showing, outermost first.
+    /// Empty on an ordinary page; the return bar steps back up one level at a time.
+    @Published var subpageTrail: [UUID] = []
+    /// A table double-tapped on the page, waiting for its editor panel. The chrome opens it and clears this.
+    @Published var tableEditRequest: UUID?
+    /// The ⓘ disclosure after a loop selected ink or a rough shape was tidied (ZoomNotes):
+    /// it offers the other readings of the same stroke until writing goes on.
+    @Published var shapeDisclosure: OwlShapeDisclosure?
     /// Views settled at, for stepping back and forward (ZoomNotes view rewind). Not saved.
     @Published private(set) var viewHistory = OwlViewHistory()
     /// A restore is under way; the settling it causes must not record itself as a new view.
@@ -207,6 +218,8 @@ final class EditorSession: ObservableObject {
     /// Opens another notebook, at a page if the link names one; the last value is the page the link sits on.
     var openNotebook: ((UUID, UUID?, UUID) -> Void)?
     var openOwlVideoBookmark: ((UUID) -> Void)?
+    /// Plays a local video object placed on a page (its poster was tapped).
+    var openOwlLocalVideo: ((PageItem) -> Void)?
     var openRecording: ((UUID) -> Void)?
     /// The last page that isn't a whiteboard, for leaving a whiteboard by.
     private var lastPage: UUID?
@@ -247,6 +260,11 @@ final class EditorSession: ObservableObject {
         guard index != currentPage else { return }
         currentPage = index
         linkReturn = nil
+        // Landing back on an ancestor page by any route ends the drill-in below it.
+        if document.pages.indices.contains(index),
+           let ancestor = subpageTrail.lastIndex(of: document.pages[index].id) {
+            subpageTrail = Array(subpageTrail[..<ancestor])
+        }
         document.noteCurrentPage(index)
         notePage(index)
     }
@@ -642,6 +660,24 @@ final class EditorSession: ObservableObject {
         setTextPlacement(!isEditingText)
     }
 
+    /// Double-tapping an object starts a text box the same size, centred on it (ZoomNotes):
+    /// a draft until words are typed, so backing out leaves the page as it was.
+    func beginTextOver(_ item: PageItem, onPage pageID: UUID) {
+        guard !document.isReadOnly, !isEditingText, document.index(of: pageID) != nil, let canvas else { return }
+        var draft = PageItem(content: .text(TextBox(string: "")), center: item.center,
+                             size: CGSize(width: max(item.size.width, PageItem.minimumWidth),
+                                          height: max(item.size.height, 28)),
+                             rotation: item.rotation)
+        tagCurrentLayer(&draft)
+        textDraft = draft
+        canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
+        canvas.editText()
+        if !isEditingText {
+            textDraft = nil
+            canvas.select(nil)
+        }
+    }
+
     func clearTextDraft() { textDraft = nil }
 
     func draftItem(_ id: UUID) -> PageItem? {
@@ -680,7 +716,8 @@ final class EditorSession: ObservableObject {
 
     /// Places a new item and selects it: where it was dropped, or in the middle of what's showing of the current page.
     func addItem(_ content: PageItem.Content, size: CGSize, onPage index: Int? = nil, at point: CGPoint? = nil,
-                 actionName: String = String(localized: "Add to Page"), source: String? = nil) {
+                 actionName: String = String(localized: "Add to Page"), source: String? = nil,
+                 configure: (inout PageItem) -> Void = { _ in }) {
         let index = index ?? currentPage
         guard !document.isReadOnly, document.pages.indices.contains(index) else { return }
         let page = document.pages[index]
@@ -694,6 +731,7 @@ final class EditorSession: ObservableObject {
         }
         var item = PageItem(content: content, center: centre, size: size)
         item.source = source
+        configure(&item)
         tagCurrentLayer(&item)
         document.updateItems(onPage: page.id, actionName: actionName) { $0.append(item) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: item.id))
@@ -714,6 +752,30 @@ final class EditorSession: ObservableObject {
         let fit = min(page.width * 0.55 / picture.size.width, page.height * 0.4 / picture.size.height)
         addItem(.image(file: file), size: CGSize(width: (picture.size.width * fit).rounded(), height: (picture.size.height * fit).rounded()),
                 onPage: index, at: point)
+    }
+
+    /// A local video placed on the page like a picture: `poster` is its thumbnail, and the item carries the
+    /// movie's asset name so tapping it plays. Selected on landing, ready to drag or resize; no timestamp
+    /// chip and no link is made for it. False when the page is gone or read-only.
+    @discardableResult
+    func addLocalVideoItem(poster: UIImage, videoFile: String, sourceID: UUID, title: String,
+                           duration: Double?, pageID: UUID) async throws -> Bool {
+        guard !document.isReadOnly, document.index(of: pageID) != nil else { return false }
+        let stored = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(poster) }.value
+        guard !document.isReadOnly, let index = document.index(of: pageID) else { return false }
+        let file = try await document.package.writeAsset(stored.data, ext: stored.ext)
+        guard !document.isReadOnly, let index = document.index(of: pageID) else { return false }
+        let page = document.pages[index].sheetSize
+        let fit = min(page.width * 0.55 / stored.size.width, page.height * 0.4 / stored.size.height)
+        addItem(.image(file: file),
+                size: CGSize(width: (stored.size.width * fit).rounded(), height: (stored.size.height * fit).rounded()),
+                onPage: index, actionName: "添加相册视频") { item in
+            item.localVideoFile = videoFile
+            item.localVideoSourceID = sourceID
+            item.localVideoTitle = title
+            item.localVideoDuration = duration
+        }
+        return true
     }
 
     /// A video timestamp chip, with its screenshot tight underneath when

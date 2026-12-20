@@ -94,8 +94,8 @@ struct PenOptions: View {
                      input: (pen.width, ToolPreset.widths(of: ink), false, { width in
                          toolbox.changePen(id) { $0.width = width }
                      }))
-            if pen.width == 0 {
-                Text("0 表示极细线，不是透明笔。")
+            if pen.width <= ToolPreset.minimumWidth(of: ink) + 0.000_001 {
+                Text("已是最小有效宽度：书写时与松手后的粗细一致。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
             }
             // The slider moves in single percentage points; the number field can enter values directly.

@@ -61,13 +61,27 @@ struct ToolTray: View {
     }
 
     var body: some View {
-        if vertical {
-            if dockEdge != nil { dockedColumn } else { column }
-        } else if inBand {
-            row
-        } else {
-            tray
+        Group {
+            if vertical {
+                if dockEdge != nil { dockedColumn } else { column }
+            } else if inBand {
+                row
+            } else {
+                tray
+            }
         }
+        .overlay(alignment: .topTrailing) {
+            if session.isQuickZooming {
+                Label("缩放", systemImage: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.onPrimaryCloth)
+                    .padding(.horizontal, Space.x2).padding(.vertical, Space.x1)
+                    .background(Color.primaryCloth, in: Capsule())
+                    .offset(x: Space.x2, y: -Space.x3)
+                    .accessibilityIdentifier("editor.tools.quickZoom")
+            }
+        }
+        .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.isQuickZooming)
     }
 
     /// The pens scroll when the column is too short for them all.
@@ -313,7 +327,7 @@ struct ToolTray: View {
     }
 
     private func penButton(_ pen: ToolPreset, at index: Int, of count: Int) -> some View {
-        let inHand = toolbox.choice == .pen(pen.id), name = pen.name(light: InkStyle.inkIsLight(session))
+        let inHand = toolbox.choice == .pen(pen.id) && !session.isQuickZooming, name = pen.name(light: InkStyle.inkIsLight(session))
         // The pen in hand opens; any other is taken up.
         return Button { if inHand { editing = pen.id } else { take(.pen(pen.id), named: name) } } label: {
             ToolSwatch(preset: pen, inUse: inHand, onDark: session.inkIsLight, turned: session.paperIsNight)
@@ -371,7 +385,7 @@ struct ToolTray: View {
     // MARK: Eraser, lasso and shortcuts
 
     private var eraserButton: some View {
-        let inHand = toolbox.choice == .eraser
+        let inHand = toolbox.choice == .eraser && !session.isQuickZooming
         return Button { if inHand { editingEraser = true } else { take(.eraser, named: String(localized: "Eraser")) } } label: {
             Label("Eraser", systemImage: "eraser")
         }
@@ -394,14 +408,21 @@ struct ToolTray: View {
     }
 
     private var lassoButton: some View {
-        let inHand = toolbox.choice == .lasso
+        let inHand = toolbox.choice == .lasso && !session.isQuickZooming
+        // Tap takes it up; tapping again (or holding) opens its settings, as with the pen and eraser.
         return Button {
-            take(.lasso, named: String(localized: "Lasso"))
-            showingLassoOptions = true
+            if toolbox.choice == .lasso { showingLassoOptions = true }
+            else { take(.lasso, named: String(localized: "Lasso")) }
         } label: { Label("Lasso", systemImage: "lasso") }
         .buttonStyle(TrayIconStyle(isOn: inHand))
+        .toolHold {
+            take(.lasso, named: String(localized: "Lasso"))
+            showingLassoOptions = true
+        }
         .panel("套索设置", isPresented: $showingLassoOptions) { OwlLassoOptions() }
         .accessibilityAddTraits(inHand ? .isSelected : [])
+        .accessibilityHint(Text("再点一次打开套索设置"))
+        .accessibilityActions { Button("套索设置") { showingLassoOptions = true } }
         .accessibilityIdentifier("editor.tools.lasso")
     }
 
@@ -441,9 +462,16 @@ struct ToolTray: View {
                     .presentationBackground(Color.board)
                     .presentationCompactAdaptation(.popover)
             }
+            .popover(isPresented: Binding(get: { reassigning == extra },
+                                           set: { if !$0, reassigning == extra { reassigning = nil } })) {
+                toolGrid(replacing: extra)
+            }
             .accessibilityAddTraits(collectionsVisible ? .isSelected : [])
             .accessibilityHint(Text("轻点显示当前集合，长按管理集合"))
-            .accessibilityActions { Button("管理笔集合") { showingCollections = true } }
+            .accessibilityActions {
+                Button("管理笔集合") { showingCollections = true }
+                Button("换这个按钮的工具") { reassigning = extra }
+            }
     }
 
     private func styledShortcut(_ extra: ToolExtra, on: Bool, action: @escaping () -> Void) -> some View {

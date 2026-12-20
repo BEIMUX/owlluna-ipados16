@@ -90,25 +90,50 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
                 blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: CGFloat(color & 0xFF) / 255)
     }
 
-    /// Existing fineliner behaviour predates the adjustable lower endpoint.
-    static let finestFineliner = 0.25
+    /// The narrowest width that still draws a continuous line live *and* landed. PencilKit clamps a live tool to
+    /// its native lower bound, so anything narrower used to write at that bound and only shrink to the set width
+    /// when the stroke landed. Textured inks need more room again: a pencil or crayon under about 2 and a
+    /// highlighter chisel under about 6 break up into dots, live and in the even-highlight wash alike.
+    static func minimumWidth(of ink: PKInkingTool.InkType) -> Double {
+        let native = Double(ink.validWidthRange.lowerBound)
+        switch OwlInkKind(ink) {
+        case .pencil, .crayon, .watercolor: return max(native, 2)
+        case .marker: return max(native, 6)
+        default: return max(native, 0.5)
+        }
+    }
 
-    /// The preset's continuous range; storing zero doesn't result in an invisible or invalid PencilKit tool.
+    /// The preset's continuous range, from the narrowest width that draws as set to PencilKit's broadest.
     static func widths(of ink: PKInkingTool.InkType) -> ClosedRange<Double> {
-        0...Double(ink.validWidthRange.upperBound)
+        minimumWidth(of: ink)...Double(ink.validWidthRange.upperBound)
     }
 
-    /// Use the smallest supported native stroke for the zero (hairline) end of the control.
-    /// Preserve OwlLuna's existing finer monoline range on newer systems.
-    static func drawingWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
-        let native = ink.validWidthRange
-        let lower = OwlInkKind(ink) == .monoline ? min(Double(native.lowerBound), finestFineliner) : Double(native.lowerBound)
-        return CGFloat(min(max(width.isFinite ? width : lower, max(0.01, lower)), Double(native.upperBound)))
+    /// The width a stroke is actually drawn at, live and landed alike: the set width kept inside `widths(of:)`,
+    /// with the floor following the zoom. Zoomed out (`zoom` screen points per page point below 1) the floor
+    /// rises so the narrowest line still covers `minimumWidth` on screen instead of thinning into dots; it never
+    /// drops below the floor itself, so zooming in never makes the set width draw narrower than it lands.
+    static func drawingWidth(_ width: Double, for ink: PKInkingTool.InkType, zoom: CGFloat = 1) -> CGFloat {
+        let range = widths(of: ink)
+        let follow = zoom.isFinite && zoom > 0 ? min(range.lowerBound / Double(zoom), range.lowerBound * 3) : range.lowerBound
+        let floor = max(range.lowerBound, follow)
+        return CGFloat(min(max(width.isFinite ? width : floor, floor), range.upperBound))
     }
 
-    var tool: PKInkingTool? {
+    /// This pen with its width kept inside the range that draws as set; older saves below the floor come up to it.
+    var withDrawableWidth: ToolPreset {
+        guard let inkType else { return self }
+        var copy = self
+        let range = Self.widths(of: inkType)
+        copy.width = min(max(width.isFinite ? width : range.lowerBound, range.lowerBound), range.upperBound)
+        return copy
+    }
+
+    var tool: PKInkingTool? { tool(zoom: 1) }
+
+    /// The tool as a canvas at `zoom` screen points per page point takes it.
+    func tool(zoom: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
-        return PKInkingTool(inkType, color: uiColor, width: Self.drawingWidth(width, for: inkType))
+        return PKInkingTool(inkType, color: uiColor, width: Self.drawingWidth(width, for: inkType, zoom: zoom))
     }
 
     var widthName: String { width.formatted(.number.precision(.fractionLength(0...(width < 1 ? 3 : 2)))) }
@@ -116,7 +141,7 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// Where the width lies in what this kind of ink allows, from 0 to 1.
     var widthFraction: Double {
         guard let range = inkType.map(Self.widths(of:)), range.upperBound > range.lowerBound else { return 0.5 }
-        return min(max((width.isFinite ? width : 0) / range.upperBound, 0), 1)
+        return min(max(((width.isFinite ? width : range.lowerBound) - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
     }
 
     /// The same tool, whichever one of them was saved.
@@ -279,7 +304,7 @@ final class ToolShelf: ObservableObject {
         if LaunchOptions.arguments.contains("-freshToolPresets") { store = nil }
         #endif
         self.defaults = store
-        presets = store?.data(forKey: SettingsKey.toolPresets).flatMap { try? JSONDecoder().decode([ToolPreset].self, from: $0) } ?? Self.starters
+        presets = (store?.data(forKey: SettingsKey.toolPresets).flatMap { try? JSONDecoder().decode([ToolPreset].self, from: $0) } ?? Self.starters).map(\.withDrawableWidth)
         changedAt = store?.object(forKey: SettingsKey.toolPresetsChangedAt) as? Date
     }
 
@@ -290,7 +315,7 @@ final class ToolShelf: ObservableObject {
     @discardableResult
     func take(_ pens: SyncedPens, since: Date?) -> Bool {
         guard changedAt == since, pens.presets.contains(where: { $0.inkType != nil }) else { return false }
-        presets = pens.presets
+        presets = pens.presets.map(\.withDrawableWidth)
         changedAt = pens.changedAt
         write()
         return true
@@ -317,6 +342,7 @@ final class ToolShelf: ObservableObject {
         var changed = presets[index]
         change(&changed)
         changed.id = id
+        changed = changed.withDrawableWidth
         guard changed != presets[index], changed.inkType != nil else { return }
         presets[index] = changed
         save()
@@ -427,13 +453,14 @@ extension Eraser {
 enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
     case picture, text, sticker, link, tape, ruler, zoomWindow, typing, shapes
     case layers, penCollections, penColor, video
+    case table, subpage, symbols
     var id: String { rawValue }
 
     static let starters: [ToolExtra] = [.picture, .text, .layers]
     /// The Tools card's first run: helpers that stay on until they are turned off.
     static let helpers: [ToolExtra] = [.ruler, .shapes, .typing, .zoomWindow]
     /// Its second run: things put on the page.
-    static let additions: [ToolExtra] = [.picture, .text, .sticker, .link, .tape]
+    static let additions: [ToolExtra] = [.picture, .text, .sticker, .link, .tape, .table, .subpage, .symbols]
 
     /// The ruler, the shapes and Handwriting to Text change what the pen does while they are on.
     var changesThePen: Bool { self == .ruler || self == .shapes || self == .typing }
@@ -453,6 +480,9 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
         case .penCollections: String(localized: "笔集合")
         case .penColor: String(localized: "笔颜色")
         case .video: String(localized: "视频")
+        case .table: String(localized: "表格")
+        case .subpage: String(localized: "子页面")
+        case .symbols: String(localized: "符号库")
         }
     }
 
@@ -471,6 +501,9 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
         case .penCollections: "pencil.tip.crop.circle"
         case .penColor: "paintpalette"
         case .video: "film"
+        case .table: "tablecells"
+        case .subpage: "doc.on.doc"
+        case .symbols: "face.smiling"
         }
     }
 }
@@ -577,6 +610,7 @@ final class Toolbox: ObservableObject {
     /// Take up a pen from a collection without adding it to the main tray.
     func takeExternal(_ preset: ToolPreset) {
         guard preset.inkType != nil else { return }
+        let preset = preset.withDrawableWidth
         let changed = externalPens[preset.id] != preset
         externalPens[preset.id] = preset
         if choice == .pen(preset.id) {
@@ -594,17 +628,54 @@ final class Toolbox: ObservableObject {
     }
 
     /// The tool in hand, as a canvas takes it.
-    var tool: PKTool {
+    var tool: PKTool { tool(zoom: 1) }
+
+    /// The tool in hand for a canvas showing `zoom` screen points per page point, so a narrow pen's floor
+    /// follows the zoom (see `ToolPreset.drawingWidth`).
+    func tool(zoom: CGFloat) -> PKTool {
         switch choice {
-        case .pen: pen?.tool ?? PKInkingTool(.pen)
+        case .pen: pen?.tool(zoom: zoom) ?? PKInkingTool(.pen)
         case .eraser: eraser.tool
         case .lasso: PKLassoTool()
         }
     }
 
+    /// The pen to go back to when a temporary eraser is done: set only while the eraser was taken up by the
+    /// double-tap gesture, never by picking it in the tray.
+    private(set) var temporaryEraserReturn: ToolChoice?
+
+    var isTemporaryEraser: Bool { temporaryEraserReturn != nil && choice == .eraser }
+
+    /// Double-tap: take up the eraser for one rub, or, already on it temporarily, go straight back to the pen
+    /// that was in hand. Returns true when the eraser is now in hand temporarily.
+    @discardableResult
+    func toggleTemporaryEraser() -> Bool {
+        if isTemporaryEraser {
+            finishTemporaryEraser()
+            return false
+        }
+        guard choice != .eraser else { return false }
+        temporaryEraserReturn = choice
+        take(.eraser)
+        return isTemporaryEraser
+    }
+
+    /// The rub is over (the Pencil lifted, or a second double-tap): back to the pen that was in hand before.
+    func finishTemporaryEraser() {
+        guard let back = temporaryEraserReturn else { return }
+        temporaryEraserReturn = nil
+        if choice == .eraser { take(back) }
+    }
+
     func take(_ new: ToolChoice) {
         if case .pen(let id) = new, !shelf.usable.contains(where: { $0.id == id }), externalPens[id] == nil { return }
-        guard new != choice else { return }
+        guard new != choice else {
+            // Picking the eraser in the tray while it is only temporary makes it stay.
+            if new == .eraser { temporaryEraserReturn = nil }
+            return
+        }
+        // Any deliberate tool change ends a temporary eraser; `toggleTemporaryEraser` sets its return first.
+        if new != .eraser { temporaryEraserReturn = nil }
         if case .pen(let id) = choice { lastPen = id }
         memory.select(new, isEraser: new == .eraser)
         // A shape is drawn in a pen's ink.
@@ -619,6 +690,7 @@ final class Toolbox: ObservableObject {
             shelf.change(id, change)
         } else if var value = externalPens[id] {
             change(&value)
+            value = value.withDrawableWidth
             guard value.inkType != nil, value != externalPens[id] else { return }
             objectWillChange.send()
             externalPens[id] = value
@@ -656,6 +728,7 @@ final class Toolbox: ObservableObject {
     func resetPens() {
         let hadPen = choice != .eraser && choice != .lasso
         shelf.reset()
+        temporaryEraserReturn = nil
         lastPen = nil
         memory = PencilToolMemory()
         if let first = shelf.usable.first {
@@ -682,7 +755,7 @@ final class Toolbox: ObservableObject {
         case .shapes: shape != nil
         case .typing: typesHandwriting
         case .zoomWindow: zoomWindowOpen
-        case .picture, .text, .sticker, .link, .tape, .layers, .penCollections, .penColor, .video: false
+        case .picture, .text, .sticker, .link, .tape, .layers, .penCollections, .penColor, .video, .table, .subpage, .symbols: false
         }
     }
 

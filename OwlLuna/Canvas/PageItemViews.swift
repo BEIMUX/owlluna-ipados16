@@ -10,6 +10,8 @@ final class PageItemView: UIView {
     private let picture = CALayer()
     /// Where a sticker, text box, link or tape is drawn. A picture has none.
     private var art: ItemArtView?
+    /// The play badge over a placed local video's poster.
+    private var badge: ItemArtView?
     private var onDark = false
     private var linkTitle = ""
     private var linkResolved = true
@@ -41,6 +43,8 @@ final class PageItemView: UIView {
     func update(_ newItem: PageItem, onDark: Bool = false, links: LinkTitles = LinkTitles(), lifted: Bool = false) {
         let title = newItem.link.map(links.title(for:)) ?? "", resolved = newItem.link.map(links.resolves) ?? true
         let changed = newItem.content != item.content || onDark != self.onDark || title != linkTitle || resolved != linkResolved || lifted != isLifted
+            || newItem.localVideoFile != item.localVideoFile || newItem.localVideoDuration != item.localVideoDuration
+            || newItem.attachedLink != item.attachedLink || newItem.subpageTitle != item.subpageTitle
         item = newItem
         isHidden = OwlLayers.isHidden(newItem)
         alpha = CGFloat(OwlLayers.opacity(of: newItem))
@@ -63,6 +67,8 @@ final class PageItemView: UIView {
         }
         art?.frame = bounds
         art?.fitScale()
+        badge?.frame = bounds
+        badge?.fitScale()
     }
 
     /// The picture as shown, the whole file, for cropping it without reading it again.
@@ -93,6 +99,9 @@ final class PageItemView: UIView {
             picture.contents = nil
             loadedFile = nil
             showArt()
+        } else if item.attachedLink != nil {
+            // A picture with a link attached still needs its badge drawn over it.
+            showArt()
         } else {
             art?.removeFromSuperview()
             art = nil
@@ -101,7 +110,16 @@ final class PageItemView: UIView {
         case .sticker:
             accessibilityLabel = item.sticker.map { String(localized: "Sticker, \($0.displayName)") } ?? String(localized: "Sticker")
         case .image(let file):
-            accessibilityLabel = item.source == nil ? String(localized: "Picture") : String(localized: "Sticker")
+            if item.isLocalVideo {
+                accessibilityLabel = String(localized: "视频，\(item.localVideoTitle ?? "相册视频")")
+                accessibilityHint = String(localized: "点按播放。长按可移动或缩放。")
+                accessibilityTraits = .button
+                showBadge()
+            } else {
+                badge?.removeFromSuperview()
+                badge = nil
+                accessibilityLabel = item.source == nil ? String(localized: "Picture") : String(localized: "Sticker")
+            }
             guard file != loadedFile else { return }
             loadedFile = file
             let assets = assets
@@ -137,6 +155,14 @@ final class PageItemView: UIView {
                 accessibilityLabel = String(localized: "Web link, \(linkTitle)")
                 accessibilityHint = String(localized: "Opens the address in your browser. Touch and hold to move or resize.")
             }
+        case .table(let table):
+            accessibilityLabel = String(localized: "表格，\(table.rows) 行 \(table.cols) 列")
+            accessibilityHint = String(localized: "双击编辑表格。长按移动或调整大小。")
+            accessibilityTraits = .button
+        case .subpage:
+            accessibilityLabel = String(localized: "子页面，\(item.subpageTitle.isEmpty ? String(localized: "未命名") : item.subpageTitle)")
+            accessibilityHint = String(localized: "双击进入子页面。长按移动或调整大小。")
+            accessibilityTraits = .button
         case .tape:
             accessibilityLabel = String(localized: "Study tape")
             accessibilityValue = isLifted ? String(localized: "Lifted") : String(localized: "Covering")
@@ -145,6 +171,20 @@ final class PageItemView: UIView {
         case .unknown:
             isAccessibilityElement = false
         }
+    }
+
+    private func showBadge() {
+        if badge == nil {
+            let badge = ItemArtView(frame: bounds)
+            badge.paint = { [weak self] ctx, rect in
+                guard let self else { return }
+                OwlLocalVideoBadge.draw(in: ctx, rect: rect, duration: self.item.localVideoDurationLabel)
+            }
+            addSubview(badge)
+            self.badge = badge
+            badge.fitScale()
+        }
+        badge?.setNeedsDisplay()
     }
 
     private func showArt() {
@@ -159,6 +199,25 @@ final class PageItemView: UIView {
     }
 
     private func drawArt(in ctx: CGContext, rect: CGRect) {
+        ctx.saveGState()
+        defer {
+            ctx.restoreGState()
+            if item.attachedLink != nil {
+                let unit = rect.width / max(item.size.width, 1)
+                let badge = CGRect(x: rect.maxX - 18 * unit, y: rect.minY, width: 18 * unit, height: 18 * unit)
+                ctx.setFillColor(ArtPalette.mustard.cgColor)
+                ctx.fillEllipse(in: badge.insetBy(dx: unit, dy: unit))
+                ctx.setStrokeColor(ArtPalette.ink.cgColor)
+                ctx.setLineWidth(1.4 * unit)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: badge.minX + 5.5 * unit, y: badge.maxY - 5.5 * unit))
+                ctx.addLine(to: CGPoint(x: badge.maxX - 5.5 * unit, y: badge.minY + 5.5 * unit))
+                ctx.move(to: CGPoint(x: badge.maxX - 9 * unit, y: badge.minY + 5 * unit))
+                ctx.addLine(to: CGPoint(x: badge.maxX - 5 * unit, y: badge.minY + 5 * unit))
+                ctx.addLine(to: CGPoint(x: badge.maxX - 5 * unit, y: badge.minY + 9 * unit))
+                ctx.strokePath()
+            }
+        }
         switch item.content {
         case .sticker:
             item.sticker?.draw(in: ctx, rect: rect)
@@ -172,6 +231,10 @@ final class PageItemView: UIView {
             PageLinkArt.draw(title: linkTitle, kind: link.kind, resolved: linkResolved,
                              compact: link.owlVideoLink || link.owlRecordingLink, recording: link.owlRecordingLink,
                              compactScale: rect.width / max(item.size.width, 1), in: ctx, rect: rect)
+        case .table(let table):
+            OwlTableArt.draw(table, in: ctx, rect: rect)
+        case .subpage:
+            OwlSubpageArt.draw(title: item.subpageTitle, resolved: true, in: ctx, rect: rect)
         case .tape(let color):
             TapeArt.draw(color, lifted: isLifted, in: ctx, rect: rect)
         case .image, .unknown:

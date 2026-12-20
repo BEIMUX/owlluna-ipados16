@@ -181,6 +181,24 @@ final class OwlNotebookVideo: ObservableObject {
              actualYouTubeVideoID: mark.videoID)
     }
 
+    /// Plays a local video object placed on a page, in the floating player. The library source is reused when
+    /// it is still there; if it was deleted from the video list, the object still carries the movie's file, so
+    /// the source is put back (same id) rather than the tap doing nothing.
+    func openLocalVideo(_ item: PageItem, document: NotebookDocument) {
+        guard let file = item.localVideoFile else { return }
+        let library = document.manifest.owlVideoLibrary
+        if let source = library?.sources.first(where: { $0.id == item.localVideoSourceID })
+            ?? library?.sources.first(where: { if case .local(let name) = $0.location { return name == file }; return false }) {
+            open(source, document: document)
+            return
+        }
+        let source = OwlVideoSource(id: item.localVideoSourceID ?? UUID(),
+                                    title: item.localVideoTitle ?? "相册视频",
+                                    location: .local(filename: file), customTitle: true)
+        _ = change(document) { $0.sources.append(source) }
+        open(source, document: document)
+    }
+
     // MARK: Metadata (real title + full part list)
 
     private func needsMetadata(_ source: OwlVideoSource) -> Bool {
@@ -482,34 +500,55 @@ final class OwlNotebookVideo: ObservableObject {
                 issue = "选择视频时所在的页面已不能编辑。"
                 return
             }
+            // A Photos movie lands on the page as a video object, like a
+            // picture: poster thumbnail with a play badge, draggable and
+            // resizable, tap to play. It is not a timestamp chip and not a
+            // link — those stay for Bilibili/YouTube and 记时间点. The
+            // library source is kept so the floating player and 记时间点
+            // file against the same video.
+            let duration = try? await asset.load(.duration).seconds
+            let poster = await Self.posterFrame(of: asset, duration: duration)
             let file = try await document.package.importAsset(from: movie.url, ext: movie.url.pathExtension)
             let source = try OwlVideoSource.local(filename: file, title: movie.title)
-            let mark = OwlVideoBookmark(sourceID: source.id, milliseconds: 0, pageID: pageID,
-                                        label: source.displayTitle, isVideoPlacement: true)
             guard document.index(of: pageID) != nil,
-                  change(document, { $0.sources.append(source); $0.bookmarks.append(mark) }) else {
+                  change(document, { $0.sources.append(source) }) else {
                 issue = "原页面已不可写，没有导入视频。"
                 return
             }
-            let link = PageLink.owlVideo(mark.id, label: mark.chipLabel)
-            let placed = (try? await session.addVideoMark(picture: nil, link: link, pageID: pageID,
-                                                          actionName: "添加相册视频")) ?? false
+            let placed = (try? await session.addLocalVideoItem(
+                poster: poster, videoFile: file, sourceID: source.id,
+                title: source.displayTitle, duration: duration, pageID: pageID)) ?? false
             if !placed {
-                _ = change(document) {
-                    $0.sources.removeAll { $0.id == source.id }
-                    $0.bookmarks.removeAll { $0.id == mark.id }
-                }
+                _ = change(document) { $0.sources.removeAll { $0.id == source.id } }
                 issue = "未能在原页面插入视频。"
-            } else if document.pages.indices.contains(session.currentPage),
-                      document.pages[session.currentPage].id == pageID {
-                LegacyAccessibility.Announcement("相册视频已添加到当前页").post()
-                // Like file/link imports, open the player: the chip alone can
-                // land below the visible part of the page, which reads as
-                // "adding the video did nothing".
-                open(source, document: document)
+            } else {
+                LegacyAccessibility.Announcement("相册视频已添加到页面，点它播放").post()
             }
         } catch {
             issue = "导入相册视频失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// The poster's frame for a placed video object: a moment in, so a black
+    /// opening frame doesn't become the thumbnail. A plain dark plate when
+    /// no frame can be read — the object still plays.
+    private static func posterFrame(of asset: AVURLAsset, duration: Double?) async -> UIImage {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+        generator.requestedTimeToleranceBefore = .positiveInfinity
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+        let at = CMTime(seconds: min(0.5, max((duration ?? 1) / 2, 0)), preferredTimescale: 600)
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: at)]) { [generator] _, image, _, _, _ in
+                _ = generator
+                continuation.resume(returning: image)
+            }
+        }
+        if let image { return UIImage(cgImage: image) }
+        return UIGraphicsImageRenderer(size: CGSize(width: 1280, height: 720)).image { context in
+            UIColor(white: 0.12, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1280, height: 720))
         }
     }
 

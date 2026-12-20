@@ -133,7 +133,11 @@ extension NotebookDocument {
     }
 
     /// Thumbnail reflecting unsaved ink when the page is in memory, otherwise the cached saved one.
+    /// Master-layer objects show on every page, thumbnails included; injecting them changes the
+    /// appearance key, so a master change isn't served a stale cached thumbnail.
     func thumbnail(for page: NotebookPage, night: Bool = false) async -> UIImage? {
+        var page = page
+        page.items = OwlLayers.displayedItems(of: page, masterItems: OwlLayers.masterItems(in: pages))
         if hasUnsavedInk(page.id), let ink = loadedInk(page.id) {
             let assets = package.assetsDirectory
             return await Task.detached(priority: .utility) { PageThumbnailer.render(page: page, ink: ink, assets: assets, night: night) }.value

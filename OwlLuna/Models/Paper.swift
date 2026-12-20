@@ -112,4 +112,20 @@ enum PageSize: String, Codable, CaseIterable, Identifiable {
         case .widescreen: CGSize(width: 960, height: 540)
         }
     }
+
+    /// The same sheet turned: portrait has the short side across, landscape the long side.
+    /// Widescreen's stored points are already landscape, so turning it gives 540×960.
+    func points(landscape: Bool) -> CGSize {
+        let short = min(points.width, points.height), long = max(points.width, points.height)
+        return landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
+    }
+
+    /// The named size and orientation a page's points already are, if they are one.
+    static func matching(_ size: CGSize) -> (size: PageSize, landscape: Bool)? {
+        for candidate in allCases {
+            if candidate.points(landscape: false) == size { return (candidate, false) }
+            if candidate.points(landscape: true) == size { return (candidate, true) }
+        }
+        return nil
+    }
 }

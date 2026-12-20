@@ -44,6 +44,21 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var endPullFalls = false
     /// How fast the finger was moving along the pull as it lifted, in points a second.
     private var endPullLift: CGFloat = 0
+    /// Dragging a page edge toward the screen's midline: the neighbouring page fades in, and
+    /// letting go once the edge has crossed the midline (preview fully opaque) turns to it.
+    private struct EdgeDrag {
+        var from: Int
+        var target: Int?
+        var forward: Bool?
+        /// Screen x of the dragged edge when the drag began.
+        var startEdgeX: CGFloat = 0
+        var startOffset: CGPoint
+        var pageRect: CGRect
+        var engaged = false
+        var progress: CGFloat = 0
+    }
+    private var edgeDrag: EdgeDrag?
+    private var edgePreview: UIView?
     private let anchor = ResponderAnchor()
     private let toolbox: Toolbox
     private let undoProxy: CanvasUndoProxy
@@ -183,6 +198,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var fingersDraw = false
     let strokeHold = StrokeHoldRecognizer()
     private lazy var itemTap = UITapGestureRecognizer(target: self, action: #selector(tappedPage))
+    /// Double-tap an object: drill into a sub-page, edit a table or text box, follow a link,
+    /// or start a text box over the object (ZoomNotes).
+    private lazy var itemDoubleTap: UITapGestureRecognizer = {
+        let recognizer = UITapGestureRecognizer(target: self, action: #selector(doubleTappedPage))
+        recognizer.numberOfTapsRequired = 2
+        return recognizer
+    }()
     private lazy var itemHold = UILongPressGestureRecognizer(target: self, action: #selector(heldPage))
     private var itemHoldIsFinger = false
     private lazy var tapeTap = UITapGestureRecognizer(target: self, action: #selector(tappedTape))
@@ -311,8 +333,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             view.addGestureRecognizer(recognizer)
         }
         itemTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        itemDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         itemHold.minimumPressDuration = 0.45
-        for recognizer in [itemTap, itemHold, strokeHold, tapeTap] {
+        for recognizer in [itemTap, itemDoubleTap, itemHold, strokeHold, tapeTap] {
             recognizer.cancelsTouchesInView = false
             recognizer.delaysTouchesEnded = false
             recognizer.delegate = self
@@ -394,6 +417,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelEdgeDrag()
+        session.isQuickZooming = false
         keepsAnchor = false
         endTextEditing()
         session.setTextPlacement(false)
@@ -717,6 +742,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             showFind(in: slot)
         }
         showSelection()
+        for canvas in allCanvases { syncTool(canvas) }
         inkLasso?.scale = bakedScale
         textOverlay?.scale = bakedScale
         layoutZoomTarget()
@@ -1053,7 +1079,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             slot.card = card
             nameCard(in: slot, at: index)
             drawCard(in: slot)
-        } else if page.hasItems {
+        } else if page.hasItems || !OwlLayers.masterItems(in: document.pages).isEmpty {
             syncItems(in: slot)
         }
         showFind(in: slot)
@@ -1125,14 +1151,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let self, let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
                   let erased = PressureEraser.erasing(course, from: before, highlightsOnly: toolbox.eraser.highlighterOnly) else { return false }
-            return document.updateInk([id: erased], actionName: String(localized: "橡皮擦"))
+            let done = document.updateInk([id: erased], actionName: String(localized: "橡皮擦"))
+            if done { toolbox.finishTemporaryEraser() }
+            return done
         }
         return canvas
     }
 
     /// A new or reused canvas takes the tool in hand.
     private func syncTool(_ canvas: PageCanvasView) {
-        canvas.take(toolbox.tool, ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
+        // A narrow pen's floor follows the zoom, so the live line is the width it lands at (see ToolPreset).
+        canvas.take(toolbox.tool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
+                    ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
         configurePressureEraser(canvas, enabled: canDraw)
     }
 
@@ -1267,17 +1297,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // Writing that is to become type isn't straightened into shapes on the way, and is read as it was written.
         let typing = noteWriting(on: canvas, pageID: id, before: before)
         let snapped = typing || canvas === zoomCanvas ? nil : shape(of: drawn, on: canvas, rest: rest)
-        let finer = finerLine(for: canvasView.tool as? PKInkingTool)
-        if !typing { finishLandedStroke(drawn, on: canvas, smooth: snapped == nil, finer: finer) }
+        if !typing { finishLandedStroke(drawn, on: canvas, smooth: snapped == nil) }
         document.canvasDidChangeInk(id, to: canvas.ink)
         BenchProbes.strokeEnded(document.loadedInk(id)?.strokes.last, file: document.package.inkURL(id))
         mirrorInk(from: canvas, pageID: id)
         tidyAtRest(canvas)
         let straighten = { [weak self, weak canvas] in
             guard let self, let canvas, let drawn, let snapped else { return }
-            let kept = finer.map { InkRestyle.lined(snapped.stroke, .times($0)) } ?? snapped.stroke
-            replaceLastStroke(drawn, with: kept, on: canvas, pageID: id, actionName: String(localized: "Straighten Shape"),
-                              announcement: String(localized: "Straightened: \(snapped.shape.displayName)"))
+            let frame = stackFrames[id] ?? .zero
+            let outline = PencilGestures.points(of: drawn).map { CGPoint(x: $0.x + frame.minX, y: $0.y + frame.minY) }
+            replaceLastStroke(drawn, with: snapped.stroke, on: canvas, pageID: id, actionName: String(localized: "Straighten Shape"),
+                              announcement: String(localized: "Straightened: \(snapped.shape.displayName)")) { [weak self] in
+                self?.session.shapeDisclosure = OwlShapeDisclosure(kind: .shape, outline: outline)
+            }
         }
         let readingText = snapHighlighter(on: canvas, pageID: id, before: before, otherwise: straighten)
         if canvas === zoomCanvas { return zoomStrokeEnded(canvas, before: before) }
@@ -1286,25 +1318,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     // MARK: Line smoothness
 
-    /// PencilKit needs a legal live tool width. Sub-native widths are applied only to the new stroke as it lands;
-    /// resizing its nib preserves the pressure profile and stylus attributes. Zero requests the safe hairline.
-    private func finerLine(for tool: PKInkingTool?) -> Double? {
-        guard let tool, let pen = toolbox.pen, pen.inkType == tool.inkType,
-              pen.width.isFinite, tool.width.isFinite, tool.width > 0 else { return nil }
-        let requested = max(InkRestyle.widths.lowerBound, pen.width)
-        let live = Double(tool.width)
-        return live - requested > 0.000_001 ? requested / live : nil
-    }
-
-    /// Line Smoothness and thin-pen correction reuse one settled stroke, not an extra undo step or a new render per touch.
-    private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, smooth: Bool, finer: Double?) {
+    /// Line Smoothness reuses one settled stroke, not an extra undo step or a new render per touch. The width is
+    /// never corrected here: the live tool already draws at the width the stroke lands at, so what was written
+    /// is what stays (a sub-native set width used to shrink only now, on lifting).
+    private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, smooth: Bool) {
         let level = LineSmoothness.current
         guard let drawn, canvas.tool is PKInkingTool, !document.isReadOnly else { return }
         var finished: PKStroke?
         if smooth, level != .standard, !canvas.rulerIsOut {
             finished = LineSmoothing.reshaped(drawn, level, zoom: canvas.zoomScale)
         }
-        if let finer { finished = InkRestyle.lined(finished ?? drawn, .times(finer)) }
         if let finished { canvas.hold(finished, for: drawn) }
     }
 
@@ -1406,8 +1429,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func pencilGesture(on canvas: PageCanvasView, pageID: UUID, before: PKDrawing?, rest: TimeInterval?) -> Bool {
         guard let before, !before.strokes.isEmpty, let drawn = addedStroke(on: canvas, since: before),
               PencilGestures.writes(canvas.tool), !canvas.rulerIsOut, !document.isReadOnly else { return false }
-        if let rest, rest >= ShapeSnap.holdDuration, PencilGestures.circleSelects, let frame = stackFrames[pageID],
-           let outline = PencilGestures.outline(of: drawn, roundInkIn: before) {
+        // Drawing a loop round ink selects it (ZoomNotes), held or not; a small loop is
+        // handwriting (the o in a word), so only a deliberate, roomy circle counts
+        // unless the pen rested, which says the loop was meant.
+        if PencilGestures.circleSelects, let frame = stackFrames[pageID],
+           let outline = PencilGestures.outline(of: drawn, roundInkIn: before),
+           (rest ?? 0) >= ShapeSnap.holdDuration || Self.isRoomyLoop(outline) {
             let snapped = ShapeSnap.isEnabled ? ShapeSnap.snapped(drawn) : nil
             // Writing that is to become type isn't straightened, so then a box selects too.
             if !toolbox.typesHandwriting, PencilGestures.keepsFigure(snapped?.shape) { return false }
@@ -1423,6 +1450,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 if let snapped, case .ellipse = snapped.shape {
                     heldLoop = (pageID, drawn.path.creationDate, snapped.stroke, snapped.shape.displayName)
                 }
+                session.shapeDisclosure = OwlShapeDisclosure(kind: .selection, outline: stack)
             }
             return true
         }
@@ -1453,10 +1481,26 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         return strokes.last
     }
 
+    /// A loop big enough to be a deliberate circle round something, not a letter.
+    private static func isRoomyLoop(_ outline: [CGPoint]) -> Bool {
+        let box = ShapeRecognizer.bounds(of: outline)
+        return hypot(box.width, box.height) >= 90
+    }
+
     /// Draw and hold: the line, circle or figure a stroke that ended with the pen at rest looks like, judged as it was drawn.
+    /// A big closed figure (triangle, rectangle, ellipse…) is tidied even without the hold,
+    /// as in ZoomNotes; lines and open runs still ask for the hold, so underlining and
+    /// handwriting are never straightened by surprise. The ⓘ disclosure can undo either.
     private func shape(of drawn: PKStroke?, on canvas: PageCanvasView, rest: TimeInterval?) -> (stroke: PKStroke, shape: SnappedShape)? {
-        guard let rest, rest >= ShapeSnap.holdDuration, ShapeSnap.isEnabled, canvas.tool is PKInkingTool, !canvas.rulerIsOut, let drawn else { return nil }
-        return ShapeSnap.snapped(drawn)
+        guard ShapeSnap.isEnabled, canvas.tool is PKInkingTool, !canvas.rulerIsOut, let drawn,
+              let snapped = ShapeSnap.snapped(drawn) else { return nil }
+        if (rest ?? 0) >= ShapeSnap.holdDuration { return snapped }
+        switch snapped.shape {
+        case .polygon, .ellipse:
+            return Self.isRoomyLoop(PencilGestures.points(of: drawn)) ? snapped : nil
+        case .line, .arrow, .polyline:
+            return nil
+        }
     }
 
     /// A highlighter stroke drawn along a line of a PDF page's own text is laid over that line: straight, and as tall
@@ -1535,11 +1579,20 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         BenchProbes.touchDown()
         let canvas = (canvasView as? PageCanvasView)?.owner
         for canvas in canvas?.both ?? [] { canvas.tileChecks = 0 }
+        // Writing on puts the ⓘ disclosure away; the reading it offered stands.
+        if session.shapeDisclosure != nil { session.shapeDisclosure = nil }
         if session.selection != nil { select(nil) }
         if !unreadWriting.isEmpty { typingTimer?.cancel() }
         guard let canvas, canvas === zoomCanvas else { return }
         zoomAdvance?.cancel()
         session.onTouchDown?()
+    }
+
+    /// The Pencil lifted. A temporary eraser (double-tap) has done its one rub, so the pen that was in hand
+    /// before it comes back; an eraser picked in the tray stays.
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        guard toolbox.isTemporaryEraser, canvasView.tool is PKEraserTool else { return }
+        toolbox.finishTemporaryEraser()
     }
 
     func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) {
@@ -1620,8 +1673,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func syncItems(in slot: PageSlotView) {
+        // Master-layer objects stored on other pages show here too; they are display-only on
+        // this page (hit-testing and selection use the page's own objects), and are edited
+        // on the page that stores them.
+        slot.displayedItems = OwlLayers.displayedItems(of: slot.page, masterItems: OwlLayers.masterItems(in: document.pages))
         slot.syncItems(assets: document.package.assetsDirectory, scale: bakedScale, links: linkTitles, lifted: session.liftedTapes) { [weak self, weak slot] itemID in
-            guard let self, let slot else { return }
+            guard let self, let slot, slot.page.items.contains(where: { $0.id == itemID }) else { return }
             self.activate(ItemSelection(pageID: slot.page.id, itemID: itemID))
         }
         for view in slot.itemViews.values where view.item.text?.list == .check {
@@ -1639,15 +1696,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func refreshItemViews() { refreshItems(all: true) }
 
     private func refreshItems(all: Bool = false) {
+        let master = OwlLayers.masterItems(in: document.pages)
         for (id, slot) in slots {
             guard let index = index(of: id) else { continue }
             let page = pages[index]
             let changed = slot.page.extra["items"] != page.extra["items"]
+                || slot.displayedItems != OwlLayers.displayedItems(of: page, masterItems: master)
             slot.page = page
             if let card = slot.card {
                 if all { card.shownKey = nil }
                 drawCard(in: slot)
-            } else if changed || (all && page.hasItems) {
+            } else if changed || all {
                 syncItems(in: slot)
             }
         }
@@ -1665,7 +1724,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// What VoiceOver's double tap does: a link opens its page, tape lifts, anything else is picked up.
     private func activate(_ selection: ItemSelection) {
-        if let link = item(selection)?.link {
+        if let video = item(selection), video.isLocalVideo {
+            session.openOwlLocalVideo?(video)
+        } else if let childID = item(selection)?.subpageID {
+            session.enterSubpage(childID, from: selection.pageID)
+        } else if item(selection)?.table != nil {
+            select(selection)
+            session.tableEditRequest = selection.itemID
+        } else if let link = item(selection)?.tapLink {
             session.follow(link, from: selection.pageID)
         } else if item(selection)?.tape != nil {
             if replay == nil, !isSelectingInk { session.toggleTape(selection.itemID) }
@@ -1841,6 +1907,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if gestureRecognizer === lassoDrag { return !holdsInk && !strokeHold.pencilIsNear() }
         if gestureRecognizer === inkGrip { return !holdsInk && !scrollView.isZooming && !(inkGripIsFinger && !fingersDraw && strokeHold.pencilIsNear()) }
         if gestureRecognizer === checkTap { return typedCheckbox(at: gestureRecognizer.location(in: textView)) != nil }
+        if gestureRecognizer === itemDoubleTap {
+            return textView == nil && item(at: gestureRecognizer.location(in: scrollView)) != nil
+        }
         if let tap = fingerTaps.first(where: { $0.recognizer === gestureRecognizer })?.tap { return allowsFingerTap(tap, gestureRecognizer) }
         guard gestureRecognizer === tapeTap else { return true }
         return replay == nil && !isSelectingInk && textOverlay == nil && !isOnSelection(gestureRecognizer) && !isOnCaughtInk(gestureRecognizer)
@@ -1848,7 +1917,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     func tapesDidChange() {
-        for slot in slots.values where slot.page.hasItems { slot.showLifted(session.liftedTapes, links: linkTitles) }
+        for slot in slots.values where slot.displayedItems.contains(where: \.isOverInk) { slot.showLifted(session.liftedTapes, links: linkTitles) }
         mirrored = nil
         mirrorPresentation()
     }
@@ -1881,10 +1950,40 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if isSelectingInk || textOverlay != nil || isOnCaughtInk(gesture) { return }
         let hit = isPresenting || !fingersDraw ? item(at: gesture.location(in: scrollView)) : nil
         if let hit, item(hit)?.tape != nil { return }
-        if let hit, let link = item(hit)?.link { return session.follow(link, from: hit.pageID) }
+        if let hit, let video = item(hit), video.isLocalVideo { session.openOwlLocalVideo?(video); return }
+        if let hit, hit != session.selection, let link = item(hit)?.tapLink { return session.follow(link, from: hit.pageID) }
         if let hit, let line = checklistLine(hit, at: gesture.location(in: scrollView)) { toggleCheck(hit, line: line); return }
         guard !isPresenting, !document.isReadOnly else { return }
         if hit != nil || session.selection != nil { select(hit) }
+    }
+
+    /// Double-tap: a sub-page preview drills in, a table opens its editor, a text box is
+    /// edited, a link is followed, and any other object gets a text box over it.
+    /// Bare paper does nothing here; the finger double-tap action keeps it.
+    @objc private func doubleTappedPage(_ gesture: UITapGestureRecognizer) {
+        guard textView == nil, !isSelectingInk, textOverlay == nil, cropView == nil,
+              session.mode == .writing || session.mode == .focus || session.mode == .presenting,
+              let hit = item(at: gesture.location(in: scrollView)), let found = item(hit) else { return }
+        if let childID = found.subpageID {
+            return session.enterSubpage(childID, from: hit.pageID)
+        }
+        if found.table != nil {
+            guard !document.isReadOnly else { return }
+            select(hit)
+            session.tableEditRequest = hit.itemID
+            return
+        }
+        if found.text != nil {
+            guard !document.isReadOnly else { return }
+            select(hit)
+            editText()
+            return
+        }
+        if let link = found.tapLink {
+            return session.follow(link, from: hit.pageID)
+        }
+        guard !document.isReadOnly, found.tape == nil else { return }
+        session.beginTextOver(found, onPage: hit.pageID)
     }
 
     /// The line of a checklist whose box is under a point in the scroll view.
@@ -1914,6 +2013,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A tap on the box that is picked up ticks a line of its checklist, or starts typing in it.
     private func tappedSelection(at point: CGPoint) {
+        if let selection = session.selection, let item = item(selection), item.isLocalVideo {
+            session.openOwlLocalVideo?(item)
+            return
+        }
         if let selection = session.selection, let item = item(selection), item.text?.list == .check,
            let line = item.text?.checkbox(at: point, width: item.size.width) {
             toggleCheck(selection, line: line)
@@ -2346,6 +2449,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func relayout(_ updated: [NotebookPage], changed: Set<UUID>) {
+        cancelEdgeDrag()
         cancelEndPull()
         let anchorID = pages.indices.contains(currentPage) ? pages[currentPage].id : nil
         let successorID = anchorID.flatMap { survivor(replacing: $0, in: updated) }
@@ -2462,6 +2566,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Lays out one whiteboard alone, or the stack of pages again. Whatever was on show is built afresh.
     private func arrange(solo id: UUID?) {
+        cancelEdgeDrag()
         cancelEndPull()
         rememberView()
         if zoomPanel != nil {
@@ -2850,8 +2955,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// A drag on a page draws the picked shape there in the pen's ink, from where the pen came down to where it is,
     /// kept to the page. Letting go puts it on the page as one undo step.
     @objc private func shapePanned(_ gesture: GripPan) {
-        guard let overlay = shapeOverlay, let kind = toolbox.shape, let tool = toolbox.pen?.tool, bakedScale > 0 else { return }
-        let finer = finerLine(for: tool)
+        guard let overlay = shapeOverlay, let kind = toolbox.shape, let tool = toolbox.pen?.tool(zoom: bakedScale), bakedScale > 0 else { return }
         let point = stackPoint(gesture)
         switch gesture.state {
         case .began:
@@ -2868,15 +2972,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         case .changed:
             guard let (shape, frame, _) = draggedShape(kind, to: point, width: tool.width) else { return }
             let points = shape.controlPoints(startingNear: .zero).map { CGPoint(x: ($0.x + frame.minX) * bakedScale, y: ($0.y + frame.minY) * bakedScale) }
-            let nativeWidth = ShapeSnap.drawnWidth(for: tool)
-            let shownWidth = finer.map { max(CGFloat(InkRestyle.widths.lowerBound), nativeWidth * CGFloat($0)) } ?? nativeWidth
-            overlay.show(points, color: shapeColor(tool), width: shownWidth * bakedScale)
+            overlay.show(points, color: shapeColor(tool), width: ShapeSnap.drawnWidth(for: tool) * bakedScale)
         case .ended:
             overlay.clear()
             defer { shapeDrag = nil }
             guard let (shape, _, id) = draggedShape(kind, to: point, width: tool.width), let start = shapeDrag?.start, let ink = document.loadedInk(id) else { return }
-            let original = ShapeSnap.stroke(shape, tool: tool, startingNear: start)
-            let stroke = finer.map { InkRestyle.lined(original, .times($0)) } ?? original
+            let stroke = ShapeSnap.stroke(shape, tool: tool, startingNear: start)
             guard document.updateInk([id: PKDrawing(strokes: ink.strokes + [stroke])], actionName: String(localized: "Draw Shape")) else { return }
             toolbox.rememberUsedPen()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -4316,6 +4417,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         case .back: moveZoomWindow { $0.back() }
         case .forward: moveZoomWindow(orTurnPage: true) { $0.advance() }
         case .newLine: moveZoomWindow(orTurnPage: true) { $0.newLine() }
+        case .autoAdvance:
+            ZoomWindow.autoAdvance.toggle()
+            zoomPanel?.autoAdvanceOn = ZoomWindow.autoAdvance
+            if !ZoomWindow.autoAdvance { zoomReachedBand = false }
+            LegacyAccessibility.Announcement(ZoomWindow.autoAdvance
+                ? String(localized: "自动推进开：写到右侧区域自动沿行前进")
+                : String(localized: "自动推进关")).post()
         case .here:
             let index = pendingPage ?? currentPage
             if layout.isLaidOut(index, in: pages) { placeZoomWindow(onPage: index, center: visibleCenter(ofPage: index)) }
@@ -4348,7 +4456,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Ink that reaches the band on the right moves the window on, once the pen has rested.
     private func zoomStrokeEnded(_ canvas: PageCanvasView, before: PKDrawing?) {
-        guard let window = zoomWindow, canvas.tool is PKInkingTool, let stroke = addedStroke(on: canvas, since: before) else { return }
+        guard ZoomWindow.autoAdvance, let window = zoomWindow, canvas.tool is PKInkingTool,
+              let stroke = addedStroke(on: canvas, since: before) else { return }
         if window.reachesAdvanceBand(stroke.renderBounds) { zoomReachedBand = true }
         guard zoomReachedBand else { return }
         zoomAdvance?.cancel()
@@ -4437,6 +4546,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func reflow() {
         guard lastBounds != .zero else { return rebuildLayout() }
         if isSolo { return }
+        cancelEdgeDrag()
         cancelEndPull()
         let page = pendingPage ?? currentPage
         if let window = zoomWindow, index(of: window.pageID) != page {
@@ -4553,6 +4663,156 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private static let turnDistance: CGFloat = 60
     private static let turnNudge: CGFloat = 16
     private static let turnFlick: CGFloat = 300
+
+    // MARK: Dragging a page edge to turn
+
+    /// Whether a drag may become an edge drag: writing, nothing selected or being edited,
+    /// no whiteboard open. It rides the scroll view's own pan, so where fingers draw a
+    /// one-finger drag at the edge still draws and this needs the two-finger scroll drag;
+    /// where only the Pencil draws, one finger drags the edge.
+    private var canEdgeDrag: Bool {
+        !isSolo && !isLocked && !isPresenting && !scrollView.isZooming && textView == nil && cropView == nil
+            && session.selection == nil && inkLasso == nil && shapeOverlay == nil && !session.isPlacingText
+            && (session.mode == .writing || session.mode == .focus)
+    }
+
+    private func pageRectOnScreen(_ index: Int) -> CGRect? {
+        guard pages.indices.contains(index), let slot = slots[pages[index].id], slot.card == nil else { return nil }
+        return slot.convert(slot.paperBase.bounds, to: view)
+    }
+
+    /// Notes a possible edge drag as a scroll drag begins. In single flow the drag must begin
+    /// at a side the view is already at (the page's edge is the screen's edge there); in
+    /// continuous flow it must begin on the current page's left or right edge strip.
+    private func beginEdgeDrag() {
+        cancelEdgeDrag()
+        guard canEdgeDrag else { return }
+        let from = layout.single ?? currentPage
+        guard pages.indices.contains(from), !pages[from].isBoard, let rect = pageRectOnScreen(from) else { return }
+        var drag = EdgeDrag(from: from, startOffset: scrollView.contentOffset, pageRect: rect)
+        if layout.single == nil {
+            let pan = scrollView.panGestureRecognizer
+            let start = CGPoint(x: pan.location(in: view).x - pan.translation(in: view).x,
+                                y: pan.location(in: view).y - pan.translation(in: view).y)
+            guard start.y >= rect.minY - 24, start.y <= rect.maxY + 24 else { return }
+            let toLeft = abs(start.x - rect.minX), toRight = abs(start.x - rect.maxX)
+            guard min(toLeft, toRight) <= 40 else { return }
+            let forward = toRight <= toLeft
+            let target = from + (forward ? 1 : -1)
+            guard pages.indices.contains(target), !pages[target].isBoard else { return }
+            drag.target = target
+            drag.forward = forward
+            drag.startEdgeX = forward ? rect.maxX : rect.minX
+        } else {
+            guard edgesAtDragStart.left || edgesAtDragStart.right else { return }
+        }
+        edgeDrag = drag
+    }
+
+    /// Follows the drag: once it is clearly horizontal, the neighbouring page fades in as the
+    /// edge approaches the midline and is fully opaque when the edge crosses it.
+    private func trackEdgeDrag() {
+        guard var drag = edgeDrag, canEdgeDrag else { return }
+        let translation = scrollView.panGestureRecognizer.translation(in: view)
+        if drag.target == nil {
+            // Single flow: the direction picks the neighbour, from the side already reached.
+            guard abs(translation.x) > 8 else { return }
+            let forward = translation.x < 0
+            guard forward ? edgesAtDragStart.right : edgesAtDragStart.left else { edgeDrag = nil; return }
+            let target = drag.from + (forward ? 1 : -1)
+            guard pages.indices.contains(target), !pages[target].isBoard else { edgeDrag = nil; return }
+            drag.target = target
+            drag.forward = forward
+            drag.startEdgeX = forward ? view.bounds.maxX : view.bounds.minX
+        }
+        guard let target = drag.target, let forward = drag.forward else { return }
+        if !drag.engaged {
+            guard abs(translation.x) > 12, abs(translation.x) > abs(translation.y) * 1.2 else { edgeDrag = drag; return }
+            drag.engaged = true
+            cancelEndPull()
+            showEdgePreview(target: target, over: drag.pageRect)
+        }
+        let mid = view.bounds.midX
+        let span = max(1, forward ? drag.startEdgeX - mid : mid - drag.startEdgeX)
+        let travelled = forward ? -translation.x : translation.x
+        drag.progress = min(max(travelled / span, 0), 1)
+        edgePreview?.alpha = drag.progress
+        edgeDrag = drag
+        // In continuous flow the pages themselves stay put while the preview fades in.
+        if layout.single == nil, scrollView.contentOffset != drag.startOffset {
+            scrollView.contentOffset = drag.startOffset
+        }
+    }
+
+    /// The finger lifted: past the midline turns the page; short of it, nothing happens and
+    /// the preview goes away. Says whether an engaged edge drag handled the lift, so the
+    /// older swipe/end-pull turns don't also fire.
+    private func finishEdgeDrag() -> Bool {
+        guard var drag = edgeDrag else { return false }
+        if drag.engaged, let forward = drag.forward {
+            let translation = scrollView.panGestureRecognizer.translation(in: view)
+            let mid = view.bounds.midX
+            let span = max(1, forward ? drag.startEdgeX - mid : mid - drag.startEdgeX)
+            drag.progress = min(max((forward ? -translation.x : translation.x) / span, 0), 1)
+        }
+        let engaged = drag.engaged, target = drag.target, progress = drag.progress
+        cancelEdgeDrag()
+        guard engaged, let target else { return false }
+        guard progress >= 1, scrollView.panGestureRecognizer.state != .cancelled else { return true }
+        if layout.single != nil {
+            turnPage(by: target - drag.from)
+        } else {
+            scrollToPage(target, animated: true, centered: true)
+            LegacyAccessibility.Announcement(String(localized: "Page \(target + 1) of \(pages.count)")).post()
+        }
+        return true
+    }
+
+    private func cancelEdgeDrag() {
+        edgeDrag = nil
+        edgePreview?.removeFromSuperview()
+        edgePreview = nil
+    }
+
+    /// The neighbouring page, paper, objects (master layer included) and ink, over the current
+    /// page at the same place. Display only; it never takes touches.
+    private func showEdgePreview(target: Int, over rect: CGRect) {
+        edgePreview?.removeFromSuperview()
+        guard pages.indices.contains(target) else { return }
+        var page = pages[target]
+        page.items = OwlLayers.displayedItems(of: page, masterItems: OwlLayers.masterItems(in: document.pages))
+            .filter { !OwlLayers.isHidden($0) }
+        let scale = effectiveScale
+        let size = CGSize(width: page.size.width * scale, height: page.size.height * scale)
+        let container = UIView(frame: CGRect(x: rect.midX - size.width / 2, y: rect.minY, width: size.width, height: size.height))
+        container.isUserInteractionEnabled = false
+        container.isAccessibilityElement = false
+        container.alpha = 0
+        container.layer.shadowColor = UIColor.black.cgColor
+        container.layer.shadowOpacity = 0.25
+        container.layer.shadowRadius = 12
+        container.layer.shadowOffset = CGSize(width: 0, height: 4)
+        let paper = PagePaperView(page: page, assets: document.package.assetsDirectory, night: night, items: true, links: linkTitles)
+        paper.fit(unit: scale, zoom: 1)
+        paper.show(near: paper.bounds, density: max(traitCollection.displayScale, 1))
+        container.addSubview(paper)
+        let inkView = UIImageView(frame: container.bounds)
+        inkView.contentMode = .scaleToFill
+        container.addSubview(inkView)
+        view.insertSubview(container, aboveSubview: scrollView)
+        edgePreview = container
+        let pageID = page.id, pageSize = page.size
+        if let ink = document.loadedInk(pageID) {
+            inkView.image = ink.image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
+        } else {
+            Task { [weak self, weak inkView] in
+                guard let self else { return }
+                let ink = await document.ink(pageID)
+                guard edgeDrag?.target == target else { return }
+                inkView?.image = ink.image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
+            }
+        }
+    }
 
     /// VoiceOver turns the page from the page itself in single flow, and adds a page from the last one.
     private func offerPageActions() {
@@ -4797,7 +5057,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if lassoMoveOrigin != nil, pair.contains(where: { $0 === lassoHolder || $0 === heldScroll }),
            pair.contains(where: { $0 === scrollView.panGestureRecognizer || $0 === scrollView.pinchGestureRecognizer || $0 === heldScroll }) { return true }
         let doubleTap = fingerTaps.first { $0.tap == .doubleTap }?.recognizer
-        return [laserGesture, itemTap, itemHold, strokeHold, tapeTap, checkTap, doubleTap].contains { $0 === gestureRecognizer || $0 === other }
+        return [laserGesture, itemTap, itemDoubleTap, itemHold, strokeHold, tapeTap, checkTap, doubleTap].contains { $0 === gestureRecognizer || $0 === other }
     }
 
     /// Two fingers are scrolling or zooming, not pointing.
@@ -4830,13 +5090,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         if #unavailable(iOS 17.5) {
-            perform(.setting(SettingsKey.pencilDoubleTap), preferred: UIPencilInteraction.preferredTapAction, at: nil)
+            perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, at: nil)
         }
     }
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        perform(.setting(SettingsKey.pencilDoubleTap), preferred: UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
+        perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
     }
 
     @available(iOS 17.5, *)
@@ -4883,6 +5143,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             }
         case .eraser:
             if writing { toolbox.switchEraser() }
+        case .temporaryEraser:
+            // One rub, then the pen that was in hand comes back on lifting; a second double-tap returns at once.
+            if writing {
+                let rubbing = toolbox.toggleTemporaryEraser()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                LegacyAccessibility.Announcement(rubbing ? String(localized: "Temporary eraser. Lift to go back to your pen.")
+                                                           : String(localized: "Back to your pen.")).post()
+            }
         case .undo:
             if writing || mode == .selecting { undoProxy.undo() }
         case .redo:
@@ -4919,6 +5187,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         noteTextToolbar()
         trackInkDrag()
         trackEndPull()
+        trackEdgeDrag()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
@@ -4934,6 +5203,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         pendingPage = nil
         noteEdges()
+        beginEdgeDrag()
         beginEndPull()
         dropLaser()
         if fingersDraw { document.dismissNotices(.twoFingersScroll) }
@@ -4944,6 +5214,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if finishEdgeDrag() { return }
         if finishEndPull() { return }
         if let delta = swipedTurn() { turnPage(by: delta) }
         if !decelerate { session.noteViewSettled() }
@@ -4952,9 +5223,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         isPinching = true
         pendingPage = nil
+        cancelEdgeDrag()
         cancelEndPull()
         dropLaser()
         addPageCard?.isHidden = true
+        // Quick Zoom: pinching with a writing tool in hand zooms only while the fingers are
+        // down. The tool choice is untouched, so lifting restores it; drawing is paused so
+        // the first finger can't leave a dot or a stray stroke.
+        if session.mode == .writing || session.mode == .focus {
+            session.isQuickZooming = true
+            for canvas in allCanvases { setDrawingEnabled(false, canvas) }
+        }
         if fingersDraw { document.dismissNotices(.twoFingersScroll) }
     }
 
@@ -4967,6 +5246,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         isPinching = false
+        if session.isQuickZooming {
+            session.isQuickZooming = false
+            for canvas in allCanvases where canvas.isLoaded { setDrawingEnabled(canDraw, canvas) }
+        }
         let before = effectiveScale
         let offset = scrollView.contentOffset
         let inset = scrollView.contentInset

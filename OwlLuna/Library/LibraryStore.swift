@@ -27,6 +27,15 @@ enum AddPagesError: LocalizedError {
     }
 }
 
+/// What an import brings into a new notebook's package: its pages, and any recordings and videos
+/// their chips play.
+struct BroughtNotebook {
+    var title: String
+    var pages: [NotebookPage]
+    var recordings: [RecordingEntry] = []
+    var videos: OwlVideoLibrary?
+}
+
 /// Library-level changes. Every change is written to the notebook's manifest (through its open document
 /// if it's being edited, so the two never race) and mirrored in the SwiftData index, which is saved explicitly.
 @MainActor
@@ -154,7 +163,7 @@ final class LibraryStore: ObservableObject {
         try await importPages(folder: folder) { package in
             let file = try await package.importAsset(from: url, ext: "pdf")
             let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
-            return (url.deletingPathExtension().lastPathComponent, pages)
+            return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: pages)
         }
     }
 
@@ -163,13 +172,104 @@ final class LibraryStore: ObservableObject {
     func importScan(_ images: [UIImage], folder: FolderRecord?) async throws -> UUID {
         try await importPages(folder: folder) { package in
             let pages = try await DocumentScan.pages(from: images, in: package)
-            return (String(localized: "Scan \(Date.now.formatted(date: .abbreviated, time: .shortened))"), pages)
+            return BroughtNotebook(title: String(localized: "Scan \(Date.now.formatted(date: .abbreviated, time: .shortened))"), pages: pages)
         }
+    }
+
+    /// A ZoomNotes export brought in: a PDF (its links stay tappable), an HTML export package, or a zip
+    /// holding either — ZoomNotes archives several documents as a zip of PDFs, each becoming a notebook.
+    /// A zip of loose pictures, videos and recordings becomes one notebook of them. Returns the notebooks made.
+    @discardableResult
+    func importZoomNotes(from url: URL, folder: FolderRecord?, password: PDFImport.Password? = nil,
+                         progress: PDFImport.Progress? = nil) async throws -> [UUID] {
+        switch url.pathExtension.lowercased() {
+        case "pdf":
+            return [try await importPDF(from: url, folder: folder, password: password, progress: progress)]
+        case "html", "htm":
+            return [try await importHTML(from: url, base: url.deletingLastPathComponent(), files: [],
+                                         folder: folder, progress: progress)]
+        case "zip":
+            return try await importZip(from: url, folder: folder, password: password, progress: progress)
+        case "znd":
+            throw ZoomNotesImportError.znd
+        default:
+            throw ZoomNotesImportError.unsupportedFile(url.lastPathComponent)
+        }
+    }
+
+    private func importHTML(from url: URL, base: URL, files: [String], folder: FolderRecord?,
+                            progress: PDFImport.Progress?) async throws -> UUID {
+        try await importPages(folder: folder) { package in
+            let builder = ZoomNotesNotebookBuilder(package: package, base: base, files: files, progress: progress)
+            return try await builder.build(htmlAt: url, fallbackTitle: url.deletingPathExtension().lastPathComponent)
+        }
+    }
+
+    private func importZip(from url: URL, folder: FolderRecord?, password: PDFImport.Password?,
+                           progress: PDFImport.Progress?) async throws -> [UUID] {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "ZoomNotesImport-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let unpacking = progress.map { report in { @Sendable (value: Double) in report(value * 0.3) } }
+        let files = try await Task.detached(priority: .userInitiated) { () throws -> [String] in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try ZipArchive.extract(url, to: directory, progress: unpacking)
+        }.value
+        let sorted = files.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        func withExtension(_ extensions: Set<String>) -> [String] {
+            sorted.filter { extensions.contains(($0 as NSString).pathExtension.lowercased()) }
+        }
+        let htmls = withExtension(["html", "htm"])
+        let pdfs = withExtension(["pdf"])
+        let media = withExtension(["png", "jpg", "jpeg", "gif", "heic", "heif", "webp",
+                                   "mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"])
+        guard !htmls.isEmpty || !pdfs.isEmpty || !media.isEmpty else {
+            if !withExtension(["znd"]).isEmpty { throw ZoomNotesImportError.znd }
+            throw ZoomNotesImportError.emptyPackage
+        }
+        // Each document in the archive comes in on its own; one that fails doesn't stop the rest,
+        // and is only reported when nothing at all came in.
+        var made: [UUID] = []
+        var firstFailure: (any Error)?
+        let jobs = htmls.count + pdfs.count + (htmls.isEmpty && pdfs.isEmpty ? 1 : 0)
+        var job = 0
+        func share() -> PDFImport.Progress? {
+            let start = 0.3 + 0.7 * Double(job) / Double(max(jobs, 1))
+            let span = 0.7 / Double(max(jobs, 1))
+            job += 1
+            return progress.map { report in { @Sendable value in report(start + value * span) } }
+        }
+        for relative in htmls {
+            do {
+                made.append(try await importHTML(from: directory.appending(path: relative), base: directory,
+                                                 files: files, folder: folder, progress: share()))
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        for relative in pdfs {
+            do {
+                made.append(try await importPDF(from: directory.appending(path: relative), folder: folder,
+                                                password: password, progress: share()))
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        if htmls.isEmpty, pdfs.isEmpty {
+            let title = url.deletingPathExtension().lastPathComponent
+            let part = share()
+            do {
+                made.append(try await importPages(folder: folder) { package in
+                    let builder = ZoomNotesNotebookBuilder(package: package, base: directory, files: files, progress: part)
+                    return try await builder.build(media: media, title: title)
+                })
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        if made.isEmpty, let firstFailure { throw firstFailure }
+        progress?(1)
+        return made
     }
 
     /// A notebook of the pages `bring` puts in its package, on blank paper with the first on the cover, read for search once it is in.
     private func importPages(folder: FolderRecord?,
-                             _ bring: @MainActor (NotebookPackage) async throws -> (title: String, pages: [NotebookPage])) async throws -> UUID {
+                             _ bring: @MainActor (NotebookPackage) async throws -> BroughtNotebook) async throws -> UUID {
         let folderID = folder?.id
         let id = UUID()
         let manifest = try await assemble(id) { package in
@@ -179,6 +279,10 @@ final class LibraryStore: ObservableObject {
             var manifest = NotebookManifest(id: id, title: brought.title, cover: cover,
                                             defaults: PageDefaults(template: .blank, paperColor: .white, pageSize: .letter), pages: brought.pages)
             manifest.library.folderID = folderID
+            manifest.recordings = brought.recordings
+            if let videos = brought.videos {
+                manifest.extra[NotebookManifest.owlVideoKey] = try JSONValue.parse(JSONEncoder().encode(videos))
+            }
             try await package.create(manifest)
             return manifest
         }
@@ -1089,6 +1193,7 @@ enum PDFImport {
         }
         guard !pages.isEmpty else { throw ImportError.empty }
         addLinks(to: &pages, from: url, file: file, progress: progress)
+        addOutline(to: &pages, from: url, file: file)
         return pages
     }
 

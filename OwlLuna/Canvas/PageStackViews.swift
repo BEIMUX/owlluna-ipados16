@@ -1224,11 +1224,13 @@ final class PageSlotView: UIView {
     weak var canvas: PageCanvasView?
     var findView: FindHighlightView?
     private(set) var itemViews: [UUID: PageItemView] = [:]
+    /// Own objects plus master-layer objects stored on other pages, as last synced.
+    var displayedItems: [PageItem] = []
 
     /// Pictures, stickers, text and links sit above the paper and below the canvas, back to front. Study tape sits
     /// above the canvas, so it covers the ink.
     func syncItems(assets: URL, scale: CGFloat, links: LinkTitles, lifted: Set<UUID>, onActivate: @escaping (UUID) -> Void) {
-        let items = page.items.filter { $0.content != .unknown }
+        let items = displayedItems.filter { $0.content != .unknown }
         let keep = Set(items.map(\.id))
         for (id, view) in itemViews where !keep.contains(id) {
             view.removeFromSuperview()
@@ -1254,14 +1256,14 @@ final class PageSlotView: UIView {
     /// Puts the tape back over the canvas, after either was added. Each goes in just above the canvas, so the last
     /// strip in the page's list ends on top and whatever is selected stays above them all.
     func raiseTape() {
-        for item in page.items.reversed() where item.isOverInk {
+        for item in displayedItems.reversed() where item.isOverInk {
             guard let view = itemViews[item.id] else { continue }
             if let canvas, canvas.superview === self { insertSubview(view, aboveSubview: canvas) } else { addSubview(view) }
         }
     }
 
     func showLifted(_ lifted: Set<UUID>, links: LinkTitles) {
-        for item in page.items where item.isOverInk {
+        for item in displayedItems where item.isOverInk {
             itemViews[item.id]?.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id))
         }
     }

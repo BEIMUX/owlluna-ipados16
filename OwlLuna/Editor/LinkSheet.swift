@@ -59,7 +59,7 @@ private struct LinkPagePicker: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
-                    Text("The link sits on page \(session.currentPage + 1). Tap it there to open the page you choose.")
+                    Text("The link sits on page \(session.currentPage + 1). Tap it there to open the page you choose. Choosing this page makes an in-page link.")
                         .font(.footnote)
                         .foregroundStyle(Color.textSecondary)
                     if dynamicTypeSize.isAccessibilitySize {
@@ -82,11 +82,10 @@ private struct LinkPagePicker: View {
                 PageThumbnailCell(document: document, page: page, index: index, isCurrent: isCurrent)
             }
             .buttonStyle(PageCellButtonStyle())
-            .legacyHover(.lift, enabled: !isCurrent)
-            .disabled(isCurrent)
+            .legacyHover(.lift)
             .accessibilityLabel(Text(isCurrent ? "Page \(index + 1), this page" : "Page \(index + 1)"))
             .accessibilityValue(Text(page.bookmark.flatMap { $0.isEmpty ? nil : $0 } ?? ""))
-            .accessibilityHint(isCurrent ? Text(verbatim: "") : Text("Links to this page"))
+            .accessibilityHint(Text(isCurrent ? "Makes a link to this page" : "Links to this page"))
             .accessibilityIdentifier("link.page.\(index + 1)")
             .id(page.id)
         }

@@ -163,6 +163,13 @@ fileprivate struct EditorContent: View {
     @State private var knownPages: Set<UUID> = []
     @State private var photoBecomesPage = true
     @State private var showingStickers = false
+    @State private var showingTable = false
+    @State private var editingTable: OwlTable?
+    @State private var showingSymbols = false
+    @State private var attachingLink = false
+    @State private var namingSubpage = false
+    @State private var subpageName = ""
+    @State private var renamingSubpage = false
     @State private var pickingLink = false
     @State private var renamingLink = false
     @State private var linkLabel = ""
@@ -428,6 +435,37 @@ fileprivate struct EditorContent: View {
                     .accessibilityIdentifier("editor.eyedropper.banner")
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if let disclosure = session.shapeDisclosure {
+                    OwlLunaMenu {
+                        if disclosure.kind == .shape {
+                            Button { session.disclosureSelect() } label: {
+                                Label("要选择圈内内容", systemImage: "lasso")
+                            }
+                        }
+                        if disclosure.kind == .selection, session.canKeepHeldLoop {
+                            Button { session.disclosureShape() } label: {
+                                Label("要形状", systemImage: "circle")
+                            }
+                        }
+                        Button { session.disclosureRaw() } label: {
+                            Label("要原始笔迹", systemImage: "scribble")
+                        }
+                        Button { session.shapeDisclosure = nil } label: {
+                            Label("就这样", systemImage: "checkmark")
+                        }
+                    } label: {
+                        Label(disclosure.kind == .shape ? "已转成形状" : "已选中圈内内容",
+                              systemImage: "info.circle.fill")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .floatingBar()
+                    .padding(.top, 56)
+                    .padding(.trailing, Space.x4)
+                    .accessibilityIdentifier("editor.shape.disclosure")
+                }
+            }
             .overlay(alignment: .top) {
                 if session.isPlacingText {
                     HStack(spacing: 12) {
@@ -472,7 +510,11 @@ fileprivate struct EditorContent: View {
             }
             .overlay(alignment: .leading) {
                 if session.mode == .writing {
-                    ZoomPageRail(session: session).padding(.leading, 2)
+                    ZoomPageRail(session: session, onPageSettings: {
+                        if let current = session.shownPage, current.template != nil || current.notebookPaper != nil {
+                            paperMode = .change(pageID: current.id)
+                        }
+                    }).padding(.leading, 2)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -487,6 +529,11 @@ fileprivate struct EditorContent: View {
             .overlay { AnyView(InkCard(session: session)) }
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.showsToolTray)
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.isEditingText)
+            .legacyOnChange(of: session.tableEditRequest) { _, request in
+                guard request != nil else { return }
+                editingTable = session.selectedItem?.table
+                session.tableEditRequest = nil
+            }
             .legacyOnChange(of: session.showsToolTray) { session.canvas?.toolTrayDidChange() }
             .legacyOnChange(of: session.mode) { session.dish = nil }
     }
@@ -516,6 +563,9 @@ fileprivate struct EditorContent: View {
         case .penCollections: toggleCollectionTray()
         case .penColor: break // This card is anchored to its tray shortcut.
         case .tape: session.addTape()
+        case .table: showingTable = true
+        case .subpage: subpageName = ""; namingSubpage = true
+        case .symbols: showingSymbols = true
         case .ruler: Toolbox.shared.isRulerActive.toggle()
         case .typing:
             Toolbox.shared.typesHandwriting.toggle()
@@ -667,6 +717,49 @@ fileprivate struct EditorContent: View {
             .presentationCornerRadius(Radius.sheet)
             .appModels()
         }
+        .sheet(isPresented: $attachingLink) {
+            LinkSheet(session: session) { link in
+                session.setAttachedLink(link)
+                refreshNotebookTitles()
+                announce(String(localized: "链接已附到对象上，点它跳转"))
+            }
+            .presentationCornerRadius(Radius.sheet)
+            .appModels()
+        }
+        .sheet(isPresented: $showingTable) {
+            OwlTablePanel(session: session)
+                .presentationCornerRadius(Radius.sheet)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Color.surface)
+                .appModels()
+        }
+        .sheet(isPresented: Binding(get: { editingTable != nil }, set: { if !$0 { editingTable = nil } })) {
+            OwlTablePanel(session: session, editing: editingTable)
+                .presentationCornerRadius(Radius.sheet)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Color.surface)
+                .appModels()
+        }
+        .sheet(isPresented: $showingSymbols) {
+            OwlSymbolPanel(session: session)
+                .presentationCornerRadius(Radius.sheet)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Color.surface)
+                .appModels()
+        }
+        .notice("插入子页面", isPresented: $namingSubpage,
+                message: Text("子页面会以预览卡放在当前页，双击预览进入；子页面里还能再放子页面。")) {
+            TextField("子页面名称（可空）", text: $subpageName)
+        } actions: {
+            Button("取消", role: .cancel) {}
+            Button("插入") { session.addSubpage(title: subpageName) }
+        }
+        .notice("子页面改名", isPresented: $renamingSubpage) {
+            TextField("名称", text: $subpageName)
+        } actions: {
+            Button("取消", role: .cancel) {}
+            Button("保存") { session.renameSelectedSubpage(subpageName) }
+        }
         .notice("Rename Link", isPresented: $renamingLink, message: Text("Leave it empty to name the link after what it opens.")) {
             TextField("Name", text: $linkLabel)
         } actions: {
@@ -803,6 +896,7 @@ fileprivate struct EditorContent: View {
     private var isPresentingModal: Bool {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || editingNotes != nil || readingInk != nil
+            || showingTable || editingTable != nil || showingSymbols || attachingLink || namingSubpage || renamingSubpage
             || showingLayers || showingLayerSheet
             || showingOwlVideos || showingOwlEpisodes || importingOwlVideo || addingOwlVideoLink || owlVideos.fullscreen
             || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
@@ -1606,9 +1700,43 @@ fileprivate struct EditorContent: View {
                 .accessibilityIdentifier("editor.arrange.open")
                 arrangeButton("Rename Link", "pencil") { linkLabel = link.label; renamingLink = true }
             }
-            if item?.assetFile != nil {
+            if let item, item.isLocalVideo {
+                arrangeButton("播放", "play.fill") { session.openOwlLocalVideo?(item) }
+                    .accessibilityIdentifier("editor.arrange.playVideo")
+            } else if item?.assetFile != nil {
                 arrangeButton("Crop", "crop") { session.canvas?.beginCrop() }
                     .accessibilityIdentifier("editor.arrange.crop")
+            }
+            if let table = item?.table {
+                arrangeButton("编辑表格", "tablecells") { editingTable = table }
+                    .accessibilityIdentifier("editor.arrange.table")
+            }
+            if let childID = item?.subpageID {
+                arrangeButton("进入子页面", "doc.on.doc") {
+                    if let page = session.selection?.pageID { session.enterSubpage(childID, from: page) }
+                }
+                .disabled(document.index(of: childID) == nil)
+                .accessibilityIdentifier("editor.arrange.subpage")
+                arrangeButton("子页面改名", "pencil") {
+                    subpageName = item?.subpageTitle ?? ""
+                    renamingSubpage = true
+                }
+            }
+            if item != nil, item?.link == nil, item?.tape == nil {
+                if item?.attachedLink != nil {
+                    arrangeButton("打开链接", "arrow.turn.down.right") {
+                        if let link = item?.attachedLink, let page = session.selection?.pageID {
+                            session.follow(link, from: page)
+                        }
+                    }
+                    .accessibilityIdentifier("editor.arrange.openAttached")
+                    arrangeButton("移除链接", "link.badge.plus") { session.setAttachedLink(nil) }
+                } else {
+                    arrangeButton("附上链接", "link") { attachingLink = true }
+                        .accessibilityIdentifier("editor.arrange.attach")
+                }
+                arrangeButton("存为符号", "seal") { showingSymbols = true }
+                    .accessibilityIdentifier("editor.arrange.symbol")
             }
             if let tape = item?.tape, let id = item?.id {
                 let lifted = session.liftedTapes.contains(id)
@@ -1870,7 +1998,12 @@ fileprivate struct EditorContent: View {
     /// After a link was followed: the way back to the page it was on, or to the notebook it was in.
     @ViewBuilder
     private var returnBar: some View {
-        if let index = session.linkReturn.flatMap(document.index(of:)) {
+        if let index = session.subpageParentIndex {
+            returnBar(String(localized: "返回上一级（第 \(index + 1) 页）"),
+                      back: { session.leaveSubpage() },
+                      dismiss: { session.subpageTrail = [] })
+                .accessibilityIdentifier("editor.subpage.back")
+        } else if let index = session.linkReturn.flatMap(document.index(of:)) {
             returnBar(String(localized: "Back to Page \(index + 1)"), back: { session.goBack() }, dismiss: { session.dismissLinkReturn() })
         } else if let origin = window?.linkReturn, origin.destination == document.id, session.mode == .writing {
             returnBar(String(localized: "Back to \(origin.title)"), back: {
@@ -2070,6 +2203,12 @@ fileprivate struct EditorContent: View {
             Button { showingStickers = true } label: { Label("Sticker…", systemImage: "seal") }
             Button { session.addText() } label: { Label("Text Box", systemImage: "character.textbox") }
             Button { pickingLink = true } label: { Label("Link…", systemImage: "link") }
+            Button { showingTable = true } label: { Label("表格…", systemImage: "tablecells") }
+                .accessibilityIdentifier("editor.add.table")
+            Button { subpageName = ""; namingSubpage = true } label: { Label("子页面…", systemImage: "doc.on.doc") }
+                .accessibilityIdentifier("editor.add.subpage")
+            Button { showingSymbols = true } label: { Label("符号库…", systemImage: "face.smiling") }
+                .accessibilityIdentifier("editor.add.symbols")
             Button { session.addTape() } label: { Label("Study Tape", systemImage: "rectangle.dashed") }
             Button(action: addAgenda) { Label("Today's Events", systemImage: "calendar") }
         } label: {
@@ -2143,7 +2282,7 @@ fileprivate struct EditorContent: View {
     private var pageRows: some View {
         let current = session.shownPage
         if let current, current.template != nil || current.notebookPaper != nil {
-            Button { paperMode = .change(pageID: current.id) } label: { Label("Change Paper…", systemImage: "paintpalette") }
+            Button { paperMode = .change(pageID: current.id) } label: { Label("页面设置（模板/大小/方向）…", systemImage: "slider.horizontal.3") }
         }
         if let current {
             if current.bookmark == nil {
@@ -2442,6 +2581,10 @@ extension EditorContent {
             guard let session else { return }
             owlVideos?.follow(id, document: session.document)
         }
+        session.openOwlLocalVideo = { [weak session, weak owlVideos] item in
+            guard let session else { return }
+            owlVideos?.openLocalVideo(item, document: session.document)
+        }
         session.onTouchDown = { [weak window] in window?.touched(id) }
         session.isActivePane = { [weak window] in window?.isActive(id) ?? true }
         session.recorder.onTranscriptChange = { [weak store] in
@@ -2455,6 +2598,7 @@ extension EditorContent {
     fileprivate func disconnectSession() {
         session.openNotebook = nil
         session.openOwlVideoBookmark = nil
+        session.openOwlLocalVideo = nil
         session.onTouchDown = nil
         session.isActivePane = { true }
         session.recorder.onTranscriptChange = nil

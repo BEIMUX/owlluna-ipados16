@@ -243,6 +243,10 @@ struct PageItem: Sendable, Hashable, Identifiable {
         case sticker(String)
         case text(TextBox)
         case link(PageLink)
+        /// A grid of typed cells, arranged as one object.
+        case table(OwlTable)
+        /// The preview of a sub-page: a child page of this notebook, opened by double-tapping the preview.
+        case subpage(UUID)
         /// Covers what is under it, ink included, until it is tapped.
         case tape(TapeColor)
         /// Made by a newer version; kept as read and not drawn.
@@ -310,6 +314,46 @@ struct PageItem: Sendable, Hashable, Identifiable {
     }
 
     var hasOwlVideoShotMetadata: Bool { raw["owlVideoShotID"] != nil }
+
+    // MARK: Local video placed on the page
+
+    /// A movie imported from Photos, placed on the page like a picture: the item's image is its poster frame,
+    /// so it drags, scales, rotates and deletes exactly as a picture does, and older readers simply show the
+    /// poster. These raw keys are what makes it a video object rather than a picture — distinct from a
+    /// Bilibili/YouTube link, which never lands on the page and only plays in the floating window. Tapping the
+    /// object plays `localVideoFile` (an asset in the notebook package) in that same floating player.
+    var localVideoFile: String? {
+        get { raw["owlLocalVideoFile"]?.stringValue }
+        set { raw["owlLocalVideoFile"] = newValue.map(JSONValue.string) }
+    }
+
+    /// The library source this object plays, so 记时间点 while it plays files against the same video.
+    var localVideoSourceID: UUID? {
+        get { raw["owlLocalVideoSourceID"]?.uuidValue }
+        set { raw["owlLocalVideoSourceID"] = newValue.map { .string($0.uuidString) } }
+    }
+
+    var localVideoTitle: String? {
+        get { raw["owlLocalVideoTitle"]?.stringValue }
+        set { raw["owlLocalVideoTitle"] = newValue.map(JSONValue.string) }
+    }
+
+    /// Length in seconds, for the badge on the poster; nil when it wasn't read at import.
+    var localVideoDuration: Double? {
+        get { raw["owlLocalVideoDuration"]?.doubleValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        set { raw["owlLocalVideoDuration"] = newValue.flatMap { $0.isFinite && $0 > 0 ? .number($0) : nil } }
+    }
+
+    var isLocalVideo: Bool { assetFile != nil && localVideoFile != nil }
+
+    /// "03:25" for the poster's badge.
+    var localVideoDurationLabel: String? {
+        guard let duration = localVideoDuration else { return nil }
+        let total = Int(duration.rounded())
+        return total >= 3600
+            ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+            : String(format: "%02d:%02d", total / 60, total % 60)
+    }
 
     static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
 
@@ -432,7 +476,7 @@ struct PageItem: Sendable, Hashable, Identifiable {
             content = .text(box)
         case ("link", _, _):
             let label = object["label"]?.stringValue ?? ""
-            if let url = object["url"]?.stringValue.flatMap(WebAddress.url(from:)) {
+            if let url = object["url"]?.stringValue.flatMap({ WebAddress.url(from: $0) ?? Self.externalURL($0) }) {
                 content = .link(PageLink(.web(url), label: label))
             } else if let notebook = object["notebook"]?.uuidValue {
                 let page = object["page"]?.uuidValue
@@ -442,6 +486,17 @@ struct PageItem: Sendable, Hashable, Identifiable {
             } else {
                 content = .unknown
             }
+        case ("table", _, _):
+            let rows = object["rows"]?.intValue ?? 0, cols = object["cols"]?.intValue ?? 0
+            if OwlTable.rowRange.contains(rows), OwlTable.columnRange.contains(cols) {
+                let cells = object["cells"]?.arrayValue?.map { $0.stringValue ?? "" } ?? []
+                content = .table(OwlTable(rows: rows, cols: cols, cells: cells,
+                                          headerRow: object["header"]?.boolValue ?? true))
+            } else {
+                content = .unknown
+            }
+        case ("subpage", _, _):
+            content = object["target"]?.uuidValue.map(Content.subpage) ?? .unknown
         case ("tape", _, _):
             content = object["tint"]?.stringValue.flatMap(TapeColor.init(rawValue:)).map(Content.tape) ?? .unknown
         default: content = .unknown
@@ -495,6 +550,15 @@ struct PageItem: Sendable, Hashable, Identifiable {
             case .web(let url):
                 object["url"] = .string(url.absoluteString)
             }
+        case .table(let table):
+            object["kind"] = .string("table")
+            object["rows"] = .number(Double(table.rows))
+            object["cols"] = .number(Double(table.cols))
+            object["cells"] = .array(table.cells.map(JSONValue.string))
+            object["header"] = .bool(table.headerRow)
+        case .subpage(let target):
+            object["kind"] = .string("subpage")
+            object["target"] = .string(target.uuidString)
         case .tape(let color):
             object["kind"] = .string("tape")
             object["tint"] = .string(color.rawValue)
@@ -502,6 +566,13 @@ struct PageItem: Sendable, Hashable, Identifiable {
             break
         }
         return .object(object)
+    }
+
+    /// A mail or phone address stored as a link, which `WebAddress` won't read back as a web address.
+    private static func externalURL(_ text: String) -> URL? {
+        guard !text.contains(" "), let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+              ["mailto", "tel", "sms"].contains(scheme) else { return nil }
+        return url
     }
 
     /// A key left out at its default, so a box made before it existed is stored as it was, unless it holds a value from
@@ -541,7 +612,9 @@ extension NotebookPage {
     var typedText: String {
         let notes = notes
         guard hasItems else { return notes }
-        let boxes = items.compactMap { $0.text?.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let boxes = items.compactMap { item in
+            item.text?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? item.table?.typedText
+        }.filter { !$0.isEmpty }
         return (boxes + (notes.isEmpty ? [] : [notes])).joined(separator: "\n")
     }
 }

@@ -437,6 +437,9 @@ struct WavePreview: View {
 
 /// One layer of a notebook. Objects carry their layer in `raw["layer"]`; ink lives on the first
 /// layer (one PencilKit canvas a page), so that layer's lock / opacity / visibility govern the ink.
+/// A master layer's objects are shown on every page: they are stored once, on the page they were
+/// placed on, and drawn as virtual copies elsewhere (ink cannot cross pages, so the first layer
+/// cannot be a master layer).
 struct OwlLayer: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
@@ -444,15 +447,17 @@ struct OwlLayer: Codable, Identifiable, Hashable {
     var locked = false
     /// 0...1, shown on the checkerboard slider.
     var opacity = 1.0
+    var isMaster = false
 
-    enum CodingKeys: String, CodingKey { case id, name, visible, locked, opacity }
+    enum CodingKeys: String, CodingKey { case id, name, visible, locked, opacity, isMaster }
 
-    init(id: UUID = UUID(), name: String, visible: Bool = true, locked: Bool = false, opacity: Double = 1) {
+    init(id: UUID = UUID(), name: String, visible: Bool = true, locked: Bool = false, opacity: Double = 1, isMaster: Bool = false) {
         self.id = id
         self.name = name
         self.visible = visible
         self.locked = locked
         self.opacity = opacity
+        self.isMaster = isMaster
     }
 
     init(from decoder: Decoder) throws {
@@ -462,6 +467,7 @@ struct OwlLayer: Codable, Identifiable, Hashable {
         visible = try values.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         locked = try values.decodeIfPresent(Bool.self, forKey: .locked) ?? false
         opacity = min(max(try values.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
+        isMaster = try values.decodeIfPresent(Bool.self, forKey: .isMaster) ?? false
     }
 }
 
@@ -494,6 +500,7 @@ enum OwlLayers {
         // Registries the canvas reads without knowing which notebook an object belongs to.
         updateRegistry("owlHiddenLayers", layers: layers) { !$0.visible }
         updateRegistry("owlLockedLayers", layers: layers) { $0.locked }
+        updateRegistry("owlMasterLayers", layers: layers) { $0.isMaster }
         var opacities = UserDefaults.standard.dictionary(forKey: "owlLayerOpacity") as? [String: Double] ?? [:]
         for layer in layers { opacities[layer.id.uuidString] = layer.opacity }
         UserDefaults.standard.set(opacities, forKey: "owlLayerOpacity")
@@ -541,6 +548,33 @@ enum OwlLayers {
     // layer and always show at full strength until they are moved to a layer.
     static func isHidden(_ item: PageItem) -> Bool { registry("owlHiddenLayers").contains(layerID(of: item)) }
     static func isLocked(_ item: PageItem) -> Bool { registry("owlLockedLayers").contains(layerID(of: item)) }
+    static func isMaster(_ item: PageItem) -> Bool { registry("owlMasterLayers").contains(layerID(of: item)) }
+
+    /// A page-local copy made by "copy layer to selected pages": shown only on its own page,
+    /// never a cross-page source.
+    static func isMasterCopy(_ item: PageItem) -> Bool { item.raw["masterCopy"]?.boolValue == true }
+
+    /// Every master object in the notebook, once, in page order. These are the sources drawn
+    /// virtually on pages that don't store them.
+    static func masterItems(in pages: [NotebookPage]) -> [PageItem] {
+        let masterIDs = registry("owlMasterLayers")
+        guard !masterIDs.isEmpty else { return [] }
+        var seen = Set<UUID>(), result: [PageItem] = []
+        for page in pages {
+            for item in page.items where masterIDs.contains(layerID(of: item)) && !isMasterCopy(item) && seen.insert(item.id).inserted {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    /// What a page shows: its own objects, then visible master objects stored on other pages.
+    static func displayedItems(of page: NotebookPage, masterItems: [PageItem]) -> [PageItem] {
+        let own = page.items
+        guard !page.isBoard else { return own }
+        let ownIDs = Set(own.map(\.id))
+        return own + masterItems.filter { !ownIDs.contains($0.id) && !isHidden($0) }
+    }
 
     static func opacity(of item: PageItem) -> Double {
         guard let layer = item.raw["layer"]?.stringValue,
@@ -568,6 +602,10 @@ struct OwlLayersPanel: View {
     @State private var currentID: UUID?
     @State private var renaming: OwlLayer?
     @State private var draft = ""
+    @State private var masterMode = false
+    @State private var copyingLayer: OwlLayer?
+    @State private var copyTargets: Set<UUID> = []
+    @State private var copyStatus: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -578,13 +616,19 @@ struct OwlLayersPanel: View {
                     .accessibilityIdentifier("editor.layers.done")
                 Spacer()
                 Text("图层").font(.headline).foregroundStyle(Color.ink)
+                Spacer()
+                Button(masterMode ? "页面图层" : "Master layers") { masterMode.toggle() }
+                    .font(.subheadline.weight(masterMode ? .semibold : .regular))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("editor.layers.master")
+                    .accessibilityHint(Text("主图层上的对象在每一页显示"))
             }
             .padding(.horizontal, 16).padding(.vertical, 4)
             Divider()
             HStack(spacing: 18) {
                 Button(action: addLayer) { Image(systemName: "plus").font(.title3) }
                     .frame(width: 44, height: 44)
-                    .accessibilityLabel(Text("添加图层"))
+                    .accessibilityLabel(Text(masterMode ? "添加主图层" : "添加图层"))
                     .accessibilityIdentifier("editor.layers.add")
                 Image(systemName: "line.3.horizontal").foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
@@ -602,23 +646,32 @@ struct OwlLayersPanel: View {
             .padding(8)
             .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
             .padding(.horizontal, 12).padding(.vertical, 8)
-            Text("页面图层（第一层是墨迹层）").font(.caption).foregroundStyle(Color.textSecondary)
+            Text(masterMode ? "主图层（对象在每一页显示；解锁并设为当前后添加对象，再把别的层设为当前并锁定）"
+                            : "页面图层（第一层是墨迹层）")
+                .font(.caption).foregroundStyle(Color.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16).padding(.vertical, 6)
+            if masterMode, !layers.contains(where: \.isMaster) {
+                Text("还没有主图层。点 + 新建，设为当前后添加图片、文字或链接，它们会出现在每一页；墨迹仍只在本页。")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.bottom, 6)
+            }
             List {
-                ForEach(layers.filter { search.isEmpty || $0.name.contains(search) }) { layer in
+                ForEach(layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.contains(search)) }) { layer in
                     layerRow(layer)
                         .listRowBackground(Color.board)
                 }
                 .onMove { from, to in
-                    guard search.isEmpty else { return }
+                    guard search.isEmpty, !masterMode else { return }
                     layers.move(fromOffsets: from, toOffset: to)
                     persist()
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .environment(\.editMode, .constant(managing && search.isEmpty ? .active : .inactive))
+            .environment(\.editMode, .constant(managing && search.isEmpty && !masterMode ? .active : .inactive))
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 Text("背景").font(.caption).foregroundStyle(Color.textSecondary)
@@ -632,9 +685,13 @@ struct OwlLayersPanel: View {
                     OwlLayers.setBackgroundOpacity(opacity, notebook: session.document.id)
                 }
                 .accessibilityLabel(Text("背景不透明度"))
-                Text("墨迹在第一层：锁住它就不能书写和擦除，调它的不透明度会淡化全部墨迹；对象按所属图层锁定和淡化。")
+                Text("墨迹在第一层：锁住它就不能书写和擦除，调它的不透明度会淡化全部墨迹；对象按所属图层锁定和淡化。主图层对象跨页显示，在它所在的那一页解锁编辑。")
                     .font(.caption).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let copyStatus {
+                    Text(copyStatus).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
         }
@@ -660,6 +717,85 @@ struct OwlLayersPanel: View {
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .sheet(item: $copyingLayer) { layer in
+            copySheet(layer)
+                .presentationBackground(Color.board)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    /// Pick the pages a layer's objects are copied to. Copies are page-local snapshots:
+    /// later edits to the source layer don't change them.
+    private func copySheet(_ layer: OwlLayer) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { copyingLayer = nil }
+                    .frame(minWidth: 44, minHeight: 44)
+                Spacer()
+                Text("复制「\(layer.name)」到选定页").font(.headline).foregroundStyle(Color.ink)
+                    .lineLimit(1)
+                Spacer()
+                Button("复制") { copy(layer) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .disabled(copyTargets.isEmpty)
+                    .accessibilityIdentifier("editor.layers.copy.confirm")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            Divider()
+            HStack(spacing: Space.x3) {
+                Button("全选") { copyTargets = Set(session.document.pages.map(\.id)) }
+                Button("全不选") { copyTargets = [] }
+                Spacer()
+                Text("已选 \(copyTargets.count) 页").font(.caption).foregroundStyle(Color.textSecondary)
+            }
+            .font(.subheadline)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            Divider()
+            List(Array(session.document.pages.enumerated()), id: \.element.id) { index, page in
+                Button {
+                    if copyTargets.remove(page.id) == nil { copyTargets.insert(page.id) }
+                } label: {
+                    HStack(spacing: Space.x3) {
+                        Image(systemName: copyTargets.contains(page.id) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(Color.accentColor)
+                        Text("第 \(index + 1) 页").foregroundStyle(Color.ink)
+                        if index == session.currentPage {
+                            Text("当前页").font(.caption2.weight(.semibold)).foregroundStyle(Color.textSecondary)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Color.well, in: Capsule())
+                        }
+                        Spacer()
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.board)
+                .accessibilityAddTraits(copyTargets.contains(page.id) ? .isSelected : [])
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            Text(layer.isMaster ? "主图层本来就在每页显示；复制会另放一份只属于所选页的对象，可单独编辑。"
+                                : "复制的是这一层上的图片、文字、链接等对象；墨迹不随图层复制。")
+                .font(.caption).foregroundStyle(Color.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        .frame(idealWidth: 370, maxWidth: 400, idealHeight: 560, maxHeight: 640)
+        .background(Color.board)
+    }
+
+    private func copy(_ layer: OwlLayer) {
+        let index = layers.firstIndex(where: { $0.id == layer.id }) ?? -1
+        let copied = session.document.copyLayerItems(layerID: layer.id, includesUntagged: index == 0,
+                                                     master: layer.isMaster, to: Array(copyTargets))
+        copyStatus = copied == 0 ? "「\(layer.name)」上还没有对象，未复制。"
+            : "已把「\(layer.name)」的 \(copied) 个对象复制到 \(copyTargets.count) 页，可撤销。"
+        copyingLayer = nil
+        session.canvas?.refreshItemViews()
     }
 
     private func layerRow(_ layer: OwlLayer) -> some View {
@@ -684,6 +820,11 @@ struct OwlLayersPanel: View {
                 .accessibilityLabel(Text("图层 \(layer.name)，点按改名"))
                 if index == 0 {
                     Text("墨迹").font(.caption2.weight(.semibold)).foregroundStyle(Color.textSecondary)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(Color.well, in: Capsule())
+                }
+                if layer.isMaster {
+                    Text("主图层").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(Color.well, in: Capsule())
                 }
@@ -735,6 +876,32 @@ struct OwlLayersPanel: View {
             }
             OwlOpacitySlider(value: opacityBinding(layer)) { _ in persist() }
                 .accessibilityLabel(Text("图层 \(layer.name) 不透明度"))
+            HStack(spacing: Space.x3) {
+                Button { toggleMaster(layer) } label: {
+                    Label {
+                        Text(layer.isMaster ? "取消主图层" : "设为主图层")
+                    } icon: {
+                        Image(systemName: layer.isMaster ? "checkmark.circle.fill" : "square.3.layers.3d")
+                    }
+                    .font(.caption)
+                }
+                .frame(minHeight: 36)
+                .disabled(index == 0)
+                .opacity(index == 0 ? 0.35 : 1)
+                .accessibilityIdentifier("editor.layers.master.toggle")
+                .accessibilityHint(Text(index == 0 ? "墨迹层不能设为主图层，墨迹只在本页"
+                                         : "这一层的对象在每一页显示"))
+                Spacer()
+                Button {
+                    copyTargets = []
+                    copyStatus = nil
+                    copyingLayer = layer
+                } label: {
+                    Label("复制到选定页…", systemImage: "doc.on.doc").font(.caption)
+                }
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("editor.layers.copy")
+            }
             if managing, layers.count > 1 {
                 Button(role: .destructive) { remove(layer) } label: {
                     Label("删除图层", systemImage: "trash")
@@ -756,9 +923,27 @@ struct OwlLayersPanel: View {
     }
 
     private func addLayer() {
+        if masterMode {
+            var counter = layers.filter(\.isMaster).count + 1
+            while layers.contains(where: { $0.name == "主图层 \(counter)" }) { counter += 1 }
+            let layer = OwlLayer(name: "主图层 \(counter)", isMaster: true)
+            layers.append(layer)
+            persist()
+            // Ready to receive objects at once, as in ZoomNotes: unlock (it starts unlocked),
+            // make current, add objects, then switch away and lock it.
+            currentID = layer.id
+            OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+            return
+        }
         var counter = layers.count + 1
         while layers.contains(where: { $0.name == "\(counter)" }) { counter += 1 }
         layers.append(OwlLayer(name: "\(counter)"))
+        persist()
+    }
+
+    private func toggleMaster(_ layer: OwlLayer) {
+        guard let index = layers.firstIndex(where: { $0.id == layer.id }), index > 0 else { return }
+        layers[index].isMaster.toggle()
         persist()
     }
 
@@ -912,6 +1097,7 @@ struct RecordingPlaybackBar: View {
 /// page count, add page — like ZoomNotes' side strip.
 struct ZoomPageRail: View {
     @ObservedObject var session: EditorSession
+    var onPageSettings: (() -> Void)?
     @State private var showingBookmarks = false
 
     var body: some View {
@@ -937,6 +1123,12 @@ struct ZoomPageRail: View {
             railButton("新增页面", symbol: "doc.badge.plus") { session.addPage(after: session.currentPage) }
             railButton("下一页", symbol: "doc.badge.arrow.down") {
                 session.go(to: min(session.currentPage + 1, session.document.pages.count - 1))
+            }
+            if let onPageSettings {
+                Rectangle().fill(Color.hairline).frame(width: 22, height: 1).padding(.vertical, 2)
+                    .accessibilityHidden(true)
+                railButton("页面设置", symbol: "slider.horizontal.3") { onPageSettings() }
+                    .accessibilityIdentifier("editor.page.settings")
             }
         }
         .padding(.vertical, 6).padding(.horizontal, 3)

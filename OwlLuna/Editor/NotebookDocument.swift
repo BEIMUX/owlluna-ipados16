@@ -387,6 +387,17 @@ final class NotebookDocument: ObservableObject {
 
     // MARK: Pages
 
+    /// Swaps one page for an edited copy of itself (a sub-page's new name), as one undo step.
+    func replacePage(_ page: NotebookPage) {
+        guard !isReadOnly, let index = index(of: page.id) else { return }
+        let before = manifest.pages[index]
+        guard before != page else { return }
+        manifest.pages[index] = page
+        structureChanged()
+        undoManager.registerUndo(withTarget: self) { $0.replacePage(before) }
+        undoManager.setActionName(String(localized: "子页面改名"))
+    }
+
     func insertPages(_ newPages: [NotebookPage], at index: Int, ink: [UUID: PKDrawing] = [:], actionName: String = String(localized: "Add Page")) {
         guard !isReadOnly, !newPages.isEmpty else { return }
         let position = min(max(index, 0), manifest.pages.count)
@@ -570,6 +581,76 @@ final class NotebookDocument: ObservableObject {
             $0.size = size
             $0.paperID = paper.id
         }
+    }
+
+    /// Resizes a template page to `size` exactly. A page on the user's own paper keeps that
+    /// paper's proportions: `size` sets its width and the height follows, so a PDF or picture
+    /// background is never stretched. Whiteboards and imported PDF/photo pages are left alone.
+    /// One undo step; the canvas relayouts from the new size (its slot key carries the size).
+    func setPageSize(_ size: CGSize, forPage pageID: UUID) {
+        guard let index = index(of: pageID), size.width >= 1, size.height >= 1 else { return }
+        let page = manifest.pages[index]
+        guard !page.isBoard, page.template != nil || page.notebookPaper != nil else { return }
+        let target = page.notebookPaper == nil ? size
+            : CGSize(width: size.width, height: (size.width * page.size.height / max(page.size.width, 1)).rounded())
+        guard target != page.size else { return }
+        updatePage(pageID, actionName: String(localized: "页面设置")) { $0.size = target }
+    }
+
+    /// Copies every object on `layerID` to each of `pageIDs`, as one undo step. The copies are
+    /// new objects on those pages; when the layer is a master layer they are marked as copies,
+    /// so they stay on their own page instead of becoming new cross-page sources. Objects with
+    /// no layer belong to the first (ink) layer, so they are included when `includesUntagged`.
+    /// Returns how many objects were copied to each page.
+    @discardableResult
+    func copyLayerItems(layerID: UUID, includesUntagged: Bool, master: Bool, to pageIDs: [UUID]) -> Int {
+        guard !isReadOnly else { return 0 }
+        var seen = Set<UUID>(), source: [PageItem] = []
+        for page in manifest.pages {
+            for item in page.items where !seen.contains(item.id) {
+                let tagged = item.raw["layer"]?.stringValue == layerID.uuidString
+                let untagged = item.raw["layer"] == nil && includesUntagged
+                guard (tagged || untagged), item.raw["masterCopy"] == nil else { continue }
+                seen.insert(item.id)
+                source.append(item)
+            }
+        }
+        let targets = pageIDs.filter { index(of: $0) != nil }
+        guard !source.isEmpty, !targets.isEmpty else { return 0 }
+        var before: [UUID: [PageItem]] = [:]
+        for pageID in targets {
+            guard let index = index(of: pageID) else { continue }
+            before[pageID] = manifest.pages[index].items
+            var items = manifest.pages[index].items
+            for item in source {
+                var copy = item
+                copy.id = UUID()
+                copy.raw["layer"] = .string(layerID.uuidString)
+                copy.raw["masterCopy"] = master ? .bool(true) : nil
+                // A copied video chip must not claim the original's screenshot pairing.
+                copy.raw["owlVideoShotID"] = nil
+                items.append(copy)
+            }
+            manifest.pages[index].items = items
+        }
+        guard !before.isEmpty else { return 0 }
+        structureChanged()
+        registerItemsRestore(before, actionName: String(localized: "复制图层到选定页"))
+        return source.count
+    }
+
+    private func registerItemsRestore(_ before: [UUID: [PageItem]], actionName: String) {
+        undoManager.registerUndo(withTarget: self) { document in
+            var current: [UUID: [PageItem]] = [:]
+            for (pageID, items) in before {
+                guard let index = document.index(of: pageID) else { continue }
+                current[pageID] = document.manifest.pages[index].items
+                document.manifest.pages[index].items = items
+            }
+            document.structureChanged()
+            document.registerItemsRestore(current, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
     }
 
     /// The notebook's copy of the user's paper, made the first time a page uses it.

@@ -11,6 +11,13 @@ struct ZoomWindow: Equatable {
     static let stride: CGFloat = 0.55
     /// How long the pen rests before the window moves on.
     static let rest: TimeInterval = 0.8
+    /// Auto-advance (ZoomNotes): writing into the band moves the window along the line,
+    /// and at the line's end down to the next. On unless turned off in the panel.
+    static let autoAdvanceKey = "owlZoomAutoAdvance"
+    static var autoAdvance: Bool {
+        get { UserDefaults.standard.object(forKey: autoAdvanceKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: autoAdvanceKey) }
+    }
 
     let pageID: UUID
     private(set) var pageSize: CGSize
@@ -201,13 +208,14 @@ final class ZoomWindowPanel: UIView {
     static let minimumBarHeight: CGFloat = 48
 
     enum Action: CaseIterable {
-        case back, forward, newLine, here, closer, further, close
+        case back, forward, newLine, autoAdvance, here, closer, further, close
 
         var symbol: String {
             switch self {
             case .back: "chevron.left"
             case .forward: "chevron.right"
             case .newLine: "return"
+            case .autoAdvance: "text.line.first.and.arrowtriangle.forward"
             case .here: "scope"
             case .closer: "plus.magnifyingglass"
             case .further: "minus.magnifyingglass"
@@ -220,6 +228,7 @@ final class ZoomWindowPanel: UIView {
             case .back: String(localized: "Move Back Along the Line")
             case .forward: String(localized: "Move Along the Line")
             case .newLine: String(localized: "Next Line")
+            case .autoAdvance: String(localized: "自动推进")
             case .here: String(localized: "Bring the Zoom Area to This Page")
             case .closer: String(localized: "Zoom In")
             case .further: String(localized: "Zoom Out")
@@ -232,6 +241,7 @@ final class ZoomWindowPanel: UIView {
             case .back: "zoom.back"
             case .forward: "zoom.forward"
             case .newLine: "zoom.newline"
+            case .autoAdvance: "zoom.autoAdvance"
             case .here: "zoom.here"
             case .closer: "zoom.closer"
             case .further: "zoom.further"
@@ -251,6 +261,10 @@ final class ZoomWindowPanel: UIView {
     private var barLeading: NSLayoutConstraint?
     private var barTrailing: NSLayoutConstraint?
     var onAction: ((Action) -> Void)?
+    /// Whether writing into the band moves the window on by itself.
+    var autoAdvanceOn = ZoomWindow.autoAdvance {
+        didSet { refreshAutoAdvance() }
+    }
     /// The buttons keep to the side the writing hand is on, the close button outermost. The title takes the rest.
     var isLeftHanded = false {
         didSet { if isLeftHanded != oldValue { arrange() } }
@@ -282,9 +296,11 @@ final class ZoomWindowPanel: UIView {
             configuration.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 3, bottom: 3, trailing: 3)
             let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.onAction?(action) })
             button.configurationUpdateHandler = { button in
-                button.configuration?.baseForegroundColor = button.isEnabled ? .ink : UIColor.ink.withAlphaComponent(0.35)
+                button.configuration?.baseForegroundColor = button.isSelected ? .tintColor
+                    : button.isEnabled ? .ink : UIColor.ink.withAlphaComponent(0.35)
                 let pressed = button.isHighlighted && button.isEnabled
-                button.configuration?.background.backgroundColor = pressed || UIAccessibility.buttonShapesEnabled ? .well : .clear
+                button.configuration?.background.backgroundColor = pressed || button.isSelected
+                    || UIAccessibility.buttonShapesEnabled ? .well : .clear
             }
             button.accessibilityLabel = action.title
             button.accessibilityIdentifier = action.identifier
@@ -298,6 +314,7 @@ final class ZoomWindowPanel: UIView {
             buttons[action] = button
         }
         arrange()
+        refreshAutoAdvance()
 
         canvasArea.clipsToBounds = true
         canvasArea.backgroundColor = .white
@@ -367,6 +384,15 @@ final class ZoomWindowPanel: UIView {
     }
 
     func setEnabled(_ enabled: Bool, for action: Action) { buttons[action]?.isEnabled = enabled }
+
+    private func refreshAutoAdvance() {
+        band.isHidden = !autoAdvanceOn
+        guard let button = buttons[.autoAdvance] else { return }
+        button.isSelected = autoAdvanceOn
+        button.accessibilityValue = autoAdvanceOn ? String(localized: "开") : String(localized: "关")
+        button.accessibilityHint = String(localized: "写到右侧区域时自动沿行推进，行尾换行")
+        button.setNeedsUpdateConfiguration()
+    }
 
     /// The canvas goes over the paper and under the tint of the band that moves the window on.
     func host(_ canvas: UIView) {

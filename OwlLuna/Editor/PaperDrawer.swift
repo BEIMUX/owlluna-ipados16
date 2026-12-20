@@ -29,6 +29,7 @@ struct PaperDrawer: View {
     @State private var color: PaperColor
     @PaperNight private var night
     @State private var pageSize: PageSize?
+    @State private var landscape: Bool
     private let newPageSize: CGSize
 
     init(session: EditorSession, mode: Mode) {
@@ -42,7 +43,9 @@ struct PaperDrawer: View {
         _template = State(initialValue: page.template ?? .blank)
         _paperID = State(initialValue: page.paperID)
         _color = State(initialValue: page.paperColor)
-        _pageSize = State(initialValue: PageSize.allCases.first { $0.points == page.size })
+        let match = PageSize.matching(page.size)
+        _pageSize = State(initialValue: match?.size)
+        _landscape = State(initialValue: match?.landscape ?? page.size.width > page.size.height)
     }
 
     private var document: NotebookDocument { session.document }
@@ -61,7 +64,12 @@ struct PaperDrawer: View {
     /// A page on the user's own paper has no colour to change.
     private var keepsOwnColours: Bool { changing?.paperID != nil }
     private var selectedColor: PaperColor { changing?.paperColor ?? color }
-    private var previewSize: CGSize { changing?.shownSize ?? pageSize?.points ?? newPageSize }
+    private var previewSize: CGSize {
+        if let changing { return changing.shownSize }
+        if let pageSize { return pageSize.points(landscape: landscape) }
+        return landscape == (newPageSize.width > newPageSize.height)
+            ? newPageSize : CGSize(width: newPageSize.height, height: newPageSize.width)
+    }
     private var isBoard: Bool { changing?.isBoard ?? false }
 
     private var hint: String {
@@ -88,7 +96,7 @@ struct PaperDrawer: View {
                 .onAppear { if let selectedPaper { proxy.scrollTo(selectedPaper) } else { proxy.scrollTo(selectedTemplate) } }
             }
             .background(Color.surface)
-            .navigationTitle("Paper")
+            .navigationTitle(mode.isAdding ? "选择纸张" : "页面设置")
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { if panelClose == nil { header } }
             .legacyOnChange(of: changing == nil) { _, gone in if gone, !mode.isAdding { dismiss() } }
@@ -99,7 +107,7 @@ struct PaperDrawer: View {
     /// A popover's bar tints whatever sits in it, so the title and Done are a row of their own.
     private var header: some View {
         ZStack(alignment: .trailing) {
-            Text("Paper")
+            Text(mode.isAdding ? "选择纸张" : "页面设置")
                 .font(.headline)
                 .foregroundStyle(Color.ink)
                 .frame(maxWidth: .infinity)
@@ -128,12 +136,17 @@ struct PaperDrawer: View {
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if mode.isAdding {
+            if isBoard {
+                Text("白板没有固定纸张大小，方向随内容延伸。")
+                    .font(.footnote)
+                    .foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 LabeledContent {
-                    OwlLunaMenu(Text("Page Size")) {
-                        OwlLunaPicker(selection: $pageSize) {
-                            if PageSize.allCases.allSatisfy({ $0.points != newPageSize }) {
-                                Text("Current Size").owlLunaTag(PageSize?.none)
+                    OwlLunaMenu(Text("纸张大小")) {
+                        OwlLunaPicker(selection: sizeBinding) {
+                            if PageSize.matching(newPageSize) == nil {
+                                Text("当前尺寸").owlLunaTag(PageSize?.none)
                             }
                             ForEach(PageSize.allCases) { Text($0.displayName).owlLunaTag(PageSize?.some($0)) }
                         }
@@ -144,22 +157,61 @@ struct PaperDrawer: View {
                         }
                     }
                     .buttonStyle(.owlLuna(.secondary, compact: true))
-                    .accessibilityLabel(Text("Page Size"))
+                    .accessibilityLabel(Text("纸张大小"))
                     .accessibilityValue(Text(sizeName))
+                    .accessibilityIdentifier("paper.size")
                 } label: {
-                    Text("Page Size").foregroundStyle(Color.ink)
+                    Text("纸张大小").foregroundStyle(Color.ink)
                 }
+                LabeledContent {
+                    OwlLunaSegmentedPicker("方向", selection: orientationBinding, options: [false, true],
+                                           identifier: { $0 ? "paper.orientation.landscape" : "paper.orientation.portrait" }) { landscape in
+                        Label {
+                            Text(landscape ? "横向" : "纵向")
+                        } icon: {
+                            Image(systemName: landscape ? "rectangle" : "rectangle.portrait")
+                        }
+                    }
+                    .frame(maxWidth: 260)
+                } label: {
+                    Text("方向").foregroundStyle(Color.ink)
+                }
+                Text(mode.isAdding ? "选模板或自备纸张后按上面的大小和方向新增一页。"
+                     : keepsOwnColours ? "大小和方向立即生效；自备纸张保持原比例，只按所选宽度缩放，不拉伸。"
+                     : "模板、颜色、大小和方向都立即作用于当前页，可撤销。")
+                    .font(.footnote)
+                    .foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private var sizeName: String { pageSize?.displayName ?? String(localized: "Current Size") }
+    private var sizeName: String { pageSize?.displayName ?? String(localized: "当前尺寸") }
+
+    private var sizeBinding: Binding<PageSize?> {
+        Binding(get: { pageSize }, set: { pageSize = $0; applySize() })
+    }
+
+    private var orientationBinding: Binding<Bool> {
+        Binding(get: { landscape }, set: { landscape = $0; applySize() })
+    }
+
+    /// Changing the current page's size or orientation takes effect at once, like its template.
+    private func applySize() {
+        guard case .change(let pageID) = mode, !isBoard, let changing else { return }
+        if let pageSize {
+            document.setPageSize(pageSize.points(landscape: landscape), forPage: pageID)
+        } else if changing.template != nil, landscape != (changing.size.width > changing.size.height) {
+            // A custom size turned on its side.
+            document.setPageSize(CGSize(width: changing.size.height, height: changing.size.width), forPage: pageID)
+        }
+    }
 
     private func pick(_ option: PaperTemplate) {
         paperID = nil
         switch mode {
         case .add(let index):
-            session.addPage(after: index, template: option, color: color, size: pageSize)
+            session.addPage(after: index, template: option, color: color, size: pageSize, landscape: landscape)
             dismiss()
         case .change(let pageID):
             document.setPaper(template: option, color: selectedColor, forPage: pageID)
@@ -169,7 +221,7 @@ struct PaperDrawer: View {
     private func pickPaper(_ paper: CustomPaper) async throws {
         switch mode {
         case .add(let index):
-            try await session.addPage(after: index, paper: paper, size: pageSize)
+            try await session.addPage(after: index, paper: paper, size: pageSize, landscape: landscape)
             dismiss()
         case .change(let pageID):
             try await session.setPaper(paper, forPage: pageID)
@@ -185,19 +237,23 @@ struct PaperDrawer: View {
 
 extension EditorSession {
     /// Inserts a page with this paper after `index` and makes it current.
-    func addPage(after index: Int, template: PaperTemplate, color: PaperColor, size: PageSize?) {
+    func addPage(after index: Int, template: PaperTemplate, color: PaperColor, size: PageSize?, landscape: Bool = false) {
         guard !document.isReadOnly else { return }
         var page = document.newPage(after: index, template: template)
         page.paperColor = color
-        if let size { page.size = size.points }
+        if let size {
+            page.size = size.points(landscape: landscape)
+        } else if landscape != (page.size.width > page.size.height) {
+            page.size = CGSize(width: page.size.height, height: page.size.width)
+        }
         insert([page], at: index + 1)
     }
 
     /// Inserts a page on the user's own paper after `index` and makes it current. A picture takes the width of `size`.
-    func addPage(after index: Int, paper: CustomPaper, size: PageSize?) async throws {
+    func addPage(after index: Int, paper: CustomPaper, size: PageSize?, landscape: Bool = false) async throws {
         guard !document.isReadOnly else { return }
         let kept = try await document.keepCopy(of: paper)
-        let page = kept.page(size: paper.newPageSize(width: size?.points.width ?? document.newPage(after: index).size.width))
+        let page = kept.page(size: paper.newPageSize(width: size?.points(landscape: landscape).width ?? document.newPage(after: index).size.width))
         insert([page], at: index + 1)
     }
 

@@ -53,6 +53,9 @@ struct ShelfView: View {
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     @State private var importingPDF = false
+    /// What the one file chooser takes this time: PDFs alone, or a ZoomNotes export (PDF, HTML, zip).
+    /// One chooser, because two on a view don't both open.
+    @State private var importTypes: [UTType] = [.pdf]
     @State private var pdfImport: PDFImportRun?
     /// What is being dragged over the shelf, when the shelf would take it.
     @State private var dropping: ShelfDrop.Kind?
@@ -243,7 +246,7 @@ struct ShelfView: View {
         .toolbar { toolbar(visible) }
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
             importPDFs(result)
         }
         .fullScreenCover(isPresented: $scanning) {
@@ -326,6 +329,7 @@ struct ShelfView: View {
         .legacyOnChange(of: requests?.importPDF ?? false) { _, asked in
             guard asked else { return }
             requests?.importPDF = false
+            importTypes = [.pdf]
             importingPDF = true
         }
         .legacyOnChange(of: requests?.scan ?? false) { _, asked in
@@ -968,7 +972,11 @@ struct ShelfView: View {
                     Button { onQuickNote() } label: { Label("Quick Note", systemImage: "square.and.pencil") }
                     Button { onWhiteboard() } label: { Label("Whiteboard", systemImage: "scribble.variable") }
                         .accessibilityIdentifier("library.new.board")
-                    Button { importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
+                    Button { importTypes = [.pdf]; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
+                    Button { importTypes = [.pdf, .html, .zip]; importingPDF = true } label: {
+                        Label("Import ZoomNotes Export…", systemImage: "archivebox")
+                    }
+                    .accessibilityIdentifier("library.new.importZoomNotes")
                     if DocumentScan.isAvailable {
                         Button(action: startScan) { Label("Scan Documents…", systemImage: "doc.viewfinder") }
                     }
@@ -1187,7 +1195,7 @@ struct ShelfView: View {
             EmptyShelf(title: String(localized: "Your shelf is ready."),
                        message: String(localized: "Create a notebook to start writing, or import a PDF to annotate.")) {
                 Button("New Notebook", action: onCreate).buttonStyle(.owlLuna(.primary))
-                Button("Import PDF") { importingPDF = true }.buttonStyle(.owlLuna)
+                Button("Import PDF") { importTypes = [.pdf]; importingPDF = true }.buttonStyle(.owlLuna)
             } illustration: {
                 ShelfIllustration()
             }
@@ -1213,17 +1221,23 @@ struct ShelfView: View {
         }
     }
 
-    /// Each PDF comes in on its own, after any still coming in, and into the folder on show when it was chosen.
+    /// Each file comes in on its own, after any still coming in, and into the folder on show when it was chosen:
+    /// a PDF as a notebook of its pages, an HTML export package or zip as the notebooks it holds.
     /// A copy made for the app, by a share, a drop or the icon, goes once its import has ended.
     private func importPDFs(_ result: Result<[URL], Error>) {
         do {
             let urls = try result.get(), folder = folder, store = store
             guard !urls.isEmpty else { return }
-            let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
+            let noun: PDFImportRun.Noun = urls.allSatisfy { $0.pathExtension.lowercased() == "pdf" } ? .pdfs : .files
+            let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun(noun: noun)
             pdfImport = run
             run.add(urls) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
-                try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
+                if url.pathExtension.lowercased() == "pdf" {
+                    try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
+                } else {
+                    try await store.importZoomNotes(from: url, folder: folder, password: password, progress: progress)
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
