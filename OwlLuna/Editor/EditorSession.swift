@@ -67,6 +67,10 @@ protocol EditorCanvasControlling: AnyObject {
     func highlightSelectedText(_ color: HighlightColor)
     /// Where the pages are now, for a tab to come back to. Nil until they are on screen.
     func place() -> EditorPlace?
+    /// Goes back to a saved place: its page, point and zoom (view bookmarks, view history).
+    func restore(place: EditorPlace)
+    /// While armed, the next tap on the pages samples its colour instead of drawing or selecting.
+    func setEyedropper(_ armed: Bool)
 }
 
 struct ItemSelection: Equatable {
@@ -137,6 +141,13 @@ final class EditorSession: ObservableObject {
     @Published var selectedText: String?
     /// The page a link was followed from, while the page it opened is still showing.
     @Published private(set) var linkReturn: UUID?
+    /// Views settled at, for stepping back and forward (ZoomNotes view rewind). Not saved.
+    @Published private(set) var viewHistory = OwlViewHistory()
+    /// A restore is under way; the settling it causes must not record itself as a new view.
+    private var restoringView = false
+    /// The eyedropper is armed: the next tap on the pages picks its colour for `eyedropperApply`.
+    @Published private(set) var eyedropperArmed = false
+    private var eyedropperApply: ((UInt32) -> Void)?
     @Published private(set) var mode = EditorMode.writing
     /// How many strokes the lasso has caught, with the tray's lasso in hand or while selecting ink.
     @Published var inkSelectionCount = 0
@@ -431,12 +442,95 @@ final class EditorSession: ObservableObject {
 
     func dismissLinkReturn() { linkReturn = nil }
 
+    // MARK: View history and bookmarks
+
+    /// The pages have come to rest somewhere: remember the view for stepping back to.
+    /// Called by the canvas when scrolling and zooming settle; near-duplicates are dropped.
+    func noteViewSettled() {
+        guard !restoringView, mode == .writing || mode == .focus, let place = canvas?.place() else { return }
+        var history = viewHistory
+        history.record(place)
+        if history != viewHistory { viewHistory = history }
+    }
+
+    func viewBack() {
+        noteViewSettled()
+        var history = viewHistory
+        guard let target = history.back() else { return }
+        viewHistory = history
+        restoreView(target)
+    }
+
+    func viewForward() {
+        noteViewSettled()
+        var history = viewHistory
+        guard let target = history.forward() else { return }
+        viewHistory = history
+        restoreView(target)
+    }
+
+    /// Goes to a saved view. Where the reader was is recorded first, so view-back returns there.
+    func jump(to bookmark: OwlViewBookmark) {
+        noteViewSettled()
+        restoreView(bookmark.place)
+        var history = viewHistory
+        history.record(bookmark.place)
+        viewHistory = history
+    }
+
+    private func restoreView(_ place: EditorPlace) {
+        guard let index = document.index(of: place.pageID) else {
+            LegacyAccessibility.Announcement(String(localized: "这一页已被删除")).post()
+            return
+        }
+        restoringView = true
+        canvas?.select(nil)
+        canvas?.restore(place: place)
+        pageDidChange(index)
+        // The scroll the restore causes settles a moment later; don't record it over the history.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            self?.restoringView = false
+        }
+    }
+
+    // MARK: Eyedropper
+
+    /// Arms page colour sampling: the panel closes, the reader taps the page, `apply` gets that colour.
+    func armEyedropper(apply: @escaping (UInt32) -> Void) {
+        eyedropperApply = apply
+        eyedropperArmed = true
+        canvas?.setEyedropper(true)
+        LegacyAccessibility.Announcement(String(localized: "取色：点页面任意处")).post()
+    }
+
+    func cancelEyedropper() {
+        guard eyedropperArmed else { return }
+        eyedropperArmed = false
+        eyedropperApply = nil
+        canvas?.setEyedropper(false)
+    }
+
+    /// The canvas sampled a colour (nil when the tap landed off the pages).
+    func eyedropperPicked(_ tint: UInt32?) {
+        let apply = eyedropperApply
+        cancelEyedropper()
+        guard let tint, let apply else { return }
+        apply(tint)
+        LegacyAccessibility.Announcement(String(localized: "已取色 \(OwlPenPaletteSelection.hex(tint))")).post()
+    }
+
     private func show(_ index: Int) {
         if mode == .presenting {
             canvas?.present(page: index)
         } else {
             go(to: index)
         }
+    }
+
+    /// New objects land on the current layer, as in ZoomNotes. Untagged older objects stay on the base layer.
+    func tagCurrentLayer(_ item: inout PageItem) {
+        item.raw["layer"] = .string(OwlLayers.currentLayerID(notebook: document.id).uuidString)
     }
 
     func setSelectedLayer(_ layerID: UUID) {
@@ -535,7 +629,8 @@ final class EditorSession: ObservableObject {
         let size = CGSize(width: width, height: box.height(width: width))
         let workspace = canvas.workspaceRect(ofPage: index) ?? CGRect(origin: .zero, size: page.size)
         let anchor = TextPlacement.anchor(at: point, box: size, in: workspace)
-        let draft = PageItem(content: .text(box), center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2), size: size)
+        var draft = PageItem(content: .text(box), center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2), size: size)
+        tagCurrentLayer(&draft)
         if page.isBoard, openBoard != pageID { go(to: index, animated: false) }
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
@@ -599,6 +694,7 @@ final class EditorSession: ObservableObject {
         }
         var item = PageItem(content: content, center: centre, size: size)
         item.source = source
+        tagCurrentLayer(&item)
         document.updateItems(onPage: page.id, actionName: actionName) { $0.append(item) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: item.id))
     }
@@ -685,6 +781,12 @@ final class EditorSession: ObservableObject {
             if nextX + blockWidth <= sheet.width - margin {
                 x = nextX
                 y = margin
+            } else {
+                // No free column: clamp back onto the sheet instead of
+                // placing the chip below the page, where it is invisible
+                // and the import looks like it did nothing.
+                x = min(max(x, margin), max(margin, sheet.width - margin - blockWidth))
+                y = max(margin, sheet.height - margin - blockHeight)
             }
         }
         var chip = PageItem(content: .link(link),
@@ -794,7 +896,8 @@ final class EditorSession: ObservableObject {
                                                        page: document.pages[index].size) else {
             throw CameraInsertionError.noRoom
         }
-        let item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
+        var item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
+        tagCurrentLayer(&item)
         document.updateItems(onPage: target.pageID, actionName: String(localized: "Take Photo")) { $0.append(item) }
         attached = document.pages.first { $0.id == target.pageID }?.items.contains { $0.id == item.id } == true
         guard attached else { throw CameraInsertionError.noAttachment }
@@ -892,7 +995,8 @@ final class EditorSession: ObservableObject {
         current.pageID = document.pages[index].id
         photoRun = current
         // Commit the run's exact placement, without the interactive Add path nudging it or changing pages mid-capture.
-        let item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
+        var item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
+        tagCurrentLayer(&item)
         document.updateItems(onPage: current.pageID, actionName: String(localized: "Take Photo")) { $0.append(item) }
     }
 

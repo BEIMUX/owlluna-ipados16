@@ -54,7 +54,7 @@ struct OwlLassoRegion {
 enum LassoObjects {
     static func isSelectable(_ item: PageItem) -> Bool {
         // PDF annotations and the study-tape mask are intentionally left to their existing tools.
-        item.content != .unknown && !item.isPDFLink && !item.isOverInk && !OwlLayers.isHidden(item)
+        item.content != .unknown && !item.isPDFLink && !item.isOverInk && !OwlLayers.isHidden(item) && !OwlLayers.isLocked(item)
     }
 
     static func box(of item: PageItem) -> InkBox {

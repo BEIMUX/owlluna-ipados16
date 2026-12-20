@@ -49,7 +49,7 @@ with TemporaryDirectory() as temp:
       <button data-local="audio-1" data-seconds="0.3" data-title="录音">录音标签</button>
       <button data-note="页面没有导出">未导出按钮</button>
       <button data-local="video-missing" data-seconds="0">缺失媒体</button>
-      <a href="https://www.bilibili.com/video/BV1pJ411Z7i4/?p=2&amp;t=0h1m2s" data-frame="https://player.bilibili.com/player.html?bvid=BV1pJ411Z7i4&amp;p=2&amp;t=62" target="_blank">B站标签</a>
+      <a href="https://www.bilibili.com/video/BV1pJ411Z7i4/?p=2&amp;t=0h1m2s" data-frame="https://player.bilibili.com/player.html?isOutside=true&amp;bvid=BV1pJ411Z7i4&amp;p=2&amp;t=62" data-provider="bilibili" target="_blank">B站标签</a>
       <a href="https://www.youtube.com/watch?v=M7lc1UVf-VE&amp;t=62s" target="_blank" rel="noopener noreferrer">YouTube 标签</a>
       </section><section id="page-two">第二页</section>
       <script>window.untrustedCodeRan = true</script>
@@ -91,7 +91,11 @@ with TemporaryDirectory() as temp:
         page.get_by_role("link", name="B站标签").click()
         page.wait_for_function("document.querySelector('iframe').src.includes('t=62')")
         expect(page.locator("#original")).to_have_attribute("href", re.compile(r"p=2&t=0h1m2s$"))
-        assert "allow-scripts" in page.locator("iframe").get_attribute("sandbox")
+        expect(page.locator("#original")).to_be_visible()
+        assert page.locator("iframe").get_attribute("sandbox") is None
+        assert "encrypted-media" in page.locator("iframe").get_attribute("allow")
+        assert page.locator("iframe").get_attribute("referrerpolicy") == "strict-origin-when-cross-origin"
+        assert page.locator("iframe").get_attribute("allowfullscreen") is not None
         expect(page.get_by_role("link", name="YouTube 标签")).to_have_attribute("href", re.compile("t=62s$"))
         assert not errors, errors
         browser.close()

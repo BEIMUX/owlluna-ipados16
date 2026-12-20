@@ -7,6 +7,7 @@ struct OwlPenOptionsCard: View {
     @ObservedObject var toolbox: Toolbox
     let onDark: Bool
     let turned: Bool
+    var session: EditorSession? = nil
     let finish: () -> Void
     let remove: () -> Void
 
@@ -15,10 +16,10 @@ struct OwlPenOptionsCard: View {
             Text("Pen Options")
         } content: {
             ScrollView {
-                PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, remove: remove)
+                PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, session: session, closePanel: finish, remove: remove)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(idealHeight: 414, maxHeight: 470)
+            .frame(idealHeight: 520, maxHeight: 620)
         }
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
@@ -32,16 +33,14 @@ struct PenOptions: View {
     @ObservedObject var toolbox: Toolbox
     let onDark: Bool
     let turned: Bool
+    /// For the eyedropper, which samples the page this pen writes on. Nil in previews.
+    var session: EditorSession? = nil
+    /// Closes the panel around these options, so the page can be tapped for the eyedropper.
+    var closePanel: (() -> Void)? = nil
     let remove: () -> Void
-    @State private var mixing = false
-    @ObservedObject private var palettes = OwlPenPalettes.shared
-    @State private var paletteEditor: OwlPaletteDraft?
     @AppStorage(SettingsKey.evenHighlights) private var evenHighlights = false
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
-
-    private static let cell: CGFloat = 44
-    private static let columns = Array(repeating: GridItem(.fixed(36), spacing: 2), count: 8)
 
     var body: some View {
         if let pen = toolbox.preset(id), let ink = pen.inkType {
@@ -77,31 +76,18 @@ struct PenOptions: View {
                 toolbox.changePen(id) { $0.ink = kind.rawValue; $0.width = Double(kind.defaultWidth) }
             }), ink: solid, paper: paper, night: night)
                 .accessibilityIdentifier("editor.tools.pen.kind")
-            // Where ink is written light the blots are as it is written, on what it is written on.
-            OwlPaletteControls(store: palettes, currentSwatches: ToolPreset.palette(for: ink), draft: $paletteEditor)
-            if let draft = paletteEditor {
-                OwlPaletteEditor(draft: draft, store: palettes) { paletteEditor = nil }
-                    .id(draft.id)
-            }
-            LazyVGrid(columns: Self.columns, spacing: 0) {
-                ForEach(palettes.selection.active?.swatches ?? ToolPreset.palette(for: ink), id: \.self) { color in
-                    colourButton(color, chosen: pen.tint == color)
-                }
-                mixButton(pen)
-            }
-            .padding(Space.x1)
-            .background { if let ground = InkStyle.ground(onDark: onDark, turned: turned) { RoundedRectangle.plate.fill(ground) } }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text("Colour"))
-            if mixing {
-                // Keep the mixer in the same anchored panel; a second
-                // presentation layer could swallow touches over the sliders.
-                InkMixer(color: ToolPreset.uiColor(pen.tint), inset: false) { color in
-                    toolbox.changePen(id) { $0.setTint(ToolPreset.bytes(of: color)) }
-                }
-                .id(id)
-                .accessibilityIdentifier("editor.tools.pen.mixer")
-            }
+            // ZoomNotes-style selector: saved strip, vertical palette, eyedropper, colour detail.
+            // Where ink is written light the swatches are as it is written, on what it is written on.
+            OwlColourPaletteView(fallback: ToolPreset.palette(for: ink), current: pen.tint, light: light,
+                                 apply: { tint in toolbox.changePen(id) { $0.setTint(tint) } },
+                                 eyedropper: session.map { session in
+                                     { [weak session] in
+                                         session?.armEyedropper { tint in
+                                             toolbox.changePen(id) { $0.setTint(tint) }
+                                         }
+                                         closePanel?()
+                                     }
+                                 })
             WidthBar(travel: Binding(get: { pen.widthTravel }, set: { travel in
                 toolbox.changePen(id) { $0.width = ToolPreset.width(at: travel, of: ink) }
             }), ink: solid, paper: paper, night: night, value: width, identifier: "editor.tools.pen.width",
@@ -166,43 +152,6 @@ struct PenOptions: View {
 
     private var light: Bool { onDark || turned }
 
-    /// On Chalkboard the ring is white, where cobalt would sink into the green.
-    private var ring: Color { onDark ? .white : .accentColor }
-
-    /// The last blot of the palette is a colour of your own: it opens the strips it is mixed on.
-    private func mixButton(_ pen: ToolPreset) -> some View {
-        let own = !ToolPreset.palette(for: pen.inkType ?? .pen).contains(pen.tint)
-        return Button { mixing.toggle() } label: {
-            Circle()
-                .fill(own ? InkStyle.shown(pen.tint, light: light) : Color.board)
-                .overlay { Circle().strokeBorder(AngularGradient(colors: InkMixer.hues, center: .center), lineWidth: 4) }
-                .frame(width: 28, height: 28)
-                .padding(4)
-                .overlay { if own { Circle().strokeBorder(ring, lineWidth: 2) } }
-                .frame(maxWidth: .infinity, minHeight: Self.cell)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Custom Colour"))
-        .accessibilityAddTraits(own || mixing ? .isSelected : [])
-        .accessibilityIdentifier("editor.tools.pen.custom")
-    }
-
-    private func colourButton(_ color: UInt32, chosen: Bool) -> some View {
-        Button { toolbox.changePen(id) { $0.setTint(color) } } label: {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(InkStyle.shown(color, light: light))
-                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.ink.opacity(scheme == .dark ? 0.45 : 0.25), lineWidth: 1) }
-                .frame(width: 30, height: 30)
-                .padding(3)
-                .overlay { if chosen { RoundedRectangle(cornerRadius: 5).strokeBorder(ring, lineWidth: 2) } }
-                .frame(maxWidth: .infinity, minHeight: Self.cell)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(ToolPreset.colorName(color, light: light)))
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
 }
 
 /// A colour mixed on two strips: its hue on one, and on the other how far it is let down to white or deepened to black.

@@ -43,12 +43,14 @@ final class PageItemView: UIView {
         let changed = newItem.content != item.content || onDark != self.onDark || title != linkTitle || resolved != linkResolved || lifted != isLifted
         item = newItem
         isHidden = OwlLayers.isHidden(newItem)
+        alpha = CGFloat(OwlLayers.opacity(of: newItem))
         self.onDark = onDark
         linkTitle = title
         linkResolved = resolved
         isLifted = lifted
         // Tape takes the touches that land on it, so a tap lifts it and nothing is written on it.
-        isUserInteractionEnabled = newItem.isOverInk
+        // A locked layer's tape can't be lifted either.
+        isUserInteractionEnabled = newItem.isOverInk && !OwlLayers.isLocked(newItem)
         if changed { reload() }
     }
 

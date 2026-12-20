@@ -108,6 +108,15 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published private(set) var captionLoading = false
     @Published private(set) var captionStatus: String?
     @Published private(set) var nativeCaption: String?
+    /// Caption on/off as last known: native track selection, the web
+    /// player's own CC state, or the result of the last 字幕 tap.
+    /// nil = not known yet (web player before any caption is seen).
+    @Published private(set) var captionOn: Bool?
+    /// Short-lived feedback for the 字幕 button, shown in the status row.
+    @Published private(set) var captionHint: String?
+    private var captionHintTask: Task<Void, Never>?
+    /// Last native caption track the user had on, for tap-to-toggle back on.
+    private var lastNativeCaptionID: String?
 
     fileprivate var pollingInterval: UInt64 {
         if !ready && error == nil { return 475_000_000 }
@@ -167,6 +176,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             playlistTotal = nil
             webVideoID = nil
             lastCaptureDiagnostic = nil
+            captionOn = nil
+            captionHint = nil
         } else {
             close()
         }
@@ -176,7 +187,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         episode = target.episode
         isOpen = true
         openDate = .now
-        playIntent = autoplay && newKind != .youtube && !original
+        // Every route, YouTube and the Bilibili original page included:
+        // opening a video means play it.
+        playIntent = autoplay
+        captionOn = nil
+        captionHint = nil
         if let seconds, seconds.isFinite, seconds > 0, seconds <= 315_360_000 {
             pendingSeek = seconds
             isSeeking = true
@@ -217,7 +232,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         let seconds = pendingSeek ?? position
         let currentTitle = title
         UserDefaults.standard.set(original, forKey: "owlVideo.bilibiliOriginal")
-        open(target: target, title: currentTitle, at: seconds, autoplay: !original && playing,
+        open(target: target, title: currentTitle, at: seconds, autoplay: playing || playIntent,
              bilibiliOriginal: original)
     }
 
@@ -228,9 +243,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = false
-        // Keep YouTube's first play on its own visible user-operated
-        // control. Bilibili retains the ordinary site playback preference.
-        config.mediaTypesRequiringUserActionForPlayback = isYouTube ? .all : []
+        // Allow programmatic play() so opening a video (YouTube watch
+        // page included) actually starts it; with .all the JS play()
+        // from attemptPlay was rejected as not-a-user-gesture and the
+        // page sat on its big play button forever.
+        config.mediaTypesRequiringUserActionForPlayback = []
         // Request the normal desktop watch layout via WebKit. No manual
         // user-agent, login/session, ad, or service-gate modifications.
         if kind == .bilibili {
@@ -243,6 +260,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         view.scrollView.isScrollEnabled = showsBilibiliOriginal
         view.allowsBackForwardNavigationGestures = false
         view.backgroundColor = .black
+        if isYouTube {
+            // Deterministic iPad Safari identity so m.youtube.com serves
+            // the same watch page every time instead of guessing from
+            // WKWebView's bare default user agent.
+            view.customUserAgent = Self.safariUA
+        }
         webView = view
         loadWebPage(startAt: pendingSeek)
     }
@@ -290,6 +313,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             guard !Task.isCancelled, let self, self.loadToken == token else { return }
             self.captionTracks = found ?? []
             self.captionLoading = false
+            if self.selectedCaptionID == nil { self.captionOn = false }
             if found == nil { self.captionStatus = "字幕列表读取失败。可到 B 站原视频查看。" }
             else { self.captionStatus = self.captionTracks.isEmpty ? "B 站没有向这个播放器提供字幕。" : nil }
             if let preferred = self.preferredCaptionID,
@@ -305,6 +329,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         captionTimeline = nil
         nativeCaption = nil
         selectedCaptionID = track?.id
+        captionOn = track != nil
+        if let track { lastNativeCaptionID = track.id }
         if remember {
             preferredCaptionID = track?.id
             UserDefaults.standard.set(track?.id, forKey: "owlVideo.captionLanguage")
@@ -395,6 +421,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         captionStatus = nil
         captionTimeline = nil
         nativeCaption = nil
+        captionOn = nil
     }
 
     func close() {
@@ -446,6 +473,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         playAttempts = 0
         lastPlayAttempt = nil
         lastCaptureDiagnostic = nil
+        captionHintTask?.cancel()
+        captionHintTask = nil
+        captionOn = nil
+        captionHint = nil
+        lastNativeCaptionID = nil
     }
 
     // MARK: Web page loading
@@ -498,7 +530,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     fileprivate func retryPublicPlayer() {
         guard isOpen, let target else { return }
-        open(target: target, title: title, at: pendingSeek ?? position, autoplay: false,
+        open(target: target, title: title, at: pendingSeek ?? position,
+             autoplay: playing || playIntent || isYouTube,
              bilibiliOriginal: showsBilibiliOriginal)
     }
 
@@ -601,13 +634,223 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     private func attemptPlay() async {
+        if isYouTube, let host = webView?.url?.host?.lowercased(),
+           host.hasPrefix("consent.") || host == "accounts.google.com" {
+            return
+        }
         playAttempts += 1
         lastPlayAttempt = .now
         _ = await run(bili: "v.play().catch(() => {}); return true",
                       yt: """
-                      p.playVideo(); return true
+                      v.setAttribute('playsinline', '');
+                      v.setAttribute('webkit-playsinline', '');
+                      if (!v.paused && !v.ended) return true;
+                      // The watch page's own big play control: clicking it
+                      // is what a tap on the picture does, and it also
+                      // dismisses the page's tap-to-play overlay state
+                      // that a bare v.play() sometimes leaves behind.
+                      const selectors = ['.ytp-large-play-button', '.ytp-play-button',
+                        'button[aria-label^="播放"]', 'button[aria-label^="Play"]',
+                        '.player-control-play-pause-icon', '[class*="large-play"]'];
+                      let button = null;
+                      for (const selector of selectors) {
+                        button = document.querySelector(selector);
+                        if (button) break;
+                      }
+                      if (button) button.click();
+                      const promise = v.play();
+                      if (promise) promise.catch(() => { if (button) button.click(); });
+                      return true;
                       """)
     }
+
+    // MARK: Caption toggle (the 字幕 button)
+
+    private func setCaptionHint(_ hint: String) {
+        captionHint = hint
+        captionHintTask?.cancel()
+        captionHintTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            self?.captionHint = nil
+        }
+    }
+
+    /// Tap on 字幕 toggles captions directly in whichever player is
+    /// showing: the native caption track, or the web player's own
+    /// CC/subtitle control. Long-press keeps language/track choices.
+    fileprivate func toggleCaptions() {
+        guard isOpen else { return }
+        if isWeb {
+            if youtubeDirect {
+                setCaptionHint("此模式请点画面内 YouTube 的 CC 字幕按钮")
+                return
+            }
+            Task { await toggleWebCaptions() }
+            return
+        }
+        guard kind == .bilibili else { return }
+        if let selectedCaptionID {
+            lastNativeCaptionID = selectedCaptionID
+            // remember: false keeps the stored language preference.
+            setCaption(nil, remember: false)
+            setCaptionHint("字幕已关")
+            return
+        }
+        let track = captionTracks.first(where: { $0.id == lastNativeCaptionID })
+            ?? captionTracks.first(where: { $0.id == preferredCaptionID })
+            ?? captionTracks.first(where: { $0.isAI })
+            ?? captionTracks.first
+        guard let track else {
+            captionOn = false
+            setCaptionHint(captionLoading ? "正在读取 B 站字幕，稍后再点"
+                : "此视频未向自带播放器提供字幕，可切到 B 站播放器开 CC/AI 字幕")
+            return
+        }
+        setCaption(track)
+        setCaptionHint("字幕已开：\(track.displayName)")
+    }
+
+    private func toggleWebCaptions() async {
+        guard let view = webView, isWeb, !youtubeDirect else { return }
+        if showsBilibiliOriginal {
+            guard case .bilibili(let bvid, let part)? = target,
+                  view.url.map({ OwlBilibiliEmbed.isOfficialWatch($0, expectedVideoID: bvid, expectedEpisode: part) }) == true
+            else {
+                setCaptionHint("B 站页面未就绪，稍后再点字幕")
+                return
+            }
+        }
+        let token = loadToken
+        let script = isYouTube ? Self.youtubeCaptionToggleScript : Self.bilibiliCaptionToggleScript
+        let result = try? await view.callAsyncJavaScript(script, arguments: [:],
+                                                         in: nil, contentWorld: .defaultClient)
+        guard token == loadToken, isOpen, webView === view else { return }
+        let state = (result as? [String: Any])?["state"] as? String
+        let label = (result as? [String: Any])?["label"] as? String
+        switch state {
+        case "on":
+            captionOn = true
+            setCaptionHint(label.map { "字幕已开：\($0)" } ?? "字幕已开")
+        case "off":
+            captionOn = false
+            setCaptionHint("字幕已关")
+        case "menu":
+            setCaptionHint(isYouTube ? "已打开 YouTube 设置，请在画面内选「字幕」"
+                                     : "已打开 B 站字幕菜单，请在画面内选择")
+        default:
+            setCaptionHint(isYouTube ? "没找到 YouTube 字幕按钮，可点画面内设置里的「字幕」"
+                                     : "没找到 B 站字幕按钮，可点画面内的 CC/字幕菜单")
+        }
+    }
+
+    /// Click Bilibili's own subtitle button; if it opens a menu, pick
+    /// 关闭 when captions were on, else the AI/Chinese track.
+    private static let bilibiliCaptionToggleScript = """
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const visible = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+        };
+        const textOf = el => (el.innerText || el.textContent || '').trim();
+        const panelOn = Array.from(document.querySelectorAll(
+          '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel span'))
+          .some(el => visible(el) && textOf(el));
+        let button = null;
+        for (const selector of ['.bpx-player-ctrl-subtitle',
+                                '.bilibili-player-video-btn-subtitle',
+                                '.squirtle-subtitle-wrap']) {
+          button = document.querySelector(selector);
+          if (button) break;
+        }
+        if (!button) return {state: 'notfound'};
+        let wasOn = panelOn || button.getAttribute('aria-pressed') === 'true'
+          || /active|selected/.test(button.className || '');
+        button.click();
+        await sleep(450);
+        const items = Array.from(document.querySelectorAll(
+          '.bpx-player-ctrl-subtitle-menu-item, .bilibili-player-video-subtitle-menu-item,'
+          + ' [class*="subtitle-menu"] [class*="item"], [class*="subtitle"] [class*="menu-item"]'))
+          .filter(visible);
+        if (!items.length) return {state: wasOn ? 'off' : 'on'};
+        const selected = items.find(el => /active|selected|checked/.test(el.className || '')
+          || el.getAttribute('aria-checked') === 'true');
+        if (selected && !/关闭|off/i.test(textOf(selected))) wasOn = true;
+        let pick = null;
+        if (wasOn) {
+          pick = items.find(el => /关闭|off/i.test(textOf(el)));
+        } else {
+          pick = items.find(el => /AI|中文|简体|繁体/i.test(textOf(el)) && !/关闭/.test(textOf(el)))
+            || items.find(el => !/关闭|off/i.test(textOf(el)));
+        }
+        if (!pick) return {state: 'menu'};
+        const label = textOf(pick);
+        pick.click();
+        await sleep(250);
+        return {state: wasOn ? 'off' : 'on', label: label};
+        """
+
+    /// Click YouTube's own CC button when present; on the mobile watch
+    /// page captions live in the settings menu, so walk that instead:
+    /// gear -> 字幕/Captions -> 关闭/Off or a language (auto-generated
+    /// preferred, which keeps the watch page's auto captions).
+    private static let youtubeCaptionToggleScript = """
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const visible = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+        };
+        const textOf = el => (el.innerText || el.textContent || '').trim();
+        const firstVisible = selectors => {
+          for (const selector of selectors) {
+            const found = Array.from(document.querySelectorAll(selector)).find(visible);
+            if (found) return found;
+          }
+          return null;
+        };
+        const cc = firstVisible(['.ytp-subtitles-button',
+          'button[aria-label*="字幕"]', 'button[aria-label*="Captions"]',
+          'button[aria-label*="Subtitles"]', 'button[aria-label*="captions"]']);
+        if (cc) {
+          const wasOn = cc.getAttribute('aria-pressed') === 'true';
+          cc.click();
+          await sleep(300);
+          const pressed = cc.getAttribute('aria-pressed');
+          return {state: pressed === 'true' ? 'on' : pressed === 'false' ? 'off'
+            : (wasOn ? 'off' : 'on')};
+        }
+        const gear = firstVisible(['.ytp-settings-button',
+          'button[aria-label*="设置"]', 'button[aria-label*="Settings"]']);
+        if (!gear) return {state: 'notfound'};
+        gear.click();
+        await sleep(550);
+        const menuItems = () => Array.from(document.querySelectorAll(
+          '.ytp-menuitem, ytm-menu-item, [role="menuitem"], tp-yt-paper-item, .menu-item'))
+          .filter(visible);
+        const captionItem = menuItems().find(el => /字幕|Captions|Subtitles/i.test(textOf(el)));
+        if (!captionItem) return {state: 'menu'};
+        const captionText = textOf(captionItem);
+        const wasOn = !/关闭|Off|无/i.test(captionText);
+        captionItem.click();
+        await sleep(550);
+        const options = menuItems();
+        if (!options.length) return {state: 'menu'};
+        let pick = null;
+        if (wasOn) {
+          pick = options.find(el => /关闭|Off/i.test(textOf(el)));
+        } else {
+          pick = options.find(el => /自动生成|auto-generated|中文/i.test(textOf(el))
+              && !/关闭|Off/i.test(textOf(el)))
+            || options.find(el => !/关闭|Off/i.test(textOf(el)));
+        }
+        if (!pick) return {state: 'menu'};
+        const label = textOf(pick);
+        pick.click();
+        await sleep(250);
+        return {state: wasOn ? 'off' : 'on', label: label};
+        """
 
     fileprivate func pauseUncoveredPlayerForDock() {
         guard usesUncoveredPlayer else { return }
@@ -717,37 +960,52 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             lastCaptureDiagnostic = "正在定位，等画面跳转后再截图"
             return nil
         }
-        if isWeb {
-            // Snapshot the visible player surface first: it contains the
-            // subtitle overlay (Bilibili AI captions / YouTube captions)
-            // exactly as shown. Frame extraction alone drops captions.
+        if isWeb, isYouTube {
+            // No frame source but the visible surface; the strict black
+            // check (bottom caption band excluded) keeps a protected
+            // black layer with white captions from passing as a shot.
             if let shot = await webSnapshotCapture(), token == loadToken {
                 return shot
             }
-            if isYouTube {
-                lastCaptureDiagnostic = "暂时截不到 YouTube 画面（可能是黑屏保护），时间点仍可记录"
-                return nil
-            }
+            lastCaptureDiagnostic = "暂时截不到 YouTube 画面（可能是黑屏保护），时间点仍可记录"
+            return nil
         }
-        if let target, case .bilibili = target, isWeb {
-            guard let sample = await webCaptureSample(), token == loadToken else {
-                lastCaptureDiagnostic = "暂时读不到 B 站播放器画面"
-                return nil
+        if let target, case .bilibili(let bvid, let episode) = target, isWeb {
+            // Bilibili original page. takeSnapshot returns the video
+            // layer black with only the subtitle DOM on top, so never
+            // trust the snapshot first: composite a real decoded frame
+            // (canvas draw, else the playurl MP4 segment) with the
+            // caption text read in the same sample.
+            if let sample = await webCaptureSample(), token == loadToken {
+                if selectedCaptionID != nil && (captionLoading || captionTimeline == nil)
+                    && sample.caption == nil {
+                    lastCaptureDiagnostic = "所选字幕还没有载入"
+                    return nil
+                }
+                let caption = captionTimeline?.text(at: sample.seconds) ?? sample.caption
+                if let raw = sample.image, !Self.isMostlyBlack(raw) {
+                    return CapturedFrame(image: Self.renderCaption(caption, on: raw),
+                                         seconds: sample.seconds)
+                }
+                // Canvas was tainted (cross-origin) or drew the protected
+                // black layer. The MP4 segment is a decoded file frame,
+                // so accept it even if the scene itself is dark.
+                if let raw = await bilibiliMP4Frame(bvid: bvid, episode: episode,
+                                                    seconds: sample.seconds),
+                   token == loadToken {
+                    return CapturedFrame(image: Self.renderCaption(caption, on: raw),
+                                         seconds: sample.seconds)
+                }
+                guard token == loadToken else { return nil }
             }
-            guard let raw = sample.image else {
-                // Respect the watch player's media/cross-origin restrictions.
-                // Do not substitute content from another rendition, which
-                // might also mismatch the frame and visible subtitle.
-                lastCaptureDiagnostic = "B 站官方页面没有提供 App 可截取的画面"
-                return nil
+            // Last resort: the visible surface, strict black check only.
+            if let shot = await webSnapshotCapture(), token == loadToken {
+                return shot
             }
-            guard token == loadToken else { return nil }
-            if selectedCaptionID != nil && (captionLoading || captionTimeline == nil) && sample.caption == nil {
-                lastCaptureDiagnostic = "所选字幕还没有载入"
-                return nil
+            if token == loadToken {
+                lastCaptureDiagnostic = "暂时截不到 B 站画面（视频层黑屏且 MP4 抽帧失败），时间点仍可记录"
             }
-            let caption = captionTimeline?.text(at: sample.seconds) ?? sample.caption
-            return CapturedFrame(image: Self.renderCaption(caption, on: raw), seconds: sample.seconds)
+            return nil
         }
 
         guard let item = localPlayer.currentItem, item.status == .readyToPlay else { return nil }
@@ -760,11 +1018,18 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return nil
         }
         let caption = captionTimeline?.text(at: seconds)
-        guard let image = await assetFrame(item.asset, at: within), token == loadToken else {
-            if token == loadToken { lastCaptureDiagnostic = "没能从当前视频帧截图" }
-            return nil
+        // A decoded AVAsset frame is real even when the scene is dark,
+        // so no black check here; only fall back when extraction fails.
+        if let image = await assetFrame(item.asset, at: within), token == loadToken {
+            return CapturedFrame(image: Self.renderCaption(caption, on: image), seconds: seconds)
         }
-        return CapturedFrame(image: Self.renderCaption(caption, on: image), seconds: seconds)
+        if let target, case .bilibili(let bvid, let episode) = target,
+           let image = await bilibiliMP4Frame(bvid: bvid, episode: episode, seconds: seconds),
+           token == loadToken {
+            return CapturedFrame(image: Self.renderCaption(caption, on: image), seconds: seconds)
+        }
+        if token == loadToken { lastCaptureDiagnostic = "没能从当前视频帧截图" }
+        return nil
     }
 
     /// Crop a WKWebView snapshot to the <video> rect so burned-in subtitle
@@ -802,20 +1067,66 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         return CapturedFrame(image: image, seconds: seconds)
     }
 
+    /// Is this web-layer image just the protected black video layer?
+    /// The bottom 30% (subtitle band) is excluded: white caption text
+    /// there used to fool the old whole-frame 2% test into returning a
+    /// black picture with only subtitles. Above the band, a protected
+    /// layer is essentially pure black, so require both a meaningful
+    /// bright-pixel share and mean luminance to call it a real frame.
     private static func isMostlyBlack(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage else { return true }
-        let w = 32, h = 18
+        let cropHeight = max(1, Int(Double(cg.height) * 0.70))
+        let top = cg.cropping(to: CGRect(x: 0, y: 0, width: cg.width, height: cropHeight)) ?? cg
+        let w = 48, h = 27
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
         guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8,
                                   bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return false }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(top, in: CGRect(x: 0, y: 0, width: w, height: h))
         var bright = 0
+        var lumaTotal = 0.0
         for i in stride(from: 0, to: pixels.count, by: 4) {
-            if pixels[i] > 24 || pixels[i + 1] > 24 || pixels[i + 2] > 24 { bright += 1 }
+            let r = Double(pixels[i]), g = Double(pixels[i + 1]), b = Double(pixels[i + 2])
+            if r > 28 || g > 28 || b > 28 { bright += 1 }
+            lumaTotal += (r + g + b) / 3
         }
-        return Double(bright) / Double(w * h) < 0.02
+        let count = Double(w * h)
+        return Double(bright) / count < 0.06 && lumaTotal / count < 10
+    }
+
+    /// Frame from the plain-MP4 (playurl) form at `seconds`, for when
+    /// the web video layer cannot be captured. Reuses the native
+    /// player's already-fetched segments when they are loaded.
+    private func bilibiliMP4Frame(bvid: String, episode: Int, seconds: Double) async -> UIImage? {
+        let segment: (url: URL, offset: Double)?
+        if !segments.isEmpty {
+            var start = 0.0
+            var found: (url: URL, offset: Double)?
+            for part in segments {
+                if part.seconds <= 0 || seconds < start + part.seconds {
+                    found = (part.url, max(0, seconds - start))
+                    break
+                }
+                start += part.seconds
+            }
+            segment = found ?? segments.last.map {
+                (url: $0.url, offset: max(0, min(seconds - (start - $0.seconds), $0.seconds)))
+            }
+        } else if let cid = try? await OwlVideoNet.bilibiliCID(bvid: bvid, episode: episode),
+                  let play = try? await OwlVideoNet.bilibiliPlayURL(bvid: bvid, cid: cid) {
+            segment = play.segment(at: seconds)
+        } else {
+            segment = nil
+        }
+        guard let segment else { return nil }
+        let asset = AVURLAsset(url: segment.url, options: [
+            Self.httpHeaderFieldsKey: [
+                "Referer": "https://www.bilibili.com/",
+                "User-Agent": Self.safariUA
+            ]
+        ])
+        return await assetFrame(asset, at: segment.offset)
     }
 
     private struct WebCaptureSample {
@@ -841,7 +1152,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             if (!lines.length) {
               const r = v.getBoundingClientRect();
-              const selectors = '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel span, .bilibili-player-video-subtitle span, .squirtle-subtitle-item, [class*=\"subtitle\"] span, [class*=\"Subtitle\"] span';
+              const selectors = '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel, [class*="subtitle-panel"], .bilibili-player-video-subtitle span, .squirtle-subtitle-item, [class*=\"subtitle\"] span, [class*=\"Subtitle\"] span';
               for (const element of document.querySelectorAll(selectors)) {
                 const b = element.getBoundingClientRect();
                 let node = element, visible = true;
@@ -855,7 +1166,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 if (!visible || b.width <= 0 || b.height <= 0 ||
                     b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom) continue;
                 const text = (element.innerText || '').trim();
-                if (text && !lines.includes(text)) lines.push(text);
+                // Parent panel and child span report the same line;
+                // keep only the longest form of each.
+                if (text && text.length <= 300 && !lines.some(line => line.includes(text))) {
+                  for (let i = lines.length - 1; i >= 0; i--) {
+                    if (text.includes(lines[i])) lines.splice(i, 1);
+                  }
+                  lines.push(text);
+                }
               }
             }
             let image = null;
@@ -872,7 +1190,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return { seconds, caption: lines.join(String.fromCharCode(10)).slice(0,1200), image };
             """, yt: "return null") as? [String: Any]
         guard let data, let seconds = data["seconds"] as? Double, seconds.isFinite, seconds >= 0 else { return nil }
-        let caption = (data["caption"] as? String).map { OwlBilibiliCaptionTimeline.clean($0) }
+        let cleaned = (data["caption"] as? String).map { OwlBilibiliCaptionTimeline.clean($0) }
+        let caption = (cleaned?.isEmpty == false) ? cleaned : nil
         var frame: UIImage?
         if let image = data["image"] as? String, let comma = image.firstIndex(of: ","),
            let bytes = Data(base64Encoded: String(image[image.index(after: comma)...])) {
@@ -970,6 +1289,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             (() => {
               const v = document.querySelector('video');
               if (!v) return null;
+              v.setAttribute('playsinline', '');
+              v.setAttribute('webkit-playsinline', '');
               const p = {
                 pauseVideo: () => v.pause(),
                 playVideo: () => { const r = v.play(); if (r) r.catch(() => {}); },
@@ -998,6 +1319,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return [v, s.visibility === 'hidden' || s.display === 'none' ? 0 : r.width * r.height];
           }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
           const v = nodes[0] && nodes[0][0]; if (!v) return null;
+          v.setAttribute('playsinline', '');
+          v.setAttribute('webkit-playsinline', '');
           try { \(bili) } catch (e) { return null; }
         })()
         """
@@ -1085,18 +1408,40 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 return
             }
             object = await run(bili: """
+                const ccButton = document.querySelector('.bpx-player-ctrl-subtitle, .bilibili-player-video-btn-subtitle');
+                const panel = Array.from(document.querySelectorAll(
+                  '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel span'))
+                  .some(el => (el.innerText || '').trim());
+                const caption = panel || (ccButton && ccButton.getAttribute('aria-pressed') === 'true')
+                  ? 1 : (ccButton && ccButton.getAttribute('aria-pressed') === 'false' ? 0 : -1);
                 return { time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
                   duration: Number.isFinite(v.duration) ? v.duration : 0,
                   playing: !v.paused && !v.ended, ended: v.ended,
-                  rate: v.playbackRate, ready: v.readyState >= 1, mediaError: v.error ? v.error.code : 0 };
+                  rate: v.playbackRate, ready: v.readyState >= 1, caption: caption,
+                  mediaError: v.error ? v.error.code : 0 };
                 """, yt: "return null") as? [String: Any]
         case .youtube:
+            // Consent / sign-in interstitial: navigation policy lets it
+            // load, but only the user can confirm it. Say so instead of
+            // the generic not-ready error, and don't offer the embed
+            // retry for what is not a player failure.
+            if let host = webView?.url?.host?.lowercased(),
+               host.hasPrefix("consent.") || host == "accounts.google.com" {
+                publishIfDifferent(\.ready, false)
+                publishIfDifferent(\.needsTapToPlay, false)
+                publishIfDifferent(\.error, "YouTube 需要先在画面内确认同意或登录，确认后会自动继续播放。")
+                return
+            }
             object = await run(bili: "return null", yt: """
+                const cc = document.querySelector('.ytp-subtitles-button');
+                const segment = document.querySelector('.ytp-caption-segment, .caption-window');
+                const caption = cc ? (cc.getAttribute('aria-pressed') === 'true' ? 1 : 0)
+                  : (segment && (segment.textContent || '').trim() ? 1 : -1);
                 return {time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
                   duration: Number.isFinite(v.duration) ? v.duration : 0,
                   playing: !v.paused && !v.ended, ended: v.ended,
                   rate: v.playbackRate || 1, ready: v.readyState >= 1,
-                  total: 0, index: -1,
+                  total: 0, index: -1, caption: caption,
                   videoID: new URLSearchParams(location.search).get('v'),
                   tapRequired: v.paused && v.readyState >= 1};
                 """) as? [String: Any]
@@ -1119,7 +1464,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 }
                 return
             }
-            if (object?["tapRequired"] as? Bool) == true { publishIfDifferent(\.needsTapToPlay, true) }
+            if (object?["tapRequired"] as? Bool) == true, !playIntent || playAttempts >= 6 {
+                publishIfDifferent(\.needsTapToPlay, true)
+            }
             if let total = object?["total"] as? Int, total > 0, total != playlistTotal { playlistTotal = total }
             if let index = object?["index"] as? Int, index >= 0, index + 1 != episode { episode = index + 1 }
             if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id), id != webVideoID {
@@ -1130,6 +1477,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
 
         guard isOpen, loadToken == expectedLoad else { return }
+        if let caption = (object?["caption"] as? NSNumber)?.intValue, caption >= 0 {
+            publishIfDifferent(\.captionOn, caption == 1)
+        }
         if kind == .bilibili, let code = object?["mediaError"] as? Int, code != 0 {
             publishIfDifferent(\.error, "B 站播放器不能读取这段视频（\(code)）。可重试或在 B 站打开。")
             publishIfDifferent(\.ready, false)
@@ -1160,7 +1510,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if let speed = object["rate"] as? Double, speed > 0 { publishIfDifferent(\.rate, speed) }
             publishIfDifferent(\.playing, object["playing"] as? Bool ?? false)
             ended = object["ended"] as? Bool ?? false
-            if playing { publishIfDifferent(\.needsTapToPlay, false) }
+            if playing {
+                publishIfDifferent(\.needsTapToPlay, false)
+                // Autoplay intent is satisfied; never fight a later
+                // in-page pause by restarting playback from upkeep.
+                if pendingSeek == nil { playIntent = false }
+            }
         } else {
             publishIfDifferent(\.ready, false)
             if !everReady {
@@ -1251,12 +1606,20 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     private func upkeepPlayIntent() {
-        guard isWeb, !isYouTube, playIntent, ready, !playing, !ended, pendingSeek == nil else { return }
+        // YouTube included: its watch page often needs a few tries while
+        // the player boots. Once playback is observed, refreshWeb clears
+        // playIntent, so a later in-page pause is never fought.
+        guard isWeb, playIntent, !playing, !ended, pendingSeek == nil else { return }
+        // Before the video element reports ready, only YouTube gets early
+        // tries (its big play button exists before readyState does), and
+        // only after the page has had a few seconds to load.
+        guard ready || (isYouTube && Date().timeIntervalSince(openDate) > 4) else { return }
         if let duration, position >= duration - 0.5 { return }
+        let maxAttempts = isYouTube ? 10 : 4
         let sinceAttempt = lastPlayAttempt.map { Date().timeIntervalSince($0) } ?? .infinity
-        if playAttempts < 4, sinceAttempt > 1.5 {
+        if playAttempts < maxAttempts, sinceAttempt > 1.5 {
             Task { await attemptPlay() }
-        } else if playAttempts >= 4, sinceAttempt > 2 {
+        } else if playAttempts >= maxAttempts, sinceAttempt > 2 {
             publishIfDifferent(\.needsTapToPlay, true)
         }
     }
@@ -1275,52 +1638,76 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return
         }
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if action.navigationType == .linkActivated, OwlBilibiliEmbed.isWatchHandoff(url) {
-            decisionHandler(.cancel)
-            Task { @MainActor [weak self, weak webView] in
-                guard let self, let webView, webView === self.webView, self.showsBilibiliOriginal,
-                      let watch = self.bilibiliLink else { return }
-                self.openOfficialPage(OwlBilibiliEmbed.isOfficialWatch(url) ? url : watch)
-            }
-            return
-        }
-        if action.navigationType == .linkActivated, OwlYouTubeEmbed.isWatchHandoff(url) {
-            decisionHandler(.cancel)
-            Task { @MainActor [weak self, weak webView] in
-                guard let self, let webView, webView === self.webView, self.isYouTube,
-                      let watch = self.youTubeLink else { return }
-                self.openOfficialPage(watch)
-            }
-            return
-        }
         if url.scheme == "about" || url.absoluteString == "about:blank" {
             decisionHandler(.allow)
             return
         }
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
-            decisionHandler(.cancel)
-            return
-        }
-        if let appOrigin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
-           host == appOrigin.host, url.path.isEmpty || url.path == "/" {
-            decisionHandler(.allow)
-            return
-        }
-        if host == "www.youtube.com", url.path.hasPrefix("/embed/"),
-           OwlVideoSource.validYouTubeID(url.lastPathComponent) {
-            decisionHandler(.allow)
-            return
-        }
-        // Permit the HTTPS official video load. Non-player main-frame
-        // navigations go through the explicit Bilibili handoff; the site's
-        // own inline authentication dialog may still work normally.
-        guard OwlBilibiliEmbed.isOfficialWatch(url) else { decisionHandler(.cancel); return }
+        // State-aware from here (which player is loaded decides what may
+        // navigate). decisionHandler may be called asynchronously.
+        let navigationType = action.navigationType
         Task { @MainActor [weak self, weak webView] in
-            guard let self, let webView, webView === self.webView,
-                  case .bilibili(let bvid, let part)? = self.target
-            else { decisionHandler(.cancel); return }
-            decisionHandler(OwlBilibiliEmbed.isOfficialWatch(url, expectedVideoID: bvid, expectedEpisode: part)
-                            ? .allow : .cancel)
+            guard let self, let webView, webView === self.webView else {
+                decisionHandler(.cancel)
+                return
+            }
+            // Bilibili original page: a tapped watch link still hands off
+            // to the official page so episode/time sync is never lost.
+            if navigationType == .linkActivated, self.showsBilibiliOriginal,
+               OwlBilibiliEmbed.isWatchHandoff(url) {
+                decisionHandler(.cancel)
+                if let watch = self.bilibiliLink {
+                    self.openOfficialPage(OwlBilibiliEmbed.isOfficialWatch(url) ? url : watch)
+                }
+                return
+            }
+            // YouTube embed fallback only: tapped watch links hand off.
+            // On the watch page itself, in-domain navigation (related
+            // videos, playlist next, consent round-trip) must load here;
+            // cancelling it was why m.youtube.com/watch never played:
+            // the first load itself fell through to the Bilibili check.
+            if navigationType == .linkActivated, self.isYouTube, self.youtubeDirect,
+               OwlYouTubeEmbed.isWatchHandoff(url) {
+                decisionHandler(.cancel)
+                if let watch = self.youTubeLink { self.openOfficialPage(watch) }
+                return
+            }
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+                decisionHandler(.cancel)
+                return
+            }
+            if self.isYouTube {
+                let youtubeHosts = ["youtube.com", "www.youtube.com", "m.youtube.com",
+                                    "music.youtube.com", "consent.youtube.com",
+                                    "youtube-nocookie.com", "www.youtube-nocookie.com",
+                                    "youtu.be"]
+                // Consent and sign-in are part of reaching the watch
+                // page; the user confirms them in the picture.
+                let gateHosts = ["consent.google.com", "accounts.google.com"]
+                if youtubeHosts.contains(host) || gateHosts.contains(host) {
+                    decisionHandler(.allow)
+                    return
+                }
+                if let appOrigin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
+                   host == appOrigin.host, url.path.isEmpty || url.path == "/" {
+                    decisionHandler(.allow)
+                    return
+                }
+                decisionHandler(.cancel)
+                return
+            }
+            // Bilibili login may round-trip through passport; the watch
+            // page itself must stay on the chosen video/episode.
+            if host == "passport.bilibili.com" {
+                decisionHandler(.allow)
+                return
+            }
+            guard case .bilibili(let bvid, let part)? = self.target,
+                  OwlBilibiliEmbed.isOfficialWatch(url, expectedVideoID: bvid, expectedEpisode: part)
+            else {
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
         }
     }
 
@@ -1340,7 +1727,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === self.webView, showsBilibiliOriginal else { return }
+        guard webView === self.webView else { return }
+        if isYouTube {
+            // Page finished: try play (and the page's big play button)
+            // right away instead of waiting for the next upkeep poll.
+            if playIntent, !playing { Task { await attemptPlay() } }
+            return
+        }
+        guard showsBilibiliOriginal else { return }
         if let title = webView.title, title.contains("验证码") {
             error = "B 站要求验证。请在官方页面完成验证后重试。"
             wantsBiliFocus = false
@@ -1637,8 +2031,20 @@ struct OwlVideoFloatingPlayer: View {
     }
 
     private var hasStatus: Bool {
-        ((playback.error != nil || playback.biliFocusHint != nil) && showStatus) || playback.youtubeDirect
+        ((playback.error != nil || playback.biliFocusHint != nil) && showStatus)
+            || playback.captionHint != nil || playback.youtubeDirect
             || (controlsVisible && (playback.isSeeking || playback.isYouTube && playback.needsTapToPlay))
+    }
+
+    private var statusText: String {
+        if let error = playback.error, showStatus { return error }
+        if let hint = playback.biliFocusHint, showStatus { return hint }
+        if let hint = playback.captionHint { return hint }
+        if playback.youtubeDirect { return "用画面内的 YouTube 控件播放。此模式不能记录时间点。" }
+        if playback.isYouTube, playback.needsTapToPlay, !playback.isSeeking {
+            return "自动播放没开始，点画面内的播放键即可。"
+        }
+        return "正在定位…"
     }
 
     private struct PanelLayout {
@@ -2014,11 +2420,7 @@ struct OwlVideoFloatingPlayer: View {
         VStack(spacing: 0) {
             if frame.statusVisible {
                 HStack(spacing: 4) {
-                    Text(playback.youtubeDirect && playback.error == nil
-                         ? "用画面内的 YouTube 控件播放。此模式不能记录时间点。"
-                         : (showStatus ? (playback.error ?? playback.biliFocusHint ??
-                            (playback.isYouTube && playback.needsTapToPlay && !playback.isSeeking
-                             ? "用画面内的 YouTube 播放键开始。" : "正在定位…")) : "正在定位…"))
+                    Text(statusText)
                         .font(.caption2).lineLimit(2)
                     Spacer(minLength: 2)
                     if (playback.error != nil || playback.biliFocusHint != nil), showStatus {
@@ -2073,45 +2475,63 @@ struct OwlVideoFloatingPlayer: View {
         }
     }
 
-    private func captionMenu(iconWidth: CGFloat) -> some View {
-        let ai = playback.captionTracks.filter(\.isAI)
-        let standard = playback.captionTracks.filter { !$0.isAI }
-        return Menu {
-            if playback.showsBilibiliOriginal {
-                Text("用画面内 B 站的字幕菜单选择 CC 或 AI 字幕。平台按视频与本次登录提供。")
-                Button(playback.wantsBiliFocus ? "显示 B 站页面（用于登录等）" : "仅显示 B 站播放器") {
-                    playback.toggleBiliFocus()
-                }
-            } else {
-                if playback.captionLoading { Text("正在读取 B 站字幕…") }
-                if let status = playback.captionStatus { Text(status) }
-                Button { playback.setCaption(nil) } label: {
-                    if playback.selectedCaptionID == nil { Label("关闭应用内字幕", systemImage: "checkmark") }
-                    else { Text("关闭应用内字幕") }
-                }
-                Section("B 站 AI 字幕") {
-                    if ai.isEmpty, !playback.captionLoading { Text("此视频未向应用提供 AI 字幕") }
-                    ForEach(ai) { track in captionChoice(track) }
-                }
-                if !standard.isEmpty {
-                    Section("普通字幕") {
-                        ForEach(standard) { track in captionChoice(track) }
-                    }
-                }
-            }
-            if (playback.showsBilibiliOriginal || ai.isEmpty) && !playback.captionLoading,
-               let url = playback.bilibiliLink {
-                Button("到 B 站原视频查看字幕") { playback.openOfficialPage(url) }
-            }
-        } label: {
+    /// Tap toggles captions in the showing player (native track, or the
+    /// web player's own CC); long-press keeps track/language choices.
+    /// Accent colour + underline mark the on state, and toggleCaptions
+    /// puts a short confirmation in the status row.
+    private func captionButton(iconWidth: CGFloat) -> some View {
+        let on = playback.captionOn == true
+        return Button { playback.toggleCaptions() } label: {
             Text("字幕")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(playback.selectedCaptionID == nil ? Color.primary : Color.accentColor)
+                .foregroundStyle(on ? Color.accentColor : Color.primary)
+                .overlay(alignment: .bottom) {
+                    if on {
+                        Capsule().fill(Color.accentColor)
+                            .frame(width: 22, height: 2).offset(y: 3)
+                    }
+                }
                 .frame(width: max(36, iconWidth), height: 36).contentShape(Rectangle())
         }
-        .accessibilityLabel("B 站字幕")
+        .contextMenu { captionChoices }
+        .accessibilityLabel(playback.isYouTube ? "YouTube 字幕" : "B 站字幕")
         .accessibilityValue(playback.captionLoading ? "读取中" :
-            (playback.captionTracks.first(where: { $0.id == playback.selectedCaptionID })?.displayName ?? "未启用应用内字幕"))
+            (on ? "已开，点按关闭" : playback.captionOn == false ? "已关，点按开启" : "点按切换字幕"))
+        .accessibilityHint("长按选择字幕语言")
+    }
+
+    @ViewBuilder
+    private var captionChoices: some View {
+        let ai = playback.captionTracks.filter(\.isAI)
+        let standard = playback.captionTracks.filter { !$0.isAI }
+        if playback.isYouTube {
+            Text("点按切换 YouTube 字幕（CC/自动字幕）；语言也可在画面内设置里选。")
+        } else if playback.showsBilibiliOriginal {
+            Text("点按切换 B 站字幕；长按这里或用画面内菜单选 CC/AI 字幕。")
+            Button(playback.wantsBiliFocus ? "显示 B 站页面（用于登录等）" : "仅显示 B 站播放器") {
+                playback.toggleBiliFocus()
+            }
+        } else {
+            if playback.captionLoading { Text("正在读取 B 站字幕…") }
+            if let status = playback.captionStatus { Text(status) }
+            Button { playback.setCaption(nil) } label: {
+                if playback.selectedCaptionID == nil { Label("关闭应用内字幕", systemImage: "checkmark") }
+                else { Text("关闭应用内字幕") }
+            }
+            Section("B 站 AI 字幕") {
+                if ai.isEmpty, !playback.captionLoading { Text("此视频未向应用提供 AI 字幕") }
+                ForEach(ai) { track in captionChoice(track) }
+            }
+            if !standard.isEmpty {
+                Section("普通字幕") {
+                    ForEach(standard) { track in captionChoice(track) }
+                }
+            }
+        }
+        if !playback.isYouTube, (playback.showsBilibiliOriginal || ai.isEmpty),
+           !playback.captionLoading, let url = playback.bilibiliLink {
+            Button("到 B 站原视频查看字幕") { playback.openOfficialPage(url) }
+        }
     }
 
     private func captionChoice(_ track: OwlBilibiliCaptionTrack) -> some View {
@@ -2176,7 +2596,9 @@ struct OwlVideoFloatingPlayer: View {
                 compact("goforward.10", "前进 10 秒") { playback.jump(by: 10) }.disabled(!playback.ready)
             }
             Spacer(minLength: 2)
-            if playback.bilibiliLink != nil { captionMenu(iconWidth: iconWidth) }
+            if playback.bilibiliLink != nil || playback.isYouTube {
+                captionButton(iconWidth: iconWidth)
+            }
             if !playback.isYouTube {
                 compact("camera", "截图到笔记页", width: iconWidth,
                         action: onCapture).disabled(!playback.ready)

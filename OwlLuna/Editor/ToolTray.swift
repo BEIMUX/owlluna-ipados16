@@ -321,7 +321,7 @@ struct ToolTray: View {
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
         .toolHold { change(pen) }
         .popover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } })) {
-            OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight,
+            OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }, remove: { remove(pen) })
         }
         .accessibilityLabel(Text(name))
@@ -421,7 +421,7 @@ struct ToolTray: View {
             }
                 .popover(isPresented: $showingColors) {
                     PanelChrome(fill: Color.board, done: { showingColors = false }) { Text("笔颜色") } content: {
-                        TrayPenColors(toolbox: toolbox)
+                        TrayPenColors(toolbox: toolbox, session: session) { showingColors = false }
                     }
                     .presentationBackground(Color.board)
                     .presentationCompactAdaptation(.popover)
@@ -516,8 +516,8 @@ private struct DockedTraySurface: ViewModifier {
 
 private struct TrayPenColors: View {
     @ObservedObject var toolbox: Toolbox
-    @ObservedObject private var palettes = OwlPenPalettes.shared
-    @State private var draft: OwlPaletteDraft?
+    @ObservedObject var session: EditorSession
+    let close: () -> Void
     private let swatches: [UInt32] = [
         0x000000FF, 0x1D3557FF, 0x6C8EBFFF, 0xFFFFFFFF, 0xB91C1CFF,
         0xE5989BFF, 0x84A98CFF, 0x22D3EEFF, 0xF59E0BFF, 0x7C3AEDFF
@@ -525,42 +525,24 @@ private struct TrayPenColors: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Space.x2) {
-                OwlPaletteControls(store: palettes, currentSwatches: swatches, draft: $draft)
-                if let draft {
-                    OwlPaletteEditor(draft: draft, store: palettes) { self.draft = nil }
-                        .id(draft.id)
-                }
-                if let pen = toolbox.pen {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 5), spacing: 0) {
-                        ForEach(palettes.selection.active?.swatches ?? swatches, id: \.self) { tint in
-                            Button { toolbox.changePen(pen.id) { $0.setTint(tint) } } label: {
-                                RoundedRectangle.plate
-                                    .fill(Color(uiColor: ToolPreset.uiColor(tint)))
-                                    .overlay(RoundedRectangle.plate.strokeBorder(Color.hairline, lineWidth: 1))
-                                    .overlay {
-                                        if tint == pen.tint {
-                                            Image(systemName: "checkmark").foregroundStyle(.white)
-                                                .shadow(color: .black, radius: 2)
-                                        }
-                                    }
-                                    .frame(width: 26, height: 26)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(OwlPenPaletteSelection.hex(tint))
-                            .accessibilityAddTraits(tint == pen.tint ? .isSelected : [])
-                        }
-                    }
-                } else {
-                    Text("先选一支笔，再调整颜色。").foregroundStyle(Color.textSecondary)
-                }
+            if let pen = toolbox.pen {
+                OwlColourPaletteView(fallback: swatches, current: pen.tint,
+                                     light: session.inkIsLight || session.paperIsNight,
+                                     apply: { tint in toolbox.changePen(pen.id) { $0.setTint(tint) } },
+                                     eyedropper: {
+                                         session.armEyedropper { tint in
+                                             toolbox.changePen(pen.id) { $0.setTint(tint) }
+                                         }
+                                         close()
+                                     })
+                    .padding(Space.x3)
+            } else {
+                Text("先选一支笔，再调整颜色。").foregroundStyle(Color.textSecondary)
+                    .padding(Space.x3)
             }
-            .padding(Space.x3)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 306, maxWidth: 306, idealHeight: draft == nil ? 220 : 465, maxHeight: 470)
+        .frame(minWidth: 320, maxWidth: 340, idealHeight: 470, maxHeight: 620)
     }
 }
 

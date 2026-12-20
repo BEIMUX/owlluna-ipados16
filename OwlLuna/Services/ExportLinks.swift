@@ -103,7 +103,10 @@ struct ExportLinks {
         info.path = "/player.html"
         let seconds = mark?.seconds ?? source.initialSeconds ?? 0
         guard seconds.isFinite, seconds >= 0 else { return nil }
+        // isOutside=true is part of Bilibili's own share/embed code; without
+        // it the outside-site player can come up blank.
         info.queryItems = [
+            URLQueryItem(name: "isOutside", value: "true"),
             URLQueryItem(name: "bvid", value: videoID), URLQueryItem(name: "p", value: String(mark?.episode ?? initial)),
             URLQueryItem(name: "t", value: String(Int64(min(seconds.rounded(.down), 315_360_000)))),
             URLQueryItem(name: "autoplay", value: "1"), URLQueryItem(name: "danmaku", value: "0"),

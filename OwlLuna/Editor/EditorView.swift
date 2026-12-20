@@ -137,6 +137,7 @@ fileprivate struct EditorContent: View {
     @State private var showingOwlVideos = false
     @State private var videosOpenedByToolbar = false
     @State private var showingLayers = false
+    @State private var showingViewBookmarks = false
     @State private var showingLayerSheet = false
     @State private var showsLayersShortcut = true
     @State private var showingOwlEpisodes = false
@@ -413,6 +414,21 @@ fileprivate struct EditorContent: View {
             }
             .overlay(alignment: .top) { banners }
             .overlay(alignment: .top) {
+                if session.eyedropperArmed {
+                    HStack(spacing: 12) {
+                        Image(systemName: "eyedropper").foregroundStyle(Color.accentColor)
+                        Text("取色：点页面任意处")
+                        Button("取消") { session.cancelEyedropper() }
+                            .accessibilityIdentifier("editor.eyedropper.cancel")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+                    .floatingBar()
+                    .padding(.top, 56)
+                    .accessibilityIdentifier("editor.eyedropper.banner")
+                }
+            }
+            .overlay(alignment: .top) {
                 if session.isPlacingText {
                     HStack(spacing: 12) {
                         Text("点页面放置文字框")
@@ -541,6 +557,11 @@ fileprivate struct EditorContent: View {
         .sheet(isPresented: $showingLayerSheet) {
             OwlLayersPanel(session: session).presentationBackground(Color.board)
         }
+        .sheet(isPresented: $showingViewBookmarks) {
+            OwlViewBookmarksPanel(session: session)
+                .presentationBackground(Color.board)
+                .presentationCompactAdaptation(.popover)
+        }
         .sheet(isPresented: $showingPages) {
             PageNavigator(session: session)
                 .presentationCornerRadius(Radius.sheet)
@@ -613,8 +634,7 @@ fileprivate struct EditorContent: View {
             let asPage = photoBecomesPage
             let pageID = document.pages.indices.contains(session.currentPage)
                 ? document.pages[session.currentPage].id : nil
-            let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-                && !item.supportedContentTypes.contains { $0.conforms(to: .image) }
+            let isMovie = OwlPickedMovie.isMovie(supportedContentTypes: item.supportedContentTypes)
             document.perform {
                 if isMovie {
                     guard let pageID else { return }
@@ -2141,6 +2161,11 @@ fileprivate struct EditorContent: View {
     /// How the page is fitted and shown. An open whiteboard is fitted from its own card.
     @ViewBuilder
     private var viewRows: some View {
+        Button { session.viewBack() } label: { Label("视角回退", systemImage: "arrow.uturn.backward") }
+            .disabled(!session.viewHistory.canBack)
+        Button { session.viewForward() } label: { Label("视角前进", systemImage: "arrow.uturn.forward") }
+            .disabled(!session.viewHistory.canForward)
+        Button { showingViewBookmarks = true } label: { Label("视图书签…", systemImage: "bookmark") }
         if session.openBoard == nil {
             Button { session.canvas?.fit(.width) } label: { Label("Fit Width", systemImage: "arrow.left.and.right") }
             Button { session.canvas?.fit(.page) } label: { Label("Fit Page", systemImage: "arrow.up.and.down") }
@@ -2446,15 +2471,9 @@ extension EditorContent {
 
     private func addPickedMovie(_ item: PhotosPickerItem, on pageID: UUID) async {
         defer { if photoItem == item { photoItem = nil } }
-        do {
-            guard let movie = try await item.loadTransferable(type: OwlPickedMovie.self) else {
-                errorMessage = "没有读到视频，可能还未从 iCloud 下载。请稍后再试。"
-                return
-            }
-            await owlVideos.importPhotoMovie(movie, on: pageID, session: session)
-        } catch {
-            errorMessage = "无法打开相册视频：\(error.localizedDescription)"
-        }
+        // Loading lives in OwlNotebookVideo so the busy plate shows from the
+        // tap and failures surface after the picker has dismissed.
+        await owlVideos.importPickedMovie(item, on: pageID, session: session)
     }
 
     /// Places a picture on the current page as something that can be moved, rather than as a new page.

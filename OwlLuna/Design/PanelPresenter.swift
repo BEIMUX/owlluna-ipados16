@@ -93,6 +93,10 @@ final class PanelSpot {
 private struct PanelProbe: UIViewRepresentable {
     let spot: PanelSpot
     let moved: () -> Void
+    /// The stage to stand over the window, nil while no panel is up.
+    let stage: AnyView?
+    let host: PanelHost
+    let onDismiss: () -> Void
 
     func makeUIView(context: Context) -> PanelMarker {
         let marker = PanelMarker()
@@ -104,7 +108,9 @@ private struct PanelProbe: UIViewRepresentable {
     func updateUIView(_ marker: PanelMarker, context: Context) {
         marker.moved = moved
         spot.keep(marker)
+        host.sync(stage, from: marker, onDismiss: onDismiss)
     }
+
 }
 
 /// What a card is asked for: whether it is wanted, and what of its control it hangs from.
@@ -112,6 +118,93 @@ private struct PanelAsk: Equatable {
     let shown: Bool
     let within: CGRect?
     let least: CGFloat
+}
+
+/// Presents a panel over the window without taking the window away.
+///
+/// This used to be a SwiftUI `fullScreenCover` with a clear background. A full-screen cover
+/// removes the presenting view from the hierarchy once it is up, so the clear stage showed the
+/// window's white backing instead of the editor: opening the notebook title menu turned every
+/// other floating panel white. `.overFullScreen` keeps the presenting view in place, so the
+/// editor — trays, rail, page — stays exactly as it was under the card.
+@MainActor
+final class PanelHost {
+    private weak var controller: UIHostingController<AnyView>?
+    private weak var marker: UIView?
+    private var wanted: AnyView?
+    private var busy = false
+    private var wasPresented = false
+    private var onDismiss: (() -> Void)?
+
+    /// The panel that should be up now (nil for none), from the control's marker view.
+    func sync(_ content: AnyView?, from marker: UIView, onDismiss: @escaping () -> Void) {
+        self.marker = marker
+        self.onDismiss = onDismiss
+        wanted = content
+        reconcile()
+    }
+
+    private func reconcile() {
+        if let wanted {
+            if let controller {
+                controller.rootView = wanted
+                return
+            }
+            guard !busy else { return }
+            guard let presenter = presenter() else {
+                // The control is between hierarchies (a bar being rebuilt). Try again next turn;
+                // if the panel is closed meanwhile, `wanted` goes nil and nothing is presented.
+                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                return
+            }
+            let host = UIHostingController(rootView: wanted)
+            host.modalPresentationStyle = .overFullScreen
+            host.view.backgroundColor = .clear
+            host.view.isOpaque = false
+            controller = host
+            wasPresented = true
+            busy = true
+            presenter.present(host, animated: false) { [weak self] in
+                self?.busy = false
+                self?.reconcile()
+            }
+        } else if let controller {
+            guard !busy else { return }
+            busy = true
+            controller.dismiss(animated: false) { [weak self] in
+                guard let self else { return }
+                self.controller = nil
+                self.busy = false
+                let finish = self.onDismiss
+                self.onDismiss = nil
+                if self.wasPresented {
+                    self.wasPresented = false
+                    finish?()
+                }
+                self.reconcile()
+            }
+        } else if wasPresented, !busy {
+            // Asked to close before it ever got up: still run the close-out once.
+            wasPresented = false
+            let finish = onDismiss
+            onDismiss = nil
+            finish?()
+        }
+    }
+
+    /// The view controller to present from: the marker's own, then up past anything it already
+    /// presents (a menu opened from a row of another panel presents from that panel).
+    private func presenter() -> UIViewController? {
+        guard let marker, marker.window != nil else { return nil }
+        var responder: UIResponder? = marker
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        guard var top = responder as? UIViewController, top.viewIfLoaded?.window != nil else { return nil }
+        while let presented = top.presentedViewController, presented !== controller {
+            if presented.isBeingDismissed { return nil }
+            top = presented
+        }
+        return top.isBeingDismissed ? nil : top
+    }
 }
 
 /// Covers the window with a clear layer and stands the panel on it, with no animation of the system's.
@@ -126,6 +219,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     var within: CGRect?
     @ViewBuilder var panel: () -> Panel
     @State private var spot = PanelSpot()
+    @State private var host = PanelHost()
     @State private var covering = false
     @State private var anchor = CGRect.zero
     @State private var pending: (() -> Void)?
@@ -133,6 +227,9 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     @State private var lowering: Task<Void, Never>?
     @State private var waitingForAnchor: Task<Void, Never>?
     @Environment(\.panelClose) private var outer
+    /// Carried into the hosted stage, which is no longer in this view's hierarchy:
+    /// environment objects and values the panel reads come with it, as they did under a cover.
+    @Environment(\.self) private var environment
     @Environment(\.panelAnchorHeight) private var least
     @Environment(\.panelsOpenBeside) private var opensBeside
 
@@ -141,15 +238,12 @@ struct PanelPresenter<Panel: View>: ViewModifier {
             if case .active = phase { spot.pointerOn = true } else { spot.pointerOn = false }
         }
         .background {
-            PanelProbe(spot: spot, moved: settle)
-                .fullScreenCover(isPresented: Binding(get: { covering }, set: { if !$0 { covering = false; if !notice { isPresented = false } } }),
-                                 onDismiss: finish) {
-                    stage
-                        .environment(\.panelClose, PanelClose(close: close))
-                        .appModels()
-                        .presentationBackground(.clear)
-                }
-                .transaction { $0.disablesAnimations = true }
+            PanelProbe(spot: spot, moved: settle,
+                       stage: covering ? AnyView(stage
+                           .environment(\.self, environment)
+                           .environment(\.panelClose, PanelClose(close: close))
+                           .appModels()) : nil,
+                       host: host, onDismiss: finish)
                 .legacyOnChange(of: PanelAsk(shown: isPresented, within: within, least: least), initial: true) { settle() }
         }
     }

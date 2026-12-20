@@ -300,11 +300,13 @@ enum NotebookHTML {
                 return missing("旧时间点没有记录播放列表中这一集的实际视频。请在 OwlLuna 中重新打点后导出。")
             }
             let link = escape(url.absoluteString)
+            // The embed URL rides in data-frame only: no iframe exists (and
+            // nothing is fetched from the provider) until the reader taps.
             if let embed = ExportLinks.bilibiliEmbed(source, mark: mark) {
-                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-title=\"\(playerTitle)\">\(text)</a>"
+                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-provider=\"bilibili\" data-title=\"\(playerTitle)\">\(text)</a>"
             }
             if let embed = ExportLinks.youtubeEmbed(source, mark: mark) {
-                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-title=\"\(playerTitle)\">\(text)</a>"
+                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-provider=\"youtube\" data-title=\"\(playerTitle)\">\(text)</a>"
             }
             if case .direct(let url) = source.location {
                 return "<a\(attrs) href=\"\(link)\"\(external) data-direct=\"\(escape(url.absoluteString))\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</a>"
@@ -321,8 +323,8 @@ enum NotebookHTML {
         return """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="referrer" content="no-referrer">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src blob: https:; frame-src https://player.bilibili.com https://www.youtube-nocookie.com https://www.youtube.com; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src blob: https:; frame-src https://player.bilibili.com https://www.bilibili.com https://www.youtube-nocookie.com https://www.youtube.com; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
         <title>\(title)</title>
         <style>
         :root{font-family:system-ui,sans-serif;color:#292524;background:#faf8f4}
@@ -340,9 +342,12 @@ enum NotebookHTML {
         #player[hidden],#original[hidden]{display:none}
         #player{position:fixed;z-index:3;bottom:1rem;right:1rem;width:min(520px,calc(100vw - 2rem));max-height:80vh;overflow:auto;box-sizing:border-box;padding:.8rem;background:#fffdf9;border:1px solid #cdc6ba;border-radius:12px;box-shadow:0 12px 48px #0004}
         #player-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+        #original{display:block;margin:.6rem 0;padding:.8rem 1rem;border-radius:10px;background:#135b8f;color:#fff;font-weight:700;text-align:center;text-decoration:none}
+        #original:active{background:#0d4670}
         #media-holder:not(:empty){margin-top:.4rem}
-        #media-holder video,#media-holder iframe{width:100%;aspect-ratio:16/9;max-height:55vh;border:0;background:#111}
+        #media-holder video,#media-holder iframe{display:block;width:100%;aspect-ratio:16/9;max-height:55vh;border:0;background:#111}
         #media-holder audio{width:100%}
+        .frame-loading{margin:0;padding:1rem;background:#111;color:#f5f0e8;text-align:center}
         #player-status:empty{display:none}
         </style></head><body><h1>\(title)</h1>
         <p class="hint">点击页上的标签来跳转或播放。本地录音和视频可离线播放；在线视频需要联网，受平台和视频权限限制。本文件可能包含私密录音和视频，请确认后再分享。</p>
@@ -354,9 +359,9 @@ enum NotebookHTML {
         """
         <aside id="player" aria-label="媒体播放器" hidden>
         <div id="player-head"><strong id="player-title"></strong><button id="close-player" type="button">关闭</button></div>
+        <a id="original" href="#" target="_blank" rel="noopener noreferrer" hidden>▶ 在原站打开（从记录时间播放）</a>
         <div id="media-holder"></div>
         <p id="player-status" role="status"></p>
-        <a id="original" href="#" target="_blank" rel="noopener noreferrer" hidden>在原站打开并从记录时间播放</a>
         </aside>
         <script nonce="\(nonce)">
         \(playerScript)
@@ -435,15 +440,35 @@ enum NotebookHTML {
         if (target.dataset.note) { clear(); show(target, target.dataset.note); return; }
         if (target.dataset.frame) {
           clear();
-          show(target, "若嵌入播放器没有你要的字幕、清晰度或无法播放，请点下方链接。");
+          // A file:// page has no HTTP Referer to identify the embedder, so
+          // YouTube in particular may refuse the inline player (error 153)
+          // however the iframe is configured; say so up front and keep the
+          // original-site button above the frame as the reliable path.
+          const localFile = typeof location !== "undefined" && location.protocol === "file:";
+          show(target, localFile && target.dataset.provider === "youtube"
+            ? "本地文件打开时 YouTube 可能拒绝内嵌播放；如果下面空白，请点上方「在原站打开」。"
+            : "若内嵌播放器空白、没有你要的字幕或清晰度，请点上方「在原站打开」。");
+          const loading = document.createElement("p");
+          loading.className = "frame-loading";
+          loading.textContent = "正在加载内嵌播放器…如果一直空白，请点上方「在原站打开」。";
+          holder.append(loading);
           const frame = document.createElement("iframe");
           frame.title = "内嵌播放器";
-          frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+          // No sandbox: the providers' own embed code has none, and a
+          // sandboxed frame can leave their player blank in Safari. The CSP
+          // frame-src list still pins frames to Bilibili/YouTube hosts, and
+          // the URL is built by the exporter, never taken from page content.
           frame.referrerPolicy = "strict-origin-when-cross-origin";
-          frame.allow = "autoplay; fullscreen; picture-in-picture";
+          frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+          frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
           frame.allowFullscreen = true;
-          frame.src = target.dataset.frame;
+          frame.setAttribute("allowfullscreen", "");
+          frame.addEventListener("load", () => loading.remove(), { once: true });
+          // Lazy: the iframe is created and only now given its src, inside
+          // the reader's tap, so autoplay keeps its user activation.
+          frame.dataset.src = target.dataset.frame;
           holder.append(frame);
+          frame.src = frame.dataset.src;
           return;
         }
 
@@ -457,10 +482,13 @@ enum NotebookHTML {
           if (local && !asset) throw new Error("Missing asset");
           const player = document.createElement(asset && asset.dataset.mime.startsWith("audio/") ? "audio" : "video");
           player.controls = true;
+          player.setAttribute("controls", "");
           player.playsInline = true;
-          player.preload = "metadata";
+          player.setAttribute("playsinline", "");
+          player.setAttribute("webkit-playsinline", "");
+          player.preload = "auto";
           player.addEventListener("error", () => {
-            if (media === player) status.textContent = "此浏览器无法播放。联网视频可以点下方链接在原站打开。";
+            if (media === player) status.textContent = "此浏览器无法播放。联网视频可以点上方「在原站打开」。";
           });
           if (asset) objectURL = URL.createObjectURL(blobFrom(asset));
           player.src = objectURL || target.dataset.direct;

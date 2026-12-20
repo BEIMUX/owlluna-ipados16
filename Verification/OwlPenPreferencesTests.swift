@@ -46,6 +46,37 @@ struct OwlPenPreferencesTests {
             preconditionFailure("More than 48 swatches must not be accepted")
         } catch OwlPenPaletteSelection.PaletteError.tooMany {}
         precondition(OwlPenPaletteSelection.hex(0x002FFFFF) == "#002FFF")
-        print("Exact pen numeric entry, locale parsing, and atomic palette edits / migration passed.")
+
+        // Dragging swatches: editing the built-in set copies it into a palette of the user's own.
+        var edited = OwlPenPaletteSelection()
+        let fallback: [UInt32] = [0xFF0000FF, 0x00FF00FF, 0x0000FFFF]
+        precondition(edited.editSwatches(fallback: fallback) { list in
+            list.remove(at: 0)
+            list.insert(0xFF0000FF, at: 2)
+        })
+        precondition(edited.active?.swatches == [0x00FF00FF, 0x0000FFFF, 0xFF0000FF])
+        // Dragging out removes, but a palette keeps at least one colour.
+        precondition(edited.editSwatches(fallback: fallback) { $0.removeAll { $0 == 0x00FF00FF } })
+        precondition(edited.active?.swatches == [0x0000FFFF, 0xFF0000FF])
+        precondition(edited.editSwatches(fallback: fallback) { $0.removeAll { $0 == 0x0000FFFF } })
+        precondition(!edited.editSwatches(fallback: fallback) { $0.removeAll() })
+        precondition(edited.active?.swatches == [0xFF0000FF])
+        precondition(OwlPenPaletteSelection.dropIndex(from: 1, rows: 5, count: 3) == 2)
+        precondition(OwlPenPaletteSelection.dropIndex(from: 1, rows: -5, count: 3) == 0)
+
+        // Colour detail math round-trips.
+        precondition(OwlColourMath.rgb(of: 0x1B2230FF) == (0x1B, 0x22, 0x30))
+        precondition(OwlColourMath.tint(red: 27, green: 34, blue: 48) == 0x1B2230FF)
+        precondition(OwlColourMath.tint(hex: "#fe0040") == 0xFE0040FF)
+        precondition(OwlColourMath.tint(hex: "FE004") == nil)
+        precondition(OwlColourMath.tint(hex: "GGGGGG") == nil)
+        for tint: UInt32 in [0xFF0000FF, 0x00FF00FF, 0x0000FFFF, 0xE8B023FF, 0x808080FF, 0x000000FF, 0xFFFFFFF0 | 0x0F] {
+            let hsv = OwlColourMath.hsv(of: tint)
+            let back = OwlColourMath.tint(hue: hsv.hue, saturation: hsv.saturation, value: hsv.value)
+            let a = OwlColourMath.rgb(of: tint), b = OwlColourMath.rgb(of: back)
+            precondition(abs(a.red - b.red) <= 1 && abs(a.green - b.green) <= 1 && abs(a.blue - b.blue) <= 1,
+                         "HSV round trip drifted for \(OwlPenPaletteSelection.hex(tint))")
+        }
+        print("Exact pen numeric entry, locale parsing, palette edits and colour math passed.")
     }
 }

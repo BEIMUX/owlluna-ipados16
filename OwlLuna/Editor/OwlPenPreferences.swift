@@ -88,4 +88,93 @@ struct OwlPenPaletteSelection: Codable, Equatable {
         custom.removeAll { $0.id == id }
         if selected == id { selected = Self.defaultID }
     }
+
+    /// The swatches on show: the chosen palette's, or the caller's built-in set while no palette is chosen.
+    func swatches(fallback: [UInt32]) -> [UInt32] { active?.swatches ?? fallback }
+
+    /// Reorders or removes one swatch of the palette on show. Editing the built-in set first copies it into a
+    /// palette of the user's own, so the built-in colours themselves never change. False when nothing moved:
+    /// a palette keeps at least one colour, as `save` requires.
+    @discardableResult
+    mutating func editSwatches(fallback: [UInt32], _ edit: (inout [UInt32]) -> Void) -> Bool {
+        var swatches = swatches(fallback: fallback)
+        let before = swatches
+        edit(&swatches)
+        var seen = Set<UInt32>()
+        swatches = swatches.filter { seen.insert($0).inserted }
+        guard !swatches.isEmpty, swatches.count <= Self.limit, swatches != before else { return false }
+        if let index = custom.firstIndex(where: { $0.id == selected }) {
+            custom[index].swatches = swatches
+        } else {
+            let palette = OwlPenPalette(id: UUID(), name: "我的色盘", swatches: swatches)
+            custom.append(palette)
+            selected = palette.id
+        }
+        return true
+    }
+
+    /// Where a dragged swatch lands: `rows` rows from where it started, kept inside the list.
+    static func dropIndex(from start: Int, rows: Int, count: Int) -> Int {
+        min(max(start + rows, 0), max(count - 1, 0))
+    }
+}
+
+/// One colour as numbers, for the detail view's RGB / HSV sliders and fields. Channels are 0...255,
+/// hue 0..<360, saturation and value 0...100. A tint packs RRGGBBAA, as everywhere else.
+enum OwlColourMath {
+    static func rgb(of tint: UInt32) -> (red: Int, green: Int, blue: Int) {
+        (Int(tint >> 24 & 0xFF), Int(tint >> 16 & 0xFF), Int(tint >> 8 & 0xFF))
+    }
+
+    static func tint(red: Int, green: Int, blue: Int) -> UInt32 {
+        let clamp = { UInt32(min(max($0, 0), 255)) }
+        return clamp(red) << 24 | clamp(green) << 16 | clamp(blue) << 8 | 0xFF
+    }
+
+    static func hsv(of tint: UInt32) -> (hue: Double, saturation: Double, value: Double) {
+        let (r, g, b) = rgb(of: tint)
+        let red = Double(r) / 255, green = Double(g) / 255, blue = Double(b) / 255
+        let high = max(red, green, blue), low = min(red, green, blue), span = high - low
+        var hue = 0.0
+        if span > 0 {
+            switch high {
+            case red: hue = 60 * ((green - blue) / span).truncatingRemainder(dividingBy: 6)
+            case green: hue = 60 * ((blue - red) / span + 2)
+            default: hue = 60 * ((red - green) / span + 4)
+            }
+            if hue < 0 { hue += 360 }
+        }
+        return (hue, high == 0 ? 0 : span / high * 100, high * 100)
+    }
+
+    static func tint(hue: Double, saturation: Double, value: Double) -> UInt32 {
+        let wrapped = hue.truncatingRemainder(dividingBy: 360)
+        let hue = wrapped < 0 ? wrapped + 360 : wrapped
+        let saturation = min(max(saturation, 0), 100) / 100
+        let brightness = min(max(value, 0), 100) / 100
+        let chroma = brightness * saturation
+        let second = chroma * (1 - abs((hue / 60).truncatingRemainder(dividingBy: 2) - 1))
+        let match = brightness - chroma
+        let (red, green, blue): (Double, Double, Double) = switch hue {
+        case ..<60: (chroma, second, 0)
+        case ..<120: (second, chroma, 0)
+        case ..<180: (0, chroma, second)
+        case ..<240: (0, second, chroma)
+        case ..<300: (second, 0, chroma)
+        default: (chroma, 0, second)
+        }
+        return tint(red: Int(((red + match) * 255).rounded()),
+                    green: Int(((green + match) * 255).rounded()),
+                    blue: Int(((blue + match) * 255).rounded()))
+    }
+
+    /// A typed "#RRGGBB" (the # may be left off), or nil.
+    static func tint(hex text: String) -> UInt32? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        guard value.utf8.count == 6, let rgb = UInt32(value, radix: 16),
+              value.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return rgb << 8 | 0xFF
+    }
 }

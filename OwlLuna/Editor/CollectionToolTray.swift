@@ -131,7 +131,7 @@ struct CollectionToolTray: View {
         .popover(isPresented: Binding(get: { editing == pen.id }, set: {
             if !$0, editing == pen.id { editing = nil }
         })) {
-            OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight,
+            OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }) {
                 editing = nil
                 if let id = store.current?.id { store.removePen(pen.id, from: id) }

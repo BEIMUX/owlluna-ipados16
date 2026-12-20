@@ -198,6 +198,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
     private var stackZoom: CGFloat = 1
     private var boardViews: [UUID: (center: CGPoint, zoom: CGFloat)] = [:]
+    /// While the eyedropper is armed, this clear sheet takes the tap that samples a colour,
+    /// so nothing is drawn or selected by it.
+    private var eyedropperSheet: UIView?
+    /// The ink layer's state as last applied, so a layers change knows what to redo.
+    private var inkLayerLocked = false
     private var isSolo: Bool { layout.solo != nil }
     /// How the pages flow while writing, and the page shown on its own in single flow. The stack comes back
     /// while ink is selected across pages, which needs them all laid out.
@@ -331,6 +336,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         shapePan.maximumNumberOfTouches = 1
         shapePan.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(toolChanged), name: Toolbox.didChange, object: toolbox)
+        NotificationCenter.default.addObserver(self, selector: #selector(layersChanged), name: .owlLayersDidChange, object: nil)
+        inkLayerLocked = OwlLayers.inkLayer(notebook: document.id)?.locked ?? false
         setDrawingPolicy(session.drawingInput.policy)
         if #available(iOS 17, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
@@ -364,6 +371,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        applyLayerState()
+        session.noteViewSettled()
         BenchProbes.shownSomething()
         opening = nil
         keepsAnchor = true
@@ -1023,6 +1032,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func makeSlot(_ page: NotebookPage, at index: Int) -> PageSlotView {
         let slot = PageSlotView(page: page, night: night)
+        slot.paperBase.alpha = CGFloat(OwlLayers.backgroundOpacity(notebook: document.id))
         slot.paperBase.layer.borderWidth = isSolo ? 0 : 1 / max(traitCollection.displayScale, 1)
         slot.paperBase.layer.borderColor = UIColor.hairline.resolvedColor(with: traitCollection).cgColor
         position(slot, at: index)
@@ -1134,6 +1144,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func attachCanvas(_ page: NotebookPage, to slot: PageSlotView) {
         let canvas = pool.popLast() ?? makeCanvas()
+        let ink = OwlLayers.inkLayer(notebook: document.id)
+        canvas.alpha = (ink?.visible ?? true) ? CGFloat(ink?.opacity ?? 1) : 0
         canvas.evens = EvenHighlights.isOn
         syncTool(canvas)
         canvas.pageID = page.id
@@ -1800,8 +1812,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard slot.bounds.contains(local) else { continue }
             let onPage = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
             let items = slot.page.items
-            let hit = items.last { $0.isOverInk && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
-                ?? (tapeOnly ? nil : items.last { $0.content != .unknown && $0.contains(onPage, slop: 6) })
+            let hit = items.last { $0.isOverInk && !OwlLayers.isHidden($0) && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
+                ?? (tapeOnly ? nil : items.last {
+                    $0.content != .unknown && !OwlLayers.isHidden($0) && !OwlLayers.isLocked($0) && $0.contains(onPage, slop: 6)
+                })
             if let hit { return ItemSelection(pageID: slot.page.id, itemID: hit.id) }
         }
         return nil
@@ -2224,7 +2238,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     // MARK: Dropping and pasting pictures
 
     /// Whether the pages take ink and pictures now: not while the notebook is read-only or the pages are locked.
-    private var canDraw: Bool { !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil }
+    private var canDraw: Bool {
+        !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil && !inkLayerLocked
+    }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
         canDraw && session.canLoadObjects(ofClass: UIImage.self)
@@ -2571,6 +2587,149 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let frame = layout.frames[index]
         return EditorPlace(pageID: pages[index].id, point: CGPoint(x: reader.point.x - frame.minX, y: reader.point.y - frame.minY),
                            share: reader.share, zoom: zoom, isAtPageTop: reader.pageTop != nil, stackZoom: zoom, boards: boards)
+    }
+
+    /// Goes back to a saved place (bookmark / view history): its page, point and zoom.
+    func restore(place: EditorPlace) {
+        guard isViewLoaded, lastBounds != .zero, !isPresenting, let index = index(of: place.pageID) else { return }
+        opening = nil
+        pendingPage = nil
+        select(nil)
+        clearInkSelection()
+        if pages[index].isBoard, place.isBoardOpen {
+            if soloID != place.pageID { openBoard(index) }
+            boardViews[place.pageID] = (place.point, place.zoom)
+            minimumZoom = min(minimumZoom, place.zoom)
+            bake(zoom: place.zoom)
+            center(on: place.point)
+            updateWindow(force: true)
+            session.pageDidChange(index)
+            return
+        }
+        if isSolo { closeBoard() }
+        if layout.single != nil, layout.single != index {
+            // Single flow lays out one page; turn to it first, then put the saved view on it.
+            turn(to: index, animated: false)
+        }
+        guard layout.frames.indices.contains(index) else { return }
+        minimumZoom = min(minimumZoom, max(place.zoom, fitZoom(.page, page: index)))
+        bake(zoom: place.zoom)
+        let frame = layout.frames[index]
+        restore(ReadersPlace(point: CGPoint(x: frame.minX + place.point.x, y: frame.minY + place.point.y),
+                             share: place.share, pageTop: place.isAtPageTop ? index : nil))
+        updateWindow(force: true)
+        session.pageDidChange(index)
+    }
+
+    // MARK: Eyedropper
+
+    func setEyedropper(_ armed: Bool) {
+        guard isViewLoaded else { return }
+        if armed {
+            guard eyedropperSheet == nil else { return }
+            let sheet = UIView(frame: view.bounds)
+            sheet.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            sheet.backgroundColor = .clear
+            sheet.isAccessibilityElement = true
+            sheet.accessibilityLabel = String(localized: "取色：点页面任意处")
+            let tap = UITapGestureRecognizer(target: self, action: #selector(eyedropperTapped))
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue),
+                                     NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+            sheet.addGestureRecognizer(tap)
+            view.addSubview(sheet)
+            eyedropperSheet = sheet
+        } else {
+            eyedropperSheet?.removeFromSuperview()
+            eyedropperSheet = nil
+        }
+    }
+
+    @objc private func eyedropperTapped(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: view)
+        session.eyedropperPicked(sampleColour(at: point))
+    }
+
+    /// The colour showing at a point of the view: the page as drawn there, with any ink stroke
+    /// under the point laid over it (a canvas snapshot alone can miss PencilKit ink).
+    private func sampleColour(at point: CGPoint) -> UInt32? {
+        let inScroll = scrollView.convert(point, from: view)
+        var base: (red: CGFloat, green: CGFloat, blue: CGFloat)?
+        let side: CGFloat = 15
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side),
+                                               format: UIGraphicsImageRendererFormat.preferred())
+        let image = renderer.image { _ in
+            scrollView.drawHierarchy(in: CGRect(x: -inScroll.x + side / 2, y: -inScroll.y + side / 2,
+                                                width: scrollView.bounds.width, height: scrollView.bounds.height),
+                                     afterScreenUpdates: false)
+        }
+        if let cgImage = image.cgImage, cgImage.width > 0, cgImage.height > 0,
+           let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                   space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            // The middle pixel of the patch, drawn into a 1×1 context.
+            let scale = CGFloat(cgImage.width) / side
+            context.draw(cgImage, in: CGRect(x: -side / 2 * scale, y: -side / 2 * scale,
+                                             width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
+            if let data = context.data {
+                let bytes = data.bindMemory(to: UInt8.self, capacity: 4)
+                base = (CGFloat(bytes[0]) / 255, CGFloat(bytes[1]) / 255, CGFloat(bytes[2]) / 255)
+            }
+        }
+        // Ink over the top: the last stroke whose path passes under the point wins.
+        if bakedScale > 0 {
+            for slot in slots.values where slot.card == nil {
+                let local = slot.convert(point, from: view)
+                guard slot.bounds.contains(local), let canvas = slot.canvas, canvas.isLoaded else { continue }
+                let onPage = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
+                for stroke in canvas.ink.strokes.reversed() {
+                    guard stroke.renderBounds.insetBy(dx: -4, dy: -4).contains(onPage) else { continue }
+                    let hit = stroke.path.interpolatedPoints(by: .distance(2)).contains { sample in
+                        let spot = sample.location.applying(stroke.transform)
+                        let reach = max(sample.size.width, sample.size.height) / 2 + 2
+                        return hypot(spot.x - onPage.x, spot.y - onPage.y) <= reach
+                    }
+                    guard hit else { continue }
+                    var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+                    stroke.ink.color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                    let under = base ?? (1, 1, 1)
+                    let mixed = (red: red * alpha + under.red * (1 - alpha),
+                                 green: green * alpha + under.green * (1 - alpha),
+                                 blue: blue * alpha + under.blue * (1 - alpha))
+                    return ToolPreset.bytes(of: UIColor(red: mixed.red, green: mixed.green, blue: mixed.blue, alpha: 1)) | 0xFF
+                }
+            }
+        }
+        guard let base else { return nil }
+        return ToolPreset.bytes(of: UIColor(red: base.red, green: base.green, blue: base.blue, alpha: 1)) | 0xFF
+    }
+
+    // MARK: Layers
+
+    @objc private func layersChanged(_ note: Notification) {
+        guard (note.object as? UUID) == document.id else { return }
+        Task { @MainActor [weak self] in self?.applyLayerState() }
+    }
+
+    /// Puts the layers' lock / opacity / visibility on the pages: objects through their views,
+    /// ink through its canvas, paper through the background opacity.
+    func applyLayerState() {
+        guard isViewLoaded else { return }
+        let ink = OwlLayers.inkLayer(notebook: document.id)
+        inkLayerLocked = ink?.locked ?? false
+        let inkAlpha = (ink?.visible ?? true) ? CGFloat(ink?.opacity ?? 1) : 0
+        for canvas in allCanvases {
+            canvas.alpha = inkAlpha
+            setDrawingEnabled(canDraw && canvas.isLoaded, canvas)
+        }
+        let background = CGFloat(OwlLayers.backgroundOpacity(notebook: document.id))
+        for slot in slots.values {
+            slot.paperBase.alpha = background
+        }
+        refreshItems(all: true)
+        if let selection = session.selection, let item = item(selection),
+           OwlLayers.isHidden(item) || OwlLayers.isLocked(item) {
+            select(nil)
+        }
     }
 
     /// The tool tray came or went: the pages make room for it, and "System Setting" is read again.
@@ -4765,6 +4924,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         pendingPage = nil
         updateWindow()
+        session.noteViewSettled()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        session.noteViewSettled()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -4782,6 +4946,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if finishEndPull() { return }
         if let delta = swipedTurn() { turnPage(by: delta) }
+        if !decelerate { session.noteViewSettled() }
     }
 
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
@@ -4812,5 +4977,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                                                    y: (offset.y + inset.top) * ratio - scrollView.contentInset.top))
         updateWindow(force: true)
         trackInkDrag()
+        session.noteViewSettled()
     }
 }

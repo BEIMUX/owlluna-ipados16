@@ -36,6 +36,7 @@ class Element {
     removeAttribute(key) { this.attrs.delete(key); this[key] = ""; }
     replaceChildren() { this.children = []; }
     append(el) { this.children.push(el); }
+    remove() { this.removed = true; }
     closest() { return this; }
     focus() { focus = this; }
     play() { this.plays++; return Promise.resolve(); }
@@ -51,7 +52,7 @@ const doc = new Element("document");
 doc.getElementById = (id) => nodes[id];
 doc.createElement = (tag) => new Element(tag);
 vm.runInNewContext(script, {
-    document: doc, atob, Blob, Uint8Array,
+    document: doc, atob, Blob, Uint8Array, location: { protocol: "file:" },
     URL: {
         createObjectURL: blob => { const key = "blob:" + blobs.size; blobs.set(key, blob); return key; },
         revokeObjectURL: url => revoked.push(url)
@@ -76,6 +77,9 @@ function asset(id, mime) {
     action({ local: "video-1", seconds: "1.125", title: "</script>" });
     let player = nodes["media-holder"].children[0];
     assert.equal(player.tagName, "video");
+    assert.equal(player.controls, true);
+    assert.equal(player.playsInline, true);
+    assert.equal(player.attrs.get("playsinline"), "");
     assert.equal(player.currentTime, 1.125);
     assert.equal(player.plays, 1);
     assert.equal(nodes["player-title"].textContent, "</script>");
@@ -117,13 +121,27 @@ function asset(id, mime) {
     assert.equal(nodes["media-holder"].children[0].src, direct);
     assert.equal(nodes.original.href, direct + "#t=5");
 
-    const embed = "https://player.bilibili.com/player.html?bvid=BV1pJ411Z7i4&p=2&t=62";
+    const embed = "https://player.bilibili.com/player.html?isOutside=true&bvid=BV1pJ411Z7i4&p=2&t=62";
     const site = "https://www.bilibili.com/video/BV1pJ411Z7i4/?p=2&t=0h1m2s";
-    action({ frame: embed }, site);
-    const iframe = nodes["media-holder"].children[0];
+    action({ frame: embed, provider: "bilibili" }, site);
+    const loading = nodes["media-holder"].children[0];
+    assert.equal(loading.className, "frame-loading");
+    const iframe = nodes["media-holder"].children[1];
     assert.equal(iframe.tagName, "iframe");
+    assert.equal(iframe.dataset.src, embed);
     assert.equal(iframe.src, embed);
     assert.equal(nodes.original.href, site);
-    assert.match(iframe.attrs.get("sandbox"), /allow-scripts/);
+    assert.equal(nodes.original.hidden, false);
+    assert.equal(iframe.attrs.get("sandbox"), undefined);
+    assert.equal(iframe.referrerPolicy, "strict-origin-when-cross-origin");
+    assert.match(iframe.allow, /autoplay; encrypted-media; picture-in-picture/);
+    assert.equal(iframe.allowFullscreen, true);
+    iframe.event("load");
+    assert.equal(loading.removed, true);
+
+    const yt = "https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?autoplay=1&playsinline=1&start=62";
+    action({ frame: yt, provider: "youtube" }, "https://www.youtube.com/watch?v=M7lc1UVf-VE&t=62s");
+    assert.match(nodes["player-status"].textContent, /本地文件.*YouTube.*在原站打开/);
+    assert.equal(nodes["media-holder"].children[1].src, yt);
     console.log("PASS: production player script; chunked binary round trip, deferred seeks, media reuse, fallback and disposal.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

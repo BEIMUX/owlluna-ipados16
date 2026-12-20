@@ -4,6 +4,7 @@ import Combine
 import UniformTypeIdentifiers
 import CoreTransferable
 import AVFoundation
+import PhotosUI
 
 extension NotebookManifest {
     static let owlVideoKey = "owlVideoLibraryV1"
@@ -428,10 +429,35 @@ final class OwlNotebookVideo: ObservableObject {
         }
     }
 
+    /// Load a movie the reader picked in Photos, showing the busy plate from
+    /// the tap itself: a large or iCloud-only video can take a long time to
+    /// arrive, and with no indicator that reads as "tapping did nothing".
+    func importPickedMovie(_ item: PhotosPickerItem, on pageID: UUID, session: EditorSession) async {
+        guard !busy else { issue = "正在处理另一个视频，请稍后再试。"; return }
+        busy = true
+        defer { busy = false }
+        let started = Date()
+        do {
+            guard let movie = try await item.loadTransferable(type: OwlPickedMovie.self) else {
+                throw OwlVideoInputError.metadataFailed("没有读到视频，可能还未从 iCloud 下载。")
+            }
+            await importPhotoMovie(movie, on: pageID, session: session, alreadyBusy: true)
+        } catch {
+            // An instant failure would raise the alert while the picker is
+            // still dismissing, and SwiftUI drops it; wait out the dismissal.
+            let elapsed = Date().timeIntervalSince(started)
+            if elapsed < 0.45 {
+                try? await Task.sleep(nanoseconds: UInt64((0.45 - elapsed) * 1_000_000_000))
+            }
+            issue = "无法打开相册视频：\(error.localizedDescription)"
+        }
+    }
+
     /// Import a movie from the system's Photos picker by file, never by loading
     /// the whole movie into RAM. The same video library/link format backs
     /// playback, reopen, and export. The chosen page is captured at selection.
-    func importPhotoMovie(_ movie: OwlPickedMovie, on pageID: UUID, session: EditorSession) async {
+    func importPhotoMovie(_ movie: OwlPickedMovie, on pageID: UUID, session: EditorSession,
+                          alreadyBusy: Bool = false) async {
         defer { try? FileManager.default.removeItem(at: movie.url.deletingLastPathComponent()) }
         let document = session.document
         guard !document.isReadOnly, document.manifest.owlVideoLibrary != nil,
@@ -439,9 +465,11 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "这页已关闭或不可编辑，没有导入视频。"
             return
         }
-        guard !busy else { issue = "正在处理另一个视频，请稍后再试。"; return }
-        busy = true
-        defer { busy = false }
+        if !alreadyBusy {
+            guard !busy else { issue = "正在处理另一个视频，请稍后再试。"; return }
+            busy = true
+        }
+        defer { if !alreadyBusy { busy = false } }
         do {
             let asset = AVURLAsset(url: movie.url)
             let playable = try await asset.load(.isPlayable)
@@ -475,6 +503,10 @@ final class OwlNotebookVideo: ObservableObject {
             } else if document.pages.indices.contains(session.currentPage),
                       document.pages[session.currentPage].id == pageID {
                 LegacyAccessibility.Announcement("相册视频已添加到当前页").post()
+                // Like file/link imports, open the player: the chip alone can
+                // land below the visible part of the page, which reads as
+                // "adding the video did nothing".
+                open(source, document: document)
             }
         } catch {
             issue = "导入相册视频失败：\(error.localizedDescription)"
@@ -546,25 +578,45 @@ struct OwlPickedMovie: Transferable {
     let url: URL
     let title: String
 
+    /// Whether a Photos pick is a movie. A video can also advertise an image
+    /// (poster) type, so an image type must not veto the movie; a Live Photo
+    /// advertises both too, but it is picked as a photo, so it stays one.
+    static func isMovie(supportedContentTypes types: [UTType]) -> Bool {
+        if types.contains(where: { $0.conforms(to: .livePhoto) }) { return false }
+        return types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+    }
+
+    // Offer the concrete types as well as the abstract .movie: a provider
+    // that only registers e.g. QuickTime/MPEG-4 must still match, or
+    // loadTransferable quietly returns nil and the tap looks dead.
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .movie) { movie in
-            let ext = movie.file.pathExtension.lowercased()
-            guard ["mp4", "mov", "m4v", ""].contains(ext) else {
-                throw OwlVideoInputError.invalidLocalFilename
-            }
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("OwlPhotoMovie-" + UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            do {
-                let copy = directory.appendingPathComponent("movie").appendingPathExtension(ext.isEmpty ? "mov" : ext)
-                try FileManager.default.copyItem(at: movie.file, to: copy)
-                let base = movie.file.deletingPathExtension().lastPathComponent
-                let readable = base.isEmpty || UUID(uuidString: base) != nil ? "相册视频" : base
-                return OwlPickedMovie(url: copy, title: readable)
-            } catch {
-                try? FileManager.default.removeItem(at: directory)
-                throw error
-            }
+        FileRepresentation(importedContentType: .movie) { try copy($0) }
+        FileRepresentation(importedContentType: .quickTimeMovie) { try copy($0) }
+        FileRepresentation(importedContentType: .mpeg4Movie) { try copy($0) }
+        FileRepresentation(importedContentType: .video) { try copy($0) }
+    }
+
+    private static func copy(_ movie: ReceivedTransferredFile) throws -> OwlPickedMovie {
+        let ext = movie.file.pathExtension.lowercased()
+        let normalized: String
+        switch ext {
+        case "mp4", "mov", "m4v": normalized = ext
+        case "3gp", "3gpp": normalized = "mp4" // same container family
+        case "": normalized = "mov"
+        default: throw OwlVideoInputError.invalidLocalFilename
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OwlPhotoMovie-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            let copy = directory.appendingPathComponent("movie").appendingPathExtension(normalized)
+            try FileManager.default.copyItem(at: movie.file, to: copy)
+            let base = movie.file.deletingPathExtension().lastPathComponent
+            let readable = base.isEmpty || UUID(uuidString: base) != nil ? "相册视频" : base
+            return OwlPickedMovie(url: copy, title: readable)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
         }
     }
 }
