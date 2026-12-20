@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+xcodebuild -version
+bash Verification/Verify-PenCollections.sh
+swiftc OwlLuna/Editor/OwlTrayPlacement.swift Verification/OwlTrayPlacementTests.swift \
+  -o "$scratch/owl-tray-placement-tests"
+"$scratch/owl-tray-placement-tests"
+swiftc OwlLuna/Canvas/LassoObjects.swift OwlLuna/Canvas/OwlPressureProfile.swift \
+  OwlLuna/Models/OwlVideoItemPairs.swift Verification/OwlLassoObjectsTests.swift \
+  -o "$scratch/owl-lasso-tests"
+"$scratch/owl-lasso-tests"
+swiftc OwlLuna/Canvas/PageStackLayout.swift Verification/OwlWorkspaceTests.swift -o "$scratch/owl-workspace-tests"
+"$scratch/owl-workspace-tests"
+swiftc OwlLuna/Editor/OwlVideoGestureRules.swift Verification/OwlVideoGestureTests.swift \
+  -o "$scratch/owl-video-gesture-tests"
+"$scratch/owl-video-gesture-tests"
+swiftc OwlLuna/Editor/TextPlacement.swift OwlLuna/Editor/PhotoRun.swift Verification/OwlTextAndPhotoGeometryTests.swift \
+  -o "$scratch/owl-text-photo-tests"
+"$scratch/owl-text-photo-tests"
+swiftc OwlLuna/Editor/OwlVideoModels.swift OwlLuna/Editor/OwlYouTubeEmbed.swift \
+  Verification/OwlYouTubeEmbedTests.swift -o "$scratch/owl-youtube-tests"
+"$scratch/owl-youtube-tests" --write-html "$scratch/youtube.html"
+if command -v node >/dev/null; then
+    node Verification/OwlYouTubeIFrameTests.cjs "$scratch/youtube.html"
+    node Verification/OwlBilibiliPlayerTests.cjs
+    node Verification/OwlHTMLPlayerTests.cjs
+fi
+set +e
+xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
+    -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
+    -resultBundlePath "$scratch/LegacyBuild.xcresult" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
+    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_VERSION=5.0 build 2>&1 | tee "$PWD/legacy-build.log"
+build_status=${PIPESTATUS[0]}
+set -e
+{
+  echo "=== error summary (xcodebuild exit $build_status) ==="
+  grep -E "error:|fatal error|Stack dump|While emitting|While compiling|Command .* failed|report_at_maximum" "$PWD/legacy-build.log" | head -80 || true
+} >> "$PWD/legacy-build.log"
+tail -90 "$PWD/legacy-build.log"
+test "$build_status" -eq 0
+app="$scratch/build/Build/Products/Release-iphoneos/OwlLuna.app"
+p="$app/Info.plist"
+minimum="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$p")"
+test "$minimum" = 16.6 || test "$minimum" = 16.6.0
+xcrun lipo "$app/OwlLuna" -verify_arch arm64
+mkdir -p "$scratch/package/Payload"
+/usr/bin/ditto "$app" "$scratch/package/Payload/OwlLuna.app"
+/usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
+/usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
+python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 19
+if [[ "${CI:-false}" == true || "${OWL_RUN_EDITOR_SMOKE:-0}" == 1 ]]; then
+    python3 -u Verification/Run-EditorSmoke.py 2>&1 | tee -a "$PWD/legacy-build.log"
+fi
