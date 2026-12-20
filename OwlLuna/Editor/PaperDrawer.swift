@@ -45,7 +45,7 @@ struct PaperDrawer: View {
         _color = State(initialValue: page.paperColor)
         let match = PageSize.matching(page.size)
         _pageSize = State(initialValue: match?.size)
-        _landscape = State(initialValue: match?.landscape ?? page.size.width > page.size.height)
+        _landscape = State(initialValue: match?.landscape ?? (page.size.width > page.size.height))
     }
 
     private var document: NotebookDocument { session.document }
