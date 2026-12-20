@@ -1,0 +1,126 @@
+name: Build OwlLuna iPadOS 16.6
+
+on:
+  push:
+    branches: [build19-zoomnotes-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          best=""
+          best_version="0"
+          for app in /Applications/Xcode*.app; do
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || echo 0)"
+            echo "$app -> $version"
+            if [ "$(printf '%s\n%s\n' "$best_version" "$version" | sort -V | tail -n 1)" = "$version" ]; then
+              best="$app"
+              best_version="$version"
+            fi
+          done
+          test -n "$best"
+          echo "Selecting $best (Xcode $best_version)"
+          sudo xcode-select -s "$best/Contents/Developer"
+          xcodebuild -version | tee xcode-version.txt
+          swiftc --version
+      - name: Extract binary assets from source zip
+        run: |
+          set -euo pipefail
+          unzip -o owlluna-video16-cn-source.zip '*.png' '*.ttf'
+          png_count="$(find OwlLuna/Assets.xcassets -name '*.png' | wc -l | tr -d ' ')"
+          ttf_count="$(find OwlLuna/Resources/Fonts -name '*.ttf' | wc -l | tr -d ' ')"
+          echo "Extracted $png_count PNGs, $ttf_count TTFs"
+          if [ "$png_count" -eq 0 ] || [ "$ttf_count" -eq 0 ]; then
+            echo "::error::Binary asset extraction produced no PNGs or no TTFs"
+            exit 1
+          fi
+      - name: Run video model tests
+        run: |
+          set -euo pipefail
+          swiftc OwlLuna/Editor/OwlVideoModels.swift Verification/OwlVideoModelsTests.swift -o "$RUNNER_TEMP/owl-video-tests"
+          "$RUNNER_TEMP/owl-video-tests"
+      - name: Build unsigned IPA
+        run: bash Build-Legacy.sh
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: OwlLuna-iPadOS16.6-unsigned-ipa
+          path: OwlLuna-Video-iPadOS16.6-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-build-log
+          path: legacy-build.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Push CI report to ci-reports branch
+        if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/ci-report-${GITHUB_RUN_ID}.md"
+          {
+            echo "# CI report ${GITHUB_RUN_ID}"
+            echo
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Ref: ${GITHUB_REF}"
+            echo "- Job status: ${JOB_STATUS}"
+            echo "- Run attempt: ${GITHUB_RUN_ATTEMPT}"
+            if [ -f xcode-version.txt ]; then
+              echo "- Xcode: $(tr '\n' ' ' < xcode-version.txt)"
+            fi
+            echo
+            if [ -f legacy-build.log ]; then
+              echo "## Errors (first 100)"
+              echo '```'
+              grep -E 'error:' legacy-build.log | head -n 100 || true
+              echo '```'
+              echo
+              echo "## Last 300 lines of legacy-build.log"
+              echo '```'
+              tail -n 300 legacy-build.log
+              echo '```'
+            else
+              echo "legacy-build.log was not produced (build step did not run or failed early)."
+            fi
+          } > "$report"
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          work="$RUNNER_TEMP/ci-reports-repo"
+          rm -rf "$work"
+          if git clone --depth 1 --branch ci-reports "$remote" "$work" 2>/dev/null; then
+            cd "$work"
+          else
+            git clone --depth 1 "$remote" "$work"
+            cd "$work"
+            git checkout --orphan ci-reports
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$report" "ci-report-${GITHUB_RUN_ID}.md"
+          git add "ci-report-${GITHUB_RUN_ID}.md"
+          git commit -m "CI report ${GITHUB_RUN_ID} (${JOB_STATUS})"
+          if ! git push origin ci-reports; then
+            git pull --rebase origin ci-reports
+            git push origin ci-reports
+          fi
