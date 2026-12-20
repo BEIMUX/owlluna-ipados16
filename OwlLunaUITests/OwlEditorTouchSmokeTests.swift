@@ -1,0 +1,88 @@
+import XCTest
+
+final class OwlEditorTouchSmokeTests: XCTestCase {
+    @MainActor
+    func testDockedEditorKeepsNormalTapTargets() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-storageRoot", "Build18EditorTouchSmoke",
+            "-resetStorage", "-seedLibrary", "4",
+            "-skipLaunchAnimation", "-freshToolPresets", "-showPenCollectionShortcutForTest",
+            "-owlToolTrayEdge", "top"
+        ]
+        app.launch()
+
+        func element(_ identifier: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        }
+        func tap(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+            let control = element(identifier)
+            XCTAssertTrue(control.waitForExistence(timeout: 12), identifier, file: file, line: line)
+            XCTAssertTrue(control.isHittable, "Not hittable: \(identifier)", file: file, line: line)
+            control.tap()
+        }
+        func expectSelected(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+            let control = element(identifier)
+            let predicate = NSPredicate { _, _ in control.exists && control.isSelected }
+            let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 5)
+            XCTAssertEqual(result, .completed, identifier, file: file, line: line)
+        }
+
+        tap("notebook.Studio Notes 2")
+        tap("editor.tools.eraser")
+        expectSelected("editor.tools.eraser")
+        tap("editor.tools.1")
+        expectSelected("editor.tools.1")
+        tap("editor.tools.extra.penCollections")
+        let penBox = element("editor.pens.floatingTray")
+        XCTAssertTrue(penBox.waitForExistence(timeout: 5))
+        let collection = element("editor.tools.extra.penCollections")
+        collection.press(forDuration: 0.65)
+        tap("editor.pens.create")
+        tap("editor.pens.manage")
+        tap("editor.pens.done")
+        XCTAssertTrue(penBox.waitForExistence(timeout: 5), "Opening and closing collection management must preserve the strip")
+        tap("editor.tools.extra.penCollections")
+        XCTAssertFalse(penBox.exists, "Only tapping the collection button again should close the strip")
+
+        // Finite screen space: the dock and original header must not overlap
+        // even when the tab strip is present above the notebook.
+        let more = element("editor.more")
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertTrue(more.isHittable)
+        let pencil = element("editor.tools.1")
+        XCTAssertFalse(pencil.frame.intersects(more.frame))
+        let dockedRow = element("editor.tools.dockedRow")
+        XCTAssertTrue(dockedRow.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(dockedRow.frame.minY, more.frame.maxY - 2)
+        tap("tabs.add")
+        tap("beside.notebook.Physics II 3")
+        expectSelected("tabs.tab.Physics II 3")
+        let original = element("tabs.tab.Studio Notes 2")
+        XCTAssertTrue(original.exists && original.isHittable)
+        original.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+        expectSelected("tabs.tab.Studio Notes 2")
+        tap("editor.tools.eraser")
+        expectSelected("editor.tools.eraser")
+
+        tap("editor.tools.extra.text")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.4)).tap()
+        let inlineEditor = element("page.text.editor")
+        let textBar = element("editor.type.strip")
+        XCTAssertTrue(inlineEditor.waitForExistence(timeout: 5))
+        XCTAssertTrue(textBar.waitForExistence(timeout: 5))
+        XCTAssertLessThan(textBar.frame.midY, inlineEditor.frame.midY)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "editor.type.done").count, 1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.28)).tap()
+        XCTAssertTrue(inlineEditor.exists, "Blank page tap must not end editing")
+        tap("editor.type.done")
+        XCTAssertFalse(inlineEditor.exists)
+
+        let bookmark = element("editor.bookmark")
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
+        bookmark.press(forDuration: 0.65)
+        XCTAssertTrue(element("editor.bookmark.name").waitForExistence(timeout: 5),
+                      "Long-holding the unmarked page must open the name field")
+    }
+}
