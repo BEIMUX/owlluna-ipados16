@@ -60,6 +60,13 @@ if device is not None:
             print("SIM_EDITOR_SMOKE=BLOCKED (no passing editor test case in the output)", flush=True)
         elif "produced no further output" in output and not re.search(r"XCTAssert.*failed|Assertion Failure|Test Case .* failed", output):
             print("SIM_EDITOR_SMOKE=BLOCKED (simulator compiler stopped before UI tests; no touch pass)", flush=True)
+        elif "Failed to get background assertion" in output and not os.environ.get("OWL_SMOKE_RETRIED"):
+            # Simulator flake: app process never got a background assertion.
+            # Retry the whole smoke run once before calling it a failure.
+            print("SIM_EDITOR_SMOKE=RETRY (background assertion flake)", flush=True)
+            env = dict(os.environ, OWL_SMOKE_RETRIED="1")
+            raise SystemExit(subprocess.run(
+                ["python3", "-u", os.path.abspath(__file__)], env=env).returncode)
         else:
             print(f"SIM_EDITOR_SMOKE=FAIL (xcodebuild exit {job.returncode})", flush=True)
             raise SystemExit(job.returncode)
