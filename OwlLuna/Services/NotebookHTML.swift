@@ -1,0 +1,482 @@
+import UIKit
+@preconcurrency import AVFoundation
+
+/// A portable, self-contained reader, not a new editable notebook format.
+/// Only local notebook-owned media bytes are embedded; online providers keep
+/// their authentication, playback controls, availability and embedding rules.
+enum NotebookHTML {
+    private struct Asset {
+        var id: String
+        var title: String
+        var url: URL
+        var video: Bool
+    }
+
+    private enum Failure: LocalizedError {
+        case empty, asset(String), tooLarge
+        var errorDescription: String? {
+            switch self {
+            case .empty: "没有可导出的页面。"
+            case .asset(let title): "无法读取或转换「\(title)」。请先在笔记中确认该媒体能播放，再重新导出。没有生成缺少媒体的文件。"
+            case .tooLarge: "这个单文件 HTML 超过 240 MB。为了避免收件人的浏览器打不开，请少选几页，或先换成较小的视频。没有生成不完整的文件。"
+            }
+        }
+    }
+
+    static func export(_ input: NotebookExporter.Input, options: NotebookExporter.Options,
+                       progress: @escaping @Sendable (Double) async -> Void) async throws -> URL {
+        guard !input.pages.isEmpty else { throw Failure.empty }
+        return try await ExportFolder.make(.export) { directory in
+            let url = directory.appending(path: NotebookExporter.fileName(input.title, extension: "html"))
+            guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+
+            var out = Writer(file: file)
+            let nonce = UUID().uuidString
+            let routing = ExportLinks(input), labels = LinkTitles(pages: input.allPages)
+            let numbers = input.numbers
+            let packageAssets = input.package.assetsDirectory
+            var assets: [String: Asset] = [:]
+            var mediaRows: [String: String] = [:]
+            var mediaOrder: [String] = []
+            let full = Set(input.pages.map(\.id)) == Set(input.allPages.map(\.id))
+
+            func register(_ destination: ExportLinks.Destination) {
+                switch destination {
+                case .recording(let entry):
+                    let id = "audio-" + entry.id.uuidString
+                    guard assets[id] == nil else { return }
+                    let title = entry.name
+                    let url = packageAssets.appending(path: entry.file)
+                    assets[id] = Asset(id: id, title: title, url: url, video: false)
+                    mediaOrder.append(id)
+                    mediaRows[id] = action(destination, title: title, style: "")
+                case .video(let source, _):
+                    let id = "video-" + source.id.uuidString
+                    guard mediaRows[id] == nil else { return }
+                    let title = source.displayTitle
+                    if case .local = source.location, let url = source.url(in: packageAssets) {
+                        assets[id] = Asset(id: id, title: title, url: url, video: true)
+                    }
+                    let start = OwlVideoBookmark(sourceID: source.id, episode: source.initialEpisode,
+                                                 milliseconds: Int64(min(max(source.initialSeconds.flatMap { $0.isFinite ? $0 : nil } ?? 0, 0), 315_360_000) * 1_000),
+                                                 pageID: input.pages[0].id)
+                    mediaOrder.append(id)
+                    mediaRows[id] = action(.video(source, start), title: title, style: "")
+                default: break
+                }
+            }
+
+            // Whole notebook exports include the video/recording lists too. A
+            // range includes only the media referenced by visible page chips.
+            if full, options.area == .everything {
+                for entry in input.recordings { register(.recording(entry)) }
+                for source in input.videos?.sources ?? [] {
+                    register(.video(source, OwlVideoBookmark(sourceID: source.id, milliseconds: 0, pageID: input.pages[0].id)))
+                }
+            }
+
+            try out.write(head(title: input.title.orUntitled, nonce: nonce))
+            try out.write("<nav aria-label=\"页面\"><ul>")
+            for page in input.pages {
+                let label = page.bookmarkTitle(number: numbers[page.id] ?? 1)
+                try out.write("<li><a href=\"#page-\(page.id.uuidString)\">\(escape(label))</a></li>")
+            }
+            try out.write("</ul></nav><main>")
+
+            for (index, original) in input.pages.enumerated() {
+                try Task.checkCancellation()
+                let ink = input.ink(for: original)
+                let page = options.area == .everything ? Whiteboard.whole(original, ink: ink) : original
+                let label = original.bookmarkTitle(number: numbers[original.id] ?? index + 1)
+                guard page.size.width.isFinite, page.size.height.isFinite, page.size.width > 0, page.size.height > 0 else {
+                    throw ImportError.unreadable
+                }
+                let png = autoreleasepool {
+                    PageRenderer.image(of: page, ink: ink, assets: packageAssets, width: page.size.width,
+                                       scale: Whiteboard.scale(for: page.size, wanted: 2, limit: 3200), links: labels,
+                                       paper: options.paper, evenHighlights: options.evenHighlights).pngData()
+                }
+                guard let png else { throw ImportError.unreadable }
+                let ratio = Double(page.size.width / page.size.height)
+                let width = Int(min(1_200, max(160, page.size.width)))
+                try out.write("""
+                <section class="page" id="page-\(page.id.uuidString)" aria-label="\(escape(label))">
+                <h2>\(escape(label))</h2>
+                <div class="sheet" style="width:\(width)px;aspect-ratio:\(ratio)">
+                <img loading="lazy" alt="\(escape(label))" src="data:image/png;base64,
+                """)
+                try out.writeBase64(png)
+                try out.write("\">")
+                for item in page.items {
+                    if options.area == .pageOnly {
+                        let frame = CGRect(x: item.center.x - item.size.width / 2, y: item.center.y - item.size.height / 2, width: item.size.width, height: item.size.height)
+                        guard frame.intersects(CGRect(origin: .zero, size: page.size)) else { continue }
+                    }
+                    guard let link = item.link,
+                          let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: labels.title(for: link)) else { continue }
+                    let target = routing.destination(link)
+                    register(target)
+                    func pct(_ x: CGFloat, _ full: CGFloat) -> Double { Double(x / full * 100) }
+                    let position = "left:\(pct(box.minX, page.size.width))%;top:\(pct(box.minY, page.size.height))%;width:\(pct(box.width, page.size.width))%;height:\(pct(box.height, page.size.height))%"
+                    try out.write(action(target, title: labels.title(for: link), style: position))
+                }
+                try out.write("</div></section>")
+                await progress(0.50 * Double(index + 1) / Double(input.pages.count))
+            }
+            try out.write("</main>")
+
+            if !mediaOrder.isEmpty {
+                try out.write("<section class=\"media\" aria-label=\"录音与视频\"><h2>录音与视频</h2><ul>")
+                for key in mediaOrder {
+                    if let row = mediaRows[key] { try out.write("<li>\(row)</li>") }
+                }
+                try out.write("</ul></section>")
+            }
+
+            // Binary chunks become one Blob only on playback, no repeated copy
+            // per timestamp. The writer retains no large Base64 strings.
+            let media = mediaOrder.compactMap { assets[$0] }
+            for (index, asset) in media.enumerated() {
+                try Task.checkCancellation()
+                try await writeMedia(asset, in: directory, assets: packageAssets, to: &out)
+                await progress(0.50 + 0.48 * Double(index + 1) / Double(media.count))
+            }
+
+            try out.write(footer(nonce: nonce))
+            try file.synchronize()
+            try Task.checkCancellation()
+            await progress(1)
+            return url
+        }
+    }
+
+    private static func writeMedia(_ asset: Asset, in directory: URL, assets: URL, to out: inout Writer) async throws {
+        let source = asset.url
+        guard source.deletingLastPathComponent().standardizedFileURL.path == assets.standardizedFileURL.path,
+              !source.lastPathComponent.hasPrefix("."),
+              let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.asset(asset.title) }
+        var generated: URL?
+        defer { if let generated { try? FileManager.default.removeItem(at: generated) } }
+        let file: URL, type: String
+        if asset.video {
+            let mp4 = directory.appending(path: "\(UUID().uuidString).mp4")
+            generated = mp4
+            try await webVideo(source, to: mp4, title: asset.title)
+            file = mp4
+            type = "video/mp4"
+        } else {
+            type = "audio/mp4"
+            switch source.pathExtension.lowercased() {
+            case "m4a": file = source
+            case RecordingFile.recordingExtension:
+                let m4a = directory.appending(path: "\(UUID().uuidString).m4a")
+                generated = m4a
+                do { try RecordingFile.remux(source, to: m4a) } catch { throw Failure.asset(asset.title) }
+                file = m4a
+            default: throw Failure.asset(asset.title)
+            }
+        }
+
+        guard let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, bytes > 0 else { throw Failure.asset(asset.title) }
+        try out.checkRoom(for: bytes)
+        let read = try FileHandle(forReadingFrom: file)
+        defer { try? read.close() }
+        try out.write("<template id=\"\(asset.id)\" data-mime=\"\(type)\">")
+        var readBytes = 0
+        while let chunk = try read.read(upToCount: Writer.chunkSize), !chunk.isEmpty {
+            try Task.checkCancellation()
+            readBytes += chunk.count
+            try out.write("<b>")
+            try out.write(chunk.base64EncodedString())
+            try out.write("</b>")
+        }
+        guard readBytes == bytes else { throw Failure.asset(asset.title) }
+        try out.write("</template>")
+    }
+
+    /// The widely supported H.264 / AAC MP4 preset, rather than sending a
+    /// QuickTime/HEVC camera file most recipients' browsers cannot decode.
+    private static func webVideo(_ source: URL, to mp4: URL, title: String) async throws {
+        let asset = AVURLAsset(url: source)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720),
+              session.supportedFileTypes.contains(.mp4) else { throw Failure.asset(title) }
+        session.outputURL = mp4
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        let export = VideoExport(session: session)
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in export.start { done.resume() } }
+        } onCancel: {
+            export.cancel()
+        }
+        try Task.checkCancellation()
+        guard session.status == .completed else { throw Failure.asset(title) }
+    }
+
+    /// Only AVFoundation's asynchronous start and documented cancel are
+    /// called across threads. Configuration/status are confined to the writer.
+    private final class VideoExport: @unchecked Sendable {
+        private let session: AVAssetExportSession
+        private let lock = NSLock()
+        private var cancelled = false
+        init(session: AVAssetExportSession) { self.session = session }
+        func start(_ done: @escaping @Sendable () -> Void) {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { done() }
+            else { session.exportAsynchronously(completionHandler: done) }
+        }
+        func cancel() {
+            lock.lock()
+            defer { lock.unlock() }
+            cancelled = true
+            session.cancelExport()
+        }
+    }
+
+    private struct Writer {
+        static let chunkSize = 3 * 65_536
+        // Bound the recipient's HTML parse and decode, not just the exporter.
+        static let limit = 240 * 1_000_000
+        let file: FileHandle
+        var bytes = 0
+
+        func checkRoom(for binary: Int) throws {
+            guard binary <= Self.limit, binary + (binary + 2) / 3 <= Self.limit - bytes else { throw Failure.tooLarge }
+        }
+
+        mutating func write(_ string: String) throws {
+            let data = Data(string.utf8)
+            guard data.count <= Self.limit - bytes else { throw Failure.tooLarge }
+            try file.write(contentsOf: data)
+            bytes += data.count
+        }
+
+        mutating func writeBase64(_ data: Data) throws {
+            try checkRoom(for: data.count)
+            var cursor = 0
+            while cursor < data.count {
+                try Task.checkCancellation()
+                let end = min(cursor + Self.chunkSize, data.count)
+                try write(data.subdata(in: cursor..<end).base64EncodedString())
+                cursor = end
+            }
+        }
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
+    }
+
+    private static func action(_ target: ExportLinks.Destination, title: String, style: String) -> String {
+        let label = escape(title), overlay = !style.isEmpty
+        let attrs = overlay ? " class=\"spot\" style=\"\(style)\" aria-label=\"\(label)\" title=\"\(label)\"" : ""
+        let text = overlay ? "" : label
+        let external = " target=\"_blank\" rel=\"noopener noreferrer\""
+        func missing(_ message: String) -> String {
+            let reason = escape(message)
+            return overlay
+                ? "<button type=\"button\" class=\"spot unavailable\" style=\"\(style)\" aria-label=\"\(label)：\(reason)\" title=\"\(reason)\" data-note=\"\(reason)\"></button>"
+                : "<span>\(label)（\(reason)）</span>"
+        }
+        switch target {
+        case .page(let id): return "<a\(attrs) href=\"#page-\(id.uuidString)\">\(text)</a>"
+        case .web(let url): return "<a\(attrs) href=\"\(escape(url.absoluteString))\"\(external)>\(text)</a>"
+        case .recording(let entry):
+            return "<button type=\"button\"\(attrs) data-local=\"audio-\(entry.id.uuidString)\" data-seconds=\"0\" data-title=\"\(escape(entry.name))\">\(text)</button>"
+        case .video(let source, let mark):
+            let playerTitle = escape(source.displayTitle + " · " + mark.chipLabel)
+            if case .local = source.location {
+                guard source.url(in: URL(fileURLWithPath: "/")) != nil else { return missing("找不到可播放的本地视频。") }
+                return "<button type=\"button\"\(attrs) data-local=\"video-\(source.id.uuidString)\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</button>"
+            }
+            guard let url = ExportLinks.webVideo(source, mark: mark) else {
+                return missing("旧时间点没有记录播放列表中这一集的实际视频。请在 OwlLuna 中重新打点后导出。")
+            }
+            let link = escape(url.absoluteString)
+            if let embed = ExportLinks.bilibiliEmbed(source, mark: mark) {
+                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-title=\"\(playerTitle)\">\(text)</a>"
+            }
+            if let embed = ExportLinks.youtubeEmbed(source, mark: mark) {
+                return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-title=\"\(playerTitle)\">\(text)</a>"
+            }
+            if case .direct(let url) = source.location {
+                return "<a\(attrs) href=\"\(link)\"\(external) data-direct=\"\(escape(url.absoluteString))\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</a>"
+            }
+            // A generic local file cannot supply YouTube's mandatory embedding
+            // HTTP Referer. Link to the precise official watch URL instead.
+            return "<a\(attrs) href=\"\(link)\"\(external)>\(text)</a>"
+        case .unavailable(let message): return missing(message)
+        }
+    }
+
+    private static func head(title: String, nonce: String) -> String {
+        let title = escape(title)
+        return """
+        <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src blob: https:; frame-src https://player.bilibili.com https://www.youtube-nocookie.com https://www.youtube.com; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
+        <title>\(title)</title>
+        <style>
+        :root{font-family:system-ui,sans-serif;color:#292524;background:#faf8f4}
+        body{max-width:1240px;margin:auto;padding:clamp(12px,3vw,32px)}
+        h1,h2{overflow-wrap:anywhere} h2{font-size:1rem}
+        .hint{color:#59534c} a{color:#135b8f} button{font:inherit;cursor:pointer}
+        nav ul,.media ul{padding-left:1.5rem}
+        .page{margin:1.5rem 0 2rem;scroll-margin-top:1rem}
+        .page:target h2{color:#135b8f}
+        .sheet{position:relative;max-width:100%;background:white;border-radius:2px;overflow:hidden;box-shadow:0 1px 9px #0002}
+        .sheet img{width:100%;height:100%;position:absolute;inset:0}
+        .spot{position:absolute;border:0;padding:0;background:none}
+        .spot:hover,.spot:focus-visible{outline:2px solid #135b8f;outline-offset:-2px;background:#135b8f24}
+        .unavailable:hover,.unavailable:focus-visible{outline-color:#8a6415}
+        #player[hidden],#original[hidden]{display:none}
+        #player{position:fixed;z-index:3;bottom:1rem;right:1rem;width:min(520px,calc(100vw - 2rem));max-height:80vh;overflow:auto;box-sizing:border-box;padding:.8rem;background:#fffdf9;border:1px solid #cdc6ba;border-radius:12px;box-shadow:0 12px 48px #0004}
+        #player-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+        #media-holder:not(:empty){margin-top:.4rem}
+        #media-holder video,#media-holder iframe{width:100%;aspect-ratio:16/9;max-height:55vh;border:0;background:#111}
+        #media-holder audio{width:100%}
+        #player-status:empty{display:none}
+        </style></head><body><h1>\(title)</h1>
+        <p class="hint">点击页上的标签来跳转或播放。本地录音和视频可离线播放；在线视频需要联网，受平台和视频权限限制。本文件可能包含私密录音和视频，请确认后再分享。</p>
+        <noscript>当前预览不允许播放交互式媒体。请把此文件保存后用浏览器打开。</noscript>
+        """
+    }
+
+    private static func footer(nonce: String) -> String {
+        """
+        <aside id="player" aria-label="媒体播放器" hidden>
+        <div id="player-head"><strong id="player-title"></strong><button id="close-player" type="button">关闭</button></div>
+        <div id="media-holder"></div>
+        <p id="player-status" role="status"></p>
+        <a id="original" href="#" target="_blank" rel="noopener noreferrer" hidden>在原站打开并从记录时间播放</a>
+        </aside>
+        <script nonce="\(nonce)">
+        \(playerScript)
+        </script></body></html>
+        """
+    }
+
+    private static let playerScript = #"""
+    (() => {
+      "use strict";
+      const byId = (id) => document.getElementById(id);
+      const panel = byId("player"), holder = byId("media-holder"), heading = byId("player-title");
+      const original = byId("original"), status = byId("player-status"), close = byId("close-player");
+      let media = null, objectURL = null, opener = null, activeKey = null, revision = 0;
+
+      function clear() {
+        revision += 1;
+        if (media) {
+          media.pause();
+          media.removeAttribute("src");
+          media.load();
+        }
+        media = null;
+        activeKey = null;
+        holder.replaceChildren();
+        if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
+      }
+      function hide() {
+        clear();
+        panel.hidden = true;
+        if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+      }
+      function show(trigger, message = "") {
+        opener = trigger;
+        heading.textContent = trigger.dataset.title || trigger.getAttribute("aria-label") || "媒体播放器";
+        status.textContent = message;
+        original.hidden = !trigger.hasAttribute("href");
+        original.href = original.hidden ? "#" : trigger.href;
+        panel.hidden = false;
+        close.focus({ preventScroll: true });
+      }
+      function blobFrom(asset) {
+        const parts = Array.from(asset.content.children, (node) => {
+          const chunk = atob(node.textContent);
+          const bytes = new Uint8Array(chunk.length);
+          for (let i = 0; i < bytes.length; i++) bytes[i] = chunk.charCodeAt(i);
+          return bytes;
+        });
+        return new Blob(parts, { type: asset.dataset.mime });
+      }
+      function playAt(player, sec) {
+        const request = ++revision;
+        function seek() {
+          if (media !== player || request !== revision) return;
+          try {
+            player.currentTime = Number.isFinite(player.duration) ? Math.min(sec, player.duration) : sec;
+          } catch (_) {
+            status.textContent = "这段媒体暂时无法定位时间，请用播放条手动跳转。";
+          }
+        }
+        if (player.readyState >= 1) seek();
+        else player.addEventListener("loadedmetadata", seek, { once: true });
+        // Start the promise during the actual click, while Safari still has
+        // user activation. Metadata can arrive later and seek before playback.
+        player.play().catch(() => {
+          if (media === player && request === revision) {
+            status.textContent = player.error ? "这个浏览器无法解码此媒体，或网络视频当前不可用。" : "请点击播放按钮继续。";
+          }
+        });
+      }
+
+      document.addEventListener("click", (event) => {
+        const target = event.target.closest("[data-local],[data-frame],[data-direct],[data-note]");
+        if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (target.dataset.note) { clear(); show(target, target.dataset.note); return; }
+        if (target.dataset.frame) {
+          clear();
+          show(target, "若嵌入播放器没有你要的字幕、清晰度或无法播放，请点下方链接。");
+          const frame = document.createElement("iframe");
+          frame.title = "内嵌播放器";
+          frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+          frame.referrerPolicy = "strict-origin-when-cross-origin";
+          frame.allow = "autoplay; fullscreen; picture-in-picture";
+          frame.allowFullscreen = true;
+          frame.src = target.dataset.frame;
+          holder.append(frame);
+          return;
+        }
+
+        const local = target.dataset.local, key = local || target.dataset.direct;
+        const sec = Math.max(0, Number(target.dataset.seconds) || 0);
+        if (key && activeKey === key && media && !media.error) { show(target); playAt(media, sec); return; }
+        clear();
+        show(target);
+        try {
+          const asset = local ? byId(local) : null;
+          if (local && !asset) throw new Error("Missing asset");
+          const player = document.createElement(asset && asset.dataset.mime.startsWith("audio/") ? "audio" : "video");
+          player.controls = true;
+          player.playsInline = true;
+          player.preload = "metadata";
+          player.addEventListener("error", () => {
+            if (media === player) status.textContent = "此浏览器无法播放。联网视频可以点下方链接在原站打开。";
+          });
+          if (asset) objectURL = URL.createObjectURL(blobFrom(asset));
+          player.src = objectURL || target.dataset.direct;
+          media = player;
+          activeKey = key;
+          holder.append(player);
+          playAt(player, sec);
+        } catch (_) {
+          clear();
+          status.textContent = "无法打开这个媒体。请在完整浏览器中打开 HTML 文件后重试。";
+        }
+      });
+      close.addEventListener("click", hide);
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !panel.hidden) hide();
+      });
+    })();
+    """#
+}

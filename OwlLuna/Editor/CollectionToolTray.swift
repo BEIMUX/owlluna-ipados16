@@ -1,0 +1,141 @@
+import SwiftUI
+
+/// The collection's live tools are not copied to, or reordered in, the main shelf.
+struct CollectionToolTray: View {
+    @ObservedObject var session: EditorSession
+    let vertical: Bool
+    let room: CGFloat
+    let dockGesture: ToolTray.DockGesture
+    @ObservedObject private var store = PenCollections.shared
+    @ObservedObject private var toolbox = Toolbox.shared
+    @State private var warning = false
+    @State private var editing: UUID?
+
+    var body: some View {
+        let bar = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let pens = store.current?.pens.filter { $0.inkType != nil } ?? []
+        return bar {
+            direction(-1)
+            barSurface
+            if pens.isEmpty {
+                Text(store.current == nil ? "笔集合" : "空集合")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .foregroundStyle(Color.textSecondary)
+                    .padding(.horizontal, Space.x1)
+                    .frame(width: vertical ? ToolTray.height : nil, height: ToolTray.button)
+                    .contentShape(Rectangle())
+                    .gesture(dockGesture)
+                    .accessibilityHint(Text("长按并拖动笔栏"))
+            } else {
+                ScrollView(vertical ? .vertical : .horizontal) {
+                    bar {
+                        ForEach(pens) { pen in savedPen(pen) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: vertical ? .vertical : .horizontal)
+                .frame(width: vertical ? ToolTray.button : penRoom(pens.count),
+                       height: vertical ? penRoom(pens.count) : ToolTray.button)
+            }
+            addPen
+            barSurface
+            direction(1)
+        }
+        .padding(vertical ? .vertical : .horizontal, Space.x1)
+        .frame(width: vertical ? ToolTray.height : nil, height: vertical ? nil : ToolTray.height)
+        .board(in: RoundedRectangle.bar)
+        .environment(\.panelsOpenBeside, vertical)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(store.current?.name ?? "笔集合"))
+        .accessibilityIdentifier("editor.pens.floatingTray")
+        .alert("还没有最近用过的笔", isPresented: $warning) {
+            Button("好", role: .cancel) {}
+        } message: { Text("先在页面上写一笔，再加入这个集合。") }
+    }
+
+    private func penRoom(_ count: Int) -> CGFloat {
+        let fixed = 3 * ToolTray.button + 2 * (Space.x1 + 12)
+        return min(CGFloat(count) * ToolTray.slot, max(0, room - fixed))
+    }
+
+    private var barSurface: some View {
+        Rectangle().fill(Color.hairline)
+            .frame(width: vertical ? 24 : 1, height: vertical ? 1 : 24)
+            .frame(width: vertical ? ToolTray.button : 12, height: vertical ? 12 : ToolTray.button)
+            .contentShape(Rectangle())
+            .gesture(dockGesture)
+            .accessibilityHidden(true)
+    }
+
+    private func direction(_ step: Int) -> some View {
+        let id = store.adjacent(step)
+        return Button {
+            if let id {
+                store.select(id)
+                UISelectionFeedbackGenerator().selectionChanged()
+                if let name = store.current?.name { LegacyAccessibility.Announcement(name).post() }
+            }
+        } label: {
+            Label(step < 0 ? "上一组" : "下一组",
+                  systemImage: vertical ? (step < 0 ? "chevron.up" : "chevron.down") : (step < 0 ? "chevron.left" : "chevron.right"))
+        }
+        .buttonStyle(TrayIconStyle(glyphSize: 10))
+        .disabled(id == nil)
+        .accessibilityIdentifier(step < 0 ? "editor.pens.previous" : "editor.pens.next")
+    }
+
+    private var addPen: some View {
+        Button {
+            guard let collection = store.current else { store.create(); return }
+            guard let pen = toolbox.lastUsedPen else { warning = true; return }
+            if store.append(pen, to: collection.id) {
+                UISelectionFeedbackGenerator().selectionChanged()
+                LegacyAccessibility.Announcement("已加入最近用的笔").post()
+            }
+        } label: {
+            Label(store.current == nil ? "新建集合" : "加入最近用的笔", systemImage: "plus")
+        }
+        .buttonStyle(TrayIconStyle())
+        .accessibilityIdentifier("editor.pens.floatingTray.add")
+    }
+
+    private func savedPen(_ pen: ToolPreset) -> some View {
+        let active = toolbox.choice == .pen(pen.id)
+        let open = {
+            toolbox.takeExternal(pen)
+            editing = pen.id
+        }
+        return Button {
+            if active { open() }
+            else {
+                toolbox.takeExternal(pen)
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+        } label: {
+            WavePreview(pen: pen, onDark: session.inkIsLight, turned: session.paperIsNight)
+                .frame(width: 26, height: 17)
+                .frame(width: 32, height: 32)
+                .background(ToolSwatch.paper(onDark: session.inkIsLight, night: session.paperIsNight), in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(active ? Color.accentColor : Color.hairline, lineWidth: active ? 2 : 1) }
+                .frame(width: vertical ? ToolTray.button : ToolTray.slot,
+                       height: vertical ? ToolTray.slot : ToolTray.button)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
+        .toolHold(open)
+        .accessibilityLabel(Text(pen.name(light: InkStyle.inkIsLight(session))))
+        .accessibilityValue(Text("线宽 \(pen.widthName)，不透明度 \(pen.opacityName)"))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityActions { Button("Change Pen", action: open) }
+        .popover(isPresented: Binding(get: { editing == pen.id }, set: {
+            if !$0, editing == pen.id { editing = nil }
+        })) {
+            OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight,
+                              finish: { editing = nil }) {
+                editing = nil
+                if let id = store.current?.id { store.removePen(pen.id, from: id) }
+            }
+        }
+    }
+}
