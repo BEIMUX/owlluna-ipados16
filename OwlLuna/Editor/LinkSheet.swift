@@ -77,18 +77,24 @@ private struct LinkPagePicker: View {
 
     private var cells: some View {
         ForEach(Array(document.pages.enumerated()), id: \.element.id) { index, page in
-            let isCurrent = index == session.currentPage
-            Button { choose(PageLink(target: page.id)) } label: {
-                PageThumbnailCell(document: document, page: page, index: index, isCurrent: isCurrent)
-            }
-            .buttonStyle(PageCellButtonStyle())
-            .legacyHover(.lift)
-            .accessibilityLabel(Text(isCurrent ? "Page \(index + 1), this page" : "Page \(index + 1)"))
-            .accessibilityValue(Text(page.bookmark.flatMap { $0.isEmpty ? nil : $0 } ?? ""))
-            .accessibilityHint(Text(isCurrent ? "Makes a link to this page" : "Links to this page"))
-            .accessibilityIdentifier("link.page.\(index + 1)")
-            .id(page.id)
+            cell(index: index, page: page)
         }
+    }
+
+    @ViewBuilder
+    private func cell(index: Int, page: NotebookPage) -> some View {
+        let isCurrent = index == session.currentPage
+        let label: String = isCurrent ? "Page \(index + 1), this page" : "Page \(index + 1)"
+        let hint: String = isCurrent ? "Makes a link to this page" : "Links to this page"
+        Button { choose(PageLink(target: page.id)) } label: {
+            PageThumbnailCell(document: document, page: page, index: index, isCurrent: isCurrent)
+        }
+        .buttonStyle(PageCellButtonStyle())
+        .legacyHover(.lift)
+        .accessibilityLabel(Text(label))
+        .accessibilityHint(Text(hint))
+        .accessibilityIdentifier("link.page.\(index + 1)")
+        .id(page.id)
     }
 }
 
