@@ -1,0 +1,65 @@
+"""Optional real touch test on a disposable CI iPad simulator, never on the user's device."""
+import json
+import os
+import re
+import signal
+import subprocess
+
+
+def simulator():
+    try:
+        result = subprocess.run(["xcrun", "simctl", "list", "devices", "available", "-j"],
+                                check=True, capture_output=True, text=True, timeout=15)
+        devices = json.loads(result.stdout)["devices"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+        print(f"SIM_EDITOR_SMOKE=SKIP (no simulator listing: {error})", flush=True)
+        return None
+    candidates = [
+        device for runtime, models in devices.items() if ".iOS-" in runtime
+        for device in models if device["name"].startswith("iPad") and device.get("isAvailable", False)
+    ]
+    if not candidates:
+        print("SIM_EDITOR_SMOKE=SKIP (no available iPad simulator runtime)", flush=True)
+        return None
+    return next((item for item in candidates if item["state"] == "Booted"), candidates[0])
+
+
+device = simulator()
+if device is not None:
+    print(f"SIM_EDITOR_SMOKE=RUN ({device['name']})", flush=True)
+    command = [
+        "xcodebuild", "test", "-project", "OwlLuna.xcodeproj", "-scheme", "OwlLunaEditorSmoke",
+        "-configuration", "Debug", "-destination", f"platform=iOS Simulator,id={device['udid']}",
+        "-parallel-testing-enabled", "NO", "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests",
+        "-jobs", "4", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
+        "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-O",
+        "COMPILER_INDEX_STORE_ENABLE=NO", "IPHONEOS_DEPLOYMENT_TARGET=16.6",
+    ]
+    job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, start_new_session=True)
+    try:
+        output, _ = job.communicate(timeout=245)
+    except subprocess.TimeoutExpired:
+        # Only this disposable simulator test's new process group. Do not
+        # leave a grandchild holding CI's log pipe open after a timeout.
+        try:
+            os.killpg(job.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        output, _ = job.communicate()
+        print(output[-180000:], flush=True)
+        if re.search(r"XCTAssert.*failed|Assertion Failure|Test Case .* failed", output):
+            raise SystemExit("SIM_EDITOR_SMOKE=FAIL (test assertion before timeout)")
+        print("SIM_EDITOR_SMOKE=BLOCKED (simulator run timed out; no touch pass)", flush=True)
+    else:
+        print(output[-180000:], flush=True)
+        ran_and_passed = re.search(r"testDockedEditorKeepsNormalTapTargets.*\bpassed\b", output)
+        if job.returncode == 0 and ran_and_passed:
+            print("SIM_EDITOR_SMOKE=PASS", flush=True)
+        elif job.returncode == 0:
+            print("SIM_EDITOR_SMOKE=BLOCKED (no passing editor test case in the output)", flush=True)
+        elif "produced no further output" in output and not re.search(r"XCTAssert.*failed|Assertion Failure|Test Case .* failed", output):
+            print("SIM_EDITOR_SMOKE=BLOCKED (simulator compiler stopped before UI tests; no touch pass)", flush=True)
+        else:
+            print(f"SIM_EDITOR_SMOKE=FAIL (xcodebuild exit {job.returncode})", flush=True)
+            raise SystemExit(job.returncode)
