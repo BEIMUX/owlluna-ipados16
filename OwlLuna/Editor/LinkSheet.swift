@@ -90,7 +90,7 @@ private struct LinkPagePicker: View {
             PageThumbnailCell(document: document, page: page, index: index, isCurrent: isCurrent)
         }
         .buttonStyle(PageCellButtonStyle())
-        .legacyHover(.lift)
+        .legacyHover(.lift, enabled: true)
         .accessibilityLabel(Text(label))
         .accessibilityHint(Text(hint))
         .accessibilityIdentifier("link.page.\(index + 1)")
