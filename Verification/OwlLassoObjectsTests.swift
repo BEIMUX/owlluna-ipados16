@@ -21,9 +21,11 @@ struct PageItem: Equatable {
     var isPDFLink = false
     var isOverInk = false
     var hidden = false
+    var locked = false
 }
 enum OwlLayers {
     static func isHidden(_ item: PageItem) -> Bool { item.hidden }
+    static func isLocked(_ item: PageItem) -> Bool { item.locked }
 }
 struct InkBox {
     var center: CGPoint
@@ -61,8 +63,11 @@ enum InkLasso {
         let text = PageItem(content: .text, center: CGPoint(x: 80, y: 80))
         var hidden = photo
         hidden.hidden = true
+        var locked = photo
+        locked.locked = true
         precondition(LassoObjects.isSelectable(photo) && LassoObjects.isSelectable(audio) && LassoObjects.isSelectable(text))
         precondition(!LassoObjects.isSelectable(hidden))
+        precondition(!LassoObjects.isSelectable(locked))
         let small = CGRect(x: 37, y: 27, width: 6, height: 6)
         let big = CGRect(x: 15, y: 9, width: 53, height: 45)
         func polygon(_ rect: CGRect) -> [CGPoint] {
