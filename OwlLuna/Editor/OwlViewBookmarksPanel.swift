@@ -152,7 +152,7 @@ struct OwlViewBookmarksPanel: View {
     }
 
     private func detail(_ bookmark: OwlViewBookmark, page: Int?) -> String {
-        let zoom = bookmark.place.zoom.formatted(.number.precision(.fractionLength(0...1)))
+        let zoom = String(format: "%.1f", bookmark.place.zoom)
         let when = bookmark.createdAt.formatted(date: .abbreviated, time: .shortened)
         guard let page else { return "原页已删除 · \(when)" }
         return "第 \(page + 1) 页 · 缩放 \(zoom)× · \(when)"
