@@ -44,7 +44,7 @@ enum OwlClipboard {
     }
 
     /// Whether paste has anything to paste (D03 无内容粘贴不可用）.
-    static var canPaste: Bool {
+    @MainActor static var canPaste: Bool {
         UIPasteboard.general.hasImages
             || !(UIPasteboard.general.string ?? "").isEmpty
             || !OwlClipLibrary.shared.clips.isEmpty

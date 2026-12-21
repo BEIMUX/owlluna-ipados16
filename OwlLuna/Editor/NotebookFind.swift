@@ -835,7 +835,7 @@ enum OwlTextNoteApply {
             return String(localized: "页面已不在文档里")
         }
         if kind == "link" {
-            guard let item = OwlTextActions.linkItem(selection, to: .page(pageID)) else {
+            guard let item = OwlTextActions.linkItem(selection, to: PageLink(.page(pageID))) else {
                 return String(localized: "没有选中文字，不能加链接")
             }
             session.document.updateItems(onPage: pageID,
@@ -993,7 +993,7 @@ struct OwlInsertGapPanel: View {
             guard let page else { return }
             if boundaryY == 0 {
                 let targets = session.owlTargets()?.items ?? []
-                boundaryY = targets.map(\.owlBounds.maxY).max() ?? page.size.height / 2
+                boundaryY = Double(targets.map(\.owlBounds.maxY).max() ?? page.size.height / 2)
             }
             ink = await session.document.ink(page.id)
             loaded = true
