@@ -1190,7 +1190,7 @@ enum OwlPDFLinkSupplement {
         let document: CGPDFDocument
         let shown: [Int: UUID]
         /// Page dictionary → page index, for destinations that name a page object.
-        private var pageIndexByDictionary: [UnsafePointer<CGPDFDictionary>: Int] = [:]
+        private var pageIndexByDictionary: [CGPDFDictionaryRef: Int] = [:]
         private var namedDestinations: [String: CGPDFObjectRef]?
 
         init(document: CGPDFDocument, shown: [Int: UUID]) {
