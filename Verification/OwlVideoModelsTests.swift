@@ -254,27 +254,40 @@ struct OwlVideoModelsTests {
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: "https://player.bilibili.com/player.html")!))
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: "https://x@www.bilibili.com/video/BV1qW4y1a7fU")!))
         let redirected = URL(string: "https://www.bilibili.com/en/video/BV1GR4y1e7yB/?p=2")!
+        checkpoint(1257)
         precondition(OwlBilibiliEmbed.isOfficialWatch(redirected, expectedVideoID: "BV1GR4y1e7yB", expectedEpisode: 2))
+        checkpoint(1258)
         precondition(!OwlBilibiliEmbed.isOfficialWatch(redirected, expectedVideoID: "BV1GR4y1e7yB", expectedEpisode: 1))
+        checkpoint(1259)
         precondition(!OwlBilibiliEmbed.isOfficialWatch(redirected, expectedVideoID: "BV1qW4y1a7fU", expectedEpisode: 2))
+        checkpoint(1260)
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: "https://example.com/en/video/BV1GR4y1e7yB/")!))
+        checkpoint(1261)
         precondition(OwlBilibiliEmbed.watchURL(bvid: "BV1qW4y1a7fU", episode: 0, start: 1) == nil)
         let embed = OwlBilibiliEmbed.url(bvid: "BV1qW4y1a7fU", episode: 7, start: 96, autoplay: false)!
         let embedParts = URLComponents(url: embed, resolvingAgainstBaseURL: false)!
+        checkpoint(1264)
         precondition(embedParts.host == "player.bilibili.com" && embedParts.path == "/player.html")
         let embedQuery = Dictionary(uniqueKeysWithValues: embedParts.queryItems!.map { ($0.name, $0.value!) })
+        checkpoint(1266)
         precondition(embedQuery == ["bvid": "BV1qW4y1a7fU", "p": "7", "t": "96", "poster": "1", "autoplay": "0"])
+        checkpoint(1267)
         precondition(OwlBilibiliEmbed.url(bvid: "BVinvalid", episode: 0, start: 0, autoplay: false) == nil)
         for allowed in ["https://www.bilibili.com/video/BV1qW4y1a7fU/", "bilibili://video/12345", "https://b23.tv/example"] {
             checkpoint(255)
+            checkpoint(1270)
             precondition(OwlBilibiliEmbed.isWatchHandoff(URL(string: allowed)!))
         }
         for refused in ["https://bilibili.com.evil.test/video/1", "https://www.bilibili.com/login",
                         "javascript:alert(1)", "http://www.bilibili.com/video/1"] {
+            checkpoint(1274)
             precondition(!OwlBilibiliEmbed.isWatchHandoff(URL(string: refused)!))
         }
+        checkpoint(1276)
         precondition(OwlBilibiliCaptionTrack(language: "ai-en", languageName: "English", address: "").isAI)
+        checkpoint(1277)
         precondition(OwlBilibiliCaptionTrack(language: "zh-CN", languageName: "中文（自动生成）", address: "").isAI)
+        checkpoint(1278)
         precondition(!OwlBilibiliCaptionTrack(language: "zh-CN", languageName: "中文", address: "").isAI)
 
         let captionList = try JSONDecoder().decode(OwlBilibiliCaptionListing.self, from: Data(#"""
@@ -286,10 +299,13 @@ struct OwlVideoModelsTests {
           {"lan":"fr","lan_doc":"Français","subtitle_url":"https://foo:bar@hdslb.com/no.json"}
         ]}}}
         """#.utf8))
+        checkpoint(1289)
         precondition(captionList.tracks.map(\.id) == ["zh-CN", "en"])
+        checkpoint(1290)
         precondition(captionList.tracks.first?.publicURL?.scheme == "https")
         let captionDenied = try JSONDecoder().decode(OwlBilibiliCaptionListing.self,
                                                        from: Data(#"{"code":-101,"data":null}"#.utf8))
+        checkpoint(1293)
         precondition(captionDenied.tracks.isEmpty)
 
         let cues = try JSONDecoder().decode(OwlBilibiliCaptionDocument.self, from: Data(#"""
@@ -302,10 +318,15 @@ struct OwlVideoModelsTests {
           {"from":4,"to":5,"content":"  "}
         ]}
         """#.utf8)).timeline
+        checkpoint(1305)
         precondition(cues.text(at: -1) == nil && cues.text(at: .nan) == nil && cues.text(at: 0.5) == "Intro")
+        checkpoint(1306)
         precondition(cues.text(at: 1) == "Good morning!\n早上好")
+        checkpoint(1307)
         precondition(cues.text(at: 2) == "Good morning!\n早上好\nمرحبًا")
+        checkpoint(1308)
         precondition(cues.text(at: 3) == "مرحبًا")
+        checkpoint(1309)
         precondition(cues.text(at: 4) == nil && cues.text(at: 7) == "末尾" && cues.text(at: 9) == nil)
 
         print("PASS: Bilibili/YouTube/b23.tv/av parsing, share-text extraction, API + oEmbed decoding, chip labels, persistence + back-compat, screenshot frame sources")
