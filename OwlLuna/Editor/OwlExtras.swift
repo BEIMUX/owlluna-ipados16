@@ -683,9 +683,12 @@ enum OwlLayers {
     /// Every master object in the notebook, once, in page order. These are the sources drawn
     /// virtually on pages that don't store them.
     static func masterItems(in pages: [NotebookPage], notebook: UUID? = nil) -> [PageItem] {
-        let layers = notebook.map { layers(notebook: $0) }
-        let masterIDs = layers.map { Set($0.filter(\.isMaster).map { $0.id.uuidString }) }
-            ?? registry("owlMasterLayers")
+        let masterIDs: Set<String>
+        if let notebook {
+            masterIDs = Set(layers(notebook: notebook).filter { $0.isMaster }.map { $0.id.uuidString })
+        } else {
+            masterIDs = registry("owlMasterLayers")
+        }
         guard !masterIDs.isEmpty else { return [] }
         var seen = Set<UUID>(), result: [PageItem] = []
         for page in pages {
@@ -703,19 +706,19 @@ enum OwlLayers {
         let own = page.items
         guard !page.isBoard else { return own }
         let ownIDs = Set(own.map(\.id))
-        let layers = notebook.map { layers(notebook: $0) } ?? []
+        let layerList: [OwlLayer] = notebook.map { (id: UUID) -> [OwlLayer] in layers(notebook: id) } ?? []
         let master = masterItems.filter { item in
             guard !ownIDs.contains(item.id), !isHidden(item, notebook: notebook) else { return false }
-            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers) else { return true }
+            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layerList) else { return true }
             return !layer.excludedPageIDs.contains(page.id)
         }
-        guard !layers.isEmpty else { return own + master }
+        guard !layerList.isEmpty else { return own + master }
         // The list's top layer is the foreground: draw bottom layers first, keeping each
         // layer's own arrange order. Ink stays on its canvas above objects (architecture),
         // so this orders objects among themselves and against master objects.
         func depth(_ item: PageItem) -> Int {
-            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers),
-                  let index = layers.firstIndex(where: { $0.id == layer.id }) else { return 0 }
+            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layerList),
+                  let index = layerList.firstIndex(where: { $0.id == layer.id }) else { return 0 }
             return index
         }
         return (own + master).enumerated()
@@ -927,6 +930,7 @@ struct OwlLayersPanel: View {
     @State private var copyTargets: Set<UUID> = []
     @State private var copyStatus: String?
     @State private var deletingLayer: OwlLayer?
+    @State private var gate = TrayHoldGate()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1503,7 +1507,8 @@ struct RecordingPlaybackBar: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .frame(width: vertical ? 190 : nil, maxWidth: vertical ? nil : 520)
+            .frame(width: vertical ? 190 : nil)
+            .frame(maxWidth: vertical ? nil : 520)
             .board(in: RoundedRectangle.bar)
             .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         }
