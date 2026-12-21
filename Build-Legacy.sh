@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+exec > >(tee legacy-build.log) 2>&1
+set -x
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 xcodebuild -version
