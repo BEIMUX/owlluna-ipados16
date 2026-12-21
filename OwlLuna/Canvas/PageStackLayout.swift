@@ -289,3 +289,34 @@ extension CGRect {
                       width: self.width * scale, height: self.height * scale)
     }
 }
+
+enum OwlReadingFlow {
+    static let minimumZoom: CGFloat = 0.05   // 5%
+    static let maximumZoom: CGFloat = 64     // 6400%
+
+    static func clampedZoom(_ zoom: CGFloat) -> CGFloat {
+        min(max(zoom, minimumZoom), maximumZoom)
+    }
+
+    /// Page indices grouped for spread reading: cover single, then
+    /// pairs; without cover-single, plain pairs from the first page.
+    static func spreads(pageCount: Int, coverSingle: Bool) -> [[Int]] {
+        guard pageCount > 0 else { return [] }
+        var result: [[Int]] = []
+        var index = 0
+        if coverSingle {
+            result.append([0])
+            index = 1
+        }
+        while index < pageCount {
+            if index + 1 < pageCount {
+                result.append([index, index + 1])
+                index += 2
+            } else {
+                result.append([index])
+                index += 1
+            }
+        }
+        return result
+    }
+}
