@@ -529,7 +529,7 @@ private final class PlistWalker {
         let lowerClass = className.lowercased()
         let isPage = (lowerClass.contains("page") && !lowerClass.contains("pages"))
             || lowerClass.contains("subdocument") || lowerClass.contains("subdoc")
-        let body = {
+        let body = { [self] in
             // Titles and bookmarks first, so a page bucket opens with its name; the rest in a
             // stable order. Class bookkeeping is not content.
             let keys = dict.keys.filter { !["$class", "$classes", "$classname"].contains($0) }
