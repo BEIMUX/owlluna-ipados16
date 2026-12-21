@@ -493,7 +493,7 @@ private extension OwlFavoritesBar {
                 Image(systemName: favorite.symbol).font(.body)
                 Text(favorite.title).font(.caption2).lineLimit(1)
             }
-            .frame(minWidth: 52, height: ToolTray.button)
+            .frame(minWidth: 52).frame(height: ToolTray.button)
             .padding(.horizontal, Space.x1)
             .foregroundStyle(Color.ink)
             .contentShape(Rectangle())
