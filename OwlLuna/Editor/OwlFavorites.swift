@@ -495,5 +495,3 @@ struct OwlSymbolSetPicker: View {
         .buttonStyle(.plain)
     }
 }
-SWIFT
-wc -l ~/workspace/owlluna-ipados16/build19-src/OwlLuna/Editor/OwlFavorites.swift
