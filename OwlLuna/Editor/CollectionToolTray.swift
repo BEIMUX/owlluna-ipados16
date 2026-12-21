@@ -4,6 +4,9 @@ import SwiftUI
 struct CollectionToolTray: View {
     @ObservedObject var session: EditorSession
     let vertical: Bool
+    /// The edge this tray is docked to, so its cards open into the
+    /// middle area and never back into the docked rows.
+    var dockEdge: String? = nil
     let room: CGFloat
     let dockGesture: ToolTray.DockGesture
     @ObservedObject private var store = PenCollections.shared
@@ -48,6 +51,7 @@ struct CollectionToolTray: View {
         // Holding anywhere on the bar, buttons included, and moving drags
         // the whole bar; a still hold opens the tool's own panel instead.
         .modifier(TrayDockGesture(gesture: dockGesture))
+        .trayDragFreeze()
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin in
             if let trayAnchor, hypot(origin.x - trayAnchor.x, origin.y - trayAnchor.y) > 12 {
                 gate.trayMoved()
@@ -144,9 +148,10 @@ struct CollectionToolTray: View {
         .accessibilityValue(Text("线宽 \(pen.widthName)，不透明度 \(pen.opacityName)"))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityActions { Button("Change Pen", action: open) }
-        .popover(isPresented: Binding(get: { editing == pen.id }, set: {
+        .dockedPopover(isPresented: Binding(get: { editing == pen.id }, set: {
             if !$0, editing == pen.id { editing = nil }
-        })) {
+        }), arrowEdge: dockEdge == "top" ? .top : dockEdge == "bottom" ? .bottom
+            : dockEdge == "leading" ? .leading : dockEdge == "trailing" ? .trailing : nil) {
             OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }) {
                 editing = nil

@@ -15,7 +15,9 @@ enum PressureEraser {
     /// mask. PencilKit remains responsible for the actual ink appearance.
     static func strokeContour(_ stroke: PKStroke) -> CGPath {
         let p = stroke.path
-        let sampleDistance = max(2, max(stroke.renderBounds.width, stroke.renderBounds.height) / 400)
+        // Sampled in the path's own coordinates, which a fine pen records
+        // larger than the page: the spacing asked for is in page points.
+        let sampleDistance = max(2, max(stroke.renderBounds.width, stroke.renderBounds.height) / 400) / stroke.owlTransformScale
         var samples = Array(p.interpolatedPoints(by: .distance(sampleDistance)).prefix(1700))
         if let last = p.last, samples.last?.location != last.location { samples.append(last) }
         if samples.isEmpty { samples = Array(p.prefix(1700)) }

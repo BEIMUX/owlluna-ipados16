@@ -224,7 +224,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// so nothing is drawn or selected by it.
     private var eyedropperSheet: UIView?
     /// The ink layer's state as last applied, so a layers change knows what to redo.
-    private var inkLayerLocked = false
+    /// Whether the current layer may be written on (visible and unlocked, spec E05).
+    private var currentLayerWritable = true
+    private var lastCurrentLayerID: UUID?
     private var isSolo: Bool { layout.solo != nil }
     /// How the pages flow while writing, and the page shown on its own in single flow. The stack comes back
     /// while ink is selected across pages, which needs them all laid out.
@@ -360,7 +362,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         shapePan.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(toolChanged), name: Toolbox.didChange, object: toolbox)
         NotificationCenter.default.addObserver(self, selector: #selector(layersChanged), name: .owlLayersDidChange, object: nil)
-        inkLayerLocked = OwlLayers.inkLayer(notebook: document.id)?.locked ?? false
+        currentLayerWritable = OwlLayers.currentIsWritable(notebook: document.id)
+        lastCurrentLayerID = OwlLayers.currentLayerID(notebook: document.id)
         setDrawingPolicy(session.drawingInput.policy)
         if #available(iOS 17, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
@@ -599,7 +602,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         } else if let pendingPage, layout.frames.indices.contains(pendingPage) {
             pageTop = pendingPage
         } else if !pages.isEmpty {
-            let index = layout.pageIndex(atY: (offset.y + scrollView.contentInset.top) / scale + PageStackLayout.margin / 2)
+            let index = layout.pageIndex(atY: (offset.y + scrollView.contentInset.top) / scale + layout.pageTopInset)
             if abs(offset.y - pageTopOffset(index)) < 1 { pageTop = index }
         }
         return ReadersPlace(point: CGPoint(x: (offset.x + spot.x) / scale, y: (offset.y + spot.y) / scale),
@@ -707,6 +710,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let paperColorRaw: String
         let size: CGSize
         let day: String?
+        let styleKey: String
 
         init(_ page: NotebookPage) {
             id = page.id
@@ -714,6 +718,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             paperColorRaw = page.paperColorRaw
             size = page.size
             day = page.day
+            styleKey = page.owlPageStyle.key
         }
     }
 
@@ -754,6 +759,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         slot.frame = layout.workspaces[index].scaled(by: bakedScale)
         let local = layout.localWorkspace(index)
         slot.bounds = local.scaled(by: bakedScale)
+        // In the stack the workspace reaches over the neighbouring papers; the canvas takes touches only
+        // between the midpoints of the gaps either side (the whole reach at the stack's ends), so writing
+        // on a paper never lands on the page whose workspace overlaps it. A page alone, and a board's
+        // card, which no workspace of its own overlaps from inside, take their whole slot.
+        if layout.alone == nil, pages.indices.contains(index), !pages[index].isBoard {
+            let half = PageStackLayout.pageGap / 2
+            let top = index == 0 ? local.minY : -half
+            let bottom = index == pages.count - 1 ? local.maxY : layout.frames[index].height + half
+            slot.touchBand = (top * bakedScale)...(bottom * bakedScale)
+        } else {
+            slot.touchBand = nil
+        }
         slot.paperBase.frame = CGRect(origin: .zero, size: layout.frames[index].scaled(by: bakedScale).size)
         if let canvas = slot.canvas {
             applyingDrawing { canvas.setPaperOrigin(CGPoint(x: -local.minX, y: -local.minY)) }
@@ -906,7 +923,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         } else if (frame.minY...frame.maxY).contains(anchor) {
             anchor * bakedScale - scrollView.adjustedContentInset.top - line
         } else {
-            (frame.minY - PageStackLayout.margin / 2) * bakedScale - area.minY
+            (frame.minY - layout.pageTopInset) * bakedScale - area.minY
         }
         scrollView.contentOffset = clamped(CGPoint(x: frame.midX * bakedScale - area.midX, y: y))
         // A short page centred by Fit Page can sit below the line that picks the current page; it stays current until the next scroll.
@@ -939,7 +956,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Where the scroll puts a page's top just under the bar.
     private func pageTopOffset(_ index: Int) -> CGFloat {
-        (layout.frames[index].minY - PageStackLayout.margin / 2) * effectiveScale - scrollView.contentInset.top
+        (layout.frames[index].minY - layout.pageTopInset) * effectiveScale - scrollView.contentInset.top
     }
 
     private func centeredPaperX(_ index: Int) -> CGFloat {
@@ -980,6 +997,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 let slot = slots[page.id] ?? makeSlot(page, at: index)
                 if slot.canvas == nil, slot.card == nil { attachCanvas(page, to: slot) }
             }
+            orderSlots()
             offerPageActions()
             pinInk()
             let prefetch = isSolo ? window : max(0, visible.lowerBound - 3)...min(count - 1, visible.upperBound + 3)
@@ -1056,8 +1074,21 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         updateInkAppearance()
     }
 
+    /// Slots in page order, overlays over them all. The workspaces overlap in the stack, so the order is
+    /// what puts each paper over the off-paper ink of the page before it, whichever way the window moved
+    /// or the pages were rearranged since a slot was made.
+    private func orderSlots() {
+        for page in pages {
+            if let slot = slots[page.id] { contentView.bringSubviewToFront(slot) }
+        }
+        for overlay in [inkLasso, textOverlay, shapeOverlay, zoomTarget] as [UIView?] {
+            if let overlay { contentView.bringSubviewToFront(overlay) }
+        }
+    }
+
     private func makeSlot(_ page: NotebookPage, at index: Int) -> PageSlotView {
         let slot = PageSlotView(page: page, night: night)
+        slot.notebookID = document.id
         slot.paperBase.alpha = CGFloat(OwlLayers.backgroundOpacity(notebook: document.id))
         slot.paperBase.layer.borderWidth = isSolo ? 0 : 1 / max(traitCollection.displayScale, 1)
         slot.paperBase.layer.borderColor = UIColor.hairline.resolvedColor(with: traitCollection).cgColor
@@ -1079,7 +1110,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             slot.card = card
             nameCard(in: slot, at: index)
             drawCard(in: slot)
-        } else if page.hasItems || !OwlLayers.masterItems(in: document.pages).isEmpty {
+        } else if page.hasItems || !OwlLayers.masterItems(in: document.pages, notebook: document.id).isEmpty {
             syncItems(in: slot)
         }
         showFind(in: slot)
@@ -1150,8 +1181,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         canvas.pressureEraserFinished = { [weak self, weak canvas] course in
             guard let self, let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
-                  let erased = PressureEraser.erasing(course, from: before, highlightsOnly: toolbox.eraser.highlighterOnly) else { return false }
-            let done = document.updateInk([id: erased], actionName: String(localized: "橡皮擦"))
+                  let erased = PressureEraser.erasing(course, from: before, highlightsOnly: toolbox.eraser.highlighterOnly),
+                  let page = document.pages.first(where: { $0.id == id }) else { return false }
+            // The eraser must not take hidden/locked-layer ink with it.
+            let kept = OwlLayers.reconciled(before: before, incoming: erased, page: page, notebook: document.id).ink
+            let done = document.updateInk([id: kept], actionName: String(localized: "橡皮擦"))
             if done { toolbox.finishTemporaryEraser() }
             return done
         }
@@ -1160,8 +1194,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A new or reused canvas takes the tool in hand.
     private func syncTool(_ canvas: PageCanvasView) {
-        // A narrow pen's floor follows the zoom, so the live line is the width it lands at (see ToolPreset).
-        canvas.take(toolbox.tool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
+        // A fine pen writes on the canvas in clear ink at PencilKit's floor
+        // while its live line is shown at the set width (see FineInk).
+        canvas.setFinePen(toolbox.pen)
+        canvas.take(toolbox.canvasTool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
                     ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
         configurePressureEraser(canvas, enabled: canDraw)
     }
@@ -1174,8 +1210,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func attachCanvas(_ page: NotebookPage, to slot: PageSlotView) {
         let canvas = pool.popLast() ?? makeCanvas()
-        let ink = OwlLayers.inkLayer(notebook: document.id)
-        canvas.alpha = (ink?.visible ?? true) ? CGFloat(ink?.opacity ?? 1) : 0
+        canvas.alpha = 1
         canvas.evens = EvenHighlights.isOn
         syncTool(canvas)
         canvas.pageID = page.id
@@ -1210,9 +1245,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         applyingDrawing { for canvas in canvas.both { canvas.wipeOldInk() } }
     }
 
+    /// The ink as its layers show it on this page (hidden strokes at alpha 0, opacity
+    /// scaled), same strokes in the same order as the document holds.
+    private func layerShown(_ ink: PKDrawing, on pageID: UUID?) -> PKDrawing {
+        guard let pageID, let page = document.pages.first(where: { $0.id == pageID }) else { return ink }
+        return OwlLayers.displayInk(ink, page: page, notebook: document.id)
+    }
+
     private func show(_ ink: PKDrawing, in canvas: PageCanvasView) {
         applyingDrawing {
-            canvas.ink = replayed(asTried(withoutHeldInk(ink, on: canvas.pageID), on: canvas.pageID), on: canvas.pageID)
+            canvas.ink = layerShown(replayed(asTried(withoutHeldInk(ink, on: canvas.pageID), on: canvas.pageID), on: canvas.pageID),
+                                    on: canvas.pageID)
             canvas.strokeCount = nil
         }
         canvas.isLoaded = true
@@ -1237,6 +1280,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func recycleCanvas(_ id: UUID) {
         guard let canvas = canvases.removeValue(forKey: id) else { return }
+        canvas.clearFinePreviews()
         setDrawingEnabled(false, canvas)
         if canvas.both.contains(where: \.isFirstResponder) { anchor.becomeFirstResponder() }
         canvas.removeFromSuperview()
@@ -1289,6 +1333,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let rest = canvas === zoomCanvas ? nil : strokeHold.takeHold(for: canvasView.drawing.strokes.last)
         let drawn = addedStroke(on: canvas, since: before)
         if pencilGesture(on: canvas, pageID: id, before: before, rest: rest) {
+            // The stroke was taken away as a gesture; its fine preview goes too.
+            canvas.clearUnboundFinePreviews()
             // What a scribble left of handwriting that was waiting to be read still is.
             if !unreadWriting.isEmpty { readWritingAfterARest() }
             return
@@ -1297,7 +1343,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // Writing that is to become type isn't straightened into shapes on the way, and is read as it was written.
         let typing = noteWriting(on: canvas, pageID: id, before: before)
         let snapped = typing || canvas === zoomCanvas ? nil : shape(of: drawn, on: canvas, rest: rest)
-        if !typing { finishLandedStroke(drawn, on: canvas, smooth: snapped == nil) }
+        // Even handwriting to be read as type lands at the set width first:
+        // a fine pen's stroke is clear ink until it is held reshaped.
+        finishLandedStroke(drawn, on: canvas, smooth: !typing && snapped == nil)
         document.canvasDidChangeInk(id, to: canvas.ink)
         BenchProbes.strokeEnded(document.loadedInk(id)?.strokes.last, file: document.package.inkURL(id))
         mirrorInk(from: canvas, pageID: id)
@@ -1319,18 +1367,26 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     // MARK: Line smoothness
 
     /// Line Smoothness reuses one settled stroke, not an extra undo step or a new render per touch.
-    /// A pen set finer than PencilKit's native floor draws live at that floor; on landing its
-    /// stroke points are scaled to the set width (see ToolPreset.landedScale), so the finest
-    /// widths stay selectable and land as set instead of being taken away.
+    /// A pen set finer than PencilKit's native floor was recorded in clear ink
+    /// at that floor while its live line showed at the set width; on landing
+    /// the recorded stroke is similarity-transformed to the set width (see
+    /// `ToolPreset.fineLanded`), so the finest widths write, land and stay
+    /// continuous lines at exactly the width set, for every ink.
     private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, smooth: Bool) {
         let level = LineSmoothness.current
         guard let drawn, canvas.tool is PKInkingTool, !document.isReadOnly else { return }
-        let scale = toolbox.pen?.landedScale ?? 1
-        var finished: PKStroke? = scale < 1 ? ToolPreset.rescaled(drawn, by: scale) : nil
+        let pen = toolbox.pen
+        var finished: PKStroke? = pen?.isFine == true ? pen?.fineLanded(drawn) : nil
         if smooth, level != .standard, !canvas.rulerIsOut {
             finished = LineSmoothing.reshaped(finished ?? drawn, level, zoom: canvas.zoomScale) ?? finished
         }
-        if let finished { canvas.hold(finished, for: drawn) }
+        if let finished {
+            canvas.hold(finished, for: drawn)
+            if pen?.isFine == true {
+                canvas.keepFinePreview(for: drawn.path.creationDate)
+                if finished.ink.inkType == .marker { canvas.refreshEvenWash() }
+            }
+        }
     }
 
     /// Once the page's canvases can be given a drawing, a moment after a landing or when the touches on them have lifted, they are given the strokes held reshaped, and one that lost a tile is drawn again.
@@ -1412,6 +1468,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 typed = InkTyping.Last(pageID: pageID, itemID: grown.id, written: last.written.union(bounds), lineHeight: last.lineHeight)
             } else {
                 var item = InkText.box(for: trimmed, replacing: bounds, pageSize: page.size)
+                // The typed box stays on the layer the handwriting was on.
+                if let first = written.first,
+                   let layer = OwlLayers.inkLayerMap(of: page)[OwlLayers.strokeKey(first)] {
+                    item.raw["layer"] = .string(layer)
+                }
                 if case .text(var box) = item.content, let colour = written.first?.ink.color {
                     box.tint = InkTyping.tint(for: colour)
                     item.content = .text(box)
@@ -1459,7 +1520,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard PencilGestures.scribbleErases, let erased = PencilGestures.erasing(drawn, from: before, ScribbleSensitivity.current.thresholds) else { return false }
         document.canvasDidChangeInk(pageID, to: erased.drawing)
         document.undoManager.setActionName(String(localized: "Scribble Erase"))
-        applyingDrawing { canvas.ink = erased.drawing }
+        applyingDrawing { canvas.ink = layerShown(erased.drawing, on: pageID) }
         mirrorInk(from: canvas, pageID: pageID)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         LegacyAccessibility.Announcement(String(localized: "\(erased.count) strokes erased")).post()
@@ -1496,10 +1557,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func shape(of drawn: PKStroke?, on canvas: PageCanvasView, rest: TimeInterval?) -> (stroke: PKStroke, shape: SnappedShape)? {
         guard ShapeSnap.isEnabled, canvas.tool is PKInkingTool, !canvas.rulerIsOut, let drawn,
               let snapped = ShapeSnap.snapped(drawn) else { return nil }
-        if (rest ?? 0) >= ShapeSnap.holdDuration { return snapped }
-        switch snapped.shape {
+        // A fine pen's shape lands at the set width in the pen's colour,
+        // like its handwriting; the drawn stroke it came from is clear ink.
+        let landed = (stroke: toolbox.pen?.fineLanded(snapped.stroke) ?? snapped.stroke, shape: snapped.shape)
+        if (rest ?? 0) >= ShapeSnap.holdDuration { return landed }
+        switch landed.shape {
         case .polygon, .ellipse:
-            return Self.isRoomyLoop(PencilGestures.points(of: drawn)) ? snapped : nil
+            return Self.isRoomyLoop(PencilGestures.points(of: drawn)) ? landed : nil
         case .line, .arrow, .polyline:
             return nil
         }
@@ -1519,7 +1583,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let self else { return }
             let line = await pdfText.line(under: points, file: url, index: pdfIndex, pageSize: size)
             guard let canvas, let line else { return otherwise() }
-            replaceLastStroke(drawn, with: TextHighlight.stroke(over: line, ink: drawn.ink, replacing: drawn), on: canvas, pageID: pageID,
+            // The snapped highlight takes the text line's height, not the
+            // pen's width, but a fine pen's drawn ink is clear: its colour
+            // comes from the pen.
+            let ink = toolbox.pen.flatMap { pen in pen.isFine ? pen.inkType.map { PKInk($0, color: pen.uiColor) } : nil } ?? drawn.ink
+            replaceLastStroke(drawn, with: TextHighlight.stroke(over: line, ink: ink, replacing: drawn), on: canvas, pageID: pageID,
                               actionName: String(localized: "Snap Highlighter"), announcement: String(localized: "Highlight laid over the text"))
         }
         return true
@@ -1678,7 +1746,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // Master-layer objects stored on other pages show here too; they are display-only on
         // this page (hit-testing and selection use the page's own objects), and are edited
         // on the page that stores them.
-        slot.displayedItems = OwlLayers.displayedItems(of: slot.page, masterItems: OwlLayers.masterItems(in: document.pages))
+        slot.displayedItems = OwlLayers.displayedItems(of: slot.page, masterItems: OwlLayers.masterItems(in: document.pages, notebook: document.id), notebook: document.id)
         slot.syncItems(assets: document.package.assetsDirectory, scale: bakedScale, links: linkTitles, lifted: session.liftedTapes) { [weak self, weak slot] itemID in
             guard let self, let slot, slot.page.items.contains(where: { $0.id == itemID }) else { return }
             self.activate(ItemSelection(pageID: slot.page.id, itemID: itemID))
@@ -1698,12 +1766,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func refreshItemViews() { refreshItems(all: true) }
 
     private func refreshItems(all: Bool = false) {
-        let master = OwlLayers.masterItems(in: document.pages)
+        let master = OwlLayers.masterItems(in: document.pages, notebook: document.id)
         for (id, slot) in slots {
             guard let index = index(of: id) else { continue }
             let page = pages[index]
             let changed = slot.page.extra["items"] != page.extra["items"]
-                || slot.displayedItems != OwlLayers.displayedItems(of: page, masterItems: master)
+                || slot.displayedItems != OwlLayers.displayedItems(of: page, masterItems: master, notebook: document.id)
             slot.page = page
             if let card = slot.card {
                 if all { card.shownKey = nil }
@@ -1865,6 +1933,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                                                lifted: session.liftedTapes.contains(changed.id))
             slot.itemViews[changed.id]?.layout(scale: bakedScale)
         }
+        // Connectors bound to the moving object follow it live, before the
+        // drag commits (E01: the arrow stays on the edge while it moves).
+        let tentative = current.map { candidate in
+            updates.first(where: { $0.id == candidate.id }) ?? candidate
+        }
+        for connector in OwlConnectorLayout.reconciled(tentative) where connector.connector != nil {
+            slot.itemViews[connector.id]?.update(connector, onDark: slot.page.isDark(night: night), links: linkTitles,
+                                                 lifted: session.liftedTapes.contains(connector.id),
+                                                 notebook: document.id)
+            slot.itemViews[connector.id]?.layout(scale: bakedScale)
+        }
         selectionView?.show(item)
         guard final, !replacements.isEmpty else { return }
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "Arrange")) { items in
@@ -1875,14 +1954,21 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The topmost thing under a point in the scroll view: tape first, since it lies over the rest.
     private func item(at point: CGPoint, tapeOnly: Bool = false) -> ItemSelection? {
         guard bakedScale > 0 else { return nil }
-        for slot in slots.values where slot.page.hasItems && slot.card == nil {
+        // Topmost slot first, as the workspaces overlap: an item above its paper shows over the page
+        // before, and an item under a later paper is out of sight and not to be picked through it.
+        let stack = contentView.convert(point, from: scrollView)
+        let stackPoint = CGPoint(x: stack.x / bakedScale, y: stack.y / bakedScale)
+        let covering = layout.alone == nil ? layout.frames.firstIndex { $0.contains(stackPoint) } : nil
+        for index in pages.indices.reversed() {
+            guard pages[index].hasItems, let slot = slots[pages[index].id], slot.card == nil else { continue }
+            if let covering, covering > index { continue }
             let local = slot.convert(point, from: scrollView)
             guard slot.bounds.contains(local) else { continue }
             let onPage = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
             let items = slot.page.items
-            let hit = items.last { $0.isOverInk && !OwlLayers.isHidden($0) && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
+            let hit = items.last { $0.isOverInk && !OwlLayers.isHidden($0, notebook: document.id) && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
                 ?? (tapeOnly ? nil : items.last {
-                    $0.content != .unknown && !OwlLayers.isHidden($0) && !OwlLayers.isLocked($0) && $0.contains(onPage, slop: 6)
+                    $0.content != .unknown && !OwlLayers.isHidden($0, notebook: document.id) && !OwlLayers.isLocked($0, notebook: document.id) && $0.contains(onPage, slop: 6)
                 })
             if let hit { return ItemSelection(pageID: slot.page.id, itemID: hit.id) }
         }
@@ -1902,7 +1988,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if session.isPlacingText || textView != nil {
             if gestureRecognizer === tapeTap || gestureRecognizer === itemHold || gestureRecognizer === shapePan { return false }
         }
-        if gestureRecognizer === shapePan { return !isLocked && !document.isReadOnly && toolbox.pen != nil }
+        if gestureRecognizer === shapePan { return !isLocked && !document.isReadOnly && toolbox.pen != nil && currentLayerWritable }
         if gestureRecognizer === lassoPan { return !holdsInk }
         if gestureRecognizer === heldScroll { return lassoMoveOrigin != nil }
         // A hand that rests on the caught ink while the Pencil works is not a finger come to move it, or to shape it.
@@ -1972,6 +2058,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if found.table != nil {
             guard !document.isReadOnly else { return }
             select(hit)
+            // The table panel hangs beside the double-tap, in window points.
+            PanelTrigger.frame = CGRect(origin: gesture.location(in: nil), size: CGSize(width: 1, height: 1))
             session.tableEditRequest = hit.itemID
             return
         }
@@ -2048,7 +2136,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func offerPaste(_ gesture: UILongPressGestureRecognizer) {
         guard itemHoldIsFinger, textView == nil, bakedScale > 0 else { return }
         let point = stackPoint(gesture)
-        guard let id = workspaceFrames.first(where: { $0.value.contains(point) })?.key else { return }
+        guard let owner = layout.ownerIndex(at: point), pages.indices.contains(owner) else { return }
+        let id = pages[owner].id
         let ink = InkClipboard.hasInk
         guard ink ? pasteTarget(at: point)?.pageID == id : InkClipboard.pasteboard.hasImages else { return }
         dropDot(onPage: id)
@@ -2344,7 +2433,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Whether the pages take ink and pictures now: not while the notebook is read-only or the pages are locked.
     private var canDraw: Bool {
-        !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil && !inkLayerLocked
+        !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil && currentLayerWritable
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
@@ -2357,9 +2446,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
         let local = contentView.convert(session.location(in: view), from: view)
-        guard effectiveScale > 0, let index = layout.workspaces.indices.first(where: {
-            !layout.workspaces[$0].isEmpty && layout.workspaces[$0].contains(CGPoint(x: local.x / bakedScale, y: local.y / bakedScale))
-        }) else { return }
+        guard effectiveScale > 0, let index = layout.ownerIndex(at: CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)) else { return }
         let frame = layout.frames[index]
         // Dropped on a whiteboard's card, a picture goes to the middle of what the board shows once it opens.
         let point = layout.isLaidOut(index, in: pages)
@@ -2662,12 +2749,15 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Draws what is on a whiteboard onto its card, off the main thread, when it has changed.
     private func drawCard(in slot: PageSlotView) {
         guard let card = slot.card else { return }
-        let page = slot.page, id = page.id, assets = document.package.assetsDirectory, titles = linkTitles
+        let page = OwlLayers.exportPage(slot.page, allPages: document.pages, notebook: document.id)
+        let id = page.id, assets = document.package.assetsDirectory, titles = linkTitles
+        let notebook = document.id
         let width = min(max(slot.bounds.width, 320), 1100), scale = max(traitCollection.displayScale, 1), night = slot.night
         Task { [weak self, weak card] in
             guard let self else { return }
-            let ink = await document.ink(id), even = EvenHighlights.isOn
-            let key = "\(page.appearanceKey)-\(NotebookFind.fingerprint(ink))-\(even)"
+            let rawInk = await document.ink(id), even = EvenHighlights.isOn
+            let ink = OwlLayers.exportInk(rawInk, page: page, notebook: notebook)
+            let key = "\(page.appearanceKey)-\(NotebookFind.fingerprint(ink))-\(even)-\(OwlLayers.stateFingerprint(notebook: notebook))"
             guard let card, card.shownKey != key else { return }
             card.shownKey = key
             let image = await Task.detached(priority: .userInitiated) {
@@ -2698,7 +2788,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Goes back to a saved place (bookmark / view history): its page, point and zoom.
     func restore(place: EditorPlace) {
-        guard isViewLoaded, lastBounds != .zero, !isPresenting, let index = index(of: place.pageID) else { return }
+        // Presenting normally shows the whole page; a bookmark presentation
+        // restores each bookmark's own view (zoom included) instead.
+        guard isViewLoaded, lastBounds != .zero, !isPresenting || session.bookmarkPlayback != nil,
+              let index = index(of: place.pageID) else { return }
         opening = nil
         pendingPage = nil
         select(nil)
@@ -2790,9 +2883,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 let onPage = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
                 for stroke in canvas.ink.strokes.reversed() {
                     guard stroke.renderBounds.insetBy(dx: -4, dy: -4).contains(onPage) else { continue }
-                    let hit = stroke.path.interpolatedPoints(by: .distance(2)).contains { sample in
+                    let hit = stroke.path.interpolatedPoints(by: .distance(2 / stroke.owlTransformScale)).contains { sample in
                         let spot = sample.location.applying(stroke.transform)
-                        let reach = max(sample.size.width, sample.size.height) / 2 + 2
+                        let reach = max(sample.size.width, sample.size.height) * stroke.owlTransformScale / 2 + 2
                         return hypot(spot.x - onPage.x, spot.y - onPage.y) <= reach
                     }
                     guard hit else { continue }
@@ -2817,26 +2910,79 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         Task { @MainActor [weak self] in self?.applyLayerState() }
     }
 
-    /// Puts the layers' lock / opacity / visibility on the pages: objects through their views,
-    /// ink through its canvas, paper through the background opacity.
+    /// Puts the layers' lock / opacity / visibility on the pages at once: ink through the
+    /// display transform (hidden strokes vanish, locked stay shown but protected), objects
+    /// through their views, paper through the background opacity. Selections that a layer
+    /// change just hid or locked are let go.
     func applyLayerState() {
         guard isViewLoaded else { return }
-        let ink = OwlLayers.inkLayer(notebook: document.id)
-        inkLayerLocked = ink?.locked ?? false
-        let inkAlpha = (ink?.visible ?? true) ? CGFloat(ink?.opacity ?? 1) : 0
+        let wasWritable = currentLayerWritable
+        let current = OwlLayers.currentLayer(notebook: document.id)
+        currentLayerWritable = OwlLayerLogic.isWritable(current)
+        if !currentLayerWritable, wasWritable || lastCurrentLayerID != current?.id {
+            let reason = current?.locked == true ? "已锁定" : "已隐藏"
+            LegacyAccessibility.Announcement("当前图层\(current?.name ?? "")\(reason)，不能写入，请选择可写图层").post()
+            session.owlEditNotice = "当前图层\(reason)，不能写入，请在图层里选可写图层"
+        }
+        lastCurrentLayerID = current?.id
         for canvas in allCanvases {
-            canvas.alpha = inkAlpha
-            setDrawingEnabled(canDraw && canvas.isLoaded, canvas)
+            canvas.alpha = 1
+            guard canvas.isLoaded, let pageID = canvas.pageID, let ink = document.loadedInk(pageID) else {
+                setDrawingEnabled(canDraw && canvas.isLoaded, canvas)
+                continue
+            }
+            if canvas === zoomCanvas { showZoomInk(ink, in: canvas) } else { show(ink, in: canvas) }
         }
         let background = CGFloat(OwlLayers.backgroundOpacity(notebook: document.id))
         for slot in slots.values {
             slot.paperBase.alpha = background
+            if slot.card != nil { slot.card?.shownKey = nil; drawCard(in: slot) }
         }
         refreshItems(all: true)
         if let selection = session.selection, let item = item(selection),
-           OwlLayers.isHidden(item) || OwlLayers.isLocked(item) {
+           OwlLayers.isProtected(item, notebook: document.id) {
             select(nil)
         }
+        if !inkSelection.isEmpty || !objectSelection.isEmpty {
+            var keptInk: InkSelection = [:]
+            for (pageID, indices) in inkSelection {
+                guard let page = document.pages.first(where: { $0.id == pageID }),
+                      let ink = document.loadedInk(pageID) else { continue }
+                let kept = indices.filter { index in
+                    ink.strokes.indices.contains(index)
+                        && !OwlLayers.strokeIsProtected(ink.strokes[index], page: page, notebook: document.id)
+                }
+                if !kept.isEmpty { keptInk[pageID] = kept }
+            }
+            var keptObjects: LassoObjectSelection = [:]
+            for (pageID, ids) in objectSelection {
+                guard let page = document.pages.first(where: { $0.id == pageID }) else { continue }
+                let kept = Set(page.items.filter { ids.contains($0.id) && LassoObjects.isSelectable($0, notebook: document.id) }.map(\.id))
+                if !kept.isEmpty { keptObjects[pageID] = kept }
+            }
+            if keptInk != inkSelection || keptObjects != objectSelection {
+                setInkSelection(keptInk, objects: keptObjects)
+            }
+        }
+        mirrored = nil
+        mirrorPresentation()
+        refreshZoomWindow()
+    }
+
+    /// Puts the lasso-caught ink on a layer, as one undo step. Returns how many strokes moved.
+    @discardableResult
+    func moveInkSelectionToLayer(_ layerID: UUID) -> Int {
+        var keysByPage: [UUID: [String]] = [:]
+        var count = 0
+        for (pageID, indices) in inkSelection {
+            guard let ink = document.loadedInk(pageID) else { continue }
+            let keys = indices.compactMap { ink.strokes.indices.contains($0) ? OwlLayers.strokeKey(ink.strokes[$0]) : nil }
+            if !keys.isEmpty { keysByPage[pageID] = keys; count += keys.count }
+        }
+        guard count > 0 else { return 0 }
+        document.setInkLayer(keysByPage: keysByPage, to: layerID, actionName: String(localized: "移到图层"))
+        applyLayerState()
+        return count
     }
 
     /// The tool tray came or went: the pages make room for it, and "System Setting" is read again.
@@ -2962,28 +3108,35 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         switch gesture.state {
         case .began:
             let down = gesture.start(in: contentView), start = CGPoint(x: down.x / bakedScale, y: down.y / bakedScale)
-            guard let id = workspaceFrames.first(where: { $0.value.contains(start) })?.key,
-                  let frame = stackFrames[id], document.loadedInk(id) != nil else {
+            guard let owner = layout.ownerIndex(at: start), pages.indices.contains(owner),
+                  let frame = stackFrames[pages[owner].id], document.loadedInk(pages[owner].id) != nil else {
                 shapeDrag = nil
                 return
             }
-            shapeDrag = (id, CGPoint(x: start.x - frame.minX, y: start.y - frame.minY))
+            shapeDrag = (pages[owner].id, CGPoint(x: start.x - frame.minX, y: start.y - frame.minY))
             // As writing does, drawing puts a selected picture down.
             if session.selection != nil { select(nil) }
             fallthrough
         case .changed:
             guard let (shape, frame, _) = draggedShape(kind, to: point, width: tool.width) else { return }
             let points = shape.controlPoints(startingNear: .zero).map { CGPoint(x: ($0.x + frame.minX) * bakedScale, y: ($0.y + frame.minY) * bakedScale) }
-            overlay.show(points, color: shapeColor(tool), width: ShapeSnap.drawnWidth(for: tool) * bakedScale)
+            let shownWidth = toolbox.pen?.isFine == true ? ToolPreset.drawingWidth(toolbox.pen?.width ?? 0, for: tool.inkType) : ShapeSnap.drawnWidth(for: tool)
+            // Closed shapes preview their fill; a line previews bare, and
+            // its ends snap to a nearby object when let go (E01/E02).
+            let fill = kind == .line || kind == .arrow ? nil : shapeColor(tool).withAlphaComponent(0.22)
+            overlay.show(points, color: shapeColor(tool), width: shownWidth * bakedScale, fill: fill)
         case .ended:
             overlay.clear()
             defer { shapeDrag = nil }
-            guard let (shape, _, id) = draggedShape(kind, to: point, width: tool.width), let start = shapeDrag?.start, let ink = document.loadedInk(id) else { return }
-            let stroke = ShapeSnap.stroke(shape, tool: tool, startingNear: start)
-            guard document.updateInk([id: PKDrawing(strokes: ink.strokes + [stroke])], actionName: String(localized: "Draw Shape")) else { return }
-            toolbox.rememberUsedPen()
+            // The drag lands as a shape/connector object (E01/E02), not ink:
+            // it stays editable, fillable, and a line binds to the objects
+            // its ends landed near. Draw-and-hold still tidies ink shapes.
+            guard let drag = shapeDrag, let frame = stackFrames[drag.pageID] else { return }
+            let end = CGPoint(x: min(max(point.x - frame.minX, 0), frame.width),
+                              y: min(max(point.y - frame.minY, 0), frame.height))
+            guard hypot(end.x - drag.start.x, end.y - drag.start.y) >= 4 else { return }
+            session.addDraggedShape(kind, onPage: drag.pageID, from: drag.start, to: end)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            LegacyAccessibility.Announcement(String(localized: "\(kind.title) drawn")).post()
         default:
             overlay.clear()
             shapeDrag = nil
@@ -3083,7 +3236,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         for (page, ids) in objectSelection {
             guard let index = index(of: page) else { continue }
             let all = pages[index].items
-            let visible = Set(all.filter { ids.contains($0.id) && LassoObjects.isSelectable($0) }.map(\.id))
+            let visible = Set(all.filter { ids.contains($0.id) && LassoObjects.isSelectable($0, notebook: document.id) }.map(\.id))
             let bound = OwlVideoItemPairs(all).expanded(visible).intersection(ids)
             let items = all.filter { bound.contains($0.id) }
             if !items.isEmpty { result[page] = items }
@@ -3092,7 +3245,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private var visibleLassoObjects: [UUID: [PageItem]] {
-        boundLassoObjects.mapValues { $0.filter(LassoObjects.isSelectable) }
+        boundLassoObjects.mapValues { $0.filter { LassoObjects.isSelectable($0, notebook: document.id) } }
     }
 
     private func lassoBox(ink: InkBox? = nil) -> InkBox? {
@@ -3215,7 +3368,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let down = gesture.start(in: contentView), start = CGPoint(x: down.x / bakedScale, y: down.y / bakedScale)
             // As writing does, the lasso puts a selected picture down.
             if session.selection != nil { select(nil) }
-            if lassoMoveOrigin == nil, isOnInkSelection(start), !document.isReadOnly {
+            // 加选/减选 drags always draw, even starting inside the
+            // standing selection — that is how a piece of it is subtracted.
+            // Only 替换 drags the selection itself.
+            if lassoMoveOrigin == nil, OwlLassoCombine.current == .replace,
+               isOnInkSelection(start), !document.isReadOnly {
                 session.inkMenu = nil
                 lassoMoveOrigin = start
                 lassoHolder = gesture
@@ -3224,8 +3381,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 trackInkDrag()
             } else if draws {
                 session.inkMenu = nil
-                setInkSelection([:], objects: [:])
-                overlay.begin(at: start, shape: OwlLassoShape.current)
+                // S stays standing while dragging: lift confirms the
+                // combination, cancelling restores S untouched (D01).
+                overlay.begin(at: start, shape: OwlLassoShape.current,
+                              sweepRadius: 24 / max(effectiveScale, 0.01))
                 overlay.add(point)
             }
         case .changed:
@@ -3238,7 +3397,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 // Complete the last corner even when UIKit coalesces the
                 // final movement with touch-up. Freehand closes as drawn.
                 overlay.add(point)
-                catchInk(inside: overlay.end(), rule: OwlLassoRule.current)
+                catchInk(inside: overlay.end(), rule: OwlLassoRule.current,
+                         shape: OwlLassoShape.current, combine: OwlLassoCombine.current,
+                         sweepRadius: overlay.sweepRadius)
             }
         default:
             if holds {
@@ -3260,7 +3421,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             session.inkMenu = InkMenu(rect: spot, pastePoint: point)
         } else if isOnInkSelection(point), let box = inkMenuRect() {
             session.inkMenu = InkMenu(rect: box.isNull ? spot : box, hasObjects: !objectSelection.isEmpty)
-        } else {
+        } else if OwlLassoCombine.current == .replace {
+            // An empty tap clears only in 替换; 加选/减选 keep S standing.
             clearInkSelection()
         }
     }
@@ -3482,34 +3644,96 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         catchInk(inside: outline, rule: nil)
     }
 
-    private func catchInk(inside outline: [CGPoint], rule: OwlLassoRule?) {
-        guard inkLasso != nil, outline.count >= 3 else { return }
+    /// The catch H is geometry *and* the Select filters (D01): the type
+    /// filter and locked-object switch are read from the session here,
+    /// so turning a kind off (录音, say) really keeps it out of the
+    /// lasso, ink included as its own kind. Hidden/locked layers never
+    /// hit, whatever the switches say; 只选当前层 narrows further.
+    /// 拖扫 sweeps a disc along the trajectory and is always touching.
+    /// H then combines with the standing selection S by `combine`.
+    private func catchInk(inside outline: [CGPoint], rule: OwlLassoRule?,
+                          shape: OwlLassoShape = .free, combine: OwlLassoCombine = .replace,
+                          sweepRadius: CGFloat = 24) {
+        guard inkLasso != nil, shape == .sweep ? !outline.isEmpty : outline.count >= 3 else { return }
         settleInkTrial()
+        let rule = shape == .sweep ? OwlLassoRule.touching : rule
+        let typeFilter = session.owlTypeFilter
+        let selectLocked = session.owlSelectLocked
+        let currentLayerOnly = session.owlSelectCurrentLayerOnly
+        let layers = OwlLayers.layers(notebook: document.id)
+        let currentLayerID = OwlLayers.currentLayerID(notebook: document.id)
+        func kindAllowed(_ key: String) -> Bool { typeFilter.isEmpty || typeFilter.contains(key) }
+        func onCurrentLayer(tagged: String?) -> Bool {
+            !currentLayerOnly || OwlLayerLogic.resolve(tagged: tagged, in: layers)?.id == currentLayerID
+        }
+        func catchAllowed(_ item: PageItem) -> Bool {
+            LassoObjects.isSelectable(item, notebook: document.id)
+                && kindAllowed(item.owlKindKey)
+                && (selectLocked || !item.owlLocked)
+                && onCurrentLayer(tagged: item.raw["layer"]?.stringValue)
+        }
         var caught: InkSelection = [:], objects: LassoObjectSelection = [:]
-        let box = ShapeRecognizer.bounds(of: outline)
+        let drawn = ShapeRecognizer.bounds(of: outline)
+        let box = shape == .sweep ? drawn.insetBy(dx: -sweepRadius, dy: -sweepRadius) : drawn
         for (id, work) in workspaceFrames where work.intersects(box) {
             guard let index = index(of: id) else { continue }
             let frame = layout.frames[index]
             let local = outline.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
             let area = layout.localWorkspace(index)
-            let region = rule == nil ? nil : OwlLassoRegion(local)
-            if let ink = document.loadedInk(id), !ink.strokes.isEmpty {
-                if let region, let rule {
-                    caught[id] = InkLasso.strokes(in: ink, inside: region, rule: rule, on: area)
+            let region = shape == .sweep ? OwlLassoRegion(sweep: local, radius: sweepRadius)
+                : rule == nil ? nil : OwlLassoRegion(local)
+            if kindAllowed("ink"),
+               let ink = document.loadedInk(id), !ink.strokes.isEmpty, let page = document.pages.first(where: { $0.id == id }) {
+                let found = if let region, let rule {
+                    InkLasso.strokes(in: ink, inside: region, rule: rule, on: area)
                 } else {
-                    caught[id] = InkLasso.strokes(in: ink, inside: local)
+                    InkLasso.strokes(in: ink, inside: local)
+                }
+                let inkLayers = OwlLayers.inkLayerMap(of: page)
+                caught[id] = found.filter {
+                    ink.strokes.indices.contains($0)
+                        && !OwlLayers.strokeIsProtected(ink.strokes[$0], page: page, notebook: document.id)
+                        && onCurrentLayer(tagged: inkLayers[OwlLayers.strokeKey(ink.strokes[$0])])
                 }
             }
             guard !document.isReadOnly, let slot = slots[id], slot.card == nil, slot.page.hasItems else { continue }
             let localBounds = box.offsetBy(dx: -frame.minX, dy: -frame.minY)
             let ids = slot.page.items.lazy.filter {
-                guard LassoObjects.isSelectable($0) else { return false }
+                guard catchAllowed($0) else { return false }
                 if let rule, let region { return LassoObjects.catches($0, in: region, rule: rule, page: area) }
                 return LassoObjects.catches($0, in: local, bounds: localBounds, page: area)
             }.map(\.id)
-            objects[id] = OwlVideoItemPairs(slot.page.items).expanded(Set(ids))
+            // A screenshot/time-chip pair is one logical object: it joins
+            // only when both halves pass the filters, so turning 时间卡
+            // off really keeps the pair out instead of the companion
+            // riding in behind the screenshot.
+            let pairs = OwlVideoItemPairs(slot.page.items)
+            let allowed = Set(slot.page.items.filter(catchAllowed).map(\.id))
+            objects[id] = pairs.expanded(Set(ids)).filter {
+                allowed.contains($0) && (pairs.companion(of: $0).map { allowed.contains($0) } ?? true)
+            }
         }
-        setInkSelection(caught, objects: objects)
+        // S ∘ H: 替换 S=H, 加选 S∪H, 减选 S−H.
+        var combinedInk = caught, combinedObjects = objects
+        switch combine {
+        case .replace:
+            break
+        case .add:
+            combinedInk = inkSelection
+            for (page, indices) in caught {
+                combinedInk[page] = Array(Set(combinedInk[page] ?? []).union(indices)).sorted()
+            }
+            combinedObjects = objectSelection
+            for (page, ids) in objects { combinedObjects[page, default: []].formUnion(ids) }
+        case .subtract:
+            combinedInk = inkSelection.mapValues { $0 }
+            for (page, indices) in caught {
+                combinedInk[page] = (combinedInk[page] ?? []).filter { !indices.contains($0) }
+            }
+            combinedObjects = objectSelection
+            for (page, ids) in objects { combinedObjects[page]?.subtract(ids) }
+        }
+        setInkSelection(combinedInk, objects: combinedObjects)
         let count = session.inkSelectionCount, items = session.lassoObjectCount
         let announcement = items > 0 ? String(localized: "Selection contains \(count) strokes and \(items) objects")
             : count == 0 ? String(localized: "Nothing selected") : String(localized: "\(count) strokes selected")
@@ -3524,10 +3748,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let frames = stackFrames, screen = traitCollection.displayScale
         for (id, indices) in inkSelection {
             guard let ink = document.loadedInk(id), let frame = frames[id], let page = pages.first(where: { $0.id == id }) else { continue }
-            let picked = ink.keepingStrokes(at: Set(indices))
+            let picked = OwlLayers.displayInk(ink.keepingStrokes(at: Set(indices)), page: page, notebook: document.id)
             let bounds = picked.bounds.insetBy(dx: -2, dy: -2)
             guard pictured, !bounds.isNull, !bounds.isEmpty else {
-                if !pictured, let canvas = canvases[id] { applyingDrawing { canvas.ink = ink.removingStrokes(at: Set(indices)) } }
+                if !pictured, let canvas = canvases[id] { applyingDrawing { canvas.ink = layerShown(ink.removingStrokes(at: Set(indices)), on: id) } }
                 continue
             }
             var image: UIImage?
@@ -3539,7 +3763,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             }
             if let image { images.append((image, bounds.offsetBy(dx: frame.minX, dy: frame.minY))) }
             if let canvas = canvases[id] {
-                applyingDrawing { canvas.ink = ink.removingStrokes(at: Set(indices)) }
+                applyingDrawing { canvas.ink = layerShown(ink.removingStrokes(at: Set(indices)), on: id) }
             }
         }
         var objects: [(view: UIView, box: InkBox)] = []
@@ -3577,7 +3801,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func restoreLiftedObjects() {
         for (page, ids) in liftedObjectIDs {
             for id in ids {
-                if let item = slots[page]?.itemViews[id] { item.isHidden = OwlLayers.isHidden(item.item) }
+                if let item = slots[page]?.itemViews[id] { item.isHidden = OwlLayers.isHidden(item.item, notebook: document.id) }
             }
         }
         liftedObjectIDs = [:]
@@ -3609,6 +3833,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let picked = boundLassoObjects
         guard !document.isReadOnly, picked.mapValues({ Set($0.map(\.id)) }) == objectSelection
         else { return restoreLiftedInk() }
+        // 可选中锁定对象 means view/inspect, not move: a locked member
+        // refuses the drag (copying is allowed, copies come unlocked).
+        if !copying, picked.values.contains(where: { $0.contains(where: \.owlLocked) }) {
+            restoreLiftedInk()
+            session.owlNotice(String(localized: "对象已锁定，先解锁再移动"))
+            return
+        }
         let ink = liveInk
         let frames = stackFrames.filter { id, _ in
             inkSelection[id] != nil || picked[id] != nil ||
@@ -3629,7 +3860,20 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 if placed != nil { offset = candidate; break }
             }
         }
-        guard let placed else { return restoreLiftedInk() }
+        guard var placed else { return restoreLiftedInk() }
+        if copying {
+            // Copies of locked objects come unlocked, as the Edit Menu's
+            // duplicate leaves them.
+            var items = placed.items
+            for (page, ids) in placed.selection {
+                items[page] = items[page]?.map { item in
+                    var item = item
+                    if ids.contains(item.id) { item.owlLocked = false }
+                    return item
+                }
+            }
+            placed = (items: items, selection: placed.selection)
+        }
         let movedInk = InkLasso.moved(inkSelection, by: offset, copying: copying, drawings: ink, frames: frames, workspaces: workspaces)
         guard inkSelection.isEmpty || !movedInk.drawings.isEmpty else { return restoreLiftedInk() }
         let action = copying ? String(localized: "Duplicate Selection") : String(localized: "Move Selection")
@@ -3818,7 +4062,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             // A canvas that shows this already is given nothing to draw, so there is nothing of its to wait for.
             guard let canvas = canvases[page], canvas.isLoaded, let indices = inkSelection[page], Self.inkDiffers(canvas.ink, ink, at: indices) else { continue }
             applyingDrawing {
-                canvas.ink = ink
+                canvas.ink = layerShown(ink, on: page)
                 canvas.strokeCount = nil
             }
             // The highlighter's canvas draws only if highlighter was caught, and the page's own only if other ink was.
@@ -3896,8 +4140,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func removeInkSelection(actionName: String) {
         guard !document.isReadOnly, !holdsInk, hasLassoSelection else { return }
         let removed = InkLasso.removing(inkSelection, from: liveInk)
-        let items = boundLassoObjects.mapValues { Set($0.map(\.id)) }
+        let bound = boundLassoObjects
+        let items = bound.mapValues { Set($0.map(\.id)) }
         guard items == objectSelection else { return clearInkSelection() }
+        if bound.values.contains(where: { $0.contains(where: \.owlLocked) }) {
+            session.owlNotice(String(localized: "对象已锁定，先解锁再删除"))
+            return
+        }
         var changed: [UUID: [PageItem]] = [:]
         for (page, ids) in items {
             if let index = index(of: page) { changed[page] = pages[index].items.filter { !ids.contains($0.id) } }
@@ -3943,7 +4192,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The page the clipboard's ink would go on: the one under `point` in the stack, or the one being written on.
     private func pasteTarget(at point: CGPoint?) -> (pageID: UUID, index: Int)? {
         guard !document.isReadOnly, inkLasso != nil || !isLocked else { return nil }
-        let index = point.flatMap { InkLasso.page(at: $0, frames: workspaceFrames) }.flatMap(index(of:)) ?? pendingPage ?? currentPage
+        let index = point.map { layout.ownerIndex(at: $0) ?? layout.pageIndex(atY: $0.y) } ?? pendingPage ?? currentPage
         guard layout.isLaidOut(index, in: pages), document.loadedInk(pages[index].id) != nil else { return nil }
         return (pages[index].id, index)
     }
@@ -3966,8 +4215,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// of its own before or after that one.
     @discardableResult
     func pastePicture(at point: CGPoint, placing: PicturePlacing = .here) -> Bool {
-        guard canDraw, let index = InkLasso.page(at: point, frames: workspaceFrames).flatMap(index(of:)),
+        guard canDraw, !pages.isEmpty,
               let images = InkClipboard.pasteboard.images, !images.isEmpty else { return false }
+        let index = layout.ownerIndex(at: point) ?? layout.pageIndex(atY: point.y)
         switch placing {
         case .here:
             let frame = layout.frames[index]
@@ -4020,7 +4270,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard objectSelection.isEmpty, !trimmed.isEmpty, let page = pages.first(where: { inkSelection[$0.id]?.isEmpty == false }),
               let bounds = selectedInk().first?.bounds, !bounds.isNull else { return nil }
-        let item = InkText.box(for: trimmed, replacing: bounds, pageSize: page.size)
+        var item = InkText.box(for: trimmed, replacing: bounds, pageSize: page.size)
+        if let first = selectedInk().first?.strokes.first,
+           let layer = OwlLayers.inkLayerMap(of: page)[OwlLayers.strokeKey(first)] {
+            item.raw["layer"] = .string(layer)
+        }
         let action = String(localized: "Turn Ink into Text")
         isMovingInk = true
         let done = document.updateInk(InkLasso.removing(inkSelection, from: liveInk), actionName: action)
@@ -4232,6 +4486,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let panel = ZoomWindowPanel()
         panel.isLeftHanded = UserDefaults.standard.bool(forKey: SettingsKey.leftHanded)
         panel.onAction = { [weak self] in self?.zoomAction($0) }
+        panel.onDockEdgeChange = { [weak self] in self?.layoutZoomPanel() }
         view.insertSubview(panel, belowSubview: laser)
         zoomPanel = panel
         let canvas = makeCanvas()
@@ -4273,14 +4528,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         updateWindow(force: true)
     }
 
-    /// At the foot of the view; the tool tray stands on it. The strip of paper keeps its height; the row of buttons
-    /// over it grows with the text size.
+    /// Flush at the foot of the view by default, the tool tray standing
+    /// on it; long-press dragging its button bar docks it flush at the
+    /// top instead, and the tray's lift goes away with it. The strip of
+    /// paper keeps its height; the row of buttons grows with text size.
     private func layoutZoomPanel() {
         guard let panel = zoomPanel else { return }
         let paper = min(max(view.bounds.height * 0.26, 170), 280) - ZoomWindowPanel.minimumBarHeight
         let height = paper + panel.barHeight(forWidth: view.bounds.width)
-        let frame = CGRect(x: 0, y: view.bounds.maxY - height, width: view.bounds.width, height: height)
-        let lift = max(height - view.safeAreaInsets.bottom, 0)
+        let atTop = ZoomWindowPanel.dockEdge == "top"
+        let frame = CGRect(x: 0, y: atTop ? 0 : view.bounds.maxY - height, width: view.bounds.width, height: height)
+        let lift = atTop ? 0 : max(height - view.safeAreaInsets.bottom, 0)
         if session.zoomPanelLift != lift { session.zoomPanelLift = lift }
         guard panel.frame != frame else { return }
         let resized = panel.frame.size != frame.size
@@ -4348,7 +4606,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// The strip's paper is drawn in pieces off the main thread, like the page's, and the pieces are kept as the window moves.
     private func showZoomPaper(_ page: NotebookPage, rect: CGRect, scale: CGFloat, in panel: ZoomWindowPanel) {
-        var look = page
+        var look = OwlLayers.exportPage(page, allPages: document.pages, notebook: document.id)
         look.inkHash = nil
         if zoomPaper?.page != look || zoomPaper?.night != night || zoomPaper?.links != linkTitles || zoomPaper?.unit != scale {
             // The paper shown before stays under the new until that is drawn, unless it is another page's.
@@ -4388,7 +4646,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func showZoomInk(_ ink: PKDrawing, in canvas: PageCanvasView) {
         applyingDrawing {
-            canvas.ink = ink
+            canvas.ink = layerShown(ink, on: canvas.pageID)
             canvas.strokeCount = nil
         }
         canvas.isLoaded = true
@@ -4501,7 +4759,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         for (id, canvas) in canvases where canvas.isLoaded {
             let written = replay.flatMap { $0.timeline.hasInk(onPage: id) ? $0.timeline.written(onPage: id, by: time) : nil }
             guard written != replayPages[id]?.written, let ink = document.loadedInk(id) else { continue }
-            applyingDrawing { canvas.ink = replayed(ink, on: id) }
+            applyingDrawing { canvas.ink = layerShown(replayed(ink, on: id), on: id) }
         }
         if replay == nil { replayPages = [:] }
     }
@@ -4520,13 +4778,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func seekReplay(to point: CGPoint) {
         guard let replay, bakedScale > 0 else { return }
         let local = contentView.convert(point, from: scrollView)
-        for slot in slots.values where slot.frame.contains(local) && slot.card == nil {
-            let here = slot.convert(local, from: contentView)
-            let onPage = CGPoint(x: here.x / bakedScale, y: here.y / bakedScale)
-            guard let ink = document.loadedInk(slot.page.id), let stroke = ReplayInk.stroke(at: onPage, in: ink),
-                  let time = replay.timeline.time(ofStroke: stroke, onPage: slot.page.id) else { return }
-            session.seekReplay(to: time)
-        }
+        let stack = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
+        guard let owner = layout.ownerIndex(at: stack), pages.indices.contains(owner),
+              let slot = slots[pages[owner].id], slot.card == nil else { return }
+        let here = slot.convert(local, from: contentView)
+        let onPage = CGPoint(x: here.x / bakedScale, y: here.y / bakedScale)
+        guard let ink = document.loadedInk(slot.page.id), let stroke = ReplayInk.stroke(at: onPage, in: ink),
+              let time = replay.timeline.time(ofStroke: stroke, onPage: slot.page.id) else { return }
+        session.seekReplay(to: time)
     }
 
     // MARK: Single flow
@@ -4781,9 +5040,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func showEdgePreview(target: Int, over rect: CGRect) {
         edgePreview?.removeFromSuperview()
         guard pages.indices.contains(target) else { return }
-        var page = pages[target]
-        page.items = OwlLayers.displayedItems(of: page, masterItems: OwlLayers.masterItems(in: document.pages))
-            .filter { !OwlLayers.isHidden($0) }
+        let page = OwlLayers.exportPage(pages[target], allPages: document.pages, notebook: document.id)
         let scale = effectiveScale
         let size = CGSize(width: page.size.width * scale, height: page.size.height * scale)
         let container = UIView(frame: CGRect(x: rect.midX - size.width / 2, y: rect.minY, width: size.width, height: size.height))
@@ -4805,13 +5062,15 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         edgePreview = container
         let pageID = page.id, pageSize = page.size
         if let ink = document.loadedInk(pageID) {
-            inkView.image = ink.image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
+            inkView.image = OwlLayers.exportInk(ink, page: page, notebook: document.id)
+                .image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
         } else {
             Task { [weak self, weak inkView] in
                 guard let self else { return }
                 let ink = await document.ink(pageID)
                 guard edgeDrag?.target == target else { return }
-                inkView?.image = ink.image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
+                inkView?.image = OwlLayers.exportInk(ink, page: page, notebook: document.id)
+                    .image(from: CGRect(origin: .zero, size: pageSize), scale: scale)
             }
         }
     }
@@ -5027,7 +5286,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard let index = presentedPage, effectiveScale > 0, let pixels = ExternalDisplay.shared.pixelSize(for: self) else { return }
         let frame = presentedFrame(index), area = readableArea
         // A whiteboard is shown as the part of it that has something on it.
-        let page = layout.solo == index ? Whiteboard.piece(of: pages[index], in: frame) : pages[index]
+        let shownPage = layout.solo == index ? Whiteboard.piece(of: pages[index], in: frame) : pages[index]
+        let page = OwlLayers.exportPage(shownPage, allPages: document.pages, notebook: document.id)
         let visible = CGRect(x: (scrollView.contentOffset.x + area.minX) / effectiveScale, y: (scrollView.contentOffset.y + area.minY) / effectiveScale,
                              width: area.width / effectiveScale, height: area.height / effectiveScale).intersection(frame)
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -5037,14 +5297,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let lifted = session.liftedTapes
         let liftedKey = page.hasItems ? page.items.filter { lifted.contains($0.id) }.map(\.id.uuidString).joined() : ""
         let even = EvenHighlights.isOn
-        let key = "\(page.id)-\(page.thumbnailKey)-\(Int(pixels.width))x\(Int(pixels.height))-\(liftedKey)-\(page.inkRect)-\(even)"
+        let key = "\(page.id)-\(page.thumbnailKey)-\(Int(pixels.width))x\(Int(pixels.height))-\(liftedKey)-\(page.inkRect)-\(even)-\(OwlLayers.stateFingerprint(notebook: document.id))"
         guard key != mirrored else { return }
         mirrored = key
         let assets = document.package.assetsDirectory, titles = linkTitles
         let width = PresentationStage.renderWidth(pageSize: page.size, pixels: pixels)
         Task { [weak self] in
             guard let self else { return }
-            let ink = await self.document.ink(page.id)
+            let ink = OwlLayers.exportInk(await self.document.ink(page.id), page: page, notebook: self.document.id)
             let image = await Task.detached(priority: .userInitiated) {
                 PageRenderer.image(of: page, ink: ink, assets: assets, width: width, links: titles, lifted: lifted, evenHighlights: even)
             }.value

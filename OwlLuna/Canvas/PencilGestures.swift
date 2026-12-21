@@ -124,8 +124,10 @@ enum PencilGestures {
         return ![.marker, .watercolor, .crayon].contains(OwlInkKind(ink))
     }
 
+    /// The stroke's way in page points, sampled every `spacing` page points
+    /// however its path is scaled (a fine pen's path is recorded larger).
     static func points(of stroke: PKStroke, spacing: CGFloat = 4) -> [CGPoint] {
-        stroke.path.interpolatedPoints(by: .distance(spacing)).map { $0.location.applying(stroke.transform) }
+        stroke.path.interpolatedPoints(by: .distance(spacing / stroke.owlTransformScale)).map { $0.location.applying(stroke.transform) }
     }
 
     /// The drawing without the strokes `scribble` scratches out, or nil if it is ordinary writing.

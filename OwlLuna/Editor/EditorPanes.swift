@@ -42,7 +42,7 @@ struct EditorPanes: View {
         // notebook tabs, one after another, ZoomNotes-style.
         VStack(spacing: 0) {
             if showsTabs {
-                TabStrip(select: selectTab, close: closeTab, closeOthers: closeOtherTabs, openBeside: hasRoomBeside ? { openBeside($0) } : nil)
+                TabStrip(select: selectTab, close: closeTab, closeOthers: closeOtherTabs, closeMany: closeTabs, openBeside: hasRoomBeside ? { openBeside($0) } : nil)
                     .disabled(window.isLeaving)
                     .makesRoomForTrafficLights()
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -123,6 +123,32 @@ struct EditorPanes: View {
         let shown = current.id
         for tab in window.tabs where tab.id != id && tab.id != shown { closeTab(tab.id) }
         if shown != id { closeTab(shown) }
+    }
+
+    /// The ticked tabs close together: those behind the bar at once (each saved by `putAway`), and
+    /// the one on show last, by its own editor so a failed save can still be said. When every tab is
+    /// ticked, the last close is the way back to the library.
+    private func closeTabs(_ ids: [UUID]) {
+        guard !window.isLeaving else { return }
+        let closing = Set(ids).intersection(window.tabs.map(\.id))
+        guard !closing.isEmpty else { return }
+        let shown = current.id
+        let survivors = window.tabs.map(\.id).filter { !closing.contains($0) }
+        // Land on a surviving tab first where there is one, so the shown notebook closes behind
+        // the bar like the others instead of taking the whole editor with it.
+        if closing.contains(shown), let survivor = survivors.first {
+            selectTab(survivor)
+        }
+        for tab in window.tabs where closing.contains(tab.id) && tab.id != current.id {
+            closeTab(tab.id)
+        }
+        guard closing.contains(current.id) else { return }
+        if survivors.isEmpty {
+            window.closing = .library
+            NotificationCenter.default.post(name: .owlLunaCloseEditor, object: current.id)
+        } else {
+            closeTab(current.id)
+        }
     }
 
     /// A tab leaves the bar for the pane beside the first. Its document, if it is open, goes with it, undo history and all.

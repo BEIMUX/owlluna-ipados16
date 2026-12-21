@@ -149,6 +149,15 @@ extension View {
 }
 
 extension View {
+    /// Runs `action` when this view is touched and held, with the same hold `heldMenu` uses: one that can be
+    /// dragged runs it when the hold is let go, so a drag can begin instead. Page and tab long-presses enter
+    /// multi-select this way, rather than opening a menu the selection is buried in.
+    func heldAction(when enabled: Bool = true, draggable: Bool = false, _ action: @escaping () -> Void) -> some View {
+        background { if enabled { HoldProbe(draggable: draggable, held: action) } }
+    }
+}
+
+extension View {
     /// Opens a card of rows under `rect` of this view while `isPresented` is true, for a menu that no button of its own opens.
     func cardMenu<Rows: View>(_ title: Text, isPresented: Binding<Bool>, under rect: CGRect, @ViewBuilder rows: @escaping () -> Rows) -> some View {
         modifier(PanelPresenter(isPresented: isPresented, within: rect) {

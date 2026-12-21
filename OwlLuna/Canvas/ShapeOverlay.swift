@@ -26,12 +26,14 @@ final class ShapeOverlay: UIView {
     }
 
     /// Shows the shape through `points`, given in this view's own points.
-    func show(_ points: [CGPoint], color: UIColor, width: CGFloat) {
+    func show(_ points: [CGPoint], color: UIColor, width: CGFloat, fill: UIColor? = nil) {
         let path = CGMutablePath()
         path.addLines(between: points)
+        if fill != nil { path.closeSubpath() }
         CATransaction.withoutActions {
             outline.path = path
             outline.strokeColor = color.cgColor
+            outline.fillColor = fill?.cgColor
             outline.lineWidth = width
         }
     }
@@ -74,7 +76,7 @@ extension ShapeSnap {
 
 /// A shape picked from the strip over the tray, drawn from where a drag starts to where it ends.
 enum ShapeKind: String, CaseIterable, Identifiable, Sendable {
-    case line, arrow, circle, rectangle, triangle
+    case line, arrow, circle, rectangle, triangle, diamond, pentagon, hexagon
     var id: String { rawValue }
 
     var title: String {
@@ -84,6 +86,9 @@ enum ShapeKind: String, CaseIterable, Identifiable, Sendable {
         case .circle: String(localized: "Circle")
         case .rectangle: String(localized: "Rectangle")
         case .triangle: String(localized: "Triangle")
+        case .diamond: String(localized: "菱形")
+        case .pentagon: String(localized: "五边形")
+        case .hexagon: String(localized: "六边形")
         }
     }
 
@@ -94,6 +99,9 @@ enum ShapeKind: String, CaseIterable, Identifiable, Sendable {
         case .circle: "circle"
         case .rectangle: "rectangle"
         case .triangle: "triangle"
+        case .diamond: "diamond"
+        case .pentagon: "pentagon"
+        case .hexagon: "hexagon"
         }
     }
 
@@ -119,6 +127,15 @@ enum ShapeKind: String, CaseIterable, Identifiable, Sendable {
                              CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)])
         case .triangle:
             return .polygon([CGPoint(x: box.midX, y: box.minY), CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)])
+        case .diamond:
+            return .polygon([CGPoint(x: box.midX, y: box.minY), CGPoint(x: box.maxX, y: box.midY),
+                             CGPoint(x: box.midX, y: box.maxY), CGPoint(x: box.minX, y: box.midY)])
+        case .pentagon, .hexagon:
+            let count = self == .pentagon ? 5 : 6
+            return .polygon((0..<count).map { index in
+                let angle = -CGFloat.pi / 2 + CGFloat(index) * 2 * .pi / CGFloat(count)
+                return CGPoint(x: box.midX + cos(angle) * box.width / 2, y: box.midY + sin(angle) * box.height / 2)
+            })
         }
     }
 }

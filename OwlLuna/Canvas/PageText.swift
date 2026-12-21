@@ -4,10 +4,17 @@ extension TextBox.Tint {
     var displayName: String {
         switch self {
         case .ink: String(localized: "Ink")
+        case .slate: String(localized: "Slate")
+        case .brown: String(localized: "Brown")
         case .tomato: String(localized: "Tomato")
-        case .cobalt: String(localized: "Cobalt")
+        case .orange: String(localized: "Orange")
+        case .mustard: String(localized: "Mustard")
         case .moss: String(localized: "Moss")
+        case .teal: String(localized: "Teal")
+        case .cobalt: String(localized: "Cobalt")
+        case .sky: String(localized: "Sky Blue")
         case .plum: String(localized: "Plum")
+        case .pink: String(localized: "Pink")
         }
     }
 
@@ -15,10 +22,17 @@ extension TextBox.Tint {
     func color(onDark: Bool) -> UIColor {
         switch self {
         case .ink: UIColor(hex: onDark ? 0xF7F1E3 : 0x1B2230)
+        case .slate: UIColor(hex: onDark ? 0xC3C9D4 : 0x6E737C)
+        case .brown: UIColor(hex: onDark ? 0xD9B48F : 0x7A5230)
         case .tomato: UIColor(hex: onDark ? 0xFF9A86 : 0xC9452F)
-        case .cobalt: UIColor(hex: onDark ? 0xA6BBFF : 0x2F4DA0)
+        case .orange: UIColor(hex: onDark ? 0xFFB37A : 0xD96C14)
+        case .mustard: UIColor(hex: onDark ? 0xF2C14E : 0xA97B0A)
         case .moss: UIColor(hex: onDark ? 0xA9D6AD : 0x3D5A40)
+        case .teal: UIColor(hex: onDark ? 0x7FD8D2 : 0x147A78)
+        case .cobalt: UIColor(hex: onDark ? 0xA6BBFF : 0x2F4DA0)
+        case .sky: UIColor(hex: onDark ? 0x9FD2F2 : 0x2E7FB8)
         case .plum: UIColor(hex: onDark ? 0xE5B1DB : 0x5A2F52)
+        case .pink: UIColor(hex: onDark ? 0xFFB3CC : 0xC2437E)
         }
     }
 }
@@ -84,10 +98,14 @@ extension TextBox.Highlight {
     /// The highlighter's tint of the same name.
     private var tint: UInt32 {
         switch self {
-        case .yellow: ToolPreset.tints[0]
-        case .green: ToolPreset.tints[1]
-        case .pink: ToolPreset.tints[2]
-        case .blue: ToolPreset.tints[3]
+        case .yellow: 0xFFD426FF
+        case .orange: 0xFFB35CFF
+        case .pink: 0xFF8FB8FF
+        case .red: 0xFF9A86FF
+        case .purple: 0xC4A6F2FF
+        case .blue: 0x7CC4FFFF
+        case .teal: 0x7FE0D4FF
+        case .green: 0x7ED98BFF
         }
     }
 

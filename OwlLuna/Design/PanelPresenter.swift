@@ -23,11 +23,266 @@ extension EnvironmentValues {
         get { self[LegacyPanelsOpenBesideKey.self] }
         set { self[LegacyPanelsOpenBesideKey.self] = newValue }
     }
-    /// Panels hang below this window-space Y, so a card opened from the top
-    /// toolbar starts under the docked rows instead of behind them.
+    /// The window-space Y no floating panel, popover or indicator may rise
+    /// above: the bottom edge of the docked chrome (the top toolbar row,
+    /// the notebook tab row, and a pen or collection tray docked to the
+    /// top, measured live by the editor). The docked rows are not part of
+    /// the middle display area, so everything functional hangs below this
+    /// line. Zero where there is no docked chrome (the library).
     var panelTopInset: CGFloat {
         get { self[LegacyPanelTopInsetKey.self] }
         set { self[LegacyPanelTopInsetKey.self] = newValue }
+    }
+    /// Set by `PanelStage` inside a floating panel: the shared
+    /// hold-then-drag gesture its header band carries, so every panel
+    /// (layers, symbols, table, edit menu, …) moves and snaps to the
+    /// nearest edge the same way the bars do. Nil in a native popover
+    /// or sheet, where the system owns the frame.
+    var panelDragGesture: OwlDockGesture? {
+        get { self[LegacyPanelDragGestureKey.self] }
+        set { self[LegacyPanelDragGestureKey.self] = newValue }
+    }
+}
+
+/// A panel's header band: hold and move to drag the panel, hold
+/// still and let go for nothing (the band's own buttons keep their
+/// taps, gated so a drag's release cannot fire them).
+struct PanelDragSurface: ViewModifier {
+    @Environment(\.panelDragGesture) private var gesture
+    @ViewBuilder func body(content: Content) -> some View {
+        if let gesture {
+            content.simultaneousGesture(gesture).trayDragFreeze()
+        } else {
+            content
+        }
+    }
+}
+
+/// The one clamp every floating surface goes through: custom panels
+/// (`PanelPlacement`), native popovers (`dockedPopover`), notices and the
+/// editor's top indicators all keep their top edge at or below the docked
+/// chrome's bottom edge (`panelTopInset`, window-space Y). Nothing may
+/// straddle the gap between the tab row and a top-docked tray.
+enum DockedChrome {
+    /// Breathing room between the docked rows and a panel under them.
+    static let gap: CGFloat = 2
+    /// The least room a panel keeps from the window's other edges.
+    static let margin: CGFloat = 8
+    /// Below this much room on the preferred side, a popover flips to the
+    /// other side of its anchor instead of being squeezed into the dock.
+    static let leastRoom: CGFloat = 160
+
+    /// The floor in a stage's own coordinates. `topInset` is window-space;
+    /// a stage that does not start at the window's top (a split pane, a
+    /// stacked notebook) must not inherit the whole window offset.
+    static func floor(topInset: CGFloat, stageMinY: CGFloat) -> CGFloat {
+        guard topInset > 0 else { return margin }
+        return max(margin, topInset - stageMinY)
+    }
+
+    /// A panel top `y` (stage coordinates) clamped into the middle area:
+    /// never above `floor`, never so low its height leaves the stage.
+    static func clampedTop(_ y: CGFloat, floor: CGFloat, height: CGFloat, stageHeight: CGFloat) -> CGFloat {
+        min(max(y, floor), max(floor, stageHeight - margin - height))
+    }
+
+    /// How a native popover is anchored so its top stays below the floor.
+    /// UIKit owns the final frame, so the clamp is expressed the only way
+    /// it accepts: move the attachment rect down to the floor when the
+    /// anchor stands in the docked rows (the arrow then points at the
+    /// floor line under its button, still pointing up), pick the arrow
+    /// edge that opens into the middle area, and cap the height to the
+    /// room on that side so a tall card cannot grow back into the dock.
+    struct PopoverPlan: Equatable {
+        /// Attachment rect in the anchor view's own coordinates; nil keeps
+        /// the whole anchor view.
+        var anchorRect: CGRect?
+        var arrowEdge: Edge
+        /// Height cap for the popover's content; nil leaves it uncapped.
+        var maxHeight: CGFloat?
+    }
+
+    static func popoverPlan(anchor: CGRect, floor: CGFloat, windowHeight: CGFloat,
+                            preferred: Edge?) -> PopoverPlan {
+        let fallback = PopoverPlan(anchorRect: nil, arrowEdge: preferred ?? .top, maxHeight: nil)
+        guard floor > 0, windowHeight > 0, !anchor.isEmpty, !anchor.isNull, !anchor.isInfinite else {
+            return fallback
+        }
+        // Opening below the anchor: the popover's top sits under whichever
+        // is lower, the anchor's bottom or the docked rows' bottom.
+        let belowTop = max(anchor.maxY, floor)
+        let roomBelow = windowHeight - margin - belowTop - gap
+        // Opening above the anchor: its top must still clear the floor.
+        let roomAbove = anchor.minY - gap - floor
+        func below() -> PopoverPlan {
+            PopoverPlan(anchorRect: anchor.maxY < floor
+                            ? CGRect(x: 0, y: floor - anchor.minY, width: anchor.width, height: 1)
+                            : nil,
+                        arrowEdge: .top,
+                        maxHeight: max(120, roomBelow))
+        }
+        func above() -> PopoverPlan {
+            PopoverPlan(anchorRect: nil, arrowEdge: .bottom, maxHeight: max(120, roomAbove))
+        }
+        switch preferred {
+        case .top:
+            return below()
+        case .bottom:
+            // A bottom-chrome button (video captions) opens upward, unless
+            // the player itself stands so high that upward is the dock.
+            return roomAbove >= leastRoom ? above() : below()
+        case .leading, .trailing:
+            // Beside a side-docked tray. If the button stands in the docked
+            // rows, slide the attachment down to the floor so the card
+            // beside it starts in the middle area too.
+            let rect = anchor.maxY < floor
+                ? CGRect(x: 0, y: floor - anchor.minY, width: anchor.width, height: 1)
+                : nil
+            return PopoverPlan(anchorRect: rect, arrowEdge: preferred!,
+                               maxHeight: max(120, windowHeight - margin - floor))
+        case nil:
+            if anchor.maxY <= floor { return below() }
+            if roomBelow < leastRoom, roomAbove >= leastRoom { return above() }
+            return below()
+        }
+    }
+}
+
+extension View {
+    /// A native popover clamped below the docked chrome, through
+    /// `DockedChrome.popoverPlan`. Use this instead of `.popover` for
+    /// every anchored card in the editor: a plain popover flips above a
+    /// top-docked tray button when its card is tall, which is how pen
+    /// settings ended up wedged between the tab row and the tray row.
+    /// `arrowEdge` is the side the card prefers to open towards, as the
+    /// tray's dock dictates; nil lets the plan choose by room.
+    /// `anchorFrame` is the trigger button's window-space frame when the
+    /// popover cannot hang from the button itself (a fallback presenter
+    /// for a menu row): the arrow then points at that button, not at the
+    /// fallback view. Nil anchors to this view, as usual.
+    func dockedPopover<Panel: View>(isPresented: Binding<Bool>, arrowEdge: Edge? = nil,
+                                    anchorFrame: CGRect? = nil,
+                                    @ViewBuilder panel: @escaping () -> Panel) -> some View {
+        modifier(DockedPopover(isPresented: isPresented, preferred: arrowEdge,
+                               anchorFrame: anchorFrame, panel: panel))
+    }
+}
+
+private struct DockedPopover<Panel: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    var preferred: Edge?
+    var anchorFrame: CGRect?
+    @ViewBuilder var panel: () -> Panel
+    @Environment(\.panelTopInset) private var topInset
+    @State private var anchor = CGRect.zero
+    @State private var windowHeight: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        // An explicit trigger frame plans and points at the button; the
+        // plan's rect is in that button's coordinates, so shift it into
+        // this view's for the attachment anchor.
+        let trigger = anchorFrame.flatMap { $0.isEmpty || $0.isNull || $0.isInfinite ? nil : $0 }
+        let plan = DockedChrome.popoverPlan(anchor: trigger ?? anchor, floor: topInset,
+                                            windowHeight: windowHeight, preferred: preferred)
+        let attachment: CGRect? = trigger.map { frame in
+            let rect = plan.anchorRect.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
+            return rect.offsetBy(dx: -anchor.minX, dy: -anchor.minY)
+        } ?? plan.anchorRect
+        content
+            .background {
+                DockedAnchorProbe { frame, height in
+                    if anchor != frame { anchor = frame }
+                    if windowHeight != height { windowHeight = height }
+                }
+            }
+            .popover(isPresented: $isPresented,
+                     attachmentAnchor: attachment.map { .rect(.rect($0)) } ?? .rect(.bounds),
+                     arrowEdge: plan.arrowEdge) {
+                panel().frame(maxHeight: plan.maxHeight)
+            }
+    }
+}
+
+/// Reports where its view stands in its window, and how tall that window
+/// is, so a popover plan can be made in window coordinates. Re-measured on
+/// every update, so docking or undocking a tray re-plans an open card.
+private struct DockedAnchorProbe: UIViewRepresentable {
+    let report: (CGRect, CGFloat) -> Void
+
+    func makeUIView(context: Context) -> PanelMarker {
+        let marker = PanelMarker()
+        marker.isUserInteractionEnabled = false
+        return marker
+    }
+
+    func updateUIView(_ marker: PanelMarker, context: Context) {
+        // After layout, not during it: reporting writes SwiftUI state.
+        DispatchQueue.main.async {
+            guard let window = marker.window, !marker.bounds.isEmpty else { return }
+            report(marker.convert(marker.bounds, to: nil), window.bounds.height)
+        }
+    }
+}
+
+/// The last panel trigger touched, in window coordinates. Panels opened
+/// through shared state (the editor's table / symbols / edit-menu panel,
+/// layers from a shortcut, recordings or the video list from a menu row)
+/// cannot hang from their button directly, so the button records where it
+/// stands on touch-down — before its action runs — and the presenter is
+/// handed that frame as its anchor. A panel opened with no recorded
+/// trigger (keyboard, VoiceOver) falls back to its presenter's place.
+@MainActor
+enum PanelTrigger {
+    static var frame: CGRect?
+}
+
+extension View {
+    /// Records this control's window frame as the panel trigger when a
+    /// touch lands on it. The probe never takes the touch: it only reads
+    /// where the control stands, so taps, holds and tray drags are as
+    /// they were.
+    func recordsPanelTrigger() -> some View {
+        background { PanelTriggerProbe().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+private struct PanelTriggerProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ marker: Marker, context: Context) {}
+    static func dismantleUIView(_ marker: Marker, coordinator: ()) { marker.detach() }
+
+    final class Marker: UIView, UIGestureRecognizerDelegate {
+        private lazy var watch: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(touched))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            isUserInteractionEnabled = false
+            detach()
+            window?.addGestureRecognizer(watch)
+        }
+
+        func detach() { watch.view?.removeGestureRecognizer(watch) }
+
+        /// Never receives the touch; being asked is the touch-down signal,
+        /// which lands before the button's action can open its panel.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Only touches on this control's own screen count: a tap inside
+            // an open panel over the button must not re-record it.
+            if window != nil, !bounds.isEmpty, bounds.contains(touch.location(in: self)),
+               let screen = hostScreen, touch.view?.isDescendant(of: screen) == true {
+                PanelTrigger.frame = convert(bounds, to: nil)
+            }
+            return false
+        }
+
+        @objc private func touched() {}
     }
 }
 
@@ -124,6 +379,7 @@ private struct PanelAsk: Equatable {
     let shown: Bool
     let within: CGRect?
     let least: CGFloat
+    let anchorFrame: CGRect?
 }
 
 /// Presents a panel over the window without taking the window away.
@@ -223,6 +479,11 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     var notice = false
     /// The part of the view the panel hangs from, in the view's own points; all of it when nil.
     var within: CGRect?
+    /// The trigger button's window-space frame, for a panel whose presenter
+    /// is not the button (the editor's shared panel anchor): the card then
+    /// hangs beside that button instead of beside the presenter. Nil hangs
+    /// from this view itself.
+    var anchorFrame: CGRect?
     @ViewBuilder var panel: () -> Panel
     @State private var spot = PanelSpot()
     @State private var host = PanelHost()
@@ -251,7 +512,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
                            .environment(\.panelClose, PanelClose(close: close))
                            .appModels()) : nil,
                        host: host, onDismiss: finish)
-                .legacyOnChange(of: PanelAsk(shown: isPresented, within: within, least: least), initial: true) { settle() }
+                .legacyOnChange(of: PanelAsk(shown: isPresented, within: within, least: least, anchorFrame: anchorFrame), initial: true) { settle() }
         }
     }
 
@@ -274,7 +535,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
         }
         spot.watch(isPresented)
         guard isPresented else { return cover(false) }
-        guard let place = PanelSpot.anchor(for: spot.frame, within: within, least: least),
+        guard let place = explicitAnchor ?? PanelSpot.anchor(for: spot.frame, within: within, least: least),
               !place.isEmpty, !place.isInfinite, !place.isNull else {
             // A recycled button may have been removed between the tap and
             // layout. Don't leave its presentation binding set permanently.
@@ -283,7 +544,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
                     do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
                     waitingForAnchor = nil
                     if isPresented, !covering {
-                        if let found = PanelSpot.anchor(for: spot.frame, within: within, least: least),
+                        if let found = explicitAnchor ?? PanelSpot.anchor(for: spot.frame, within: within, least: least),
                            !found.isEmpty, !found.isInfinite, !found.isNull {
                             settle()
                         } else {
@@ -299,6 +560,13 @@ struct PanelPresenter<Panel: View>: ViewModifier {
         waitingForAnchor = nil
         if place != anchor { anchor = place }
         cover(true)
+    }
+
+    /// The trigger's frame as given, taken as at least `least` tall like a
+    /// probed control; nil when none was given or it is not a real place.
+    private var explicitAnchor: CGRect? {
+        guard let anchorFrame, !anchorFrame.isEmpty, !anchorFrame.isNull, !anchorFrame.isInfinite else { return nil }
+        return anchorFrame.insetBy(dx: 0, dy: min(0, (anchorFrame.height - least) / 2))
     }
 
     /// Takes the pointer's highlight off the control before its card covers it: one left up under a card is never taken down.
@@ -322,7 +590,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
 
     @ViewBuilder
     private var stage: some View {
-        if notice { NoticeStage(panel: panel) } else { PanelStage(anchor: anchor, beside: beside || opensBeside, topInset: topInset, close: close, panel: panel) }
+        if notice { NoticeStage(topInset: topInset, panel: panel) } else { PanelStage(anchor: anchor, beside: beside || opensBeside, topInset: topInset, close: close, panel: panel) }
     }
 
     private func close(then action: (() -> Void)?) {
@@ -353,11 +621,35 @@ private struct PanelStage<Panel: View>: View {
     let close: (_ then: (() -> Void)?) -> Void
     @ViewBuilder var panel: () -> Panel
     @Environment(\.layoutDirection) private var direction
+    /// Where the header drag has taken the panel from its anchored
+    /// place; on release it snaps flush to the nearest edge of the
+    /// middle area, along-edge place kept. Reopening returns to the
+    /// anchor, as a popover does.
+    @State private var dragOffset: CGSize = .zero
+    @GestureState private var translation: CGSize = .zero
+    @State private var restingCentre: CGPoint?
+    @State private var panelSize: CGSize = .zero
 
     var body: some View {
         GeometryReader { proxy in
-            PanelPlacement(anchor: place(in: proxy), beside: beside, topInset: topInset) {
+            // The floor is window-space; the placement works in stage
+            // coordinates, so convert it the same way the anchor is.
+            let floor = DockedChrome.floor(topInset: topInset,
+                                           stageMinY: proxy.frame(in: .global).minY)
+            let room = CGRect(x: 0, y: floor, width: proxy.size.width,
+                              height: max(0, proxy.size.height - floor))
+            PanelPlacement(anchor: place(in: proxy), beside: beside, topInset: floor) {
                 panel()
+                    .environment(\.panelDragGesture, dragGesture(room: room))
+                    .offset(effectiveOffset(room: room))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        // Only the resting frame is recorded; mid-drag
+                        // frames would chase the finger.
+                        guard translation == .zero, frame.width > 0 else { return }
+                        let stage = proxy.frame(in: .global)
+                        restingCentre = CGPoint(x: frame.midX - stage.minX, y: frame.midY - stage.minY)
+                        panelSize = frame.size
+                    }
             }
         }
         .background {
@@ -372,6 +664,31 @@ private struct PanelStage<Panel: View>: View {
         .accessibilityAction(.escape) { close(nil) }
     }
 
+    /// The drag follows the finger with the whole panel kept inside
+    /// the middle area, never shrunk.
+    private func effectiveOffset(room: CGRect) -> CGSize {
+        guard let restingCentre, panelSize.width > 0 else {
+            return CGSize(width: dragOffset.width + translation.width,
+                          height: dragOffset.height + translation.height)
+        }
+        let moved = CGPoint(x: restingCentre.x + translation.width - room.minX,
+                            y: restingCentre.y + translation.height - room.minY)
+        let bounded = OwlTrayPlacement.bounded(moved, room: room.size, bar: panelSize)
+        return CGSize(width: dragOffset.width + bounded.x + room.minX - restingCentre.x,
+                      height: dragOffset.height + bounded.y + room.minY - restingCentre.y)
+    }
+
+    private func dragGesture(room: CGRect) -> OwlDockGesture {
+        OwlBarDock.gesture(drag: $translation) { value in
+            guard let restingCentre, panelSize.width > 0 else { return }
+            let moved = CGPoint(x: restingCentre.x + value.translation.width - room.minX,
+                                y: restingCentre.y + value.translation.height - room.minY)
+            let snapped = OwlTrayPlacement.snappedCentre(movingCentre: moved, room: room.size, bar: panelSize)
+            dragOffset = CGSize(width: dragOffset.width + snapped.x + room.minX - restingCentre.x,
+                                height: dragOffset.height + snapped.y + room.minY - restingCentre.y)
+        }
+    }
+
     /// The control's place on the stage. Right to left the stage is laid out mirrored, so its place is mirrored too.
     private func place(in proxy: GeometryProxy) -> CGRect {
         let stage = proxy.frame(in: .global)
@@ -381,19 +698,27 @@ private struct PanelStage<Panel: View>: View {
     }
 }
 
-/// Dims what is behind a notice and holds the notice in the middle of what the keyboard leaves.
+/// Dims what is behind a notice and holds the notice in the middle of what the keyboard leaves,
+/// below the docked chrome: a tall notice centres in the middle area, not across the top rows.
 private struct NoticeStage<Panel: View>: View {
+    var topInset: CGFloat = 0
     @ViewBuilder var panel: () -> Panel
     @State private var shown = false
 
     var body: some View {
-        panel()
-            .padding(Space.x4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(shown ? 1 : 0)
-            .background { Color.black.opacity(shown ? 0.35 : 0).ignoresSafeArea() }
-            .accessibilityElement(children: .contain)
-            .onAppear { withAnimation(Motion.quick) { shown = true } }
+        GeometryReader { proxy in
+            panel()
+                .padding(.horizontal, Space.x4)
+                .padding(.bottom, Space.x4)
+                .padding(.top, max(Space.x4,
+                                   DockedChrome.floor(topInset: topInset,
+                                                      stageMinY: proxy.frame(in: .global).minY)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .opacity(shown ? 1 : 0)
+        .background { Color.black.opacity(shown ? 0.35 : 0).ignoresSafeArea() }
+        .accessibilityElement(children: .contain)
+        .onAppear { withAnimation(Motion.quick) { shown = true } }
     }
 }
 
@@ -413,29 +738,37 @@ private struct PanelPlacement: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let panel = subviews.first else { return }
         let margin = Self.margin, gap = Self.gap
+        // The middle area starts under the docked chrome, beside a rail
+        // included: a card beside the top of a side tray still hangs
+        // below the top rows, it does not straddle them.
+        let floor = max(margin, topInset)
         let width = min(panel.sizeThatFits(.unspecified).width, bounds.width - margin * 2)
-        var height = min(panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height, bounds.height - margin * 2)
-        var x = anchor.minX, y = anchor.maxY + gap
+        var height = min(panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height,
+                         max(120, bounds.height - margin - floor))
+        var x = anchor.minX, y = max(anchor.maxY + gap, floor)
         if beside {
             x = anchor.maxX - Space.x2
             if x + width > bounds.width - margin { x = anchor.minX + Space.x2 - width }
-            y = anchor.minY
+            y = max(anchor.minY, floor)
         } else {
             if x + width > bounds.width - margin { x = anchor.maxX - width }
-            let below = bounds.height - margin - y, above = anchor.minY - gap - margin
+            let below = bounds.height - margin - y
+            // Room above the anchor counts only down to the floor: flipping
+            // a tall card over a top-row button is what wedged it between
+            // the tab row and the tray row. There it shrinks and scrolls
+            // under the dock instead.
+            let above = anchor.minY - gap - floor
             if height > below {
                 if height <= above || above > below, above >= 200 {
                     height = min(height, above)
                     y = anchor.minY - gap - height
-                } else if below >= 200 {
+                } else if below >= 120 {
                     height = below
                 }
             }
         }
         x = min(max(x, margin), bounds.width - margin - width)
-        // Below the docked top rows, never behind them (unless beside a rail).
-        let floor = beside ? margin : max(margin, topInset)
-        y = min(max(y, floor), max(floor, bounds.height - margin - height))
+        y = DockedChrome.clampedTop(y, floor: floor, height: height, stageHeight: bounds.height)
         height = min(height, max(120, bounds.height - margin - y))
         panel.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(width: width, height: height))
     }
@@ -459,6 +792,7 @@ struct PanelChrome<Title: View, Content: View>: View {
     var done: (() -> Void)?
     @ViewBuilder var title: Title
     @ViewBuilder var content: Content
+    @State private var gate = TrayHoldGate()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -468,12 +802,13 @@ struct PanelChrome<Title: View, Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 if let done {
-                    Button("Done", action: done)
+                    Button("Done") { if !gate.tapSuppressed { done() } }
                         .buttonStyle(.plain)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                         .padding(.vertical, -Space.x3)
                         .keyboardShortcut(.defaultAction)
+                        .trayHold(gate: gate) {}
                         .accessibilityIdentifier("panel.done")
                 }
             }
@@ -482,6 +817,7 @@ struct PanelChrome<Title: View, Content: View>: View {
             .padding(.horizontal, Space.x3)
             .padding(.vertical, 7)
             .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
+            .modifier(PanelDragSurface())
             content
         }
         .clipShape(RoundedRectangle.plate)
@@ -540,4 +876,8 @@ private struct LegacyPanelsOpenBesideKey: EnvironmentKey {
 
 private struct LegacyPanelTopInsetKey: EnvironmentKey {
     static var defaultValue: CGFloat { 0 }
+}
+
+private struct LegacyPanelDragGestureKey: EnvironmentKey {
+    static var defaultValue: OwlDockGesture? { nil }
 }

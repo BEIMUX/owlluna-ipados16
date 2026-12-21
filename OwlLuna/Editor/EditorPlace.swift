@@ -59,12 +59,26 @@ extension EditorPlace {
     }
 }
 
-/// A saved view (ZoomNotes bookmark): a name and where the reader was — page, point and zoom.
+/// A saved view (ZoomNotes bookmark): a name and where the reader was —
+/// page, point and zoom — plus, for presentation, which layers were
+/// showing, how long to stay, and where it sits on the timeline. The
+/// presentation fields are optional so bookmarks saved before they existed
+/// still decode.
 struct OwlViewBookmark: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
     var place: EditorPlace
     var createdAt = Date.now
+    /// Layer ID -> visible, as saved. Nil (old bookmarks) leaves layers alone.
+    var layerVisibility: [String: Bool]?
+    /// Seconds to stay on this bookmark while presenting; nil uses the
+    /// panel's global stay.
+    var holdSeconds: Double?
+    /// Start on the presentation timeline, in seconds; nil plays in list
+    /// order after the previous bookmark's stay.
+    var timelineStart: Double?
+    /// A locked timeline entry cannot be dragged or pushed by neighbours.
+    var timelineLocked: Bool?
 }
 
 /// The views a reader has settled at, for stepping back and forward through them.
@@ -113,5 +127,42 @@ enum OwlViewBookmarks {
         if let data = try? JSONEncoder().encode(bookmarks) {
             defaults.set(data, forKey: key(notebook))
         }
+    }
+}
+
+/// A bookmark presentation in progress (spec G05): the bookmarks in play
+/// order, where it has got to, and the working view to restore on stop.
+struct OwlBookmarkPlayback: Equatable {
+    var bookmarks: [OwlViewBookmark]
+    var index = 0
+    var holdSeconds: Double = 4
+    var loops = false
+    var fitPageFirst = false
+    var paused = false
+    var restorePlace: EditorPlace?
+    var restoreLayers: [String: Bool]?
+
+    var current: OwlViewBookmark? { bookmarks.indices.contains(index) ? bookmarks[index] : nil }
+
+    /// How long the current bookmark stays: until the next one's timeline
+    /// start when both are placed, else its own hold or the global stay.
+    func stay(for index: Int) -> Double {
+        guard bookmarks.indices.contains(index) else { return holdSeconds }
+        let bookmark = bookmarks[index]
+        if let start = bookmark.timelineStart,
+           bookmarks.indices.contains(index + 1),
+           let next = bookmarks[index + 1].timelineStart, next > start {
+            return next - start
+        }
+        return bookmark.holdSeconds ?? holdSeconds
+    }
+
+    /// Play order: timeline start when placed, else list order.
+    static func ordered(_ bookmarks: [OwlViewBookmark]) -> [OwlViewBookmark] {
+        guard bookmarks.contains(where: { $0.timelineStart != nil }) else { return bookmarks }
+        return bookmarks.enumerated().sorted {
+            ($0.element.timelineStart ?? Double($0.offset) * 4, $0.offset)
+                < ($1.element.timelineStart ?? Double($1.offset) * 4, $1.offset)
+        }.map(\.element)
     }
 }

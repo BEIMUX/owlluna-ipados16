@@ -362,7 +362,7 @@ enum ShapeSnap {
 
     /// The stroke redrawn as the shape it looks like, in the same ink and weight, or nil if it doesn't look like one.
     static func snapped(_ stroke: PKStroke) -> (stroke: PKStroke, shape: SnappedShape)? {
-        let drawn = Array(stroke.path.interpolatedPoints(by: .distance(3)))
+        let drawn = Array(stroke.path.interpolatedPoints(by: .distance(3 / stroke.owlTransformScale)))
         guard let first = drawn.first, let shape = ShapeRecognizer.recognize(drawn.map { $0.location.applying(stroke.transform) }) else { return nil }
         let locations = shape.controlPoints(startingNear: first.location.applying(stroke.transform))
         guard locations.count >= 2 else { return nil }

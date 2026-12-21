@@ -28,6 +28,14 @@ final class PageCanvasView: PKCanvasView {
         ring.zPosition = 100
         return ring
     }()
+    /// The fine pen in hand on this page (see FineInk.swift), its live line
+    /// and the preview ribbons of fine lines landed but not yet given to a canvas.
+    var finePen: ToolPreset?
+    var fineActive: FineActive?
+    var finePreviews: [Date: FinePreview] = [:]
+    var fineUnboundPreviews: [FinePreview] = []
+    var finePendingDates: [Date] = []
+    private let fineTrail = FineInkTrail()
     var pressureEraserBegan: (() -> Void)?
     var pressureEraserFinished: (([PressureEraser.Contact]) -> Bool)?
     private var pressureWidth: CGFloat?
@@ -122,6 +130,11 @@ final class PageCanvasView: PKCanvasView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         addGestureRecognizer(holdGuard)
+        fineTrail.onTouch = { [weak self] touch, phase, event in
+            guard let self else { return }
+            owner.fineTouch(touch, phase: phase, event: event, on: self)
+        }
+        addGestureRecognizer(fineTrail)
         pressureTouch.isEnabled = false
         addGestureRecognizer(pressureTouch)
         drawingGestureRecognizer.require(toFail: pressureTouch)
@@ -320,6 +333,7 @@ final class PageCanvasView: PKCanvasView {
             if canvas.contentOffset != offset { canvas.contentOffset = offset }
         }
         wash?.place(frame: frame, offset: offset, scale: scale)
+        rebuildFineOverlays()
         pressurePreviews.forEach { $0.updateGeometry(scale) }
     }
 
@@ -447,8 +461,15 @@ final class PageCanvasView: PKCanvasView {
 
     /// The reshaped stroke the page holds in place of one on a canvas, if that one is still whole as it was drawn.
     private func reshaped(for stroke: PKStroke) -> PKStroke? {
-        guard let waiting = held[stroke.path.creationDate], stroke.mask == nil, stroke.path.count == waiting.points,
-              stroke.transform == waiting.reshaped.transform else { return nil }
+        guard let waiting = held[stroke.path.creationDate], stroke.mask == nil, stroke.path.count == waiting.points else { return nil }
+        if stroke.transform == waiting.reshaped.transform { return waiting.reshaped }
+        // A fine pen's held stroke carries the fine scale in its transform
+        // where the stroke as drawn does not: unscaling the held transform
+        // must give the drawn one, or the stroke has been moved since.
+        let scale = waiting.reshaped.owlTransformScale
+        guard scale < 1,
+              stroke.transform == CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).concatenating(waiting.reshaped.transform)
+        else { return nil }
         return waiting.reshaped
     }
 
@@ -488,6 +509,7 @@ final class PageCanvasView: PKCanvasView {
             shown.append(canvas)
         }
         isLaying = false
+        dropFinePreviews(for: Array(held.keys))
         held.removeAll()
         whole = nil
         paperInk = nil
@@ -515,6 +537,9 @@ final class PageCanvasView: PKCanvasView {
     /// Ink a tool change moves from one canvas to the other is taken off the first only once the second has drawn
     /// it, so it never blinks.
     private func put(_ ink: PKDrawing, handingOver: Bool) {
+        // The ink being laid includes every landed fine stroke, so their
+        // preview ribbons have nothing left to stand in for.
+        clearFinePreviews()
         held.removeAll()
         heldWaits = 0
         // Nothing waits to be shown any more, but a canvas that lost a tile still waits for its rest; an emptied one has nothing to draw again.
@@ -668,6 +693,15 @@ final class PageCanvasView: PKCanvasView {
     /// Whether the ground draws a highlighter stroke itself: one the highlighter has drawn since ink was last laid.
     private func draws(_ stroke: PKStroke) -> Bool {
         stroke.ink.inkType == .marker && !UnseenInk.isUnseen(stroke) && stroke.ink.color.cgColor.alpha > 0
+    }
+
+    /// The wash is laid again from the ink as the page holds it: a fine
+    /// highlighter stroke lands in clear ink, so the wash only learns of it
+    /// once it is held reshaped in its own colour.
+    func refreshEvenWash() {
+        guard hides else { return }
+        layWash(nativeInk.strokes)
+        veilAtRest()
     }
 
     /// At rest the ground shows nothing of its own while the wash shows the highlights, whatever PencilKit has in its
@@ -1020,7 +1054,7 @@ final class PageCanvasView: PKCanvasView {
         for stroke in ink.strokes where !UnseenInk.isUnseen(stroke) {
             let near = blank.filter { $0.intersects(stroke.renderBounds.scaled(by: scale)) }
             guard !near.isEmpty else { continue }
-            for point in stroke.path.interpolatedPoints(by: .distance(4)) {
+            for point in stroke.path.interpolatedPoints(by: .distance(4 / stroke.owlTransformScale)) {
                 let location = point.location.applying(stroke.transform)
                 if near.contains(where: { $0.contains(CGPoint(x: location.x * scale, y: location.y * scale)) }) { return true }
             }
@@ -1216,6 +1250,20 @@ final class BoardCardView: UIView {
 
 final class PageSlotView: UIView {
     var page: NotebookPage
+    /// The stretch of the slot, in its own points, whose bare ground and canvas belong to this page. In
+    /// continuous flow the workspaces overlap the neighbouring papers, and the gap's midpoint divides them:
+    /// outside the band a touch on the drawing surface is the neighbour's, while an object of this page's
+    /// showing there — a picture above the paper, over the page before — stays tappable. Nil where nothing
+    /// overlaps: a page on its own, an open whiteboard, a board's card.
+    var touchBand: ClosedRange<CGFloat>?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        guard let touchBand, !touchBand.contains(point.y) else { return hit }
+        if hit === self { return nil }
+        if let canvas, canvas.both.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return nil }
+        return hit
+    }
     /// Whether the app is showing light paper dark. The slot is made again when that changes.
     let night: Bool
     var paper: PagePaperView?
@@ -1226,6 +1274,9 @@ final class PageSlotView: UIView {
     private(set) var itemViews: [UUID: PageItemView] = [:]
     /// Own objects plus master-layer objects stored on other pages, as last synced.
     var displayedItems: [PageItem] = []
+    /// The notebook these objects belong to, so untagged base-layer objects answer to the
+    /// base layer's eye/lock/opacity.
+    var notebookID: UUID?
 
     /// Pictures, stickers, text and links sit above the paper and below the canvas, back to front. Study tape sits
     /// above the canvas, so it covers the ink.
@@ -1238,7 +1289,7 @@ final class PageSlotView: UIView {
         }
         for item in items {
             let view = itemViews[item.id] ?? PageItemView(item: item, assets: assets)
-            view.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id))
+            view.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID)
             view.onActivate = onActivate
             view.layout(scale: scale)
             itemViews[item.id] = view
@@ -1264,7 +1315,7 @@ final class PageSlotView: UIView {
 
     func showLifted(_ lifted: Set<UUID>, links: LinkTitles) {
         for item in displayedItems where item.isOverInk {
-            itemViews[item.id]?.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id))
+            itemViews[item.id]?.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID)
         }
     }
 

@@ -40,7 +40,10 @@ struct ZoomWindow: Equatable {
     /// The gap between the lines of ruled, squared and dotted paper; half the window's height on anything else.
     static func lineHeight(for page: NotebookPage, windowHeight: CGFloat) -> CGFloat {
         let gap = page.template?.lineGap ?? 0
-        return gap > 0 ? gap * page.sheetSize.width / 800 : windowHeight * 0.5
+        guard gap > 0 else { return windowHeight * 0.5 }
+        // The page's own line spacing, where the reader set one, is the line.
+        if let spacing = page.owlPageStyle.lineSpacing { return max(CGFloat(spacing), 8) }
+        return gap * page.sheetSize.width / 800
     }
 
     private func clamped(_ origin: CGPoint) -> CGPoint {
@@ -261,6 +264,18 @@ final class ZoomWindowPanel: UIView {
     private var barLeading: NSLayoutConstraint?
     private var barTrailing: NSLayoutConstraint?
     var onAction: ((Action) -> Void)?
+    /// The strip is a full-width writing surface, so it docks to the
+    /// top or bottom edge only: long-press its button bar and drag,
+    /// release snaps flush to the nearer of the two. The page stack
+    /// relayouts (and the tray's lift follows) on this callback.
+    var onDockEdgeChange: (() -> Void)?
+    static let dockEdgeKey = "owlZoomPanelEdge"
+    static var dockEdge: String {
+        get { UserDefaults.standard.string(forKey: dockEdgeKey) ?? "bottom" }
+        set { UserDefaults.standard.set(newValue, forKey: dockEdgeKey) }
+    }
+    private var dockDragStartY: CGFloat?
+    private var dockDragTouchY: CGFloat?
     /// Whether writing into the band moves the window on by itself.
     var autoAdvanceOn = ZoomWindow.autoAdvance {
         didSet { refreshAutoAdvance() }
@@ -315,6 +330,10 @@ final class ZoomWindowPanel: UIView {
         }
         arrange()
         refreshAutoAdvance()
+        let dockDrag = UILongPressGestureRecognizer(target: self, action: #selector(dockDragged(_:)))
+        dockDrag.minimumPressDuration = 0.25
+        dockDrag.allowableMovement = 14
+        bar.addGestureRecognizer(dockDrag)
 
         canvasArea.clipsToBounds = true
         canvasArea.backgroundColor = .white
@@ -354,6 +373,34 @@ final class ZoomWindowPanel: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Hold still and let go: nothing fires (the recogniser cancels
+    /// the button's touch). Hold and move: the strip follows, whole.
+    @objc private func dockDragged(_ recognizer: UILongPressGestureRecognizer) {
+        guard let superview else { return }
+        let touchY = recognizer.location(in: superview).y
+        switch recognizer.state {
+        case .began:
+            dockDragStartY = frame.origin.y
+            dockDragTouchY = touchY
+        case .changed:
+            guard let startY = dockDragStartY, let startTouch = dockDragTouchY,
+                  abs(touchY - startTouch) > 12 else { return }
+            frame.origin.y = min(max(0, startY + touchY - startTouch),
+                                 max(0, superview.bounds.height - frame.height))
+        case .ended:
+            if let startTouch = dockDragTouchY, abs(touchY - startTouch) > 12 {
+                Self.dockEdge = frame.midY < superview.bounds.midY ? "top" : "bottom"
+                onDockEdgeChange?()
+            }
+            dockDragStartY = nil
+            dockDragTouchY = nil
+        default:
+            dockDragStartY = nil
+            dockDragTouchY = nil
+            onDockEdgeChange?()
+        }
+    }
 
     private func arrange() {
         guard let close = buttons[.close] else { return }

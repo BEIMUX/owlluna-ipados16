@@ -3,7 +3,7 @@ import CoreText
 
 /// The colours a template draws with on a given paper; grids and dots use the line colour at their own alpha.
 struct TemplateInk {
-    let line: UIColor
+    var line: UIColor
     let accent: UIColor
     let strong: UIColor
     var grid: CGFloat = 0.35
@@ -38,6 +38,16 @@ private extension UIColor {
     func faded(_ factor: CGFloat) -> UIColor { withAlphaComponent(min(1, cgColor.alpha * factor)) }
 }
 
+private extension TemplateInk {
+    /// The ruling in the colour the reader set for this page, if they set one.
+    func styled(_ style: OwlPageStyle?) -> TemplateInk {
+        guard let hex = style?.lineColourHex, let colour = UIColor(hexString: hex) else { return self }
+        var ink = self
+        ink.line = colour
+        return ink
+    }
+}
+
 extension PaperTemplate {
     /// The gap between the lines written on, in units of an 800-wide page; 0 for paper without an even ruling.
     var lineGap: CGFloat {
@@ -65,12 +75,16 @@ extension PageRenderer {
     /// A whiteboard's rules have no margins and never end: the same gaps as a Letter page, drawn only inside the clip.
     /// `origin` is where the piece being drawn sits on its board, so the rules stay under the ink they were under.
     /// Zoomed far out, every second or fourth rule is left out rather than run together.
-    static func drawBoardPaper(_ template: PaperTemplate, color: PaperColor, origin: CGPoint, scale: CGFloat, in ctx: CGContext, night: Bool = false) {
+    static func drawBoardPaper(_ template: PaperTemplate, color: PaperColor, origin: CGPoint, scale: CGFloat, in ctx: CGContext, night: Bool = false,
+                               style: OwlPageStyle? = nil) {
         let gap = template.boardGap
         let unit = Whiteboard.unit * scale, clip = ctx.boundingBoxOfClipPath
-        guard gap > 0, unit > 0, !clip.isNull, !clip.isInfinite else { return }
+        guard unit > 0, !clip.isNull, !clip.isInfinite else { return }
+        let ink = TemplateInk.for(color, night: night).styled(style)
+        if let style { drawTexture(style, ink: ink, scale: scale, origin: origin, bounds: clip, in: ctx) }
+        guard gap > 0 else { return }
         let pixels = abs(ctx.ctm.a) + abs(ctx.ctm.b)
-        var step = gap * unit
+        var step = style?.lineSpacing.map { CGFloat($0) * scale } ?? gap * unit
         while step * pixels < 14 { step *= 2 }
         let visible = clip.insetBy(dx: -2 * unit - 2, dy: -2 * unit - 2)
         func marks(from low: CGFloat, to high: CGFloat, offset: CGFloat) -> [CGFloat] {
@@ -79,12 +93,11 @@ extension PageRenderer {
         }
         let xs = marks(from: visible.minX, to: visible.maxX, offset: origin.x * scale)
         let ys = marks(from: visible.minY, to: visible.maxY, offset: origin.y * scale)
-        let ink = TemplateInk.for(color, night: night)
         ctx.saveGState()
-        ctx.setLineWidth(max(0.5, unit))
+        ctx.setLineWidth(max(0.5, unit * CGFloat(style?.lineWidth ?? 1)))
         switch template {
         case .dotted:
-            let r = max(0.8, 1.6 * unit)
+            let r = max(0.8, 1.6 * unit * CGFloat(style?.lineWidth ?? 1))
             ctx.setFillColor(ink.line.withAlphaComponent(ink.dots).cgColor)
             for y in ys { for x in xs { ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)) } }
         case .grid:
@@ -105,36 +118,46 @@ extension PageRenderer {
     }
 
     /// Rules scale with the page width (v1's 800-unit grid); only rules inside the clip are drawn.
-    static func drawTemplate(_ template: PaperTemplate, color: PaperColor, in ctx: CGContext, size: CGSize, night: Bool = false) {
+    static func drawTemplate(_ template: PaperTemplate, color: PaperColor, in ctx: CGContext, size: CGSize, night: Bool = false,
+                             style: OwlPageStyle? = nil, scale: CGFloat = 1) {
         let unit = size.width / 800
-        let ink = TemplateInk.for(color, night: night)
+        let ink = TemplateInk.for(color, night: night).styled(style)
         let rules = TemplateRules(ctx: ctx, size: size)
         let width = size.width, height = size.height
+        // The reader's own gap between rules, in page points, where the
+        // template has an even ruling to respace; the template's otherwise.
+        let gap = style?.lineSpacing.map { CGFloat($0) * scale } ?? template.lineGap * unit
+        let rulingWidth = max(0.5, unit * CGFloat(style?.lineWidth ?? 1))
+        if let style {
+            drawTexture(style, ink: ink, scale: scale, origin: .zero,
+                        bounds: CGRect(origin: .zero, size: size), in: ctx)
+        }
         ctx.saveGState()
-        ctx.setLineWidth(max(0.5, unit))
+        ctx.setLineWidth(rulingWidth)
 
         switch template {
         case .blank:
             break
         case .narrowRuled, .wideRuled:
-            rules.hLines(rules.steps(from: 120 * unit, by: template.lineGap * unit) { $0 < height - 20 * unit }, from: 0, to: width)
+            rules.hLines(rules.steps(from: 120 * unit, by: gap) { $0 < height - 20 * unit }, from: 0, to: width)
             rules.stroke(ink.line)
             rules.vLines([104 * unit], from: 0, to: height)
             rules.stroke(ink.accent)
         case .grid:
-            let spacing = 26 * unit
+            let spacing = gap
             rules.vLines(rules.steps(from: spacing, by: spacing) { $0 < width }, from: 0, to: height)
             rules.hLines(rules.steps(from: spacing, by: spacing) { $0 < height }, from: 0, to: width)
             rules.stroke(ink.line.withAlphaComponent(ink.grid))
         case .dotted:
-            let spacing = 26 * unit
+            let spacing = gap
             ctx.setFillColor(ink.line.withAlphaComponent(ink.dots).cgColor)
             rules.dotGrid(xs: rules.steps(from: spacing, by: spacing) { $0 < width },
-                          ys: rules.steps(from: spacing, by: spacing) { $0 < height }, radius: max(0.8, 1.6 * unit))
+                          ys: rules.steps(from: spacing, by: spacing) { $0 < height },
+                          radius: max(0.8, 1.6 * unit * CGFloat(style?.lineWidth ?? 1)))
         case .cornell:
             let summaryTop = height * 0.8
             let cueRight = 240 * unit
-            rules.hLines(rules.steps(from: 120 * unit, by: template.lineGap * unit) { $0 < summaryTop }, from: cueRight, to: width)
+            rules.hLines(rules.steps(from: 120 * unit, by: gap) { $0 < summaryTop }, from: cueRight, to: width)
             rules.stroke(ink.line)
             ctx.setLineWidth(max(1, 2 * unit))
             rules.hLines([90 * unit], from: 0, to: width)
@@ -156,13 +179,13 @@ extension PageRenderer {
             rules.diagonalFamily(angle: -.pi / 6, spacing: spacing)
             rules.stroke(ink.line.withAlphaComponent(ink.grid))
         case .checklist:
-            let ys = rules.steps(from: 120 * unit, by: template.lineGap * unit) { $0 < height - 20 * unit }
+            let ys = rules.steps(from: 120 * unit, by: gap) { $0 < height - 20 * unit }
             rules.hLines(ys, from: 0, to: width)
             rules.stroke(ink.line)
             rules.boxes(ys.map { CGRect(x: 36 * unit, y: $0 - 20 * unit, width: 14 * unit, height: 14 * unit) }, corner: 2.5 * unit)
             ctx.setLineWidth(max(0.75, 1.25 * unit))
             rules.stroke(ink.strong)
-            ctx.setLineWidth(max(0.5, unit))
+            ctx.setLineWidth(rulingWidth)
             rules.vLines([72 * unit], from: 0, to: height)
             rules.stroke(ink.accent)
         case .penmanship:
@@ -173,6 +196,118 @@ extension PageRenderer {
             drawWeekPlanner(rules, ink: ink, unit: unit)
         case .storyboard:
             drawStoryboard(rules, ink: ink, unit: unit)
+        }
+        ctx.restoreGState()
+        drawPageFrame(style: style, size: size, scale: scale, ink: ink, in: ctx)
+    }
+
+    /// The page-style frame the reader set in Page Settings: the surround
+    /// colour as a band round the page edge, and the margin guide dashed
+    /// inside it. Drawn over the ruling, under ink and objects, in the
+    /// editor, thumbnails and exports alike; unset, nothing is drawn.
+    static func drawPageFrame(style: OwlPageStyle?, size: CGSize, scale: CGFloat,
+                              ink: TemplateInk, in ctx: CGContext) {
+        guard let style, style.margin != nil || style.surroundHex != nil else { return }
+        ctx.saveGState()
+        if let hex = style.surroundHex, let colour = UIColor(hexString: hex) {
+            let band = max(6 * scale, 3)
+            ctx.setFillColor(colour.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: band))
+            ctx.fill(CGRect(x: 0, y: size.height - band, width: size.width, height: band))
+            ctx.fill(CGRect(x: 0, y: 0, width: band, height: size.height))
+            ctx.fill(CGRect(x: size.width - band, y: 0, width: band, height: size.height))
+        }
+        if let margin = style.margin {
+            let inset = CGFloat(margin) * scale
+            let guide = CGRect(x: inset, y: inset,
+                               width: size.width - inset * 2, height: size.height - inset * 2)
+            if guide.width > 8, guide.height > 8 {
+                ctx.setStrokeColor(ink.accent.withAlphaComponent(0.65).cgColor)
+                ctx.setLineWidth(max(0.75, scale))
+                ctx.setLineDash(phase: 0, lengths: [6 * scale, 4 * scale])
+                ctx.stroke(guide)
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// The page's paper texture under its ruling: 纸纹 fibres, 布纹 weave or a
+    /// 细格纹 fine grid, anchored to the page's own origin (`origin` is where
+    /// the piece being drawn sits on its page, `scale` drawing points per page
+    /// point) so tiles and exports meet seamlessly. Only what the clip reaches
+    /// is drawn, in the template ink's own colours, faint enough to write over.
+    static func drawTexture(_ style: OwlPageStyle, ink: TemplateInk, scale: CGFloat, origin: CGPoint,
+                            bounds: CGRect, in ctx: CGContext) {
+        guard style.texture != "none", scale > 0 else { return }
+        let pad = max(2 * scale, 2)
+        let visible = ctx.boundingBoxOfClipPath.intersection(bounds).insetBy(dx: -pad, dy: -pad)
+        guard !visible.isNull, !visible.isInfinite, !visible.isEmpty else { return }
+        // The visible part in page points, where the pattern is anchored.
+        let page = CGRect(x: origin.x + visible.minX / scale, y: origin.y + visible.minY / scale,
+                          width: visible.width / scale, height: visible.height / scale)
+        func drawingX(_ pageX: CGFloat) -> CGFloat { (pageX - origin.x) * scale }
+        func drawingY(_ pageY: CGFloat) -> CGFloat { (pageY - origin.y) * scale }
+        /// Multiples of `pitch` page points reaching the visible part, capped.
+        func marks(_ pitch: CGFloat, from low: CGFloat, to high: CGFloat) -> [CGFloat] {
+            let first = Int((low / pitch).rounded(.down)), last = Int((high / pitch).rounded(.up))
+            return last - first > 4000 ? [] : (first...last).map { CGFloat($0) * pitch }
+        }
+
+        ctx.saveGState()
+        switch style.texture {
+        case "linen", "grid":
+            let pitch: CGFloat = style.texture == "linen" ? 6 : 14
+            guard pitch * scale >= 1 else { break }
+            let xs = marks(pitch, from: page.minX, to: page.maxX)
+            let ys = marks(pitch, from: page.minY, to: page.maxY)
+            ctx.setLineWidth(max(0.5, 0.7 * scale))
+            for x in xs {
+                ctx.move(to: CGPoint(x: drawingX(x), y: visible.minY))
+                ctx.addLine(to: CGPoint(x: drawingX(x), y: visible.maxY))
+            }
+            ctx.setStrokeColor((style.texture == "linen" ? ink.strong.withAlphaComponent(0.05)
+                                                         : ink.line.withAlphaComponent(0.14)).cgColor)
+            ctx.strokePath()
+            for y in ys {
+                ctx.move(to: CGPoint(x: visible.minX, y: drawingY(y)))
+                ctx.addLine(to: CGPoint(x: visible.maxX, y: drawingY(y)))
+            }
+            ctx.setStrokeColor((style.texture == "linen" ? ink.strong.withAlphaComponent(0.04)
+                                                         : ink.line.withAlphaComponent(0.14)).cgColor)
+            ctx.strokePath()
+        case "paper":
+            // One short fibre a cell, placed and turned by a hash of the cell
+            // so every tile and export draws the same sheet.
+            let cell: CGFloat = 18
+            let columns = marks(cell, from: page.minX, to: page.maxX)
+            let rows = marks(cell, from: page.minY, to: page.maxY)
+            guard columns.count * rows.count <= 20_000 else { break }
+            func hash(_ column: Int, _ row: Int, _ salt: UInt64) -> CGFloat {
+                var value = UInt64(bitPattern: Int64(column)) &* 0x9E37_79B9_7F4A_7C15
+                    ^ UInt64(bitPattern: Int64(row)) &* 0xC2B2_AE3D_27D4_EB4F ^ salt
+                value ^= value >> 29
+                value &*= 0xBF58_476D_1CE4_E5B9
+                value ^= value >> 32
+                return CGFloat(value % 10_000) / 10_000
+            }
+            ctx.setLineWidth(max(0.5, 0.7 * scale))
+            ctx.setLineCap(.round)
+            for top in rows {
+                for left in columns {
+                    let column = Int((left / cell).rounded()), row = Int((top / cell).rounded())
+                    let centre = CGPoint(x: left + cell * (0.2 + 0.6 * hash(column, row, 1)),
+                                         y: top + cell * (0.2 + 0.6 * hash(column, row, 2)))
+                    let angle = hash(column, row, 3) * .pi
+                    let half = (1.5 + 2 * hash(column, row, 4)) * scale
+                    let dx = cos(angle) * half, dy = sin(angle) * half
+                    ctx.move(to: CGPoint(x: drawingX(centre.x) - dx, y: drawingY(centre.y) - dy))
+                    ctx.addLine(to: CGPoint(x: drawingX(centre.x) + dx, y: drawingY(centre.y) + dy))
+                }
+            }
+            ctx.setStrokeColor(ink.strong.withAlphaComponent(0.08).cgColor)
+            ctx.strokePath()
+        default:
+            break
         }
         ctx.restoreGState()
     }
