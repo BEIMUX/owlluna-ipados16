@@ -52,6 +52,9 @@ enum NotebookExporter {
         let package = NotebookPackage(root: root, id: id)
         let load = try await package.readManifest()
         let manifest = await PDFImport.linking(load, in: package).manifest
+        if let carried = OwlLayers.manifestLayers(in: manifest.extra) {
+            OwlLayers.adopt(carried, notebook: id)
+        }
         return Input(title: manifest.title, pages: manifest.pages, inMemoryInk: [:], package: package, recordings: manifest.recordings, videos: manifest.owlVideoLibrary)
     }
 
@@ -114,15 +117,20 @@ enum NotebookExporter {
                     if cancelled.withLock({ $0 }) { return }
                     autoreleasepool {
                         let unsaved = input.inMemoryInk[page.id]
-                        let ink = unsaved ?? savedInk(page, in: input.package)
+                        // Hidden layers never reach the file: objects, ink, link
+                        // annotations and the searchable text layer all use this copy.
+                        let (exported, ink) = input.exportContent(for: page,
+                                                                   ink: unsaved ?? savedInk(page, in: input.package))
                         // A whiteboard goes out as one sheet, as large as what is on it.
-                        let page = Whiteboard.whole(page, ink: ink)
+                        let page = Whiteboard.whole(exported, ink: ink)
                         let bounds = CGRect(origin: .zero, size: page.size)
                         context.beginPage(withBounds: bounds, pageInfo: [:])
                         PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, links: links, paper: options.paper)
                         if page.hasItems {
                             for item in page.items {
-                                guard let link = item.link,
+                                // Link tabs, links attached to any object, and
+                                // sub-page entrances all keep a hotspot.
+                                guard let link = destinations.hotspotLink(for: item),
                                       let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: links.title(for: link)) else { continue }
                                 let area = CGRect(x: box.minX, y: page.size.height - box.maxY, width: box.width, height: box.height)
                                 switch destinations.destination(link) {
@@ -130,6 +138,12 @@ enum NotebookExporter {
                                 case .web(let url): context.setURL(url, for: area)
                                 case .video(let source, let mark):
                                     if let url = ExportLinks.webVideo(source, mark: mark) { context.setURL(url, for: area) }
+                                // A target outside the exported pages (or a
+                                // recording, which a PDF can't carry) degrades
+                                // to its drawn appearance with no jump. It must
+                                // never fail the whole export or jump to the
+                                // first/last page instead; the sheet warns
+                                // with `outsideLinkCount`.
                                 case .recording, .unavailable: break
                                 }
                             }
@@ -151,10 +165,15 @@ enum NotebookExporter {
         guard !jumps.isEmpty else { return }
         guard let pdf = PDFDocument(url: url), pdf.pageCount == input.pages.count else { throw ImportError.unreadable }
         let outputIndex = Dictionary(input.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Defence in depth: `destination` already refuses targets outside the
+        // exported set, but a jump that somehow points outside it is dropped
+        // here too, so one such link can never fail the whole file.
+        let jumps = jumps.filter { outputIndex[$0.target] != nil && input.pages.indices.contains($0.source) }
+        guard !jumps.isEmpty else { return }
         for jump in jumps {
             guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
             guard let index = outputIndex[jump.target], let targetPage = pdf.page(at: index),
-                  let sourcePage = pdf.page(at: jump.source) else { throw ImportError.unreadable }
+                  let sourcePage = pdf.page(at: jump.source) else { continue }
             let paper = targetPage.bounds(for: .mediaBox)
             let annotation = PDFAnnotation(bounds: jump.box, forType: .link, withProperties: nil)
             let border = PDFBorder()
@@ -241,9 +260,9 @@ enum NotebookExporter {
             for (index, page) in input.pages.enumerated() {
                 try Task.checkCancellation()
                 let url = directory.appending(path: fileName(input.title, number: pageNumber(index, of: input.pages.count), extension: "png"))
-                let ink = input.ink(for: page)
+                let (exported, ink) = input.exportContent(for: page)
                 let data = autoreleasepool {
-                    let page = Whiteboard.whole(page, ink: ink)
+                    let page = Whiteboard.whole(exported, ink: ink)
                     return PageRenderer.image(of: page, ink: ink, assets: assets, width: page.size.width, scale: Whiteboard.scale(for: page.size, wanted: 2), links: links,
                                               paper: options.paper, evenHighlights: options.evenHighlights).pngData()
                 }
@@ -268,7 +287,8 @@ enum NotebookExporter {
                 try Task.checkCancellation()
                 let url = directory.appending(path: fileName(input.title, number: pageNumber(index, of: input.pages.count), extension: "svg"))
                 let title = input.allPages.count == 1 ? input.title : input.title + ", " + page.bookmarkTitle(number: numbers[page.id] ?? index + 1)
-                let data = autoreleasepool { PageSVG.data(for: page, ink: input.ink(for: page), assets: assets, title: title, options: options, links: links) }
+                let (exported, ink) = input.exportContent(for: page)
+                let data = autoreleasepool { PageSVG.data(for: exported, ink: ink, assets: assets, title: title, options: options, links: links) }
                 try data.write(to: url, options: .atomic)
                 urls.append(url)
                 await progress(Double(index + 1) / count)
@@ -302,7 +322,11 @@ enum NotebookExporter {
         let ids = Set(pages.map(\.id))
         var linked = Set<UUID>()
         for page in pages where page.hasItems {
-            for item in page.items { if let target = item.link?.target, ids.contains(target) { linked.insert(target) } }
+            for item in page.items {
+                // Attached links and sub-page entrances count, not just link tabs.
+                let target = item.tapLink?.target ?? item.subpageID
+                if let target, ids.contains(target) { linked.insert(target) }
+            }
         }
         return linked
     }
@@ -325,6 +349,13 @@ enum NotebookExporter {
 }
 
 extension NotebookExporter.Input {
+    /// A page and its ink as exports carry them: master objects included (exclusions
+    /// honoured), hidden-layer objects and strokes left out, opacity applied.
+    func exportContent(for page: NotebookPage, ink: PKDrawing? = nil) -> (page: NotebookPage, ink: PKDrawing) {
+        let exported = OwlLayers.exportPage(page, allPages: allPages, notebook: package.id)
+        return (exported, OwlLayers.exportInk(ink ?? self.ink(for: page), page: page, notebook: package.id))
+    }
+
     /// The ink the editor holds for a page, unsaved, or else what is saved.
     func ink(for page: NotebookPage) -> PKDrawing {
         inMemoryInk[page.id] ?? NotebookExporter.savedInk(page, in: package)

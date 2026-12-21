@@ -91,8 +91,8 @@ enum InkTimelapse {
 
     static func export(_ input: NotebookExporter.Input, evenHighlights: Bool = EvenHighlights.isOn,
                        progress: @escaping @Sendable (Double) async -> Void) async throws -> URL {
-        guard let page = input.pages.first else { throw Failure.noInk }
-        let ink = input.ink(for: page)
+        guard let original = input.pages.first else { throw Failure.noInk }
+        let (page, ink) = input.exportContent(for: original)
         let plan = Plan(drawing: ink)
         guard !plan.spans.isEmpty else { throw Failure.noInk }
 

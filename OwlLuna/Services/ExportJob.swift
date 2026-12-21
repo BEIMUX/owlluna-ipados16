@@ -21,7 +21,14 @@ final class ExportJob: Identifiable, ObservableObject {
     @Published private(set) var state: State
     @Published var options = NotebookExporter.Options()
     /// The pages chosen, by their place in the notebook. Only an export of one notebook chooses.
-    @Published var range: ClosedRange<Int>
+    @Published var range: ClosedRange<Int> {
+        didSet { scheduleOutsideLinkCount() }
+    }
+    /// Links on the pages being exported that point at a page outside the
+    /// export. They degrade to no jump (never a wrong page, never a failed
+    /// file); the sheet warns with this count before and after generating.
+    @Published private(set) var outsideLinkCount = 0
+    private var outsideCountTask: Task<Void, Never>?
     /// The page open in the editor when the export was asked for.
     let currentPage: Int?
     /// It asked what to export before it started.
@@ -126,6 +133,7 @@ final class ExportJob: Identifiable, ObservableObject {
         asks = choosing
         recordingCount = format == .pdf && inputs.count == 1 && skipped == 0 ? inputs[0].recordings.count : 0
         shape = inputs.first?.pages.first.map { $0.size.width / max($0.size.height, 1) } ?? 0.77
+        refreshOutsideLinkCount()
         if !choosing { run() }
     }
 
@@ -142,7 +150,30 @@ final class ExportJob: Identifiable, ObservableObject {
         if choosesPages { inputs = [inputs[0].narrowed(to: range)] }
         options.evenHighlights = EvenHighlights.isOn
         state = .running
+        refreshOutsideLinkCount()
         run()
+    }
+
+    /// Recounts after the chosen range settles: dragging a range end fires
+    /// continuously, and counting walks the chosen pages' objects.
+    private func scheduleOutsideLinkCount() {
+        outsideCountTask?.cancel()
+        outsideCountTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            self?.refreshOutsideLinkCount()
+        }
+    }
+
+    private func refreshOutsideLinkCount() {
+        guard format == .pdf || format == .html, inputs.count == 1 else {
+            outsideLinkCount = 0
+            return
+        }
+        // While choosing, the prospective range; afterwards, what is actually
+        // being written (which may be a subset chosen before this job existed).
+        let input = state == .choosing && choosesPages ? inputs[0].narrowed(to: range) : inputs[0]
+        outsideLinkCount = ExportLinks(input).outsideLinkCount
     }
 
     private func run() {
@@ -235,6 +266,7 @@ final class ExportJob: Identifiable, ObservableObject {
     }
 
     func cancel() {
+        outsideCountTask?.cancel()
         task?.cancel()
         state = .cancelled
     }

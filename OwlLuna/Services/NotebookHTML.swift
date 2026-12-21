@@ -77,7 +77,11 @@ enum NotebookHTML {
                 }
             }
 
-            try out.write(head(title: input.title.orUntitled, nonce: nonce))
+            // Links to pages outside this export degrade to a tappable note
+            // (see `action`'s unavailable case), never a wrong jump and never
+            // a failed file; say so up front in the file itself.
+            let outsideLinks = routing.outsideLinkCount
+            try out.write(head(title: input.title.orUntitled, nonce: nonce, outsideLinks: outsideLinks))
             try out.write("<nav aria-label=\"页面\"><ul>")
             for page in input.pages {
                 let label = page.bookmarkTitle(number: numbers[page.id] ?? 1)
@@ -87,8 +91,8 @@ enum NotebookHTML {
 
             for (index, original) in input.pages.enumerated() {
                 try Task.checkCancellation()
-                let ink = input.ink(for: original)
-                let page = options.area == .everything ? Whiteboard.whole(original, ink: ink) : original
+                let (exported, ink) = input.exportContent(for: original)
+                let page = options.area == .everything ? Whiteboard.whole(exported, ink: ink) : exported
                 let label = original.bookmarkTitle(number: numbers[original.id] ?? index + 1)
                 guard page.size.width.isFinite, page.size.height.isFinite, page.size.width > 0, page.size.height > 0 else {
                     throw ImportError.unreadable
@@ -114,7 +118,9 @@ enum NotebookHTML {
                         let frame = CGRect(x: item.center.x - item.size.width / 2, y: item.center.y - item.size.height / 2, width: item.size.width, height: item.size.height)
                         guard frame.intersects(CGRect(origin: .zero, size: page.size)) else { continue }
                     }
-                    guard let link = item.link,
+                    // Link tabs, links attached to any object, and sub-page
+                    // entrances all keep a hotspot, as in the PDF.
+                    guard let link = routing.hotspotLink(for: item),
                           let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: labels.title(for: link)) else { continue }
                     let target = routing.destination(link)
                     register(target)
@@ -318,8 +324,11 @@ enum NotebookHTML {
         }
     }
 
-    private static func head(title: String, nonce: String) -> String {
+    private static func head(title: String, nonce: String, outsideLinks: Int = 0) -> String {
         let title = escape(title)
+        let outsideNote = outsideLinks > 0
+            ? "<p class=\"hint\">有 \(outsideLinks) 条链接指向未包含在本文件里的页面：保留了外观，点按会说明原因，不会跳到别的页面。</p>"
+            : ""
         return """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -351,6 +360,7 @@ enum NotebookHTML {
         #player-status:empty{display:none}
         </style></head><body><h1>\(title)</h1>
         <p class="hint">点击页上的标签来跳转或播放。本地录音和视频可离线播放；在线视频需要联网，受平台和视频权限限制。本文件可能包含私密录音和视频，请确认后再分享。</p>
+        \(outsideNote)
         <noscript>当前预览不允许播放交互式媒体。请把此文件保存后用浏览器打开。</noscript>
         """
     }

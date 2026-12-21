@@ -14,6 +14,14 @@ struct ExportChoices: View {
                     if job.choosesPages, let package = job.package {
                         ProofStrip(pages: job.pages, package: package, range: $job.range, current: job.currentPage)
                     }
+                    if job.outsideLinkCount > 0 {
+                        Label("有 \(job.outsideLinkCount) 条链接指向未选中的页面：导出后保留外观但不能跳转，也不会跳到别的页面。把目标页一起选进来即可保留跳转。",
+                              systemImage: "link.badge.plus")
+                            .font(.footnote)
+                            .foregroundStyle(Color.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("export.outsideLinks")
+                    }
                     if job.format == .text {
                         PlatePair(title: "Text", selection: $job.options.markdown, first: (false, "Plain Text"), second: (true, "Markdown"),
                                   identifier: "export.markdown")

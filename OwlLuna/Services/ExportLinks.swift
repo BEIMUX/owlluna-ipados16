@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import PencilKit
 
 /// Export destinations shared by PDF and HTML. Notebook-only identifiers must never
 /// become browser URLs; only the owning file can resolve a same-notebook page.
@@ -49,6 +50,44 @@ struct ExportLinks {
 
     private func page(_ id: UUID) -> Destination {
         pageIDs.contains(id) ? .page(id) : .unavailable("链接所指的页面未包含在本次导出里。")
+    }
+
+    /// The link a tap on this object follows in the editor: a link tab's own,
+    /// a link attached to any other object, or a sub-page preview's entrance.
+    /// Exports must hotspot all three, or attached links silently stop being
+    /// tappable in the PDF/HTML even though they work on the page.
+    func hotspotLink(for item: PageItem) -> PageLink? {
+        item.tapLink ?? item.subpageID.map { PageLink(target: $0, label: item.subpageTitle) }
+    }
+
+    /// The same-notebook page this link opens, if that is what it opens.
+    func pageTarget(of link: PageLink) -> UUID? {
+        switch link.destination {
+        case .page(let id): id
+        case .notebook(let id, let target, _) where id == input.package.id:
+            target ?? input.allPages.first?.id
+        case .notebook, .web: nil
+        }
+    }
+
+    /// Hotspots on the exported pages whose target page is not in this export.
+    /// Those degrade to their drawn appearance with no jump (never a jump to
+    /// the first/last exported page, which would land on the wrong page);
+    /// the count lets the export sheet warn before and after generating.
+    /// Hidden-layer objects are excluded exactly as the export excludes them.
+    var outsideLinkCount: Int {
+        var count = 0
+        for page in input.pages {
+            let (exported, ink) = input.exportContent(for: page)
+            let size = Whiteboard.whole(exported, ink: ink).size
+            for item in exported.items {
+                guard let link = hotspotLink(for: item), let target = pageTarget(of: link),
+                      !pageIDs.contains(target),
+                      Self.rect(item, link: link, pageSize: size, title: link.label) != nil else { continue }
+                count += 1
+            }
+        }
+        return count
     }
 
     static func isWebURL(_ url: URL) -> Bool {

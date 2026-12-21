@@ -38,6 +38,7 @@ struct OwlLunaSettingsView: View {
     @AppStorage(SettingsKey.transcriptLanguage) private var transcriptLanguage = ""
     @State private var transcriptLanguages: [Locale] = []
     @StateObject private var toolbox = Toolbox.shared
+    @ObservedObject private var workspaces = OwlWorkspaces.shared
     @State private var confirmingPenReset = false
     @State private var agendaMessage: String?
     @State private var confirmingHistoryClear = false
@@ -67,6 +68,7 @@ struct OwlLunaSettingsView: View {
                 inputSection
                 pencilSection
                 if !Device.isMac { fingerSection }
+                workspaceSection
                 penTraySection
                 paperSection
                 if UIApplication.shared.supportsAlternateIcons {
@@ -135,6 +137,26 @@ struct OwlLunaSettingsView: View {
             Toggle("Left-Handed", isOn: $leftHanded)
                 .accessibilityIdentifier("settings.input.leftHanded")
                 .settingsRow()
+        }
+    }
+
+    /// Workspaces (A05): tool set, gestures and bar layout per scene
+    /// （上课/绘图/阅读 or custom), switched as one. The main workspace
+    /// always exists; hiding a tool never deletes page content.
+    private var workspaceSection: some View {
+        SettingsSection("工作区", note: "每个工作区保存一套工具集、手势和栏布局，点名称整套切换。主工作区始终存在、不可删；隐藏工具（例如表格）不会删页面里已有的内容。") {
+            NavigationLink {
+                OwlWorkspacesView()
+            } label: {
+                HStack(spacing: Space.x3) {
+                    Label("工作区", systemImage: "square.grid.2x2")
+                    Spacer(minLength: 0)
+                    Text(workspaces.current.name).foregroundStyle(Color.textSecondary)
+                    SettingsRowGlyph(systemName: "chevron.forward")
+                }
+            }
+            .buttonStyle(.settingsRow)
+            .accessibilityIdentifier("settings.workspaces")
         }
     }
 

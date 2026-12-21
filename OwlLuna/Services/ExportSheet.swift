@@ -77,6 +77,15 @@ struct ExportSheet: View {
                 if !urls.isEmpty {
                     Label(readyText(urls.count), systemImage: "checkmark.circle").font(.headline)
                         .accessibilityIdentifier("export.ready")
+                    if job.outsideLinkCount > 0 {
+                        Label("有 \(job.outsideLinkCount) 条链接指向未包含的页面，已保留外观、不能跳转。需要跳转时把目标页一起导出。",
+                              systemImage: "link.badge.plus")
+                            .font(.footnote)
+                            .foregroundStyle(Color.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 380)
+                            .accessibilityIdentifier("export.outsideLinks.done")
+                    }
                     if job.offersRecordings { recordingsToggle }
                     HStack(spacing: Space.x3) {
                         Button { sharing = true } label: { Label("Share", systemImage: "square.and.arrow.up") }

@@ -49,7 +49,7 @@ enum PageSVG {
     /// Ruling, a masthead, a PDF page or a photo, as `PageRenderer` draws them; nil for paper that is only a colour.
     private static func paperPicture(_ page: NotebookPage, assets: URL, paper: Bool) -> Picture? {
         let drawn = switch page.background {
-        case .template: paper && (page.template != .blank || !page.isBoard && page.day != nil)
+        case .template: paper && (page.template != .blank || !page.owlPageStyle.isEmpty || !page.isBoard && page.day != nil)
         case .pdf, .image: true
         case .unknown: false
         }
