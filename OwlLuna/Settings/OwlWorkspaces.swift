@@ -399,8 +399,14 @@ struct OwlWorkspacesView: View {
         }
         .navigationTitle("工作区")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $editingID) { id in
-            OwlWorkspaceDetailView(profileID: id)
+        .background {
+            NavigationLink(isActive: Binding(get: { editingID != nil },
+                                             set: { if !$0 { editingID = nil } })) {
+                if let editingID {
+                    OwlWorkspaceDetailView(profileID: editingID)
+                }
+            } label: { EmptyView() }
+            .hidden()
         }
         .toolbar {
             if showsDone {
