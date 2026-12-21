@@ -16,7 +16,7 @@ extension View {
     func owlClampedSheet<Content: View>(_ title: LocalizedStringKey,
                                         isPresented: Binding<Bool>,
                                         @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(OwlClampedSheet(title: Text(title), isPresented: isPresented, content: content))
+        modifier(OwlClampedSheet(title: Text(title), isPresented: isPresented, sheetContent: content))
     }
 
     /// 钳制版 alert：中间区通知卡替代系统 alert（系统 alert 居中全屏，
@@ -34,7 +34,7 @@ extension View {
 private struct OwlClampedSheet<Content: View>: ViewModifier {
     let title: Text
     @Binding var isPresented: Bool
-    @ViewBuilder var content: () -> Content
+    @ViewBuilder var sheetContent: () -> Content
     @Environment(\.panelTopInset) private var topInset
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -43,11 +43,11 @@ private struct OwlClampedSheet<Content: View>: ViewModifier {
             // 中间区卡片：PanelStage 已按 DockedChrome.floor 钳制顶边，
             // 高度不够时卡内滚动，不长回停靠行。
             anchor.modifier(PanelPresenter(isPresented: $isPresented) {
-                PanelChrome(done: { isPresented = false }) { title } content: { content() }
+                PanelChrome(done: { isPresented = false }) { title } content: { sheetContent() }
             })
         } else {
             anchor.sheet(isPresented: $isPresented) {
-                content().presentationBackground(Color.surface)
+                sheetContent().presentationBackground(Color.surface)
                     .presentationCornerRadius(Radius.sheet).appModels()
             }
         }

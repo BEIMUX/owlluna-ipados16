@@ -109,7 +109,7 @@ final class TextSelectOverlay: UIView {
 extension TextSelectOverlay: UIGestureRecognizerDelegate {
     /// Only take the pan when it starts on a handle; other drags belong to
     /// the page's own text-selection gesture.
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let points = handlePoints else { return false }
         let point = gesture.location(in: self)
         return min(hypot(point.x - points.start.x, point.y - points.start.y),

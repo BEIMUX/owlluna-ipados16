@@ -13,7 +13,7 @@ import UIKit
 enum OwlChartArt {
     static let palettes: [[UIColor]] = [
         [.systemBlue, .systemOrange, .systemGreen, .systemPink, .systemPurple, .systemTeal, .systemRed, .systemYellow],
-        [.systemIndigo, .systemMint, .systemBrown, .systemCyan, .systemMagenta, .systemGray, .systemBlue, .systemOrange],
+        [.systemIndigo, .systemMint, .systemBrown, .systemCyan, .magenta, .systemGray, .systemBlue, .systemOrange],
         [UIColor(red: 0.85, green: 0.31, blue: 0.19, alpha: 1), UIColor(red: 0.91, green: 0.53, blue: 0.17, alpha: 1),
          UIColor(red: 0.91, green: 0.69, blue: 0.14, alpha: 1), UIColor(red: 0.36, green: 0.55, blue: 0.35, alpha: 1),
          UIColor(red: 0.18, green: 0.64, blue: 0.60, alpha: 1), UIColor(red: 0.17, green: 0.36, blue: 0.91, alpha: 1),
