@@ -19,7 +19,7 @@ struct OwlPenOptionsCard: View {
                 PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, session: session, closePanel: finish, remove: remove)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(idealHeight: 520, maxHeight: 620)
+            .frame(idealHeight: 640, maxHeight: 720)
         }
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
@@ -46,7 +46,7 @@ struct PenOptions: View {
     var body: some View {
         if let pen = toolbox.preset(id), let ink = pen.inkType {
             content(pen, ink)
-                .frame(width: 304 + Space.x4 * 2)
+                .frame(width: 344 + Space.x4 * 2)
         }
     }
 
@@ -61,7 +61,7 @@ struct PenOptions: View {
         // At the largest text sizes the name goes under the label, where it has the whole width.
         let stacked = textSize.isAccessibilitySize
         let header = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.x2)) : AnyLayout(HStackLayout(spacing: Space.x3))
-        return VStack(alignment: .leading, spacing: Space.x3) {
+        return VStack(alignment: .leading, spacing: Space.x2) {
             header {
                 InkLabel(kind: ink, breadth: pen.widthTravel, ink: colour, paper: paper, night: night)
                 VStack(alignment: .leading, spacing: 0) {
@@ -91,7 +91,7 @@ struct PenOptions: View {
                 Text("已是最细（\(ToolPreset.leastWidth.formatted(.number.precision(.fractionLength(0...2))))）。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
             } else if pen.width < Double(ink.validWidthRange.lowerBound) {
-                Text("比系统最细还细：书写时按系统最细显示，松手后落到设定的粗细。")
+                Text("比系统最细还细：书写时即按设定的粗细连续成线，松手后保持同一粗细。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -113,7 +113,7 @@ struct PenOptions: View {
     /// colour mixer folded away until asked for.
     private func colourGrid(_ pen: ToolPreset, _ ink: PKInkingTool.InkType) -> some View {
         VStack(alignment: .leading, spacing: Space.x2) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 8), spacing: 5) {
                 ForEach(ToolPreset.palette(for: ink), id: \.self) { tint in
                     Button { toolbox.changePen(id) { $0.setTint(tint) } } label: {
                         RoundedRectangle(cornerRadius: 6)
@@ -125,7 +125,7 @@ struct PenOptions: View {
                                         .foregroundStyle(.white).shadow(color: .black, radius: 2)
                                 }
                             }
-                            .frame(height: 32)
+                            .frame(height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -308,7 +308,7 @@ struct EraserOptions: View {
     var body: some View {
         let eraser = toolbox.eraser, night = scheme == .dark
         let width = eraser.pressureWidth.formatted(.number.precision(.fractionLength(0...2)))
-        VStack(alignment: .leading, spacing: Space.x3) {
+        VStack(alignment: .leading, spacing: Space.x2) {
             OwlLunaSegmentedPicker("Eraser", selection: Binding(get: { eraser.kind }, set: { kind in
                 var changed = eraser
                 changed.kind = kind
@@ -364,7 +364,7 @@ struct EraserOptions: View {
             .accessibilityIdentifier("editor.tools.eraser.highlighter")
         }
         .padding(Space.x4)
-        .frame(width: 344)
+        .frame(width: 384)
     }
 }
 

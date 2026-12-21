@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The navigator's top bar while pages are being selected: Select All or Deselect All, the count, and Done, which stops selecting.
+/// The navigator's top bar while pages are being selected: Select All or Deselect All, Invert, the count,
+/// and Done, which stops selecting (取消).
 struct PageSelectionTopBar: ToolbarContent {
     let count: Int
     let everything: Bool
@@ -8,11 +9,13 @@ struct PageSelectionTopBar: ToolbarContent {
     let words: Bool
     let selectAll: () -> Void
     let deselectAll: () -> Void
+    let invert: () -> Void
     let done: () -> Void
     let doneWidth: (CGFloat) -> Void
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
+            HStack(spacing: Space.x2) {
             Group {
                 let button = Button { everything ? deselectAll() : selectAll() } label: {
                     Label { everything ? Text("Deselect All") : Text("Select All") } icon: {
@@ -27,6 +30,11 @@ struct PageSelectionTopBar: ToolbarContent {
             }
             .accessibilityHint(everything ? Text("Deselects every page") : Text("Selects every page"))
             .accessibilityIdentifier("navigator.selection.all")
+            Button(action: invert) { Label("Invert Selection", systemImage: "arrow.triangle.2.circlepath") }
+                .buttonStyle(.plateIcon)
+                .accessibilityHint(Text("Ticks every page that isn't ticked, and unticks the rest"))
+                .accessibilityIdentifier("navigator.selection.invert")
+            }
         }
         .boardBackground()
         ToolbarItem(placement: .principal) {
@@ -59,8 +67,8 @@ struct PageSelectionCount: View {
     }
 }
 
-/// The actions at the navigator's foot while pages are being selected, as in the library: Move, Duplicate and Tags together,
-/// Delete on its own.
+/// The actions at the navigator's foot while pages are being selected: Move, Duplicate, Tags, Export of just
+/// the ticked pages and More (insert beside them, bookmark, sub-page level) together, Delete on its own.
 struct PageSelectionFootBar: ToolbarContent {
     let count: Int
     let pageCount: Int
@@ -69,6 +77,17 @@ struct PageSelectionFootBar: ToolbarContent {
     let move: (_ slot: Int, _ announcement: String) -> Void
     let duplicate: () -> Void
     let tag: () -> Void
+    let export: (ExportJob.Format) -> Void
+    /// Insert a blank page before the first ticked page / after the last.
+    let insertBefore: () -> Void
+    let insertAfter: () -> Void
+    /// Bookmark or unbookmark, offered only while exactly one page is ticked; nil hides it.
+    let bookmark: (() -> Void)?
+    let bookmarked: Bool
+    /// Make the ticked pages sub-pages of the page on show; nil when that page is itself ticked.
+    let makeSubpages: (() -> Void)?
+    /// Lift ticked sub-pages back to the top level; nil when none of them is one.
+    let promote: (() -> Void)?
     let delete: () -> Void
 
     var body: some ToolbarContent {
@@ -82,6 +101,37 @@ struct PageSelectionFootBar: ToolbarContent {
                 Button(action: tag) { PageActionLabel("Tags…", systemImage: PageAction.tags, words: words) }
                     .accessibilityHint(Text("Adds or removes tags on the selected pages"))
                     .accessibilityIdentifier("navigator.selection.tags")
+                OwlLunaMenu(count == 1 ? Text("Export Page") : Text("Export \(count) Pages")) {
+                    Button { export(.pdf) } label: { Label("PDF", systemImage: "doc.richtext") }
+                    Button { export(.html) } label: { Label("HTML", systemImage: "globe") }
+                    Button { export(.images) } label: { Label("Images", systemImage: "photo") }
+                    Button { export(.svg) } label: { Label("SVG", systemImage: "scribble.variable") }
+                    Button { export(.text) } label: { Label("Text", systemImage: "text.alignleft") }
+                } label: {
+                    PageActionLabel("Export", systemImage: PageAction.export, words: words)
+                }
+                .accessibilityHint(Text("Exports only the selected pages"))
+                .accessibilityIdentifier("navigator.selection.export")
+                OwlLunaMenu(Text("More")) {
+                    Button(action: insertBefore) { Label("Insert Page Before", systemImage: "arrow.up.doc") }
+                    Button(action: insertAfter) { Label("Insert Page After", systemImage: "doc.badge.plus") }
+                    if let bookmark {
+                        Button(action: bookmark) {
+                            Label(bookmarked ? "Remove Bookmark" : "Bookmark",
+                                  systemImage: bookmarked ? "bookmark.slash" : "bookmark")
+                        }
+                    }
+                    if makeSubpages != nil || promote != nil { MenuBreak() }
+                    if let makeSubpages {
+                        Button(action: makeSubpages) { Label("Make Sub-pages of Current Page", systemImage: "arrow.turn.down.right") }
+                    }
+                    if let promote {
+                        Button(action: promote) { Label("Move to Top Level", systemImage: "arrow.turn.up.left") }
+                    }
+                } label: {
+                    PageActionLabel("More", systemImage: PageAction.more, words: words)
+                }
+                .accessibilityIdentifier("navigator.selection.more")
             }
             .disabled(count == 0)
             Spacer()
@@ -100,6 +150,8 @@ enum PageAction {
     static let move = "arrow.up.arrow.down"
     static let duplicate = "plus.square.on.square"
     static let tags = "tag"
+    static let export = "square.and.arrow.up"
+    static let more = "ellipsis.circle"
     static let delete = "trash"
 }
 
@@ -136,6 +188,8 @@ struct PageSelectionFootMeasure: View {
                 Button {} label: { PageActionLabel("Move", systemImage: PageAction.move, words: true) }
                 Button {} label: { PageActionLabel("Duplicate", systemImage: PageAction.duplicate, words: true) }
                 Button {} label: { PageActionLabel("Tags…", systemImage: PageAction.tags, words: true) }
+                Button {} label: { PageActionLabel("Export", systemImage: PageAction.export, words: true) }
+                Button {} label: { PageActionLabel("More", systemImage: PageAction.more, words: true) }
             }
             BarGroup {
                 Button(role: .destructive) {} label: { PageActionLabel("Delete", systemImage: PageAction.delete, words: true) }

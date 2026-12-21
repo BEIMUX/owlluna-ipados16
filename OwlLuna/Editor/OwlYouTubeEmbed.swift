@@ -27,6 +27,51 @@ enum OwlYouTubeEmbed {
 
     static func allowsIdentityRetry(_ code: Int) -> Bool { code == 153 || code == -1 }
 
+    /// Main-frame hosts the YouTube routes may navigate to: YouTube
+    /// itself plus the consent / sign-in round-trip. Sign-in inside
+    /// the embed iframe cannot complete (Google refuses login in a
+    /// framed page), so the watch route needs these at top level;
+    /// `accounts.youtube.com` is part of that redirect chain.
+    static let mainFrameHosts: Set<String> = [
+        "youtube.com", "www.youtube.com", "m.youtube.com",
+        "music.youtube.com", "consent.youtube.com", "accounts.youtube.com",
+        "youtube-nocookie.com", "www.youtube-nocookie.com", "youtu.be",
+        "consent.google.com", "accounts.google.com"
+    ]
+
+    static func allowsMainFrame(host: String, appOriginHost: String?, path: String) -> Bool {
+        let host = host.lowercased()
+        if mainFrameHosts.contains(host) { return true }
+        // The local IFrame page itself, loaded with the bundle-ID
+        // baseURL; nothing else on that origin may load.
+        return appOriginHost != nil && host == appOriginHost!.lowercased()
+            && (path.isEmpty || path == "/")
+    }
+
+    /// The embed player can sit on a sign-in / bot wall without ever
+    /// reporting an error code: onReady fires (or not), playback
+    /// never starts, and the wall's own sign-in button dead-ends
+    /// inside the iframe. Decide when to degrade to the watch page
+    /// (same cookie jar, top-level sign-in, time points kept).
+    /// A loaded-but-paused video (state 2, real duration) is the
+    /// autoplay-blocked case the user can tap through, so it is
+    /// given longer; a player that never became ready, or became
+    /// ready with no duration and never left unstarted/cued, is
+    /// treated as walled sooner.
+    static func shouldDegradeToWatch(elapsed: TimeInterval, ready: Bool,
+                                     everPlayed: Bool, playing: Bool,
+                                     playIntent: Bool, playerState: Int,
+                                     duration: Double, alreadyDegraded: Bool) -> Bool {
+        guard playIntent, !playing, !everPlayed, !alreadyDegraded else { return false }
+        if !ready { return elapsed >= 14 }
+        // Ready but no metadata at all: the wall case. A cued/paused
+        // video with a real duration (states -1/5/2) may just be
+        // waiting for the user's tap, so it gets much longer.
+        if duration <= 0 { return elapsed >= 16 }
+        _ = playerState
+        return elapsed >= 30
+    }
+
     static func errorText(_ code: Int) -> String {
         switch code {
         case 101, 150: return "视频作者禁止在其他网站或 App 内嵌播放（\(code)）。请在 YouTube 打开。"
@@ -41,7 +86,8 @@ enum OwlYouTubeEmbed {
     static func page(videoID: String, playlistID: String?, index: Int,
                      start: Int, origin: URL, token: UUID, autoplay: Bool = true) -> String? {
         guard let address = embedURL(videoID: videoID, playlistID: playlistID,
-                                     start: start, origin: origin, javascript: true) else { return nil }
+                                     start: start, origin: origin, javascript: true,
+                                     autoplay: autoplay) else { return nil }
         let source = address.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
         let safeIndex = max(1, min(index, 10_000)) - 1
         let params: [String: Any] = [
@@ -63,36 +109,59 @@ enum OwlYouTubeEmbed {
         <script>
         const config = \(config);
         window.owlYT = {token: config.token, player:null, ready:false, error:0,
-          userGestureRequired:false, captionsWanted:true, captionTried:false};
+          userGestureRequired:false, captionsWanted:true, captionAttempts:0};
         window.onYouTubeIframeAPIReady = function () {
           const state = window.owlYT;
+          // cc_load_policy alone often leaves ASR-only videos without
+          // captions; selecting a real track turns them on. Pick from
+          // the player's own tracklist (a zh track first, then the
+          // ASR track under its real language code, then any track)
+          // instead of guessing 'zh-Hans', which matches nothing on
+          // an English ASR-only video. Undocumented API: fail
+          // silently, retry a few times while the tracklist loads,
+          // and never fight a later user choice to turn them off.
+          state.pickCaptions = function () {
+            if (!state.captionsWanted || !state.player) return false;
+            try {
+              const current = state.player.getOption('captions', 'track');
+              if (current && current.languageCode) return true;
+              if (state.captionAttempts >= 6) return false;
+              state.captionAttempts += 1;
+              state.player.loadModule('captions');
+              const list = state.player.getOption('captions', 'tracklist') || [];
+              const pick = list.find(t => /^zh/i.test(t.languageCode || ''))
+                || list.find(t => t.kind === 'asr') || list[0];
+              const code = pick && pick.languageCode ? pick.languageCode : 'zh-Hans';
+              state.player.setOption('captions', 'track', {languageCode: code});
+              return true;
+            } catch (_) { return false; }
+          };
           state.player = new YT.Player('owl-player', {
             events:{
               onReady:function(e){
                 try {
                   if(config.playlistID) {
-                    e.target.cuePlaylist({listType:'playlist', list:config.playlistID,
-                                        index:config.index, startSeconds:config.start});
+                    // loadPlaylist (not cue + playVideo, which races)
+                    // when playback is wanted; cue otherwise.
+                    const list = {listType:'playlist', list:config.playlistID,
+                                  index:config.index, startSeconds:config.start};
+                    if (config.autoplay) e.target.loadPlaylist(list);
+                    else e.target.cuePlaylist(list);
+                  } else if (config.autoplay && e.target.playVideo) {
+                    e.target.playVideo();
                   }
                   state.ready = true;
-                  if (config.autoplay && e.target.playVideo) e.target.playVideo();
                 } catch (_) { state.error = 5; }
               },
               onError:function(e){state.error = Number(e.data) || 5;},
               onAutoplayBlocked:function(){state.userGestureRequired = true;},
-              onStateChange:function(e){if(e.data === 1) state.userGestureRequired = false;},
-              onApiChange:function(){
-                // cc_load_policy alone often leaves ASR-only videos
-                // without captions; selecting a track turns them on.
-                // Undocumented, so fail silently and only try once —
-                // never fight a later user choice to turn them off.
-                if (!state.captionsWanted || state.captionTried) return;
-                state.captionTried = true;
-                try {
-                  state.player.loadModule('captions');
-                  state.player.setOption('captions', 'track', {languageCode: 'zh-Hans'});
-                } catch (_) {}
-              }
+              onStateChange:function(e){
+                if(e.data === 1) {
+                  state.userGestureRequired = false;
+                  state.pickCaptions();
+                }
+              },
+              onApiChange:function(){ state.pickCaptions(); }
             }
           });
         };
@@ -104,7 +173,7 @@ enum OwlYouTubeEmbed {
     /// The official embedded URL is also the alternative rendering path
     /// when WKWebView fails to attach the enclosing document's referrer.
     static func embedURL(videoID: String, playlistID: String?, start: Int,
-                         origin: URL, javascript: Bool) -> URL? {
+                         origin: URL, javascript: Bool, autoplay: Bool = true) -> URL? {
         guard OwlVideoSource.validYouTubeID(videoID),
               playlistID.map(OwlVideoSource.validPlaylistID) ?? true else { return nil }
         var url = URLComponents()
@@ -116,7 +185,10 @@ enum OwlYouTubeEmbed {
             .init(name: "widget_referrer", value: origin.absoluteString),
             .init(name: "playsinline", value: "1"),
             .init(name: "controls", value: "1"),
-            .init(name: "autoplay", value: "0"),
+            // autoplay=1 is the documented request; the player fires
+            // onAutoplayBlocked when it still needs a tap. autoplay=0
+            // plus a scripted playVideo() is blocked more often.
+            .init(name: "autoplay", value: autoplay ? "1" : "0"),
             .init(name: "cc_load_policy", value: "1"),
             .init(name: "cc_lang_pref", value: "zh-Hans"),
             .init(name: "hl", value: "zh-Hans"),

@@ -13,7 +13,7 @@ struct ToolTray: View {
     /// Along the band across the top of an opened iPhone Duo held upright it is the same, in a row.
     var inBand = false
     var dockEdge: String? = nil
-    typealias DockGesture = AnyGesture<SequenceGesture<LongPressGesture, DragGesture>.Value>
+    typealias DockGesture = OwlDockGesture
     var dockGesture: DockGesture? = nil
     var dock: ((String) -> Void)? = nil
     var collectionsVisible = false
@@ -34,7 +34,31 @@ struct ToolTray: View {
     /// drags the tray must not also fire the button's tap on release.
     @State private var gate = TrayHoldGate()
     @State private var trayAnchor: CGPoint?
+    /// Where the tray stands in the window, for keeping its indicators
+    /// and shape strip below the docked chrome wherever it is docked.
+    @State private var trayFrame = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelTopInset) private var dockedFloor
+
+    /// The arrow edge a card from this tray prefers: out of the docked
+    /// row into the middle area, beside a side tray, above a foot tray.
+    /// Floating, the docked-chrome plan chooses by room.
+    private var popoverArrow: Edge? {
+        switch dockEdge {
+        case "top": .top
+        case "bottom": .bottom
+        case "leading": .leading
+        case "trailing": .trailing
+        default: inBand ? .top : nil
+        }
+    }
+
+    /// Whether a badge straddling the tray's top edge would rise into the
+    /// docked rows: top-docked, in the top band, or floated up against them.
+    private var badgeBelowTray: Bool {
+        dockEdge == "top" || inBand || vertical
+            || (dockedFloor > 0 && !trayFrame.isEmpty && trayFrame.minY - Space.x3 < dockedFloor)
+    }
 
     /// One of the three top rows, all 40 tall.
     static let height: CGFloat = 40
@@ -81,6 +105,10 @@ struct ToolTray: View {
             }
         }
         .modifier(TrayDockGesture(gesture: dockGesture))
+        .trayDragFreeze()
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { frame in
+            if trayFrame != frame { trayFrame = frame }
+        }
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin in
             if let trayAnchor, hypot(origin.x - trayAnchor.x, origin.y - trayAnchor.y) > 12 {
                 gate.trayMoved()
@@ -96,7 +124,12 @@ struct ToolTray: View {
                     .foregroundStyle(Color.onPrimaryCloth)
                     .padding(.horizontal, Space.x2).padding(.vertical, Space.x1)
                     .background(Color.primaryCloth, in: Capsule())
-                    .offset(x: Space.x2, y: -Space.x3)
+                    // In the middle area, always: under a top-docked tray
+                    // (never wedged between the tab row and the tray row),
+                    // straddling the top edge only where that is clear of
+                    // the docked chrome, as at the foot.
+                    .offset(x: badgeBelowTray ? -Space.x2 : Space.x2,
+                            y: badgeBelowTray ? (vertical ? Space.x2 : Self.height + Space.x2) : -Space.x3)
                     .accessibilityIdentifier("editor.tools.quickZoom")
             }
         }
@@ -181,7 +214,7 @@ struct ToolTray: View {
         .environment(\.panelsOpenBeside, true)
         .overlay(alignment: dockEdge == "leading" ? .trailing : .leading) {
             if toolbox.shape != nil {
-                ShapeStrip(session: session, toolbox: toolbox, axis: .vertical, gate: gate)
+                ShapeStrip(session: session, toolbox: toolbox, axis: .vertical, gate: gate, dockGesture: dockGesture)
                     .alignmentGuide(.trailing) { $0[.leading] - Space.x2 }
                     .alignmentGuide(.leading) { $0[.trailing] + Space.x2 }
                     .transition(.opacity)
@@ -205,6 +238,11 @@ struct ToolTray: View {
         let width = min(content, available)
         let scrolls = content > width + 0.5
         let top = dockEdge == "top"
+        // The shape strip stands under the tray wherever standing over it
+        // would put it in the docked rows: top-docked, or floated up
+        // against them. At the foot it stands over the tray as before.
+        let stripBelow = top || (dockedFloor > 0 && !trayFrame.isEmpty
+            && trayFrame.minY - Space.x2 - Self.height < dockedFloor)
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 penItems(pens)
@@ -236,9 +274,9 @@ struct ToolTray: View {
         .accessibilityLabel(Text("Tools"))
         .accessibilityIdentifier("editor.tools.tray")
         .accessibilityActions { dockingActions }
-        .overlay(alignment: top ? .bottom : .top) {
+        .overlay(alignment: stripBelow ? .bottom : .top) {
             if toolbox.shape != nil {
-                ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room), gate: gate)
+                ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room), gate: gate, dockGesture: dockGesture)
                     .alignmentGuide(.top) { $0[.bottom] + Space.x2 }
                     .alignmentGuide(.bottom) { $0[.top] - Space.x2 }
                     .transition(.opacity)
@@ -281,7 +319,9 @@ struct ToolTray: View {
     }
 
     private var shownTrayExtras: [ToolExtra] {
-        toolbox.shortcutOrder.filter(toolbox.extras.contains)
+        // Layers lives fixed at the left of the function bar (spec E05), not as a
+        // hideable tray shortcut.
+        toolbox.shortcutOrder.filter { $0 != .layers && toolbox.extras.contains($0) }
     }
 
     /// The bar's own surface and separators are plain content now: the dock
@@ -361,7 +401,7 @@ struct ToolTray: View {
         }
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
         .trayHold(gate: gate) { change(pen) }
-        .popover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } })) {
+        .dockedPopover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } }), arrowEdge: popoverArrow) {
             OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }, remove: { remove(pen) })
         }
@@ -424,7 +464,7 @@ struct ToolTray: View {
         .panel("Eraser", isPresented: $editingEraser) {
             ScrollView { EraserOptions(toolbox: toolbox) }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 420)
+                .frame(maxHeight: 560)
         }
         .accessibilityValue(toolbox.eraser.highlighterOnly ? Text("\(toolbox.eraser.kind.displayName)，仅荧光笔") : Text(toolbox.eraser.kind.displayName))
         .accessibilityAddTraits(inHand ? .isSelected : [])
@@ -450,7 +490,7 @@ struct ToolTray: View {
             take(.lasso, named: String(localized: "Lasso"))
             showingLassoOptions = true
         }
-        .panel("套索设置", isPresented: $showingLassoOptions) { OwlLassoOptions() }
+        .panel("套索设置", isPresented: $showingLassoOptions) { OwlLassoOptions(session: session) }
         .accessibilityAddTraits(inHand ? .isSelected : [])
         .accessibilityHint(Text("再点一次打开套索设置"))
         .accessibilityActions { Button("套索设置") { showingLassoOptions = true } }
@@ -471,7 +511,7 @@ struct ToolTray: View {
                 if toolbox.pen == nil { toolbox.takePen() }
                 showingColors = true
             }
-                .popover(isPresented: $showingColors) {
+                .dockedPopover(isPresented: $showingColors, arrowEdge: popoverArrow) {
                     PanelChrome(fill: Color.board, done: { showingColors = false }) { Text("笔颜色") } content: {
                         TrayPenColors(toolbox: toolbox, session: session) { showingColors = false }
                     }
@@ -488,7 +528,7 @@ struct ToolTray: View {
         return Button { if !gate.tapSuppressed { use(extra) } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: collectionsVisible))
             .trayHold(gate: gate) { showingCollections = true }
-            .popover(isPresented: $showingCollections) {
+            .dockedPopover(isPresented: $showingCollections, arrowEdge: popoverArrow) {
                 PenCollectionsPanel(session: session)
                     .presentationBackground(Color.board)
                     .presentationCompactAdaptation(.popover)
@@ -519,8 +559,9 @@ struct ToolTray: View {
                 // shortcut lives in the customise panel, entered on purpose.
                 if hasOwnPanel(extra) { action() } else { menuExtra = extra }
             }
-            .popover(isPresented: Binding(get: { menuExtra == extra },
-                                           set: { if !$0, menuExtra == extra { menuExtra = nil } })) {
+            .recordsPanelTrigger()
+            .dockedPopover(isPresented: Binding(get: { menuExtra == extra },
+                                           set: { if !$0, menuExtra == extra { menuExtra = nil } }), arrowEdge: popoverArrow) {
                 shortcutMenu(extra, action: action)
             }
             .accessibilityAddTraits(on ? .isSelected : [])
@@ -568,9 +609,11 @@ struct ToolTray: View {
     private func toolGrid(replacing slot: ToolExtra) -> some View {
         PanelChrome(fill: Color.board, done: { reassigning = nil }) { Text("替换「\(slot.title)」") } content: {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: Space.x2), count: 4),
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(68), spacing: Space.x2), count: 5),
                           spacing: Space.x2) {
-                    ForEach(toolbox.shortcutOrder) { candidate in
+                    // Layers is fixed in the function row, never a tray slot:
+                    // offering it here would make the replaced slot vanish.
+                    ForEach(toolbox.shortcutOrder.filter { $0 != .layers }) { candidate in
                         Button {
                             toolbox.replaceShortcut(slot, with: candidate)
                             reassigning = nil
@@ -580,7 +623,7 @@ struct ToolTray: View {
                                 Text(candidate.title).font(.caption2).lineLimit(2)
                                     .multilineTextAlignment(.center)
                             }
-                            .frame(width: 76, height: 64)
+                            .frame(width: 68, height: 56)
                             .background(candidate == slot ? Color.well : Color.clear,
                                         in: RoundedRectangle.plate)
                             .contentShape(Rectangle())
@@ -603,7 +646,8 @@ struct ToolTray: View {
             .trayHold(gate: gate) { customising = true }
             // A native popover owns re-anchoring and dismissal when the dock reflows. The old full-screen
             // PanelPresenter could keep its Boolean true while waiting for a recycled geometry marker.
-            .popover(isPresented: $customising) {
+            // DockedPopover keeps that ownership and clamps the card below the docked rows.
+            .dockedPopover(isPresented: $customising, arrowEdge: popoverArrow) {
                 Group {
                     if let slot = reassigning {
                         toolGrid(replacing: slot)
@@ -613,14 +657,14 @@ struct ToolTray: View {
                         } content: {
                             VStack(alignment: .leading, spacing: 0) {
                                 ShortcutOptions(toolbox: toolbox)
-                                    .frame(height: 330)
+                                    .frame(height: 460)
                                 Divider()
                                 replaceSection
                             }
                         }
                     }
                 }
-                .frame(idealWidth: 345, maxWidth: 380, idealHeight: 520, maxHeight: 620)
+                .frame(idealWidth: 440, maxWidth: 480, idealHeight: 620, maxHeight: 720)
                 .presentationBackground(Color.board)
             }
             .legacyOnChange(of: customising) { _, open in if !open { reassigning = nil } }
@@ -637,8 +681,7 @@ struct ToolTray: View {
                 Text("笔栏上还没有快捷工具。先在上面点亮一个，再回来替换它。")
                     .font(.caption).foregroundStyle(Color.textSecondary)
             } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: Space.x2) {
+                OwlFlowLayout(spacing: Space.x2, rowSpacing: Space.x2) {
                         ForEach(shown) { extra in
                             Button { reassigning = extra } label: {
                                 HStack(spacing: Space.x1) {
@@ -656,10 +699,7 @@ struct ToolTray: View {
                             .accessibilityIdentifier("editor.tools.customise.replace.\(extra.rawValue)")
                             .accessibilityHint(Text("选择哪个工具替换它"))
                         }
-                    }
-                    .padding(.vertical, 2)
                 }
-                .scrollIndicators(.hidden)
             }
         }
         .padding(.horizontal, Space.x3)
@@ -714,7 +754,7 @@ private struct TrayPenColors: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 320, maxWidth: 340, idealHeight: 400, maxHeight: 620)
+        .frame(minWidth: 400, maxWidth: 440, idealHeight: 520, maxHeight: 700)
     }
 }
 
@@ -727,6 +767,10 @@ struct ShapeStrip: View {
     var axis = Axis.horizontal
     /// The tray's hold gate, so holding a shape to drag the tray doesn't also pick it.
     var gate = TrayHoldGate()
+    /// The tray's dock gesture: holding the shape strip and moving
+    /// drags the whole tray (the strip rides with it), as holding the
+    /// tray itself does. Nil in the system rail/band, which is fixed.
+    var dockGesture: ToolTray.DockGesture? = nil
 
     var body: some View {
         let across = axis == .horizontal
@@ -749,6 +793,8 @@ struct ShapeStrip: View {
         .padding(across ? .horizontal : .vertical, Space.x2)
         .frame(width: across ? nil : ToolTray.height, height: across ? ToolTray.height : nil)
         .board(in: RoundedRectangle.bar)
+        .modifier(TrayDockGesture(gesture: dockGesture))
+        .trayDragFreeze()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Shapes"))
         .accessibilityIdentifier("editor.tools.shapes")

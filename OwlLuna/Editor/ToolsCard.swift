@@ -22,6 +22,7 @@ struct ToolsCard: View {
         .accessibilityValue(Text(changing.map(\.title).formatted(.list(type: .and))))
         .accessibilityHint(Text("Opens the ruler, shapes, Handwriting to Text and things to add to the page"))
         .accessibilityAddTraits(changing.isEmpty ? [] : .isSelected)
+        .recordsPanelTrigger()
         .accessibilityIdentifier("editor.tools.card")
         .anchorPreference(key: ToolsPlateKey.self, value: .bounds) { $0 }
     }

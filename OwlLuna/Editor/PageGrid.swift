@@ -16,8 +16,10 @@ struct PageReference: Codable, Transferable, Hashable {
     }
 }
 
-/// The navigator's Pages tab: every page as a tile, or as a row at accessibility sizes. A page is opened with a tap, dragged
-/// to a new place, and held for its card. While selecting, a tap ticks it and the ticked pages are dragged as one stack.
+/// The navigator's Pages tab: every page as a tile, or as a row in the list layout (and at accessibility sizes).
+/// A page is opened with a tap and dragged to a new place; holding it enters multi-select with it ticked
+/// (ZoomNotes' Select, without burying it in a menu). While selecting, a tap ticks it, holding another page
+/// ticks the whole run from the one ticked last, and the ticked pages are dragged as one stack.
 struct PageGrid: View {
     @ObservedObject var session: EditorSession
     /// The pages ticked while selecting, nil when nothing is being selected.
@@ -25,8 +27,6 @@ struct PageGrid: View {
     /// Goes up when the ticked pages are sent somewhere from the Move card, and the grid follows them there.
     var landings = 0
     let open: (Int) -> Void
-    let delete: (UUID) -> Void
-    let tag: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -36,6 +36,10 @@ struct PageGrid: View {
     @State private var dropTarget: UUID?
     @State private var images = PageImages()
     @State private var keys = HeldKeys()
+    /// Grid or list, remembered across visits; the navigator's toggle writes the same key.
+    @AppStorage("owlPageManagerListLayout") private var listLayout = false
+    /// A tap landing right after a hold let go is that hold's tail, not a tap of its own.
+    @State private var suppressTapUntil = Date.distantPast
 
     private var document: NotebookDocument { session.document }
     private var currentPage: Int { session.currentPage }
@@ -48,7 +52,7 @@ struct PageGrid: View {
     private var grid: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if dynamicTypeSize.isAccessibilitySize {
+                if dynamicTypeSize.isAccessibilitySize || listLayout {
                     LazyVStack(spacing: Space.x3) { cells }
                         .padding(Space.x4)
                 } else {
@@ -101,13 +105,13 @@ struct PageGrid: View {
         let stacked = isSelected && stack.pages.count > 1
         return Button { tap(page, at: index) } label: {
             PageThumbnailCell(document: document, page: page, index: index, isCurrent: isCurrent,
-                              isSelecting: isSelecting, isSelected: isSelected, images: images)
+                              isSelecting: isSelecting, isSelected: isSelected, forceRow: listLayout, images: images)
         }
         .buttonStyle(.plain)
-        .overlay { if stacked { grip(page, of: stack) } }
+        .overlay { if stacked { grip(page, at: index, of: stack) } }
         .hoverEffect(.lift)
         .overlay { if showsRule(on: page.id) { insertionBar(after: dropsAfter(index)) } }
-        .heldMenu(Text("Page \(index + 1)"), when: !document.isReadOnly && !isSelecting, draggable: true) { menu(for: page, at: index) }
+        .heldAction(when: !document.isReadOnly, draggable: true) { hold(page) }
         .onDrag {
             lifted = [page.id]
             return provider(PageReference(id: page.id))
@@ -124,7 +128,7 @@ struct PageGrid: View {
                                   page.tags.isEmpty ? nil : String(localized: "tagged \(page.tags.formatted(.list(type: .and)))")]
             .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(isSelecting ? Text("Selects or deselects this page") : Text("Opens this page"))
+        .accessibilityHint(isSelecting ? Text("Selects or deselects this page. Hold to select the run from the page ticked last.") : Text("Opens this page. Hold to select pages."))
         .accessibilityActions {
             if !document.isReadOnly {
                 if stacked {
@@ -141,7 +145,19 @@ struct PageGrid: View {
     }
 
     private func tap(_ page: NotebookPage, at index: Int) {
+        guard Date() >= suppressTapUntil else { return }
         if selection != nil { tick(page) } else { open(index) }
+    }
+
+    /// Holding a page: multi-select begins with it ticked, or, while already selecting, every page from the
+    /// one ticked last to this one is ticked (the continuous range, for fingers as Shift-click is for keys).
+    private func hold(_ page: NotebookPage) {
+        suppressTapUntil = Date().addingTimeInterval(0.6)
+        if selection == nil {
+            select(page)
+        } else {
+            selection?.extend(to: page.id, in: document.pages.map(\.id))
+        }
     }
 
     /// Starts selecting with one page ticked, which is also where a Shift-click's run begins.
@@ -162,10 +178,10 @@ struct PageGrid: View {
 
     /// Lies over a ticked tile while several are ticked: a tap still unticks it, and a drag lifts every ticked page as
     /// one stack. The tile under it keeps its own drag, so a page dragged alone looks as it always has.
-    private func grip(_ page: NotebookPage, of stack: Stack) -> some View {
+    private func grip(_ page: NotebookPage, at index: Int, of stack: Stack) -> some View {
         Color.clear
             .contentShape(Rectangle())
-            .onTapGesture { tick(page) }
+            .onTapGesture { tap(page, at: index) }
             .onDrag {
                 lifted = stack.ids
                 return provider(PageReference(id: page.id, stack: stack.ids))
@@ -212,7 +228,7 @@ struct PageGrid: View {
 
     /// Sits in the gap on the side the page will land.
     private func insertionBar(after: Bool) -> some View {
-        let vertical = !dynamicTypeSize.isAccessibilitySize
+        let vertical = !dynamicTypeSize.isAccessibilitySize && !listLayout
         let shift = ((vertical ? Space.x5 : Space.x3) / 2 + 1.5) * (after ? 1 : -1)
         let alignment: Alignment = vertical ? (after ? .trailing : .leading) : (after ? .bottom : .top)
         return InsertionRule(vertical: vertical)
@@ -244,37 +260,6 @@ struct PageGrid: View {
         return moved
     }
 
-    @ViewBuilder
-    private func menu(for page: NotebookPage, at index: Int) -> some View {
-        if !document.isReadOnly {
-            Button { session.addPage(before: index) } label: {
-                Label("Insert Page Before", systemImage: "arrow.up.doc")
-            }
-            Button { session.addPage(after: index) } label: {
-                Label("Insert Page After", systemImage: "doc.badge.plus")
-            }
-            Button { Task { await session.duplicatePage(at: index) } } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
-            }
-            if page.bookmark == nil {
-                Button { document.setBookmark("", forPage: page.id) } label: { Label("Bookmark", systemImage: "bookmark") }
-            } else {
-                Button { document.setBookmark(nil, forPage: page.id) } label: { Label("Remove Bookmark", systemImage: "bookmark.slash") }
-            }
-            Button { tag(page.id) } label: { Label("Tags…", systemImage: "tag") }
-            if index > 0 {
-                Button { move(page.id, to: index - 1) } label: { Label("Move Earlier", systemImage: "arrow.backward") }
-            }
-            if index < document.pages.count - 1 {
-                Button { move(page.id, to: index + 1) } label: { Label("Move Later", systemImage: "arrow.forward") }
-            }
-            MenuBreak()
-            Button { select(page) } label: { Label("Select", systemImage: "checkmark.rectangle.portrait") }
-                .accessibilityIdentifier("navigator.page.select")
-            MenuBreak()
-            Button(role: .destructive) { delete(page.id) } label: { Label("Delete", systemImage: "trash") }
-        }
-    }
 }
 
 /// When a touch or a click last began with Shift held.

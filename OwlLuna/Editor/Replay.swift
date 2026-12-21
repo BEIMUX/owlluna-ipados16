@@ -151,9 +151,9 @@ enum ReplayInk {
     static func stroke(at point: CGPoint, in drawing: PKDrawing, reach: CGFloat = 14) -> Int? {
         var best: (index: Int, distance: CGFloat)?
         for (index, stroke) in drawing.strokes.enumerated() where stroke.renderBounds.insetBy(dx: -reach, dy: -reach).contains(point) {
-            for sample in stroke.path.interpolatedPoints(by: .distance(5)) {
+            for sample in stroke.path.interpolatedPoints(by: .distance(5 / stroke.owlTransformScale)) {
                 let location = sample.location.applying(stroke.transform)
-                let distance = max(0, hypot(location.x - point.x, location.y - point.y) - max(sample.size.width, sample.size.height) / 2)
+                let distance = max(0, hypot(location.x - point.x, location.y - point.y) - max(sample.size.width, sample.size.height) * stroke.owlTransformScale / 2)
                 if distance <= reach, distance < best?.distance ?? .infinity { best = (index, distance) }
             }
         }
@@ -171,6 +171,7 @@ struct ReplayBar: View {
     var toggleTranscript: () -> Void = {}
     let done: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var gate = TrayHoldGate()
 
     private var recorder: NotebookRecorder { session.recorder }
 
@@ -180,9 +181,10 @@ struct ReplayBar: View {
         let duration = max(session.replay?.duration ?? 0, 0.1), time = min(session.scrubbing ?? recorder.currentTime, duration)
         let total = session.replay?.marks.count ?? 0, written = session.replay?.written(by: time) ?? 0
         HStack(spacing: Space.x2) {
-            Button { recorder.isPaused ? recorder.resume() : recorder.pause() } label: {
+            Button { if !gate.tapSuppressed { recorder.isPaused ? recorder.resume() : recorder.pause() } } label: {
                 Label(recorder.isPaused ? "Play" : "Pause", systemImage: recorder.isPaused ? "play.fill" : "pause.fill")
             }
+            .trayHold(gate: gate) {}
             .accessibilityIdentifier("editor.replay.play")
             if !dynamicTypeSize.isAccessibilitySize, room >= 450 {
                 Text(clock(time)).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Color.ink)
@@ -196,16 +198,18 @@ struct ReplayBar: View {
             PlaybackSpeedMenu(recorder: recorder)
                 .accessibilityIdentifier("editor.replay.speed")
             if let transcript {
-                Button(action: toggleTranscript) {
+                Button { if !gate.tapSuppressed { toggleTranscript() } } label: {
                     Label("Transcript", systemImage: "quote.bubble").symbolVariant(transcript ? .fill : .none)
                 }
+                .trayHold(gate: gate) {}
                 .accessibilityValue(Text(transcript ? "Showing" : "Hidden"))
                 .accessibilityIdentifier("editor.replay.transcript")
             }
             Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
-            Button("Done", action: done)
+            Button("Done") { if !gate.tapSuppressed { done() } }
                 .buttonStyle(.owlLuna(.primary, compact: true))
                 .fixedSize()
+                .trayHold(gate: gate) {}
                 .accessibilityIdentifier("editor.replay.done")
         }
         .accessibilityElement(children: .contain)

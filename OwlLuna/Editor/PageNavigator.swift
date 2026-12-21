@@ -5,7 +5,6 @@ struct PageNavigator: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pendingDelete: UUID?
     @State private var goToPage = ""
     @FocusState private var goToFocused: Bool
     @State private var tab = Tab.pages
@@ -23,35 +22,44 @@ struct PageNavigator: View {
     @State private var footWidth: CGFloat = 0
     /// Counts the moves made from the Move card, each of which the grid scrolls to.
     @State private var landings = 0
+    /// An export of just the ticked pages, on its way.
+    @State private var exportJob: ExportJob?
+    /// Grid or list in the Pages tab; the grid reads the same key.
+    @AppStorage("owlPageManagerListLayout") private var listLayout = false
 
-    enum Tab { case pages, bookmarks, contents }
+    enum Tab { case pages, bookmarks, contents, subpages }
 
     private var document: NotebookDocument { session.document }
     private var currentPage: Int { session.currentPage }
-    /// Contents has a tab only in a notebook whose PDF came with some.
-    private var tabs: [Tab] { session.contents.isEmpty ? [.pages, .bookmarks] : [.pages, .bookmarks, .contents] }
-    /// Three tabs leave a phone's bar no room beside Done, so there they take a row under it.
-    private var tabsFitBar: Bool { barRoom >= tabsWidth + doneWidth + 92 }
+    /// Contents is always there (hand-added outline entries live in it); Sub-pages joins once the
+    /// notebook has a sub-page to show in its tree.
+    private var hasSubpages: Bool { document.pages.contains { $0.owlParentID != nil } }
+    private var tabs: [Tab] {
+        hasSubpages ? [.pages, .bookmarks, .contents, .subpages] : [.pages, .bookmarks, .contents]
+    }
+    /// The tabs leave a phone's bar no room beside Select, the layout toggle, Add and Done, so
+    /// there they take a row under it. The reserve is those trailing buttons and their spacing.
+    private var tabsFitBar: Bool { barRoom >= tabsWidth + doneWidth + 240 }
     /// Larger text, longer words and narrow windows leave no room for the field beside the tabs, so there it sits under the bar.
-    private var goToFitsBar: Bool { tabsFitBar && dynamicTypeSize <= .large && barRoom >= goToWidth + tabsWidth + doneWidth + 92 }
+    private var goToFitsBar: Bool { tabsFitBar && dynamicTypeSize <= .large && barRoom >= goToWidth + tabsWidth + doneWidth + 240 }
     private let goToWidth: CGFloat = 176
     private var selecting: Bool { selection != nil }
     private var pageIDs: [UUID] { document.pages.map(\.id) }
     private var everyPageSelected: Bool { (selection?.count ?? 0) > 0 && selection?.count == document.pages.count }
     /// Select All keeps its words where the bar has room for them beside the count and Done.
-    private var selectAllFitsBar: Bool { barRoom >= selectAllWidth + countWidth + doneWidth + 92 }
-    /// The foot bar's actions keep their words where all four fit, and show their symbols where they don't.
+    private var selectAllFitsBar: Bool { barRoom >= selectAllWidth + countWidth + doneWidth + 140 }
+    /// The foot bar's actions keep their words where all six fit, and show their symbols where they don't.
     private var footWordsFit: Bool { barRoom >= footWidth + 64 }
 
     @ViewBuilder
     private var tabContent: some View {
         switch tab {
         case .pages:
-            PageGrid(session: session, selection: $selection, landings: landings, open: open, delete: { pendingDelete = $0 },
-                     tag: { tagging = .page($0) })
+            PageGrid(session: session, selection: $selection, landings: landings, open: open)
                 .safeAreaInset(edge: .top, spacing: 0) { if !goToFitsBar, !selecting { goToRow } }
         case .bookmarks: NotebookBookmarks(session: session, open: open)
         case .contents: NotebookContents(session: session, folds: $folds, open: open)
+        case .subpages: SubpageTree(session: session, open: open)
         }
     }
 
@@ -85,9 +93,9 @@ struct PageNavigator: View {
                 var fresh = OutlineFolds(entries)
                 if let here = fresh.entry(holding: currentPage, places: document.places) { fresh.open(to: here) }
                 folds = fresh
-                if entries.isEmpty, tab == .contents { tab = .pages }
             }
             .legacyOnChange(of: tab) { _, _ in selection = nil }
+            .legacyOnChange(of: hasSubpages) { _, has in if !has, tab == .subpages { tab = .pages } }
             .legacyOnChange(of: pageIDs) { _, ids in selection?.keep(only: ids) }
             .legacyOnChange(of: selecting, initial: true) { _, on in if on, document.isReadOnly { selection = nil } }
             .navigationTitle(Text(document.pageCountText))
@@ -98,6 +106,7 @@ struct PageNavigator: View {
                     PageSelectionTopBar(count: selection.count, everything: everyPageSelected, words: selectAllFitsBar,
                                         selectAll: { animated { self.selection?.selectAll(pageIDs) } },
                                         deselectAll: { animated { self.selection?.clear() } },
+                                        invert: { animated { self.selection?.invert(in: pageIDs) } },
                                         done: endSelection, doneWidth: { doneWidth = $0 })
                 } else {
                     browsingBar
@@ -108,19 +117,28 @@ struct PageNavigator: View {
                     PageSelectionFootBar(count: selection.count, pageCount: document.pages.count, words: footWordsFit, isDuplicating: duplicating,
                                          move: movePicked, duplicate: duplicatePicked,
                                          tag: { tagging = .pages(picked()) },
+                                         export: exportPicked,
+                                         insertBefore: { insertBesidePicked(before: true) },
+                                         insertAfter: { insertBesidePicked(before: false) },
+                                         bookmark: picked().count == 1 ? toggleBookmarkPicked : nil,
+                                         bookmarked: picked().first.flatMap { id in
+                                             document.pages.first { $0.id == id }?.bookmark
+                                         } != nil,
+                                         makeSubpages: canMakeSubpages ? makePickedSubpages : nil,
+                                         promote: picked().contains(where: { id in
+                                             document.pages.first { $0.id == id }?.owlParentID != nil
+                                         }) ? promotePicked : nil,
                                          delete: { confirmingDelete = true })
                 }
-            }
-            .notice("Delete this page?", isPresented: Binding(isPresent: $pendingDelete),
-                    message: Text("You can undo this.")) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete Page", role: .destructive) { if let pendingDelete { document.removePages([pendingDelete]) } }
             }
             .notice(deleteTitle, isPresented: $confirmingDelete, message: deleteMessage) {
                 Button("Cancel", role: .cancel) {}
                 Button(role: .destructive, action: deletePicked) {
                     (selection?.count ?? 0) == 1 ? Text("Delete Page") : Text("Delete Pages")
                 }
+            }
+            .sheet(item: $exportJob) { job in
+                ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels()
             }
             .sheet(item: $tagging, onDismiss: { if selecting { endSelection() } }) { target in
                 EditorTagSheet(document: document, target: target)
@@ -138,6 +156,24 @@ struct PageNavigator: View {
         ToolbarItem(placement: .confirmationAction) {
             HStack(spacing: Space.x2) {
                 if tab == .pages {
+                    Button { listLayout.toggle() } label: {
+                        Label(listLayout ? "Grid" : "List",
+                              systemImage: listLayout ? "square.grid.2x2" : "list.bullet")
+                    }
+                    .buttonStyle(.plateIcon)
+                    .accessibilityHint(Text(listLayout ? "Shows pages as a grid of thumbnails"
+                                                       : "Shows pages as a list"))
+                    .accessibilityIdentifier("navigator.layout")
+                    Button {
+                        animated { selection = PageSelection() }
+                    } label: {
+                        Label("Select", systemImage: "checkmark.rectangle.portrait")
+                    }
+                    .buttonStyle(.owlLuna(.secondary, inBar: true))
+                    .labelStyle(.titleOnly)
+                    .disabled(document.isReadOnly)
+                    .accessibilityHint(Text("Selects pages to move, duplicate, export or delete together. Holding a page also starts selecting."))
+                    .accessibilityIdentifier("navigator.select")
                     Button { session.addPage(after: document.pages.count - 1) } label: {
                         Label("Add Page", systemImage: "plus")
                     }
@@ -191,6 +227,7 @@ struct PageNavigator: View {
             case .pages: Text("Pages")
             case .bookmarks: Text("Bookmarks")
             case .contents: Text("Contents")
+            case .subpages: Text("Sub-pages")
             }
         }
     }
@@ -303,6 +340,51 @@ struct PageNavigator: View {
     }
 
     private var deleteMessage: Text {
-        everyPageSelected ? Text("The notebook will keep one blank page. You can undo this.") : Text("You can undo this.")
+        everyPageSelected
+            ? Text("The pages go with their ink and objects, and the notebook keeps one blank page. You can undo this.")
+            : Text("The pages go with their ink and objects. You can undo this.")
+    }
+
+    /// Only the ticked pages leave, in notebook order; links to pages left behind keep their look
+    /// and stop jumping, which the export sheet counts and says.
+    private func exportPicked(_ format: ExportJob.Format) {
+        let ids = Set(picked())
+        guard !ids.isEmpty else { return }
+        exportJob = ExportJob(document: document, format: format,
+                              pages: document.pages.filter { ids.contains($0.id) })
+    }
+
+    private func insertBesidePicked(before: Bool) {
+        let ids = picked()
+        guard let first = ids.first, let last = ids.last,
+              let firstIndex = document.index(of: first),
+              let lastIndex = document.index(of: last) else { return }
+        if before { session.addPage(before: firstIndex) } else { session.addPage(after: lastIndex) }
+        endSelection()
+    }
+
+    private func toggleBookmarkPicked() {
+        guard let id = picked().first,
+              let page = document.pages.first(where: { $0.id == id }) else { return }
+        document.setBookmark(page.bookmark == nil ? "" : nil, forPage: id)
+    }
+
+    /// The page on show can adopt the ticked pages unless it is one of them.
+    private var canMakeSubpages: Bool {
+        guard document.pages.indices.contains(currentPage) else { return false }
+        return !picked().contains(document.pages[currentPage].id)
+    }
+
+    private func makePickedSubpages() {
+        guard document.pages.indices.contains(currentPage) else { return }
+        document.setParent(of: picked(), to: document.pages[currentPage].id,
+                           actionName: String(localized: "Make Sub-pages"))
+        endSelection()
+    }
+
+    private func promotePicked() {
+        document.setParent(of: picked(), to: nil,
+                           actionName: String(localized: "Move to Top Level"))
+        endSelection()
     }
 }

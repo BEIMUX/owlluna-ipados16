@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Corner resize for the floating video window: a visible bracket
-/// handle with a large hot zone at each corner of the video area.
-/// Dragging scales the width (height follows at 16:9 through the
-/// panel layout); the opposite edge stays anchored, so left corners
-/// move the origin and top corners move it vertically.
+/// Corner resize for the floating video window: an invisible hot
+/// zone at each corner of the video area (no bracket is drawn; the
+/// user asked for no visible corner frames). Dragging scales the
+/// width (height follows at 16:9 through the panel layout); the
+/// opposite edge stays anchored, so left corners move the origin
+/// and top corners move it vertically.
 enum OwlVideoCorner: CaseIterable {
     case topLeft, topRight, bottomLeft, bottomRight
 
@@ -61,29 +62,12 @@ struct OwlVideoCornerHandle: View {
     let corner: OwlVideoCorner
 
     var body: some View {
-        bracket
+        // Touch zone only: nothing is drawn over the picture, neither
+        // at rest nor while dragging. Color.clear plus an explicit
+        // content shape keeps the full 40x40 corner draggable.
+        Color.clear
             .frame(width: 40, height: 40)
             .contentShape(Rectangle())
             .accessibilityLabel(corner.accessibilityLabel)
-    }
-
-    /// An L bracket hugging the corner, readable over bright video.
-    private var bracket: some View {
-        Canvas { context, size in
-            let inset: CGFloat = 5
-            let arm: CGFloat = 15
-            let x0 = corner.isLeft ? inset : size.width - inset
-            let x1 = corner.isLeft ? inset + arm : size.width - inset - arm
-            let y0 = corner.isTop ? inset : size.height - inset
-            let y1 = corner.isTop ? inset + arm : size.height - inset - arm
-            var path = Path()
-            path.move(to: CGPoint(x: x1, y: y0))
-            path.addLine(to: CGPoint(x: x0, y: y0))
-            path.addLine(to: CGPoint(x: x0, y: y1))
-            context.stroke(path, with: .color(.black.opacity(0.55)),
-                           style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-            context.stroke(path, with: .color(.white.opacity(0.95)),
-                           style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-        }
     }
 }

@@ -16,22 +16,46 @@ enum OwlTrayPlacement {
         case floating(x: Double, y: Double)
     }
 
-    /// The top is an actual toolbar drop target. The remaining edges may
-    /// be used as docks too, but dropping inside the page stays where it is.
-    static func landing(finger: CGPoint, movingCentre: CGPoint, room: CGSize) -> Landing? {
-        guard let nearest = snap(finger: finger, movingCentre: movingCentre, room: room) else { return nil }
-        if finger.y <= min(46, room.height * 0.2) {
-            return .edge(.top, along: Double(movingCentre.x - room.width / 2))
+    /// Every bar and floating panel lands the same way: on release it
+    /// snaps flush to whichever of the four edges its own frame is
+    /// nearest, keeping the along-edge place it was let go at. The
+    /// finger only validates the drop; a grip at either end of a long
+    /// bar must not pull the bar to a side its frame is far from.
+    /// (`bar` is the moving frame; callers that do not know it yet get
+    /// the centre's nearest edge, which is the same rule for a point.)
+    static func landing(finger: CGPoint, movingCentre: CGPoint, room: CGSize,
+                        bar: CGSize = .zero) -> Landing? {
+        guard finger.x.isFinite, finger.y.isFinite,
+              let nearest = nearestEdge(movingCentre: movingCentre, room: room, bar: bar) else { return nil }
+        return .edge(nearest.edge, along: nearest.along)
+    }
+
+    /// The edge the moving frame is nearest, measured frame-edge to
+    /// room-edge, and where along that edge its centre stands.
+    static func nearestEdge(movingCentre: CGPoint, room: CGSize, bar: CGSize = .zero) -> (edge: Edge, along: Double)? {
+        guard room.width > 0, room.height > 0,
+              movingCentre.x.isFinite, movingCentre.y.isFinite else { return nil }
+        let halfWidth = min(room.width / 2, max(0, bar.width / 2))
+        let halfHeight = min(room.height / 2, max(0, bar.height / 2))
+        let gaps: [(Edge, CGFloat)] = [
+            (.top, movingCentre.y - halfHeight), (.bottom, room.height - movingCentre.y - halfHeight),
+            (.leading, movingCentre.x - halfWidth), (.trailing, room.width - movingCentre.x - halfWidth)
+        ]
+        guard let (edge, _) = gaps.min(by: { $0.1 < $1.1 }) else { return nil }
+        let along = edge.horizontal ? movingCentre.x - room.width / 2 : movingCentre.y - room.height / 2
+        return (edge, Double(along))
+    }
+
+    /// The centre after snapping flush (no gap) to the nearest edge,
+    /// along-edge position preserved. `inset` is only for standing on
+    /// another docked surface (the zoom strip, a second lane), never
+    /// a decorative gap from the edge itself.
+    static func snappedCentre(movingCentre: CGPoint, room: CGSize, bar: CGSize,
+                              inset: CGFloat = 0) -> CGPoint {
+        guard let nearest = nearestEdge(movingCentre: movingCentre, room: room, bar: bar) else {
+            return bounded(movingCentre, room: room, bar: bar)
         }
-        let atSide: Bool = switch nearest.edge {
-        case .top: false
-        case .bottom: room.height - finger.y <= 18
-        case .leading: finger.x <= 18
-        case .trailing: room.width - finger.x <= 18
-        }
-        if atSide { return .edge(nearest.edge, along: nearest.along) }
-        return .floating(x: Double(min(max(movingCentre.x / room.width, 0), 1)),
-                         y: Double(min(max(movingCentre.y / room.height, 0), 1)))
+        return centre(edge: nearest.edge, along: nearest.along, room: room, bar: bar, inset: inset)
     }
 
     /// Store a fraction of the pane so the bar stays usable after rotation

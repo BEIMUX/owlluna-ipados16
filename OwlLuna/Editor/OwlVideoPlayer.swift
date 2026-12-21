@@ -64,7 +64,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
     private var linkSeconds: Int {
         let value = pendingSeek ?? ((isYouTube && position == 0 && !everReady) ? youtubeRequestedStart : position)
-        return value.isFinite ? Int(min(315_360_000, max(0, value))) : 0
+        // Floor (F08): a 201.8 s mark requests t=201, not t=202.
+        return OwlVideoTime.startSecond(seconds: value)
     }
     fileprivate var youTubeLink: URL? {
         guard case .youtube(let id, let list, let index)? = target else { return nil }
@@ -83,6 +84,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// Watch page hit a login/bot wall: offer the Safari sheet.
     @Published private(set) var youtubeNeedsSafari = false
     private var youtubeRequestedStart: Double = 0
+    /// When the current YouTube route started loading, whether it
+    /// ever actually played, and whether the stall degrader already
+    /// fired for this video (never degrade twice / loop).
+    private var youtubeRouteSince = Date()
+    private var youtubeEverPlayed = false
+    private var youtubeAutoDegraded = false
 
     private enum Kind { case av, bilibili, youtube }
     private var kind: Kind = .av
@@ -159,7 +166,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     // MARK: Open / close
 
     func open(target: OwlPlaybackTarget, title: String, at seconds: Double? = nil,
-              autoplay: Bool = true, bilibiliOriginal: Bool? = nil) {
+              autoplay: Bool = true, bilibiliOriginal: Bool? = nil,
+              initialRate: Double? = nil) {
         let original: Bool
         if case .bilibili = target {
             original = bilibiliOriginal ?? UserDefaults.standard.bool(forKey: "owlVideo.bilibiliOriginal")
@@ -177,7 +185,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         case .youtube: newKind = .youtube
         }
         // Keep the chosen speed across episode switches.
-        let keptRate = isOpen ? rate : 1
+        // Reopening after 关闭浮窗 restores the saved rate (F05);
+        // switching episodes while open keeps the live one.
+        let keptRate = isOpen ? rate : (initialRate.flatMap {
+            [0.5, 0.75, 1, 1.25, 1.5, 2].contains($0) ? $0 : nil
+        } ?? 1)
         let reuseWeb = isOpen && isWeb && webView != nil && kind == newKind
             && newKind != .av && showsBilibiliOriginal == original && !youtubeDirect
         if reuseWeb {
@@ -247,6 +259,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             youtubeRoute = .iframe
             youtubeCanTryDirect = false
             youtubeNeedsSafari = false
+            youtubeRouteSince = .now
+            youtubeEverPlayed = false
+            youtubeAutoDegraded = false
             resetWebCaptions()
             youtubeRequestedStart = pendingSeek ?? 0
             if reuseWeb { loadWebPage(startAt: pendingSeek) } else { openWeb() }
@@ -480,6 +495,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         youtubeCanTryDirect = false
         youtubeNeedsSafari = false
         youtubeRequestedStart = 0
+        youtubeEverPlayed = false
+        youtubeAutoDegraded = false
         showsBilibiliOriginal = false
         target = nil
         kind = .av
@@ -516,7 +533,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     private func loadWebPage(startAt seconds: Double?) {
         guard let view = webView, let target else { return }
-        let start = seconds.map { Int($0.rounded()) } ?? 0
+        // Floor, never round (F08): 201.8 -> t=201 / start=201.
+        let start = seconds.map { OwlVideoTime.startSecond(seconds: $0) } ?? 0
         switch target {
         case .bilibili(let bvid, let episode):
             guard let url = OwlBilibiliEmbed.watchURL(bvid: bvid, episode: episode, start: start) else { return }
@@ -527,6 +545,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             view.load(URLRequest(url: url))
         case .youtube(let videoID, let playlistID, let index):
             youtubePageToken = UUID()
+            youtubeRouteSince = .now
             view.scrollView.isScrollEnabled = youtubeRoute == .watch
             if youtubeRoute == .watch {
                 // Fallback only (author disabled embedding, or the user
@@ -565,6 +584,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         else { return }
         var request = URLRequest(url: url)
         request.setValue(origin.absoluteString, forHTTPHeaderField: "Referer")
+        view.customUserAgent = nil
+        view.scrollView.isScrollEnabled = false
+        youtubeRouteSince = .now
         youtubeRoute = .direct
         youtubeCanTryDirect = false
         pendingSeek = nil
@@ -579,9 +601,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// watch page in the same persistent cookie jar before giving up to
     /// the Safari sheet / external app.
     fileprivate func tryWatchYouTube(reason: String? = nil) {
-        guard isOpen, isYouTube, youtubeRoute == .iframe, webView != nil else { return }
+        guard isOpen, isYouTube, youtubeRoute != .watch, webView != nil else { return }
         youtubeRoute = .watch
-        playIntent = playIntent || playing
+        playIntent = true
         ready = false
         everReady = false
         playing = false
@@ -673,7 +695,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         info.scheme = "https"
         info.host = "m.youtube.com"
         info.path = "/watch"
-        var items = [URLQueryItem(name: "v", value: videoID)]
+        // m.youtube.com + a mobile UA on purpose: the desktop watch
+        // page is the one that answers LOGIN_REQUIRED to an
+        // unrecognised session (verified from a datacentre egress;
+        // the iPad's own network may differ). hl keeps the UI and
+        // caption menus in Chinese.
+        var items = [URLQueryItem(name: "v", value: videoID),
+                     URLQueryItem(name: "hl", value: "zh-Hans")]
         if let playlistID {
             items.append(URLQueryItem(name: "list", value: playlistID))
             items.append(URLQueryItem(name: "index", value: String(max(1, index))))
@@ -698,6 +726,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             needsTapToPlay = false
             playAttempts = 0
             lastPlayAttempt = nil
+            // A late manual play gets a fresh stall window; without
+            // this the degrader would fire on the next poll before
+            // playback has a chance to start.
+            if isYouTube, youtubeRoute == .iframe, !youtubeEverPlayed {
+                youtubeRouteSince = .now
+            }
             if ended, !isWeb {
                 ended = false
                 seek(to: 0)
@@ -799,7 +833,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             let token = loadToken
             let turningOn = captionOn != true
             let result = await youtubeJS(turningOn
-                ? "s.captionsWanted = true; try { p.loadModule('captions'); } catch (_) {} try { p.setOption('captions', 'track', {languageCode: 'zh-Hans'}); } catch (_) {} return true"
+                ? "s.captionsWanted = true; s.captionAttempts = 0; if (s.pickCaptions) s.pickCaptions(); return true"
                 : "s.captionsWanted = false; try { p.unloadModule('captions'); } catch (_) {} return true")
             guard token == loadToken, isOpen else { return }
             if result != nil {
@@ -1303,16 +1337,47 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         return seconds.isFinite && seconds >= 0 ? seconds : nil
     }
 
+    /// Pause point + rate to restore when this source is reopened after
+    /// the floating window closes (F05). Nil at the very start or once
+    /// the part has finished, so a finished video restarts cleanly.
+    func resumeSnapshot() -> (seconds: Double, rate: Double)? {
+        guard isOpen else { return nil }
+        let seconds = pendingSeek ?? position
+        guard seconds.isFinite, seconds > 1 else { return nil }
+        if let duration, duration > 0, seconds >= duration - 0.5 { return nil }
+        return (seconds, rate)
+    }
+
+    /// Synchronous media time for the native player, read in the button
+    /// action itself so 记时间点/截图 freeze the click instant instead of
+    /// whenever the async work happens to run (F06/F07). Web players have
+    /// no synchronous clock; nil there means "ask via currentTime()".
+    func immediateTime() -> Double? {
+        guard isOpen, !isWeb, !isSeeking,
+              localPlayer.currentItem?.status == .readyToPlay else { return nil }
+        if let segmented = segmentedPosition() { return segmented }
+        let seconds = localPlayer.currentTime().seconds
+        return seconds.isFinite && seconds >= 0 ? seconds : nil
+    }
+
     // MARK: Screenshot
 
     struct CapturedFrame {
         let image: UIImage
+        /// Moment the user asked for (the frozen click time).
         let seconds: Double
+        /// Actual frame the image came from, when the source reports it
+        /// (local decode, canvas sample). Stored beside the click ms;
+        /// the jump target stays `seconds` (F07).
+        let frameSeconds: Double?
     }
 
-    /// Capture the actual frame and the captions visible at that sample,
-    /// then draw only those captions onto the still (no player chrome).
-    func captureFrame() async -> CapturedFrame? {
+    /// Capture the frame at the frozen click moment `targetSeconds`
+    /// (nil = read the clock now, legacy callers) and the captions for
+    /// that moment, then draw only those captions onto the still (no
+    /// player chrome). The returned click time is the frozen one even
+    /// when extraction finishes seconds later at 2x (F06/F07).
+    func captureFrame(at targetSeconds: Double? = nil) async -> CapturedFrame? {
         let token = loadToken
         guard isOpen else { return nil }
         lastCaptureDiagnostic = nil
@@ -1325,7 +1390,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             // check (bottom caption band excluded) keeps a protected
             // black layer with white captions from passing as a shot.
             if let shot = await webSnapshotCapture(), token == loadToken {
-                return shot
+                return CapturedFrame(image: shot.image,
+                                     seconds: targetSeconds ?? shot.seconds,
+                                     frameSeconds: shot.frameSeconds ?? shot.seconds)
             }
             lastCaptureDiagnostic = "暂时截不到 YouTube 画面（可能是黑屏保护），时间点仍可记录"
             return nil
@@ -1342,25 +1409,29 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     lastCaptureDiagnostic = "所选字幕还没有载入"
                     return nil
                 }
-                let caption = captionTimeline?.text(at: sample.seconds) ?? sample.caption
+                let frozen = targetSeconds ?? sample.seconds
+                let caption = captionTimeline?.text(at: frozen) ?? sample.caption
                 if let raw = sample.image, !Self.isMostlyBlack(raw) {
                     return CapturedFrame(image: Self.renderCaption(caption, on: raw),
-                                         seconds: sample.seconds)
+                                         seconds: frozen, frameSeconds: sample.seconds)
                 }
                 // Canvas was tainted (cross-origin) or drew the protected
                 // black layer. The MP4 segment is a decoded file frame,
                 // so accept it even if the scene itself is dark.
                 if let raw = await bilibiliMP4Frame(bvid: bvid, episode: episode,
-                                                    seconds: sample.seconds),
+                                                    seconds: frozen),
                    token == loadToken {
-                    return CapturedFrame(image: Self.renderCaption(caption, on: raw),
-                                         seconds: sample.seconds)
+                    return CapturedFrame(image: Self.renderCaption(caption, on: raw.image),
+                                         seconds: frozen,
+                                         frameSeconds: raw.frameSeconds ?? frozen)
                 }
                 guard token == loadToken else { return nil }
             }
             // Last resort: the visible surface, strict black check only.
             if let shot = await webSnapshotCapture(), token == loadToken {
-                return shot
+                return CapturedFrame(image: shot.image,
+                                     seconds: targetSeconds ?? shot.seconds,
+                                     frameSeconds: shot.frameSeconds ?? shot.seconds)
             }
             if token == loadToken {
                 lastCaptureDiagnostic = "暂时截不到 B 站画面（视频层黑屏且 MP4 抽帧失败），时间点仍可记录"
@@ -1369,10 +1440,19 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
 
         guard let item = localPlayer.currentItem, item.status == .readyToPlay else { return nil }
-        let within = item.currentTime().seconds
-        guard within.isFinite, within >= 0 else { return nil }
         let index = segmentItems.firstIndex(where: { $0 === item })
-        let seconds = within + (index.map(segmentStart) ?? 0)
+        // Frozen click moment mapped into the current segment; without
+        // one, the item clock now. Never the completion-time clock.
+        let seconds: Double
+        let within: Double
+        if let targetSeconds, targetSeconds.isFinite, targetSeconds >= 0 {
+            seconds = targetSeconds
+            within = max(0, targetSeconds - (index.map(segmentStart) ?? 0))
+        } else {
+            within = item.currentTime().seconds
+            guard within.isFinite, within >= 0 else { return nil }
+            seconds = within + (index.map(segmentStart) ?? 0)
+        }
         guard selectedCaptionID == nil || (!captionLoading && captionTimeline != nil) else {
             lastCaptureDiagnostic = "所选字幕还没有载入"
             return nil
@@ -1380,13 +1460,30 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         let caption = captionTimeline?.text(at: seconds)
         // A decoded AVAsset frame is real even when the scene is dark,
         // so no black check here; only fall back when extraction fails.
-        if let image = await assetFrame(item.asset, at: within), token == loadToken {
-            return CapturedFrame(image: Self.renderCaption(caption, on: image), seconds: seconds)
+        // Local files extract exact-frame; streamed segments get the
+        // one-frame tolerance (see assetFrame).
+        let exact: Bool
+        if let target, case .local = target { exact = true } else { exact = false }
+        // If playback crossed a segment boundary after the click, the
+        // current item no longer holds the frozen frame; the MP4
+        // segment fallback below maps the frozen time correctly.
+        let frozenInCurrentSegment = segments.isEmpty || index.map {
+            seconds >= segmentStart($0)
+                && (segments[$0].seconds <= 0 || seconds < segmentStart($0) + segments[$0].seconds)
+        } ?? true
+        if frozenInCurrentSegment,
+           let frame = await assetFrame(item.asset, at: within, exact: exact), token == loadToken {
+            return CapturedFrame(image: Self.renderCaption(caption, on: frame.image),
+                                 seconds: seconds,
+                                 frameSeconds: (frame.frameSeconds ?? within)
+                                     + (index.map(segmentStart) ?? 0))
         }
         if let target, case .bilibili(let bvid, let episode) = target,
-           let image = await bilibiliMP4Frame(bvid: bvid, episode: episode, seconds: seconds),
+           let frame = await bilibiliMP4Frame(bvid: bvid, episode: episode, seconds: seconds),
            token == loadToken {
-            return CapturedFrame(image: Self.renderCaption(caption, on: image), seconds: seconds)
+            return CapturedFrame(image: Self.renderCaption(caption, on: frame.image),
+                                 seconds: seconds,
+                                 frameSeconds: frame.frameSeconds ?? seconds)
         }
         if token == loadToken { lastCaptureDiagnostic = "没能从当前视频帧截图" }
         return nil
@@ -1428,7 +1525,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         guard !Self.isMostlyBlack(image) else { return nil }
         // IFrame route: the <video> is cross-origin, so the timestamp
         // comes from the API poll instead of the element.
-        return CapturedFrame(image: image, seconds: rawSeconds >= 0 ? rawSeconds : position)
+        let sampled = rawSeconds >= 0 ? rawSeconds : position
+        return CapturedFrame(image: image, seconds: sampled, frameSeconds: sampled)
     }
 
     /// Is this web-layer image just the protected black video layer?
@@ -1462,7 +1560,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// Frame from the plain-MP4 (playurl) form at `seconds`, for when
     /// the web video layer cannot be captured. Reuses the native
     /// player's already-fetched segments when they are loaded.
-    private func bilibiliMP4Frame(bvid: String, episode: Int, seconds: Double) async -> UIImage? {
+    private func bilibiliMP4Frame(bvid: String, episode: Int, seconds: Double) async -> (image: UIImage, frameSeconds: Double?)? {
         let segment: (url: URL, offset: Double)?
         if !segments.isEmpty {
             var start = 0.0
@@ -1490,7 +1588,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 "User-Agent": Self.safariUA
             ]
         ])
-        return await assetFrame(asset, at: segment.offset)
+        guard let frame = await assetFrame(asset, at: segment.offset, exact: false) else { return nil }
+        // Map the in-segment actual frame back to whole-part time.
+        let frameSeconds = frame.frameSeconds.map { seconds - segment.offset + $0 }
+        return (frame.image, frameSeconds)
     }
 
     private struct WebCaptureSample {
@@ -1602,13 +1703,29 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
     }
 
-    /// Route 2: frame-extract the plain MP4 at `seconds`, with a timeout so
-    /// a stuck CDN request cannot leave 截图 hanging forever.
-    private func assetFrame(_ asset: AVAsset, at seconds: Double) async -> UIImage? {
+    /// Frame-extract at `seconds`, reporting the actual frame time the
+    /// generator landed on (F07). Local files (`exact`) ask for the
+    /// exact frame first (zero tolerance), then one 30 fps frame of
+    /// slack; streamed segments start at that one-frame slack. The old
+    /// +-0.3 s window could land nine frames away from the click.
+    /// A timeout keeps a stuck CDN request from hanging 截图 forever.
+    private func assetFrame(_ asset: AVAsset, at seconds: Double,
+                            exact: Bool) async -> (image: UIImage, frameSeconds: Double?)? {
+        let tolerances: [Double] = exact ? [0, 1.0 / 30.0] : [1.0 / 30.0, 0.1]
+        for tolerance in tolerances {
+            if let frame = await assetFrameOnce(asset, at: seconds, tolerance: tolerance) {
+                return frame
+            }
+        }
+        return nil
+    }
+
+    private func assetFrameOnce(_ asset: AVAsset, at seconds: Double,
+                                tolerance: Double) async -> (image: UIImage, frameSeconds: Double?)? {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 1600, height: 1600)
-        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.3, preferredTimescale: 600)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = gen.requestedTimeToleranceBefore
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         return await withCheckedContinuation { cont in
@@ -1617,8 +1734,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 gen.cancelAllCGImageGeneration()
                 gate.resume(nil)
             }
-            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cg, _, result, _ in
-                gate.resume(result == .succeeded ? cg.map { UIImage(cgImage: $0) } : nil)
+            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cg, actual, result, _ in
+                guard result == .succeeded, let cg else { gate.resume(nil); return }
+                let frameSeconds = actual.seconds.isFinite && actual.seconds >= 0
+                    ? actual.seconds : nil
+                gate.resume((UIImage(cgImage: cg), frameSeconds))
             }
         }
     }
@@ -1626,16 +1746,16 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// One-shot continuation guard for the timeout race above.
     private final class CaptureGate: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<UIImage?, Never>?
-        init(_ continuation: CheckedContinuation<UIImage?, Never>) {
+        private var continuation: CheckedContinuation<(image: UIImage, frameSeconds: Double?)?, Never>?
+        init(_ continuation: CheckedContinuation<(image: UIImage, frameSeconds: Double?)?, Never>) {
             self.continuation = continuation
         }
-        func resume(_ image: UIImage?) {
+        func resume(_ frame: (image: UIImage, frameSeconds: Double?)?) {
             lock.lock()
             let cont = continuation
             continuation = nil
             lock.unlock()
-            cont?.resume(returning: image)
+            cont?.resume(returning: frame)
         }
     }
 
@@ -1796,7 +1916,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     if (!p || !s.ready) return {ready: false, error: s.error || 0,
                       tapRequired: !!s.userGestureRequired, time: 0, duration: 0,
                       playing: false, ended: false, rate: 1, total: 0, index: -1,
-                      caption: -1, videoID: null};
+                      state: -1, caption: -1, videoID: null};
                     const state = p.getPlayerState();
                     let caption = -1;
                     try {
@@ -1811,7 +1931,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                       rate: p.getPlaybackRate() || 1,
                       total: playlist ? playlist.length : 0,
                       index: p.getPlaylistIndex ? p.getPlaylistIndex() : -1,
-                      caption: caption,
+                      caption: caption, state: state,
                       videoID: data && data.video_id ? data.video_id : null,
                       tapRequired: !!s.userGestureRequired && state !== 1};
                     """) as? [String: Any]
@@ -1834,6 +1954,26 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     }
                     return
                 }
+                if (object?["playing"] as? Bool) == true { youtubeEverPlayed = true }
+                // A sign-in / bot wall inside the embed reports no
+                // error code and its sign-in button cannot complete
+                // in a framed page, so waiting (or tapping) never
+                // fixes it. Degrade once to the watch page: same
+                // persistent cookie jar, top-level sign-in, and the
+                // time-point / caption bridges keep working there.
+                if OwlYouTubeEmbed.shouldDegradeToWatch(
+                    elapsed: Date().timeIntervalSince(youtubeRouteSince),
+                    ready: (object?["ready"] as? Bool) == true,
+                    everPlayed: youtubeEverPlayed,
+                    playing: (object?["playing"] as? Bool) == true,
+                    playIntent: playIntent,
+                    playerState: (object?["state"] as? NSNumber)?.intValue ?? -1,
+                    duration: object?["duration"] as? Double ?? 0,
+                    alreadyDegraded: youtubeAutoDegraded) {
+                    youtubeAutoDegraded = true
+                    tryWatchYouTube(reason: "内嵌播放器一直没开始播放（可能是登录墙），已切到 YouTube 原网页试播；可点画面内「登录」登录一次，或用 Safari 打开。")
+                    return
+                }
                 if (object?["tapRequired"] as? Bool) == true, !playIntent || playAttempts >= 6 {
                     publishIfDifferent(\.needsTapToPlay, true)
                 }
@@ -1854,6 +1994,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.needsTapToPlay, false)
                 publishIfDifferent(\.error, "YouTube 需要先在画面内确认同意或登录，确认后会自动继续播放。也可以用「Safari 打开」登录播放（不能记录时间点）。")
                 publishIfDifferent(\.youtubeNeedsSafari, true)
+                playIntent = true
+                playAttempts = 0
                 return
             }
             if !ready, let view = webView,
@@ -1863,8 +2005,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.youtubeNeedsSafari, true)
                 publishIfDifferent(\.ready, false)
                 publishIfDifferent(\.needsTapToPlay, false)
-                playIntent = false
-                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可用「Safari 打开」登录播放，此模式不能记录时间点；或换网络后点「返回内嵌播放器」重试。")
+                // Keep playIntent: after an in-page login the page
+                // returns here and should start on its own.
+                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可先点画面内的「登录」在浮窗里登录一次，登录后原网页可播且能记时间点；登不了再用「Safari 打开」（不能记录时间点），或换网络后点「返回内嵌播放器」重试。")
                 return
             }
             object = await run(bili: "return null", yt: """
@@ -1886,8 +2029,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.youtubeNeedsSafari, true)
                 publishIfDifferent(\.ready, false)
                 publishIfDifferent(\.needsTapToPlay, false)
-                playIntent = false
-                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可用「Safari 打开」登录播放，此模式不能记录时间点；或换网络后点「返回内嵌播放器」重试。")
+                // Keep playIntent: after an in-page login the page
+                // returns here and should start on its own.
+                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可先点画面内的「登录」在浮窗里登录一次，登录后原网页可播且能记时间点；登不了再用「Safari 打开」（不能记录时间点），或换网络后点「返回内嵌播放器」重试。")
                 return
             }
             if let code = (object?["error"] as? NSNumber)?.intValue, code != 0 {
@@ -1972,10 +2116,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if !everReady {
                 let waited = Date().timeIntervalSince(openDate)
                 if waited > 15, error == nil {
-                    if isYouTube { publishIfDifferent(\.youtubeCanTryDirect, true) }
+                    if isYouTube, youtubeRoute == .iframe {
+                        publishIfDifferent(\.youtubeCanTryDirect, true)
+                    }
                     error = kind == .bilibili
                         ? "B 站播放器还未就绪。可直接点画面播放，或在 B 站打开。"
-                        : "YouTube 内嵌播放器还未就绪（可能是登录墙或网络）。可点画面播放、切到原网页试播，或用 Safari 打开。"
+                        : youtubeRoute == .watch
+                            ? "YouTube 原网页还未就绪（可能是登录墙或网络）。可点画面内「登录」登录一次，或用 Safari 打开（不能记录时间点）。"
+                            : "YouTube 内嵌播放器还未就绪（可能是登录墙或网络）。可点画面播放、切到原网页试播，或用 Safari 打开。"
                 }
             }
         }
@@ -2127,23 +2275,15 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 return
             }
             if self.isYouTube {
-                let youtubeHosts = ["youtube.com", "www.youtube.com", "m.youtube.com",
-                                    "music.youtube.com", "consent.youtube.com",
-                                    "youtube-nocookie.com", "www.youtube-nocookie.com",
-                                    "youtu.be"]
-                // Consent and sign-in are part of reaching the watch
-                // page; the user confirms them in the picture.
-                let gateHosts = ["consent.google.com", "accounts.google.com"]
-                if youtubeHosts.contains(host) || gateHosts.contains(host) {
-                    decisionHandler(.allow)
-                    return
-                }
-                if let appOrigin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
-                   host == appOrigin.host, url.path.isEmpty || url.path == "/" {
-                    decisionHandler(.allow)
-                    return
-                }
-                decisionHandler(.cancel)
+                // YouTube plus the consent / sign-in round-trip; the
+                // user confirms those in the picture. The local
+                // IFrame page's bundle-ID origin root is allowed so
+                // loadHTMLString itself is not cancelled.
+                let appOriginHost = OwlYouTubeEmbed
+                    .origin(bundleID: Bundle.main.bundleIdentifier)?.host
+                decisionHandler(OwlYouTubeEmbed.allowsMainFrame(
+                    host: host, appOriginHost: appOriginHost, path: url.path)
+                    ? .allow : .cancel)
                 return
             }
             // Bilibili login may round-trip through passport; the watch
@@ -2420,6 +2560,8 @@ struct OwlVideoFloatingPlayer: View {
     var onShowList: () -> Void
     var onMark: () -> Void
     var onCapture: () -> Void
+    /// Long-press 记时间点: 手工输入时间点 (F08).
+    var onManualMark: () -> Void = {}
     var onDismiss: () -> Void
     /// Panels anchored directly under their header buttons.
     var showingEpisodes: Binding<Bool> = .constant(false)
@@ -2447,8 +2589,17 @@ struct OwlVideoFloatingPlayer: View {
     @State private var swipe: SwipeState?
     @State private var swipeIndicator: String?
     @State private var showingCaptions = false
+    /// The docked chrome's bottom edge (window Y) and this container's
+    /// top in the window: the float lives in the middle area under both.
+    @Environment(\.panelTopInset) private var dockedFloor
+    @State private var containerTop: CGFloat = 0
+    private var topLimit: CGFloat { fullscreen ? 0 : max(0, dockedFloor - containerTop) }
     @State private var showingSafari = false
     @State private var cornerStart: CornerStart?
+    @State private var controlsHideTask: Task<Void, Never>?
+    /// Screen brightness before the first left-half swipe changed it;
+    /// restored when the player closes / leaves fullscreen (F05).
+    @State private var brightnessBeforeSwipe: Double?
 
     private struct CornerStart {
         var corner: OwlVideoCorner
@@ -2480,6 +2631,7 @@ struct OwlVideoFloatingPlayer: View {
          onShowEpisodes: @escaping () -> Void, onShowList: @escaping () -> Void,
          onMark: @escaping () -> Void, onCapture: @escaping () -> Void,
          onDismiss: @escaping () -> Void, storageKey: String,
+         onManualMark: @escaping () -> Void = {},
          fullscreen: Binding<Bool>,
          showingEpisodes: Binding<Bool> = .constant(false),
          showingList: Binding<Bool> = .constant(false),
@@ -2498,14 +2650,15 @@ struct OwlVideoFloatingPlayer: View {
         self.onShowList = onShowList
         self.onMark = onMark
         self.onCapture = onCapture
+        self.onManualMark = onManualMark
         self.onDismiss = onDismiss
         self.showingEpisodes = showingEpisodes
         self.showingList = showingList
         self.episodesPanel = episodesPanel
         self.listPanel = listPanel
-        _storedX = AppStorage(wrappedValue: 12, "owlVideo.x.\(storageKey)")
+        _storedX = AppStorage(wrappedValue: -1, "owlVideo.x.\(storageKey)")
         _storedY = AppStorage(wrappedValue: 56, "owlVideo.y.\(storageKey)")
-        _storedWidth = AppStorage(wrappedValue: 460, "owlVideo.width.\(storageKey)")
+        _storedWidth = AppStorage(wrappedValue: 448, "owlVideo.width.\(storageKey)")
         _collapsed = AppStorage(wrappedValue: false, "owlVideo.collapsed.\(storageKey)")
     }
 
@@ -2517,6 +2670,7 @@ struct OwlVideoFloatingPlayer: View {
             // No full-screen background or touch surface in floating mode;
             // handwriting continues outside the actual panel.
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { containerTop = $0 }
         .task(id: playback.isOpen) {
             if !playback.isOpen {
                 fullscreen = false
@@ -2537,6 +2691,19 @@ struct OwlVideoFloatingPlayer: View {
         .onChange(of: playback.error) { error in
             showStatus = true
             if error != nil { controlsVisible = true }
+            scheduleControlsHide()
+        }
+        .onChange(of: controlsVisible) { _ in scheduleControlsHide() }
+        .onChange(of: playback.isOpen) { open in
+            if !open { restoreBrightness() }
+        }
+        .onChange(of: fullscreen) { value in
+            if !value { restoreBrightness() }
+            scheduleControlsHide()
+        }
+        .onDisappear {
+            controlsHideTask?.cancel()
+            restoreBrightness()
         }
         .onChange(of: collapsed) { value in
             controlsVisible = false
@@ -2545,7 +2712,10 @@ struct OwlVideoFloatingPlayer: View {
         }
         .onChange(of: showingCaptions) { value in
             if !value { playback.closeWebCaptionMenuIfNeeded() }
+            scheduleControlsHide()
         }
+        .onChange(of: showingEpisodes.wrappedValue) { _ in scheduleControlsHide() }
+        .onChange(of: showingList.wrappedValue) { _ in scheduleControlsHide() }
         .sheet(isPresented: $showingSafari) {
             if let url = playback.youTubeLink {
                 OwlSafariSheet(url: url).ignoresSafeArea()
@@ -2556,6 +2726,28 @@ struct OwlVideoFloatingPlayer: View {
     private func openSafariSheet() {
         playback.pauseForSafariSheet()
         showingSafari = true
+    }
+
+    /// Top strip + centre controls show on tap and收起 after 2.5 s with
+    /// no operation (F05). The bottom row (progress, time, transport)
+    /// is resident and never part of this. Errors and open panels keep
+    /// the strip up so their buttons stay reachable.
+    private func scheduleControlsHide() {
+        controlsHideTask?.cancel()
+        guard controlsVisible, playback.error == nil, !showingCaptions,
+              !showingEpisodes.wrappedValue, !showingList.wrappedValue else { return }
+        controlsHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled, playback.error == nil, !showingCaptions,
+                  !showingEpisodes.wrappedValue, !showingList.wrappedValue else { return }
+            controlsVisible = false
+        }
+    }
+
+    private func restoreBrightness() {
+        guard let brightness = brightnessBeforeSwipe else { return }
+        brightnessBeforeSwipe = nil
+        UIScreen.main.brightness = CGFloat(min(max(brightness, 0), 1))
     }
 
     private var hasStatus: Bool {
@@ -2592,9 +2784,11 @@ struct OwlVideoFloatingPlayer: View {
         var room = max(0, container.height - 40 - minimum)
         let statusVisible = hasStatus && room >= 31
         if statusVisible { room -= 31 }
-        let headerVisible = controlsVisible && room >= 70
-        if headerVisible { room -= 38 }
-        let progressVisible = controlsVisible && !playback.youtubeDirect && room >= 32
+        // Progress + time are resident in the bottom row (F05), not
+        // behind a tap; allocate them before the tap-revealed header.
+        let progressVisible = !playback.youtubeDirect && room >= 32
+        if progressVisible { room -= 32 }
+        let headerVisible = controlsVisible && room >= 38
         let chromeHeight: CGFloat = 40 + (headerVisible ? 38 : 0) + (progressVisible ? 32 : 0) + (statusVisible ? 31 : 0)
         let availableHeight = max(0, container.height - chromeHeight)
         if fullscreen {
@@ -2602,16 +2796,17 @@ struct OwlVideoFloatingPlayer: View {
                                headerVisible: headerVisible, progressVisible: progressVisible, statusVisible: statusVisible)
         }
         if collapsed {
-            let y = min(max(0, liveOrigin?.y ?? CGFloat(storedY)), max(0, container.height - dockHeight))
+            let y = min(max(topLimit, liveOrigin?.y ?? CGFloat(storedY)), max(topLimit, container.height - dockHeight))
             return PanelLayout(width: min(54, container.width), videoHeight: 96, origin: CGPoint(x: 0, y: y), chromeHeight: chromeHeight,
                                headerVisible: false, progressVisible: false, statusVisible: false)
         }
         let width = min(max(liveWidth ?? CGFloat(storedWidth), 286), container.width)
         let videoHeight = min(availableHeight, max(playback.usesUncoveredPlayer ? 200 : 1, width * 9 / 16))
+        let defaultX = storedX < 0 ? container.width - width - 12 : CGFloat(storedX)
         let origin = CGPoint(
-            x: min(max(0, liveOrigin?.x ?? CGFloat(storedX)), max(0, container.width - width)),
-            y: min(max(0, liveOrigin?.y ?? CGFloat(storedY)),
-                   max(0, container.height - videoHeight - chromeHeight)))
+            x: min(max(0, liveOrigin?.x ?? defaultX), max(0, container.width - width)),
+            y: min(max(topLimit, liveOrigin?.y ?? CGFloat(storedY)),
+                   max(topLimit, container.height - videoHeight - chromeHeight)))
         return PanelLayout(width: width, videoHeight: videoHeight, origin: origin, chromeHeight: chromeHeight,
                            headerVisible: headerVisible, progressVisible: progressVisible, statusVisible: statusVisible)
     }
@@ -2665,7 +2860,7 @@ struct OwlVideoFloatingPlayer: View {
         return ZStack {
             videoArea(height: height, showsCaption: true, gestures: OwlVideoPictureGestures(
                 official: playback.usesUncoveredPlayer,
-                onTap: { controlsVisible.toggle() },
+                onTap: { controlsVisible.toggle() }, // 2.5 s auto-hide armed in onChange
                 onDoubleTap: {
                     guard playback.ready, playback.error == nil else { return }
                     playback.togglePlay()
@@ -2745,11 +2940,12 @@ struct OwlVideoFloatingPlayer: View {
                 externalPlayerLink(url, title: "在 YouTube 打开", width: 32)
                 compact("safari", "在 Safari 浮层打开（可登录播放，不能记录时间点）", width: 32,
                         action: openSafariSheet)
-                if playback.youtubeRoute == .iframe {
+                if playback.youtubeRoute != .watch {
                     compact("play.rectangle", "切到 YouTube 原网页试播", width: 32) {
                         playback.tryWatchYouTube()
                     }
-                } else {
+                }
+                if playback.youtubeRoute != .iframe {
                     compact("arrow.counterclockwise", "返回内嵌播放器（可记录时间点）", width: 32) {
                         playback.retryPublicPlayer()
                     }
@@ -2782,11 +2978,11 @@ struct OwlVideoFloatingPlayer: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("打开分集列表，当前 \(episodeLabel)")
-                .popover(isPresented: showingEpisodes, arrowEdge: .top) { episodesPanel() }
+                .dockedPopover(isPresented: showingEpisodes) { episodesPanel() }
                 if width >= 360, canNext { compact("chevron.right", "下一集", action: onNext) }
             }
             compact("list.bullet", "全部已添加视频", action: onShowList)
-                .popover(isPresented: showingList, arrowEdge: .top) { listPanel() }
+                .dockedPopover(isPresented: showingList) { listPanel() }
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
@@ -2798,11 +2994,20 @@ struct OwlVideoFloatingPlayer: View {
         guard let origin = dragStart else { return }
         let clamped = CGPoint(
             x: min(max(0, origin.x + translation.width), max(0, container.width - frame.width)),
-            y: min(max(0, origin.y + translation.height),
-                   max(0, container.height - frame.videoHeight - frame.chromeHeight)))
+            y: min(max(topLimit, origin.y + translation.height),
+                   max(topLimit, container.height - frame.videoHeight - frame.chromeHeight)))
         if finished {
-            storedX = Double(clamped.x)
-            storedY = Double(clamped.y)
+            // Release snaps flush to the nearest edge of the middle
+            // area, along-edge place kept, like every other floating
+            // panel; the drag itself stays direct (header title, or
+            // the picture with controls hidden) so seek/volume/
+            // brightness pans keep their meaning.
+            let bar = CGSize(width: frame.width, height: frame.videoHeight + frame.chromeHeight)
+            let room = CGSize(width: container.width, height: max(0, container.height - topLimit))
+            let centre = CGPoint(x: clamped.x + bar.width / 2, y: clamped.y - topLimit + bar.height / 2)
+            let snapped = OwlTrayPlacement.snappedCentre(movingCentre: centre, room: room, bar: bar)
+            storedX = Double(snapped.x - bar.width / 2)
+            storedY = Double(snapped.y - bar.height / 2 + topLimit)
             dragStart = nil
             liveOrigin = nil
         } else {
@@ -2862,16 +3067,25 @@ struct OwlVideoFloatingPlayer: View {
                 swipeIndicator = "\(Self.clock(target))  \(delta >= 0 ? "+" : "")\(delta)s"
                 if phase == .ended { playback.seek(to: target) }
             case .volume:
-                let value = min(max(swipe.startVolume - Double(translation.height) / 220, 0), 1)
+                // Full picture height of travel = full range (F05).
+                let value = min(max(swipe.startVolume
+                    - Double(translation.height) / Double(max(size.height, 1)), 0), 1)
                 playback.setVolume(value)
                 swipeIndicator = "音量 \(Int((value * 100).rounded()))%"
             case .brightness:
-                let value = min(max(swipe.startBrightness - Double(translation.height) / 220, 0.05), 1)
+                if brightnessBeforeSwipe == nil {
+                    brightnessBeforeSwipe = swipe.startBrightness
+                }
+                let value = min(max(swipe.startBrightness
+                    - Double(translation.height) / Double(max(size.height, 1)), 0.05), 1)
                 UIScreen.main.brightness = CGFloat(value)
                 swipeIndicator = "亮度 \(Int((value * 100).rounded()))%"
             }
         }
-        if phase == .ended { endPicturePan() }
+        if phase == .ended {
+            endPicturePan()
+            scheduleControlsHide()
+        }
     }
 
     private func endPicturePan() {
@@ -2903,7 +3117,7 @@ struct OwlVideoFloatingPlayer: View {
         }
         guard let start = cornerStart, start.corner == corner else { return }
         let minimumHeight: CGFloat = playback.usesUncoveredPlayer ? 200 : 1
-        let result = OwlVideoCorner.resize(
+        var result = OwlVideoCorner.resize(
             corner: corner, translation: translation,
             startWidth: start.width, startOrigin: start.origin,
             chromeHeight: start.chromeHeight, container: container,
@@ -2911,6 +3125,8 @@ struct OwlVideoFloatingPlayer: View {
                 min(max(0, container.height - start.chromeHeight),
                     max(minimumHeight, width * 9 / 16))
             })
+        // A top corner dragged up stops at the docked chrome, not in it.
+        result.origin.y = max(topLimit, result.origin.y)
         if finished {
             storedWidth = Double(result.width)
             storedX = Double(result.origin.x)
@@ -2973,8 +3189,8 @@ struct OwlVideoFloatingPlayer: View {
                 guard let start = dragStart else { return }
                 liveOrigin = CGPoint(
                     x: start.x,
-                    y: min(max(0, start.y + value.translation.height),
-                           max(0, container.height - dockHeight)))
+                    y: min(max(topLimit, start.y + value.translation.height),
+                           max(topLimit, container.height - dockHeight)))
             }
             .onEnded { _ in
                 if let liveOrigin { storedY = Double(liveOrigin.y) }
@@ -3095,7 +3311,7 @@ struct OwlVideoFloatingPlayer: View {
                 }
                 .frame(width: max(36, iconWidth), height: 36).contentShape(Rectangle())
         }
-        .popover(isPresented: $showingCaptions, arrowEdge: .bottom) { captionPanel }
+        .dockedPopover(isPresented: $showingCaptions, arrowEdge: .bottom) { captionPanel }
         .contextMenu { captionChoices }
         .accessibilityLabel(playback.isYouTube ? "YouTube 字幕" : "B 站字幕")
         .accessibilityValue(playback.captionLoading || playback.webCaptionLoading ? "读取中" :
@@ -3264,9 +3480,10 @@ struct OwlVideoFloatingPlayer: View {
                         if let url = playback.youTubeLink {
                             Button("在 YouTube 打开") { playback.openOfficialPage(url) }
                             Button("Safari 打开（可登录，不能记录时间点）", action: openSafariSheet)
-                            if playback.youtubeRoute == .iframe {
+                            if playback.youtubeRoute != .watch {
                                 Button("切到 YouTube 原网页试播") { playback.tryWatchYouTube() }
-                            } else {
+                            }
+                            if playback.youtubeRoute != .iframe {
                                 Button("返回内嵌播放器（可记录时间点）") { playback.retryPublicPlayer() }
                             }
                             if playback.youtubeCanTryDirect, playback.youtubeRoute == .iframe {
@@ -3299,14 +3516,26 @@ struct OwlVideoFloatingPlayer: View {
             if playback.bilibiliLink != nil || playback.isYouTube {
                 captionButton(iconWidth: iconWidth)
             }
-            if !playback.isYouTube {
-                compact("camera", "截图到笔记页", width: iconWidth,
-                        action: onCapture).disabled(!playback.ready)
-            }
             if !playback.youtubeDirect {
-                compact("bookmark.fill", "记时间点", width: iconWidth,
-                        action: onMark).disabled(!playback.ready)
+                // YouTube included: captureFrame snapshots the visible
+                // player surface (iframe or watch) and refuses a
+                // protected black frame, keeping the time point.
+                // Enabled before ready too: with no readable clock the
+                // tap opens 手工输入时间点 instead of doing nothing (F08).
+                compact("camera", "截图到笔记页", width: iconWidth,
+                        action: onCapture).disabled(playback.isSeeking)
             }
+            // Bottom row, right side: 点按记时间点, 长按手工输入 (F08).
+            // In YouTube direct mode there is no clock at all, so the
+            // tap itself is the manual entry.
+            compact("bookmark.fill", "记时间点（长按手工输入）", width: iconWidth,
+                    action: playback.youtubeDirect ? onManualMark : onMark)
+                .disabled(playback.isSeeking)
+                .contextMenu {
+                    Button { onManualMark() } label: {
+                        Label("手工输入时间点…", systemImage: "keyboard")
+                    }
+                }
             compact(fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                     fullscreen ? "退出全屏" : "全屏", width: iconWidth) {
                 cancelPictureInteraction()
@@ -3350,6 +3579,7 @@ struct OwlVideoFloatingPlayer: View {
                 .onEnded { _ in
                     if let value = sliderPosition { playback.seek(to: value) }
                     sliderPosition = nil
+                    scheduleControlsHide()
                 })
             .accessibilityLabel("播放进度")
         }

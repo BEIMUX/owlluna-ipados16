@@ -27,6 +27,7 @@ struct AnchoredTextControls: View {
     let page: CGRect
     let obstacles: [CGRect]
     @ObservedObject var anchor: TextToolbarAnchor
+    @Environment(\.panelTopInset) private var dockedFloor
     @State private var dock: TextPlacement.ToolbarDock?
     @State private var dragStart: CGPoint?
     @GestureState private var translation: CGSize = .zero
@@ -37,9 +38,14 @@ struct AnchoredTextControls: View {
             let region = page.intersection(global)
             if !region.isNull, !region.isEmpty {
                 let keyboardTop = anchor.position.keyboardTop ?? region.maxY
-                let viewport = CGRect(x: region.minX - global.minX, y: region.minY - global.minY, width: region.width,
-                                      height: min(region.height, max(0, keyboardTop - region.minY)))
-                let bar = CGSize(width: min(680, max(1, viewport.width - 16)), height: TypeStrip.height)
+                // The middle area starts under the docked chrome: a
+                // top-docked collection tray is not room for the text bar,
+                // even though it floats over the page's top edge. The tray
+                // obstacles still steer the bar around a floating tray.
+                let middleTop = max(region.minY, dockedFloor)
+                let viewport = CGRect(x: region.minX - global.minX, y: middleTop - global.minY, width: region.width,
+                                      height: max(0, min(region.maxY, keyboardTop) - middleTop))
+                let bar = CGSize(width: min(1120, max(1, viewport.width - 16)), height: TypeStrip.height)
                 let walk = TextPlacement.toolbarTravel(bar: bar, viewport: viewport)
                 let selectedBox = anchor.position.box?.offsetBy(dx: -global.minX, dy: -global.minY)
                 let blocked = obstacles.map { $0.offsetBy(dx: -global.minX, dy: -global.minY) }
@@ -50,7 +56,7 @@ struct AnchoredTextControls: View {
                 let start = dragStart ?? resting
                 let free = CGPoint(x: start.x + translation.width, y: start.y + translation.height)
                 let origin = TextPlacement.constrained(free, to: walk)
-                TypeStrip(session: session, box: box, shortcuts: shortcuts,
+                TypeStrip(session: session, box: box, shortcuts: shortcuts, compact: bar.width < 920,
                           move: move(from: resting, frame: global, viewport: viewport, walk: walk))
                     .frame(width: bar.width, height: bar.height)
                     .position(x: origin.x + bar.width / 2, y: origin.y + bar.height / 2)
@@ -61,85 +67,56 @@ struct AnchoredTextControls: View {
     }
 
     private func move(from resting: CGPoint, frame: CGRect, viewport: CGRect, walk: CGRect) -> ToolTray.DockGesture {
-        AnyGesture(LongPressGesture(minimumDuration: 0.25, maximumDistance: 12)
-            .sequenced(before: DragGesture(minimumDistance: 3, coordinateSpace: .global))
-            .updating($translation) { value, state, _ in
-                if case .second(true, let drag?) = value { state = drag.translation }
-            }
-            .onChanged { value in
-                if case .second(true, _) = value, dragStart == nil { dragStart = resting }
-            }
-            .onEnded { value in
-                defer { dragStart = nil }
-                guard case .second(true, let drag?) = value else { return }
-                let start = dragStart ?? resting
-                let origin = CGPoint(x: start.x + drag.translation.width, y: start.y + drag.translation.height)
-                let finger = CGPoint(x: drag.location.x - frame.minX, y: drag.location.y - frame.minY)
-                dock = TextPlacement.landed(origin: origin, finger: finger, walk: walk, viewport: viewport)
-            })
+        OwlBarDock.gesture(drag: $translation) { value in
+            let start = dragStart ?? resting
+            let origin = CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height)
+            // Snap flush to the nearest edge of the viewport (above the
+            // keyboard), keeping the along-edge place it was let go at,
+            // the same landing as every other bar.
+            let bar = CGSize(width: min(1120, max(1, viewport.width - 16)), height: TypeStrip.height)
+            let centre = CGPoint(x: origin.x + bar.width / 2 - viewport.minX,
+                                 y: origin.y + bar.height / 2 - viewport.minY)
+            let snapped = OwlTrayPlacement.snappedCentre(movingCentre: centre, room: viewport.size, bar: bar)
+            let landed = CGPoint(x: snapped.x - bar.width / 2 + viewport.minX,
+                                 y: snapped.y - bar.height / 2 + viewport.minY)
+            dock = TextPlacement.ToolbarDock(along: CGPoint(
+                x: walk.width > 0 ? (landed.x - walk.minX) / walk.width : 0.5,
+                y: walk.height > 0 ? (landed.y - walk.minY) / walk.height : 0))
+            dragStart = nil
+        }
     }
 }
 
-/// All options live within this single horizontally scrollable control strip.
-/// The grip and Done are fixed, not buttons hidden behind a formatting card.
+/// Every option is on show at once, nothing hidden in a sideways scroll:
+/// the first row carries the functions (emphasis, size, face, alignment,
+/// lists, Done), the second row the colours — text colour, then highlight —
+/// as a long run of small swatches. The bar stretches to the page's width
+/// (capped on a wide pane) and its items are compact, so the whole set fits
+/// a portrait iPad as well as a landscape one; spare width is shared out
+/// between the groups and taken up by the size slider.
 struct TypeStrip: View {
     @ObservedObject var session: EditorSession
     let box: TextBox
     let shortcuts: Bool
+    /// A portrait page: items shrink a step further and faces read "Aa" in
+    /// their own face, so still everything shows without scrolling.
+    var compact = false
     let move: ToolTray.DockGesture
+
+    private var itemWidth: CGFloat { compact ? 26 : 30 }
+    @State private var gate = TrayHoldGate()
     @Environment(\.colorSchemeContrast) private var contrast
 
-    static let height: CGFloat = 48
+    static let height: CGFloat = 90
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "circle.grid.2x2.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.textSecondary)
-                .frame(width: 32, height: 44)
-                .contentShape(Rectangle())
-                .gesture(move)
-                .accessibilityHidden(true)
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    emphasis
-                    divider
-                    Text(TextBox.pointsLabel(box.fontSize))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.ink)
-                        .frame(minWidth: 48)
-                        .fixedSize()
-                        .accessibilityIdentifier("editor.type.size")
-                    TextSizeStrip(session: session, box: box).frame(width: 190)
-                    ForEach(TextBox.sizes, id: \.points) { preset in
-                        choice(selected: box.fontSize == preset.points, identifier: "editor.type.preset.\(Int(preset.points))") {
-                            session.updateText { $0.fontSize = preset.points }
-                        } label: {
-                            Text(verbatim: "\(Int(preset.points))").font(.callout.monospacedDigit())
-                                .accessibilityLabel(Text(preset.name))
-                        }
-                    }
-                    divider
-                    faces
-                    divider
-                    alignment
-                    divider
-                    lists
-                    divider
-                    colours
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .scrollIndicators(.visible)
-            .accessibilityLabel(Text("文字样式，横向滑动查看更多"))
-            Button("Done") { session.canvas?.finishText() }
-                .buttonStyle(.owlLuna(.primary, compact: true))
-                .font(.callout.weight(.semibold))
-                .fixedSize()
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityIdentifier("editor.type.done")
+        VStack(spacing: 2) {
+            functions
+            Rectangle().fill(plateEdge(contrast)).frame(height: 1).accessibilityHidden(true)
+            colours
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
         .board(in: RoundedRectangle.bar)
         .accessibilityElement(children: .contain)
@@ -147,24 +124,74 @@ struct TypeStrip: View {
         .accessibilityIdentifier("editor.type.strip")
     }
 
+    /// Row one: every function, each item small, all directly visible.
+    private var functions: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "circle.grid.2x2.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.textSecondary)
+                .frame(width: compact ? 26 : 32, height: 38)
+                .contentShape(Rectangle())
+                .gesture(move)
+                .trayDragFreeze()
+                .accessibilityLabel(Text("拖动文字栏"))
+                .accessibilityHint(Text("长按拖动，松手吸附到最近一边"))
+            emphasis
+            divider
+            Text(TextBox.pointsLabel(box.fontSize))
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.ink)
+                .frame(minWidth: compact ? 34 : 38)
+                .fixedSize()
+                .accessibilityIdentifier("editor.type.size")
+            TextSizeStrip(session: session, box: box)
+                .frame(minWidth: compact ? 96 : 120, maxWidth: 210)
+            ForEach(TextBox.sizes, id: \.points) { preset in
+                choice(selected: box.fontSize == preset.points, identifier: "editor.type.preset.\(Int(preset.points))") {
+                    session.updateText { $0.fontSize = preset.points }
+                } label: {
+                    Text(verbatim: "\(Int(preset.points))").font(.footnote.monospacedDigit())
+                        .accessibilityLabel(Text(preset.name))
+                }
+            }
+            Spacer(minLength: 2)
+            divider
+            faces
+            Spacer(minLength: 2)
+            divider
+            alignment
+            divider
+            lists
+            Button("Done") { if !gate.tapSuppressed { session.canvas?.finishText() } }
+                .buttonStyle(.owlLuna(.primary, compact: true))
+                .trayHold(gate: gate) {}
+                .font(.subheadline.weight(.semibold))
+                .fixedSize()
+                .frame(minWidth: compact ? 48 : 52, minHeight: 38)
+                .accessibilityIdentifier("editor.type.done")
+        }
+        .frame(height: 40)
+    }
+
     private var divider: some View {
-        Rectangle().fill(plateEdge(contrast)).frame(width: 1, height: 25).accessibilityHidden(true)
+        Rectangle().fill(plateEdge(contrast)).frame(width: 1, height: 22).accessibilityHidden(true)
     }
 
     private func choice<Label: View>(selected: Bool, identifier: String, action: @escaping () -> Void,
                                      @ViewBuilder label: () -> Label) -> some View {
-        Button(action: action) {
+        Button { if !gate.tapSuppressed { action() } } label: {
             label()
-                .font(.body.weight(selected ? .semibold : .medium))
+                .font(.subheadline.weight(selected ? .semibold : .medium))
                 .foregroundStyle(selected ? Color.ink : Color.textSecondary)
                 .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 6)
-                .frame(minWidth: 44, minHeight: 44)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 3)
+                .frame(minWidth: itemWidth, minHeight: 38)
                 .background { if selected { SegmentThumb() } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .trayHold(gate: gate) {}
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
@@ -188,7 +215,8 @@ struct TypeStrip: View {
             choice(selected: box.face == face, identifier: "editor.type.face.\(face.rawValue)") {
                 session.updateText { $0.face = face }
             } label: {
-                FaceName(box: box, face: face)
+                FaceName(box: box, face: face, short: compact)
+                    .accessibilityLabel(Text(face.displayName))
             }
         }
     }
@@ -219,11 +247,13 @@ struct TypeStrip: View {
         }
     }
 
+    /// Row two: the colours. Text colour first, then the highlight behind
+    /// the words, each a run of small swatches with room for many.
     private var colours: some View {
         let onDark = session.inkIsLight || session.paperIsNight
         let paper = Color(uiColor: session.inkIsLight ? PageRenderer.paperColor(.charcoal) : PageRenderer.paperColor(.white, night: session.paperIsNight))
         return HStack(spacing: 3) {
-            Image(systemName: "textformat").foregroundStyle(Color.textSecondary).accessibilityHidden(true)
+            colourLabel("字色", symbol: "textformat")
             ForEach(TextBox.Tint.allCases) { tint in
                 choice(selected: box.tint == tint, identifier: "editor.type.colour.\(tint.rawValue)") {
                     session.updateText { $0.tint = tint }
@@ -231,8 +261,9 @@ struct TypeStrip: View {
                     swatch(Color(uiColor: tint.color(onDark: onDark)), paper: paper).accessibilityLabel(Text(tint.displayName))
                 }
             }
+            Spacer(minLength: 2)
             divider
-            Image(systemName: "highlighter").foregroundStyle(Color.textSecondary).accessibilityHidden(true)
+            colourLabel("底色", symbol: "highlighter")
             ForEach([nil] + TextBox.Highlight.allCases.map(Optional.some), id: \.self) { highlight in
                 choice(selected: box.highlight == highlight, identifier: "editor.type.highlight.\(highlight?.rawValue ?? "none")") {
                     session.updateText { $0.highlight = highlight }
@@ -242,14 +273,29 @@ struct TypeStrip: View {
                 }
             }
         }
+        .frame(height: 36)
+    }
+
+    private func colourLabel(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: symbol).font(.caption2)
+            Text(title).font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(Color.textSecondary)
+        .fixedSize()
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+        .gesture(move)
+        .trayDragFreeze()
+        .accessibilityHidden(true)
     }
 
     private func swatch(_ tint: Color?, paper: Color) -> some View {
         ZStack {
-            RoundedRectangle.plate.fill(paper).frame(width: 22, height: 22)
+            RoundedRectangle.plate.fill(paper).frame(width: 20, height: 20)
                 .overlay { RoundedRectangle.plate.strokeBorder(plateEdge(contrast), lineWidth: 1) }
             if let tint {
-                RoundedRectangle.thumb.fill(tint).frame(width: 15, height: 15)
+                RoundedRectangle.thumb.fill(tint).frame(width: 14, height: 14)
             } else {
                 Image(systemName: "line.diagonal").font(.caption).foregroundStyle(Color.tomato)
             }
@@ -260,12 +306,13 @@ struct TypeStrip: View {
 private struct FaceName: View {
     let box: TextBox
     let face: TextBox.Face
-    @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 17
+    var short = false
+    @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 14
 
     var body: some View {
         var sample = box
         sample.face = face
         sample.fontSize = size
-        return Text(face.displayName).font(Font(sample.font())).underline(box.isUnderlined)
+        return Text(short ? "Aa" : face.displayName).font(Font(sample.font())).underline(box.isUnderlined)
     }
 }

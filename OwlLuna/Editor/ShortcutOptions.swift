@@ -24,8 +24,7 @@ struct ShortcutOptions: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let count = textSize.isAccessibilitySize ? 1 : 2
-        let width: CGFloat = textSize > .accessibility2 ? 440 : 328
+        let width: CGFloat = textSize > .accessibility2 ? 480 : 408
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.x2) {
                 Text("Shortcuts in the Tray").font(.headline).accessibilityAddTraits(.isHeader)
@@ -34,16 +33,13 @@ struct ShortcutOptions: View {
                 // Natural-width tags: each option's box is as wide as its
                 // content, flowing onto the next row (not equal columns).
                 OwlFlowLayout(spacing: Space.x2, rowSpacing: Space.x1) {
-                    ForEach(Array(toolbox.shortcutOrder.enumerated()), id: \.element.id) { index, extra in
+                    ForEach(Array(toolbox.shortcutOrder.filter { $0 != .layers }.enumerated()), id: \.element.id) { index, extra in
                         tile(extra, index: index)
                     }
                 }
                 Divider()
-                Text("右上角工具").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                ShortcutTag(extra: .layers, isShown: toolbox.extras.contains(.layers), fills: count == 1) {
-                    toolbox.setExtra(.layers, shown: !toolbox.extras.contains(.layers))
-                }
-                .accessibilityIdentifier("editor.tools.shortcut.layers")
+                Text("图层固定在功能行最左，不能隐藏。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
                 Text("Shapes draws a line, arrow, circle, rectangle or triangle where you drag. Or draw one by hand and rest the pen a moment before lifting to straighten it.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
@@ -53,7 +49,7 @@ struct ShortcutOptions: View {
             .padding(.vertical, Space.x2)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 320, idealWidth: width, maxWidth: width, idealHeight: 420, maxHeight: 490, alignment: .leading)
+        .frame(minWidth: 360, idealWidth: width, maxWidth: width, idealHeight: 460, maxHeight: 560, alignment: .leading)
     }
 
     private func tile(_ extra: ToolExtra, index: Int) -> some View {

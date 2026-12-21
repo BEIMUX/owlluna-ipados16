@@ -10,7 +10,10 @@ enum OwlVideoGestureRules {
         guard width > 0, width.isFinite, originX.isFinite, dx.isFinite, dy.isFinite else { return .none }
         if !controlsVisible { return fullscreen ? .none : .move }
         guard ready else { return .none }
-        if abs(dx) >= abs(dy) { return .seek }
+        // Axis lock (F05/J03): horizontal must dominate 1.4x before it
+        // becomes a seek, so a diagonal brightness/volume swipe cannot
+        // turn into a progress jump halfway through.
+        if abs(dx) >= abs(dy) * 1.4 { return .seek }
         return originX >= width / 2 ? .volume : .brightness
     }
 
@@ -41,6 +44,7 @@ enum OwlVideoGestureRules {
     static func seekTarget(start: Double, dx: Double, width: Double, duration: Double?) -> Double {
         guard start.isFinite, dx.isFinite, width.isFinite, width > 0 else { return 0 }
         let maximum = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 315_360_000
-        return min(max(start + dx / width * 120, 0), maximum)
+        // Full-width horizontal swipe previews +-90 s (F05), not +-120.
+        return min(max(start + dx / width * 90, 0), maximum)
     }
 }

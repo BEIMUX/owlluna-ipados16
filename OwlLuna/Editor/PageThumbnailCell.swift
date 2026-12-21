@@ -9,6 +9,8 @@ struct PageThumbnailCell: View {
     /// While pages are being selected the stitching marks the ticked tiles, not the current page, and every row has a box.
     var isSelecting = false
     var isSelected = false
+    /// A row even at ordinary text sizes: the page manager's list layout.
+    var forceRow = false
     /// Where the thumbnail is left for a drag's preview.
     var images: PageImages?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -21,7 +23,7 @@ struct PageThumbnailCell: View {
 
     var body: some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize { row } else { tile }
+            if dynamicTypeSize.isAccessibilitySize || forceRow { row } else { tile }
         }
         .contentShape(Rectangle())
         .task(id: "\(page.id)-\(page.inkHash ?? "")-\(page.appearanceKey)-\(night)-\(evenHighlights)") {
@@ -39,6 +41,9 @@ struct PageThumbnailCell: View {
                     .foregroundStyle(isCurrent ? Color.ink : Color.textSecondary)
                 if isCurrent { Text("Current").metaStyle(.caption) }
                 if page.isBoard { Text("Whiteboard").metaStyle(.caption) }
+                if let caption = pageCaption {
+                    Text(caption).metaStyle(.caption).lineLimit(1)
+                }
             }
         }
     }
@@ -53,6 +58,9 @@ struct PageThumbnailCell: View {
                     .foregroundStyle(Color.ink)
                 if isCurrent { Text("Current").metaStyle(.subheadline) }
                 Text(paperName).font(.subheadline).foregroundStyle(Color.textSecondary)
+                if let caption = pageCaption {
+                    Text(caption).font(.subheadline).foregroundStyle(Color.textSecondary).lineLimit(1)
+                }
                 if !page.tags.isEmpty { Text(Tags.line(page.tags)).font(.subheadline).foregroundStyle(Color.textSecondary) }
             }
             Spacer(minLength: 0)
@@ -72,7 +80,7 @@ struct PageThumbnailCell: View {
 
     /// A ticked row has its box, as a ticked notebook's row has in the library.
     private var isStitched: Bool {
-        isSelecting ? isSelected && !dynamicTypeSize.isAccessibilitySize : isCurrent
+        isSelecting ? isSelected && !dynamicTypeSize.isAccessibilitySize && !forceRow : isCurrent
     }
 
     private var thumbnail: some View {
@@ -89,6 +97,11 @@ struct PageThumbnailCell: View {
         .overlay(alignment: .topTrailing) { if isCurrent { ribbon } }
         .overlay(alignment: .topLeading) { if page.bookmark != nil { bookmarkFlag } }
         .overlay(alignment: .bottomLeading) { if !page.tags.isEmpty { TagMark().padding(6) } }
+        .overlay(alignment: .bottomTrailing) {
+            if isSelecting, !dynamicTypeSize.isAccessibilitySize, !forceRow {
+                SelectionBox(isSelected: isSelected).padding(6)
+            }
+        }
         .padding(4)
     }
 
@@ -115,6 +128,13 @@ struct PageThumbnailCell: View {
             .accessibilityHidden(true)
     }
 
+    /// The bookmark's name, or a sub-page's title, under the page number.
+    private var pageCaption: String? {
+        if let bookmark = page.bookmark, !bookmark.isEmpty { return bookmark }
+        if page.owlParentID != nil { return page.owlSubTitle ?? String(localized: "子页面") }
+        return nil
+    }
+
     private var paperName: String {
         switch page.background {
         case .template where page.isBoard: String(localized: "Whiteboard, \(page.paperColor.displayName)")
@@ -136,9 +156,10 @@ extension NotebookDocument {
     /// Master-layer objects show on every page, thumbnails included; injecting them changes the
     /// appearance key, so a master change isn't served a stale cached thumbnail.
     func thumbnail(for page: NotebookPage, night: Bool = false) async -> UIImage? {
-        var page = page
-        page.items = OwlLayers.displayedItems(of: page, masterItems: OwlLayers.masterItems(in: pages))
-        if hasUnsavedInk(page.id), let ink = loadedInk(page.id) {
+        let page = OwlLayers.exportPage(page, allPages: pages, notebook: id)
+        let layersFade = OwlLayers.layers(notebook: id).contains { !$0.visible || $0.opacity < 1 }
+        if layersFade || hasUnsavedInk(page.id), let ink = loadedInk(page.id) {
+            let ink = OwlLayers.exportInk(ink, page: page, notebook: id)
             let assets = package.assetsDirectory
             return await Task.detached(priority: .utility) { PageThumbnailer.render(page: page, ink: ink, assets: assets, night: night) }.value
         }

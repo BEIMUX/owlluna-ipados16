@@ -49,6 +49,10 @@ final class OwlNotebookVideo: ObservableObject {
     @Published private(set) var metadataError: String?
     @Published var issue: String?
     @Published var busy = false
+    /// True while the 手工输入时间点 alert should show (F08): either the
+    /// player clock could not be read, or the user long-pressed 记时间点.
+    @Published var manualTimePrompt = false
+    private var manualTimeContext: (sourceID: UUID, episode: Int?, pageID: UUID, capture: Bool)?
     /// True fullscreen: the editor presents the player over everything.
     @Published var fullscreen = false
 
@@ -143,12 +147,19 @@ final class OwlNotebookVideo: ObservableObject {
             metadataError = nil
             fetchedYouTubeTitleFor = nil
         }
+        // Leaving a source/episode keeps its pause point + rate (F05).
+        if sourceID != source.id || episode != target.episode { saveResumePoint() }
         sourceID = source.id
         currentSource = source
         episode = target.episode
         episodes = source.episodes ?? []
-        let start = time ?? (startAtLinkOffset ? source.initialSeconds : nil)
-        playback.open(target: target, title: source.displayTitle, at: start)
+        // An explicit jump (chip, link offset) wins; a plain reopen of
+        // the same source/episode resumes where 关闭浮窗 left it.
+        let resume = (time == nil && !startAtLinkOffset)
+            ? Self.resumePoint(sourceID: source.id, episode: target.episode) : nil
+        let start = time ?? (startAtLinkOffset ? source.initialSeconds : resume?.seconds)
+        playback.open(target: target, title: source.displayTitle, at: start,
+                      initialRate: resume?.rate)
         if fetchMetadata, needsMetadata(source) {
             Task { await self.fetchMetadata(for: source, document: document) }
         }
@@ -156,11 +167,36 @@ final class OwlNotebookVideo: ObservableObject {
 
     func closePlayer() {
         fullscreen = false
+        // 关闭浮窗回到封面，保留暂停点和倍率，再点封面/列表续播 (F05).
+        saveResumePoint()
         playback.close()
         sourceID = nil
         currentSource = nil
         episode = nil
         episodes = []
+    }
+
+    // MARK: Resume points (pause point + rate per source/episode)
+
+    private static func resumeKey(sourceID: UUID, episode: Int?) -> String {
+        "owlVideo.resume.\(sourceID.uuidString).\(episode ?? 0)"
+    }
+
+    private func saveResumePoint() {
+        guard let sourceID else { return }
+        let key = Self.resumeKey(sourceID: sourceID, episode: episode)
+        if let snapshot = playback.resumeSnapshot() {
+            UserDefaults.standard.set([snapshot.seconds, snapshot.rate], forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    private static func resumePoint(sourceID: UUID, episode: Int?) -> (seconds: Double, rate: Double)? {
+        guard let values = UserDefaults.standard.array(
+            forKey: resumeKey(sourceID: sourceID, episode: episode)) as? [Double],
+              values.count == 2, values[0].isFinite, values[0] > 1 else { return nil }
+        return (values[0], values[1])
     }
 
     func stepEpisode(_ delta: Int, document: NotebookDocument) {
@@ -310,7 +346,11 @@ final class OwlNotebookVideo: ObservableObject {
             library.sources.removeAll { $0.id == source.id }
             library.bookmarks.removeAll { $0.sourceID == source.id }
         }) else { return }
-        if sourceID == source.id { closePlayer() }
+        let wasCurrent = sourceID == source.id
+        let wasEpisode = episode
+        if wasCurrent { closePlayer() } // saves a resume point; removed next
+        UserDefaults.standard.removeObject(
+            forKey: Self.resumeKey(sourceID: source.id, episode: wasEpisode))
     }
 
     func deleteBookmark(_ id: UUID, document: NotebookDocument) {
@@ -554,29 +594,52 @@ final class OwlNotebookVideo: ObservableObject {
 
     // MARK: 记时间点 / screenshot
 
-    func mark(_ session: EditorSession, capture: Bool) async {
+    /// 记时间点 / 截图到笔记. `frozen` is the media time read in the
+    /// button action itself (native player); web players read their
+    /// clock first thing here. Either way the stored ms are the click
+    /// moment — screenshot extraction finishing later (2x drift) never
+    /// overwrites them; the actual frame time is stored beside them.
+    func mark(_ session: EditorSession, capture: Bool, frozen: Double? = nil) async {
         let document = session.document
         guard !document.isReadOnly, document.pages.indices.contains(session.currentPage), !busy,
               let source = sourceID else { return }
         let page = document.pages[session.currentPage].id
         let selected = episode
+        // F07: while a seek is still landing, marking is disabled —
+        // the target is not yet the picture on screen.
+        guard !playback.isSeeking else {
+            issue = "正在定位到目标时间，等画面跳转完成后再记时间点。"
+            return
+        }
         busy = true
         defer { busy = false }
-        guard let current = await playback.currentTime(), current.isFinite, current >= 0,
+        let current: Double?
+        if let frozen, frozen.isFinite, frozen >= 0 {
+            current = frozen
+        } else {
+            current = await playback.currentTime()
+        }
+        guard let current, current.isFinite, current >= 0,
               current < 100_000_000, sourceID == source, episode == selected else {
-            issue = "还读不到这段视频的播放位置。请先播放视频，再试一次。"
+            // No readable clock (Bilibili original page not ready,
+            // direct/Safari-style modes, ...): open 手工输入 instead of
+            // failing or inventing a time (F08/F09).
+            if sourceID == source, episode == selected {
+                manualTimeContext = (source, selected, page, capture)
+                manualTimePrompt = true
+            }
             return
         }
         // A failed screenshot must not lose the moment: record the timestamp
         // chip either way, then explain the screenshot part.
         var captureFailure: String?
         var picture: UIImage?
-        var seconds = current
+        var frameMilliseconds: Int64?
         if capture {
-            if let captured = await playback.captureFrame() {
+            if let captured = await playback.captureFrame(at: current) {
                 picture = captured.image
-                if captured.seconds.isFinite, captured.seconds >= 0, captured.seconds < 100_000_000 {
-                    seconds = captured.seconds
+                if let frame = captured.frameSeconds, frame.isFinite, frame >= 0 {
+                    frameMilliseconds = OwlVideoTime.milliseconds(seconds: frame)
                 }
             } else {
                 let detail = playback.lastCaptureDiagnostic.map { "（\($0)）" } ?? ""
@@ -584,31 +647,77 @@ final class OwlNotebookVideo: ObservableObject {
             }
         }
         guard sourceID == source, episode == selected else { return }
-        guard document.index(of: page) != nil else {
-            issue = "原页面已不在笔记里，没能保存这个时间点。"
+        let placed = await placeBookmark(
+            session: session, sourceID: source, episode: selected, pageID: page,
+            milliseconds: OwlVideoTime.milliseconds(seconds: current),
+            frameMilliseconds: frameMilliseconds, origin: "auto", picture: picture)
+        if placed, let captureFailure {
+            issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
+        }
+    }
+
+    /// Long-press 记时间点 (bottom row) → 手工输入时间点, any time.
+    func requestManualTime(_ session: EditorSession, capture: Bool = false) {
+        let document = session.document
+        guard !document.isReadOnly, document.pages.indices.contains(session.currentPage),
+              let source = sourceID else { return }
+        manualTimeContext = (source, episode, document.pages[session.currentPage].id, capture)
+        manualTimePrompt = true
+    }
+
+    /// Confirm the 手工输入 alert: "03:21.800" stores 201800 ms exactly;
+    /// reopening floors the request to t=201 (F08). Time-only, no frame.
+    func recordManualTime(_ text: String, session: EditorSession) async {
+        manualTimePrompt = false
+        guard let context = manualTimeContext else { return }
+        manualTimeContext = nil
+        guard let milliseconds = OwlVideoTime.parseManualTime(text) else {
+            issue = "时间格式不对。请按播放器显示的时间输入，例如 03:21.800 或 3:21。"
             return
         }
-        let time = OwlVideoBookmark(sourceID: source, episode: selected,
-                                    milliseconds: Int64((seconds * 1000).rounded()), pageID: page,
-                                    videoID: playback.webVideoID ?? (currentSource?.hasEpisodes == false ? currentSource?.youtubeIDs?.videoID : nil))
-        guard change(document, { $0.bookmarks.append(time) }) else { return }
+        let placed = await placeBookmark(
+            session: session, sourceID: context.sourceID, episode: context.episode,
+            pageID: context.pageID, milliseconds: milliseconds,
+            frameMilliseconds: nil, origin: "manual", picture: nil)
+        if placed, context.capture {
+            issue = "已按手工输入的时间记录时间点（没有截图）。点页面上的时间标签可以跳回这一刻。"
+        }
+    }
+
+    /// Shared chip placement for auto and manual marks.
+    private func placeBookmark(session: EditorSession, sourceID: UUID, episode: Int?,
+                               pageID: UUID, milliseconds: Int64,
+                               frameMilliseconds: Int64?, origin: String,
+                               picture: UIImage?) async -> Bool {
+        let document = session.document
+        guard document.index(of: pageID) != nil else {
+            issue = "原页面已不在笔记里，没能保存这个时间点。"
+            return false
+        }
+        let time = OwlVideoBookmark(
+            sourceID: sourceID, episode: episode, milliseconds: milliseconds,
+            pageID: pageID,
+            videoID: self.sourceID == sourceID
+                ? playback.webVideoID ?? (currentSource?.hasEpisodes == false ? currentSource?.youtubeIDs?.videoID : nil)
+                : nil,
+            frameMilliseconds: frameMilliseconds, origin: origin)
+        guard change(document, { $0.bookmarks.append(time) }) else { return false }
         let link = PageLink.owlVideo(time.id, label: time.chipLabel)
         let placed: Bool
         do {
-            placed = try await session.addVideoMark(picture: picture, link: link, pageID: page)
+            placed = try await session.addVideoMark(picture: picture, link: link, pageID: pageID)
         } catch {
-            captureFailure = "没能插入截图：\(error.localizedDescription)。"
-            placed = (try? await session.addVideoMark(picture: nil, link: link, pageID: page)) ?? false
+            placed = (try? await session.addVideoMark(picture: nil, link: link, pageID: pageID)) ?? false
+            if placed { issue = "没能插入截图：\(error.localizedDescription)。时间点已记录。" }
         }
         guard placed else {
             _ = change(document) { $0.bookmarks.removeAll { $0.id == time.id } }
             issue = "原页面已不可写，没能保存这个时间点。"
-            return
+            return false
         }
-        if let captureFailure {
-            issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
-        }
+        return true
     }
+
 }
 
 /// FileRepresentation copies immediately while Photos still owns the temporary
@@ -728,6 +837,9 @@ struct OwlNotebookVideoList: View {
                             Button { onFollow(mark.id) } label: {
                                 HStack(spacing: 8) {
                                     Text(mark.chipLabel).monospacedDigit()
+                                    if mark.isManual {
+                                        Text("手工").font(.caption2).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
                                     Text(episodeTitle(for: mark))
                                         .lineLimit(1).foregroundStyle(.secondary)

@@ -40,7 +40,6 @@ struct PaperDrawer: View {
     @State private var lineWidth = 1.0
     @State private var lineHex = "9AA0AE"
     @State private var margin = 36.0
-    @State private var infiniteCanvas = false
     @State private var surroundHex = ""
     @State private var subWidth = ""
     @State private var subHeight = ""
@@ -240,13 +239,6 @@ struct PaperDrawer: View {
                     session.pageFlow = .single
                     UserDefaults.standard.set("single", forKey: "owlPageTurn")
                 }
-                turnButton("横向", "rectangle.split.2x1") {
-                    // The canvas pages vertically; horizontal turn is kept as the
-                    // reader's choice and pages one at a time until it can turn sideways.
-                    session.pageFlow = .single
-                    UserDefaults.standard.set("horizontal", forKey: "owlPageTurn")
-                    styleNotice = "横向翻动已保存，当前以分页方式翻页。"
-                }
             }
             Text("当前：\(turnName)")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
@@ -255,11 +247,7 @@ struct PaperDrawer: View {
     }
 
     private var turnName: String {
-        switch UserDefaults.standard.string(forKey: "owlPageTurn") {
-        case "horizontal": return "横向"
-        case "single": return "分页"
-        default: return session.pageFlow == .single ? "分页" : "连续"
-        }
+        session.pageFlow == .single ? "分页" : "连续"
     }
 
     private func turnButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -323,7 +311,7 @@ struct PaperDrawer: View {
                     .buttonStyle(.owlLuna(texture == entry.0 ? .primary : .secondary, compact: true))
                 }
             }
-            Text("纹理保存在本页；纸面渲染暂不绘制纹理，导出亦然。")
+            Text("纹理立即画在本页纸面上，导出同样呈现。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
         }
         .font(.subheadline)
@@ -366,7 +354,7 @@ struct PaperDrawer: View {
                     .accessibilityLabel(Text("线条颜色"))
                 }
             }
-            Text("线条样式保存在本页；模板线条的间距/颜色/粗细暂由模板决定，渲染未接。")
+            Text("间距、粗细、线色立即作用于本页模板线条，导出同样呈现；没调过的保持模板原样。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
         }
         .font(.subheadline)
@@ -378,15 +366,16 @@ struct PaperDrawer: View {
             HStack {
                 Text("页边距").frame(width: 56, alignment: .leading)
                 Slider(value: $margin, in: 0...120, step: 4) { editing in
-                    if !editing { storeStyle(.number(margin), key: "owlMargin") }
+                    if !editing { storeStyle(margin > 0 ? .number(margin) : nil, key: "owlMargin") }
                 }
                 Text("\(Int(margin)) pt").monospacedDigit().foregroundStyle(Color.textSecondary)
             }
-            Toggle("无限画布（白板式）", isOn: $infiniteCanvas)
-                .legacyOnChange(of: infiniteCanvas) { _, on in
-                    storeStyle(.bool(on), key: "owlInfiniteCanvas")
-                    if on { styleNotice = "无限画布已记在本页；需要无限延伸请用「添加白板」，本页尺寸不变。" }
-                }
+            Button("在本页后添加无限白板页") {
+                session.addBoard(after: session.currentPage)
+                dismiss()
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .disabled(document.isReadOnly)
             HStack(spacing: Space.x2) {
                 Text("环绕色").frame(width: 56, alignment: .leading)
                 ForEach(["E8E2D4", "D8DEE6", "2B2F36", "F7F0DC"], id: \.self) { hex in
@@ -406,7 +395,7 @@ struct PaperDrawer: View {
                     .accessibilityLabel(Text("页面环绕色"))
                 }
             }
-            Text("页边距与环绕色保存在本页，供导出与后续渲染使用；编辑区桌面色暂不随之变。")
+            Text("页边距虚线与环绕色边框立即画在本页上，导出同样呈现；边距滑到 0 时不画虚线。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
         }
         .font(.subheadline)
@@ -473,7 +462,7 @@ struct PaperDrawer: View {
         .font(.subheadline)
     }
 
-    private func storeStyle(_ value: JSONValue, key: String) {
+    private func storeStyle(_ value: JSONValue?, key: String) {
         guard let changing else { return }
         document.setPageStyleValue(value, key: key, forPage: changing.id)
     }
@@ -495,7 +484,6 @@ struct PaperDrawer: View {
         lineWidth = changing.extra["owlLineWidth"]?.doubleValue ?? 1
         lineHex = changing.extra["owlLineColour"]?.stringValue ?? "9AA0AE"
         margin = changing.extra["owlMargin"]?.doubleValue ?? 36
-        infiniteCanvas = changing.extra["owlInfiniteCanvas"]?.boolValue ?? false
         surroundHex = changing.extra["owlSurroundColour"]?.stringValue ?? ""
     }
 

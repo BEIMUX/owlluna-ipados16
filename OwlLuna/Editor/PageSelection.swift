@@ -36,6 +36,12 @@ struct PageSelection: Equatable {
         ids = Set(pages)
     }
 
+    /// Ticks every page that wasn't ticked, and unticks the rest (反选).
+    mutating func invert(in pages: [UUID]) {
+        ids = Set(pages).subtracting(ids)
+        if let anchor, !ids.contains(anchor) { self.anchor = nil }
+    }
+
     mutating func clear() {
         ids = []
         anchor = nil

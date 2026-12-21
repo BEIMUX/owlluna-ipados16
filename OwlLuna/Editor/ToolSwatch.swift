@@ -128,6 +128,26 @@ extension View {
     func trayHold(gate: TrayHoldGate, _ action: @escaping () -> Void) -> some View {
         modifier(ToolHoldAction(action: action, gate: gate))
     }
+
+    /// The whole-bar half of `trayHold` for bars whose buttons carry no
+    /// hold of their own, and for the plain surface between buttons:
+    /// while the bar is held, ancestor scroll views may not pan under
+    /// the same finger, so the dock drag is the only thing that moves.
+    /// Fires nothing on a still release.
+    func trayDragFreeze() -> some View {
+        modifier(TrayDragFreeze())
+    }
+}
+
+private struct TrayDragFreeze: ViewModifier {
+    @State private var gate = TrayHoldGate()
+    func body(content: Content) -> some View {
+        content.background {
+            ToolHoldProbe(held: {}, gate: gate)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
 }
 
 private struct ToolHoldAction: ViewModifier {
@@ -174,9 +194,12 @@ private struct ToolHoldProbe: UIViewRepresentable {
         private var frozenPans: [UIGestureRecognizer] = []
         private lazy var press: UILongPressGestureRecognizer = {
             let read = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
-            // A tray hold starts near the dock gesture's own 0.25s, so the
-            // gate is armed before a hold can turn into a drag.
-            read.minimumPressDuration = gate == nil ? 0.43 : 0.32
+            // A tray hold starts at the dock gesture's own 0.25s, so the
+            // gate is armed and ancestor scroll pans are frozen before
+            // the finger can move: at 0.32s the bar's own sideways
+            // ScrollView had already claimed the pan and cancelled the
+            // dock drag, which read as "the bottom bar cannot move".
+            read.minimumPressDuration = gate == nil ? 0.43 : 0.25
             read.allowableMovement = 10
             read.delaysTouchesBegan = false
             read.delaysTouchesEnded = false

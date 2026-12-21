@@ -418,10 +418,84 @@ enum OwlVideoLinkParse: Equatable, Sendable {
     case bilibiliAID(aid: Int64, episode: Int, seconds: Double?, originalURL: String)
 }
 
+/// Millisecond time arithmetic shared by 记时间点, 手工输入 and 起播.
+/// Foundation-only so Verification/OwlVideoModelsTests.swift covers it.
+enum OwlVideoTime {
+    /// Stored unit is integer milliseconds (F06: 01:13.420 → 73420).
+    static func milliseconds(seconds: Double) -> Int64 {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return Int64(min(seconds, 315_360_000) * 1_000 + 0.5)
+    }
+
+    /// Integer-second start parameters (Bilibili t=, YouTube start=) floor,
+    /// never round: 201.8 s must request t=201 so the explanation at
+    /// 201.0-201.8 is not skipped (F08). The stored ms keep full precision.
+    static func startSecond(seconds: Double) -> Int {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return Int(min(seconds, 315_360_000).rounded(.down))
+    }
+
+    static func startSecond(milliseconds: Int64) -> Int {
+        Int(min(max(milliseconds, 0), 315_360_000_000) / 1_000)
+    }
+
+    /// "01:13.420" / "1:01:01.000" — the chip shows the stored ms (F06).
+    static func preciseLabel(milliseconds: Int64) -> String {
+        let ms = max(0, milliseconds)
+        let s = ms / 1_000
+        if s >= 3_600 {
+            return String(format: "%lld:%02lld:%02lld.%03lld",
+                          s / 3_600, s / 60 % 60, s % 60, ms % 1_000)
+        }
+        return String(format: "%02lld:%02lld.%03lld", s / 60, s % 60, ms % 1_000)
+    }
+
+    /// Manual entry when no player clock can be read (F08/F09):
+    /// "03:21.800", "3:21", "1:02:03.5" or plain seconds "201.8".
+    /// Returns integer ms (03:21.800 → 201800), nil for anything else.
+    static func parseManualTime(_ text: String) -> Int64? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "：", with: ":")
+        guard !clean.isEmpty, clean.count <= 16,
+              clean.allSatisfy({ $0.isNumber || $0 == ":" || $0 == "." }) else { return nil }
+        let parts = clean.split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count), parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        // Only the last field may carry a fractional part.
+        guard parts.dropLast().allSatisfy({ !$0.contains(".") && $0.count <= 3 }) else { return nil }
+        let last = parts[parts.count - 1]
+        let fields = last.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count <= 2, !fields[0].isEmpty, fields[0].count <= 6 else { return nil }
+        var fractionMs: Int64 = 0
+        if fields.count == 2 {
+            let digits = fields[1]
+            guard !digits.isEmpty, digits.count <= 3, let value = Int64(digits) else { return nil }
+            fractionMs = value * [1_000, 100, 10, 1][digits.count]
+        }
+        var values: [Int64] = []
+        for part in parts.dropLast() {
+            guard let value = Int64(part) else { return nil }
+            values.append(value)
+        }
+        guard let lastSeconds = Int64(fields[0]) else { return nil }
+        values.append(lastSeconds)
+        // Colon form: minutes/seconds fields stay under 60, so a typo
+        // like 03:99 is rejected instead of silently becoming 04:39.
+        if values.count >= 2, values[values.count - 1] >= 60 { return nil }
+        if values.count == 3, values[1] >= 60 { return nil }
+        var total: Int64 = 0
+        for value in values { total = total * 60 + value }
+        let result = total * 1_000 + fractionMs
+        guard result >= 0, result <= 315_360_000_000 else { return nil }
+        return result
+    }
+}
+
 struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let sourceID: UUID
     let episode: Int?
+    /// Click/manual moment, integer ms. Jump target; never overwritten by
+    /// the (later) screenshot completion time (F06/F07).
     let milliseconds: Int64
     let pageID: UUID
     var label: String?
@@ -429,10 +503,19 @@ struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
     let videoID: String?
     /// A local movie placed directly from Photos, not a captured timestamp.
     let isVideoPlacement: Bool?
+    /// Actual frame the screenshot landed on, when a frame was captured.
+    /// Kept beside `milliseconds` so the one-frame claim is checkable;
+    /// jumping still uses `milliseconds` (F07). Optional: old records
+    /// written before this field decode as nil.
+    var frameMilliseconds: Int64?
+    /// "auto" (player clock) or "manual" (typed in, F08). Optional for
+    /// the same old-record reason; nil means auto.
+    var origin: String?
 
     init(id: UUID = UUID(), sourceID: UUID, episode: Int? = nil,
          milliseconds: Int64, pageID: UUID, label: String? = nil,
-         videoID: String? = nil, isVideoPlacement: Bool? = nil) {
+         videoID: String? = nil, isVideoPlacement: Bool? = nil,
+         frameMilliseconds: Int64? = nil, origin: String? = nil) {
         self.id = id
         self.sourceID = sourceID
         self.episode = episode
@@ -440,20 +523,18 @@ struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
         self.pageID = pageID
         self.videoID = videoID.flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil }
         self.isVideoPlacement = isVideoPlacement
+        self.frameMilliseconds = frameMilliseconds.map { max(0, $0) }
+        self.origin = origin == "manual" ? "manual" : (origin == nil ? nil : "auto")
         let text = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.label = text.isEmpty ? nil : String(text.prefix(256))
     }
 
     var seconds: TimeInterval { Double(max(0, milliseconds)) / 1_000 }
-    var timeLabel: String {
-        let s = max(0, milliseconds) / 1_000
-        if s >= 3_600 {
-            return String(format: "%lld:%02lld:%02lld", s / 3_600, s / 60 % 60, s % 60)
-        }
-        return String(format: "%02lld:%02lld", s / 60, s % 60)
-    }
+    var isManual: Bool { origin == "manual" }
+    /// Chip/panel text carries the stored milliseconds: "01:13.420".
+    var timeLabel: String { OwlVideoTime.preciseLabel(milliseconds: milliseconds) }
 
-    /// Chip text on the page: just the part and the time, e.g. “P07 12:35”.
+    /// Chip text on the page: just the part and the time, e.g. "P07 12:34.250".
     var chipLabel: String {
         if isVideoPlacement == true { return "▶ " + (label ?? "相册视频") }
         if let episode { return String(format: "P%02d %@", episode, timeLabel) }
