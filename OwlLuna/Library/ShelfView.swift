@@ -973,7 +973,7 @@ struct ShelfView: View {
                     Button { onWhiteboard() } label: { Label("Whiteboard", systemImage: "scribble.variable") }
                         .accessibilityIdentifier("library.new.board")
                     Button { importTypes = [.pdf]; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
-                    Button { importTypes = [.pdf, .html, .zip]; importingPDF = true } label: {
+                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "svg")].compactMap { $0 }; importingPDF = true } label: {
                         Label("Import ZoomNotes Export…", systemImage: "archivebox")
                     }
                     .accessibilityIdentifier("library.new.importZoomNotes")

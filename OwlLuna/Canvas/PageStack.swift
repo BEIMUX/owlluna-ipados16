@@ -1318,15 +1318,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     // MARK: Line smoothness
 
-    /// Line Smoothness reuses one settled stroke, not an extra undo step or a new render per touch. The width is
-    /// never corrected here: the live tool already draws at the width the stroke lands at, so what was written
-    /// is what stays (a sub-native set width used to shrink only now, on lifting).
+    /// Line Smoothness reuses one settled stroke, not an extra undo step or a new render per touch.
+    /// A pen set finer than PencilKit's native floor draws live at that floor; on landing its
+    /// stroke points are scaled to the set width (see ToolPreset.landedScale), so the finest
+    /// widths stay selectable and land as set instead of being taken away.
     private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, smooth: Bool) {
         let level = LineSmoothness.current
         guard let drawn, canvas.tool is PKInkingTool, !document.isReadOnly else { return }
-        var finished: PKStroke?
+        let scale = toolbox.pen?.landedScale ?? 1
+        var finished: PKStroke? = scale < 1 ? ToolPreset.rescaled(drawn, by: scale) : nil
         if smooth, level != .standard, !canvas.rulerIsOut {
-            finished = LineSmoothing.reshaped(drawn, level, zoom: canvas.zoomScale)
+            finished = LineSmoothing.reshaped(finished ?? drawn, level, zoom: canvas.zoomScale) ?? finished
         }
         if let finished { canvas.hold(finished, for: drawn) }
     }
