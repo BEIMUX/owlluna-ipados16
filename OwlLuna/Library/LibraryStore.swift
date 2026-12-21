@@ -1692,9 +1692,9 @@ extension LibraryStore {
                 at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
                 .filter { $0.pathExtension == "pdf" }
                 .sorted {
-                    (($0.resourceValues(forKeys: [.contentModificationDateKey])
+                    ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))
                         .contentModificationDate) ?? .distantPast)
-                        > (($1.resourceValues(forKeys: [.contentModificationDateKey])
+                        > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]))
                             .contentModificationDate) ?? .distantPast)
                 }
             for stale in pdfs.dropFirst(max(config.keepVersions, 1)) {

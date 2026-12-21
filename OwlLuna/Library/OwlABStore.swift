@@ -351,8 +351,7 @@ extension LibraryStore {
     /// The folder the manifest still names, for telling a notebook
     /// whose folder was deleted from one that always lived at root.
     static func manifestFolderID(of record: NotebookRecord, root: StorageRoot) -> UUID? {
-        let url = NotebookPackage(root: root, id: record.id).directory
-            .appending(path: NotebookPackage.manifestFile)
+        let url = NotebookPackage(root: root, id: record.id).manifestURL
         guard let data = try? Data(contentsOf: url),
               let manifest = try? ManifestCodec.decode(data, fallbackID: record.id).manifest
         else { return nil }
