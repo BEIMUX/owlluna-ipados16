@@ -107,8 +107,29 @@ enum OwlFavorite: String, CaseIterable, Identifiable {
 
     /// Runs the function now; panels go through the session's request so the
     /// chrome opens them anchored over the bar.
+    /// Functions that act on the pick: with nothing picked they say so
+    /// instead of silently doing nothing (the bar has no disabled state).
+    private var needsTargets: Bool {
+        switch self {
+        case .copy, .cut, .moveToCurrentLayer, .group, .ungroup, .lock, .unlock,
+             .moveToFront, .moveToBack, .duplicate, .delete, .grab,
+             .flipHorizontal, .rotate, .applyStyle, .useStyle,
+             .editImage, .scanCorrect, .opacity, .createSymbol, .pdfLink,
+             .comment, .align, .size:
+            return true
+        case .goPage, .paste, .pasteInPlace, .pasteReplace, .pasteAsImage,
+             .addLink, .unlockAll, .pageStyle, .layers, .symbols, .table,
+             .editMenu, .selectAll, .filter, .clearPage:
+            return false
+        }
+    }
+
     @MainActor
     func perform(in session: EditorSession) {
+        if needsTargets, session.owlTargets() == nil {
+            session.owlNotice(String(localized: "先选中页面上的对象，再点「\(title)」"))
+            return
+        }
         switch self {
         case .goPage: session.owlPanelRequest = .goPage
         case .copy: session.owlCopyTargets()
@@ -172,24 +193,46 @@ enum OwlFavoritesStore {
     }
 }
 
-/// The favourites bar: a strip of function buttons above the pen tray, like the
-/// pen collection tray. Tap runs, long-press opens the editor for the strip.
+/// The favourites collection as a strip under the top rows, opened from its
+/// block in the top bar (never from the More menu). It is one tray row tall
+/// (ToolTray.height, like the other top rows) and overlays the page, so the
+/// three top rows keep their height. Tap runs a function; the + beside the
+/// collection, the slider, or a long-press opens the editor, where the full
+/// 39-function pool is added from, removed and reordered (persisted).
 struct OwlFavoritesBar: View {
     @ObservedObject var session: EditorSession
+    /// Standing on a side edge: the same strip in a column.
+    var vertical = false
+    /// The pane it stands in, so the strip is as long as its content
+    /// needs and only scrolls when the pane itself is shorter.
+    var room: CGSize = .zero
     var edit: () -> Void
     var collapse: () -> Void
     @State private var favorites: [OwlFavorite] = OwlFavoritesStore.load()
+    @State private var gate = TrayHoldGate()
+
+    private var barLength: CGFloat {
+        let needed = CGFloat(favorites.count) * (vertical ? ToolTray.button : 56) + 128
+        let available = vertical ? room.height : room.width
+        return available > 0 ? min(available, max(280, needed)) : max(280, needed)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Color.hairline)
+            .frame(width: vertical ? 24 : 1, height: vertical ? 1 : 24)
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
+        (vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
             collapseButton
-            Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
+            rule
             favoritesStrip
-            Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
+            rule
+            addButton
             editButton
         }
-        .padding(.horizontal, Space.x2)
-        .frame(height: ToolTray.height)
+        .padding(vertical ? .vertical : .horizontal, Space.x2)
+        .frame(width: vertical ? 64 : barLength, height: vertical ? barLength : ToolTray.height)
         .board(in: RoundedRectangle.bar)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("常用功能"))
@@ -335,6 +378,15 @@ enum OwlSymbolSets {
         }
     }
 
+    /// One symbol set a step up or down the strip list.
+    static func move(_ id: UUID, by step: Int, defaults: UserDefaults = .standard) {
+        var list = sets(defaults: defaults)
+        guard step == -1 || step == 1, let from = list.firstIndex(where: { $0.id == id }),
+              list.indices.contains(from + step) else { return }
+        list.swapAt(from, from + step)
+        save(list, defaults: defaults)
+    }
+
     static func remove(_ id: UUID, defaults: UserDefaults = .standard) {
         save(sets(defaults: defaults).filter { $0.id != id }, defaults: defaults)
         var members = membership(defaults: defaults)
@@ -444,19 +496,37 @@ struct OwlSymbolSetPicker: View {
 
 private extension OwlFavoritesBar {
     var collapseButton: some View {
-        Button(action: collapse) {
-            Label("收起常用功能", systemImage: "chevron.down")
+        Button { if !gate.tapSuppressed { collapse() } } label: {
+            Label("收起常用功能", systemImage: "chevron.up")
                 .labelStyle(.iconOnly)
                 .frame(width: ToolTray.button, height: ToolTray.button)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.textSecondary)
+        .trayHold(gate: gate) { edit() }
+        .recordsPanelTrigger()
         .accessibilityIdentifier("editor.favorites.collapse")
     }
 
+    /// Adding sits beside the collection itself, up top: it opens the same
+    /// editor panel (add from the 39 pool, remove, reorder, persisted).
+    var addButton: some View {
+        Button { if !gate.tapSuppressed { edit() } } label: {
+            Label("添加常用功能", systemImage: "plus")
+                .labelStyle(.iconOnly)
+                .frame(width: ToolTray.button, height: ToolTray.button)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.textSecondary)
+        .trayHold(gate: gate) { edit() }
+        .recordsPanelTrigger()
+        .accessibilityIdentifier("editor.favorites.add")
+    }
+
     var editButton: some View {
-        Button(action: edit) {
+        Button { if !gate.tapSuppressed { edit() } } label: {
             Label("编辑常用功能", systemImage: "slider.horizontal.3")
                 .labelStyle(.iconOnly)
                 .frame(width: ToolTray.button, height: ToolTray.button)
@@ -464,42 +534,48 @@ private extension OwlFavoritesBar {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.textSecondary)
+        .trayHold(gate: gate) { edit() }
+        .recordsPanelTrigger()
         .accessibilityIdentifier("editor.favorites.edit")
     }
 
     var favoritesStrip: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 0) {
+        ScrollView(vertical ? .vertical : .horizontal) {
+            (vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
                 ForEach(favorites) { favorite in
                     favoriteButton(favorite)
                 }
                 if favorites.isEmpty {
-                    Text("长按这里添加常用功能")
+                    Text("点 + 或长按添加常用功能")
                         .font(.caption).foregroundStyle(Color.textSecondary)
                         .padding(.horizontal, Space.x3)
                 }
             }
         }
         .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollBounceBehavior(.basedOnSize, axes: vertical ? .vertical : .horizontal)
     }
 
     func favoriteButton(_ favorite: OwlFavorite) -> some View {
         Button {
+            guard !gate.tapSuppressed else { return }
             favorite.perform(in: session)
             UISelectionFeedbackGenerator().selectionChanged()
         } label: {
             VStack(spacing: 1) {
-                Image(systemName: favorite.symbol).font(.body)
+                Image(systemName: favorite.symbol).font(.subheadline)
                 Text(favorite.title).font(.caption2).lineLimit(1)
             }
-            .frame(minWidth: 52).frame(height: ToolTray.button)
-            .padding(.horizontal, Space.x1)
+            .frame(width: vertical ? 56 : nil, height: ToolTray.button)
+            .frame(minWidth: vertical ? nil : 48)
+            .padding(.horizontal, vertical ? 0 : Space.x1)
             .foregroundStyle(Color.ink)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .trayHold(gate: gate) { edit() }
         .accessibilityLabel(Text(favorite.title))
+        .recordsPanelTrigger()
         .accessibilityIdentifier("editor.favorites.\(favorite.rawValue)")
     }
 }

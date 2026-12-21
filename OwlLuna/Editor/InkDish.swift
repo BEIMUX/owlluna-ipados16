@@ -11,6 +11,7 @@ struct InkDish: View {
     @StateObject private var toolbox = Toolbox.shared
     @State private var isOut = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelTopInset) private var dockedFloor
 
     static let diameter: CGFloat = 244
     /// How far from the dish's middle the wells' middles are.
@@ -57,19 +58,24 @@ struct InkDish: View {
             .accessibilityHidden(true)
     }
 
-    private func positionedDish(in size: CGSize) -> some View {
+    private func positionedDish(in size: CGSize, top: CGFloat) -> some View {
         let foot: CGFloat = session.showsToolTray ? ToolTray.height + ToolTray.gap * 2 + session.zoomPanelLift : 0
+        // `top` is how far the docked chrome reaches into this view: the
+        // dish's top edge stays under it, in the middle area.
+        let centre = Self.centre(for: point, in: size, foot: foot)
+        let reach = Self.diameter / 2 + Space.x2
         return dish
             .scaleEffect(isOut || reduceMotion ? 1 : 0.6)
             .opacity(isOut ? 1 : 0)
-            .position(Self.centre(for: point, in: size, foot: foot))
+            .position(x: centre.x, y: max(centre.y, top + reach))
     }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 backdrop
-                positionedDish(in: proxy.size)
+                positionedDish(in: proxy.size,
+                               top: max(0, dockedFloor - proxy.frame(in: .global).minY))
             }
         }
         .onAppear {

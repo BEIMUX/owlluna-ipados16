@@ -22,6 +22,10 @@ extension NotebookDocument {
         guard let index = index(of: pageID) else { return }
         var items = pages[index].items
         change(&items)
+        // Connectors follow their objects in the same undo step: moving or
+        // deleting a bound object updates (or freezes) the line with it, so
+        // one undo restores object and line together, rebound.
+        items = OwlConnectorLayout.reconciled(items)
         guard items != pages[index].items else { return }
         updatePage(pageID, actionName: actionName, run: run) { $0.items = items }
     }
@@ -231,5 +235,33 @@ struct NotebookBookmarks: View {
 
     private func removeBookmark(_ page: NotebookPage) {
         document.setBookmark(nil, forPage: page.id)
+    }
+}
+
+/// An outline entry added by hand in the page manager (B05): a title pointing at a page by ID, so
+/// reordering pages renumbers it and deleting the page leaves it visibly in need of repair, not
+/// pointing at whatever page took the place. `level` is its indent, 0 at the top.
+struct OwlOutlineEntry: Identifiable, Equatable, Sendable {
+    var id: UUID
+    var title: String
+    var pageID: UUID
+    var level: Int
+
+    init(id: UUID = UUID(), title: String, pageID: UUID, level: Int = 0) {
+        self.id = id
+        self.title = title
+        self.pageID = pageID
+        self.level = min(max(level, 0), 4)
+    }
+
+    init?(json: JSONValue) {
+        guard let id = json["id"]?.uuidValue, let title = json["title"]?.stringValue,
+              let pageID = json["page"]?.uuidValue else { return nil }
+        self.init(id: id, title: title, pageID: pageID, level: json["level"]?.intValue ?? 0)
+    }
+
+    var json: JSONValue {
+        .object(["id": .string(id.uuidString), "title": .string(title),
+                 "page": .string(pageID.uuidString), "level": .number(Double(level))])
     }
 }

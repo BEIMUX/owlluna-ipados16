@@ -4,11 +4,52 @@ import PDFKit
 import Vision
 import PencilKit
 
-/// One place the words being looked for were found: a rectangle on a page, in page points.
-struct FindMatch: Hashable, Sendable {
+/// Where a match was found, named in the results list (spec G01: every
+/// result says which field it came from).
+enum FindSource: String, Hashable, Sendable, CaseIterable {
+    case typed, pdf, pictureOCR, handwriting, tag
+    var title: String {
+        switch self {
+        case .typed: "正文"
+        case .pdf: "PDF 文字"
+        case .pictureOCR: "图片识别"
+        case .handwriting: "手写识别"
+        case .tag: "标签"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .typed: "character.textbox"
+        case .pdf: "doc.richtext"
+        case .pictureOCR: "photo"
+        case .handwriting: "pencil.and.scribble"
+        case .tag: "tag"
+        }
+    }
+}
+
+/// One place the words being looked for were found: a rectangle on a page,
+/// in page points, with its source field and a snippet around the match.
+struct FindMatch: Hashable, Sendable, Identifiable {
     let pageID: UUID
     let page: Int
     let rect: CGRect
+    var source: FindSource = .typed
+    var snippet: String = ""
+    var id: String { "\(pageID.uuidString)-\(page)-\(rect.minX)-\(rect.minY)-\(rect.width)-\(rect.height)-\(source.rawValue)" }
+}
+
+/// Which pages the editor search covers (spec G01).
+enum FindScope: String, CaseIterable, Identifiable, Sendable {
+    case page, book, bookWithSubpages
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .page: "本页"
+        case .book: "全本"
+        case .bookWithSubpages: "含子页"
+        }
+    }
 }
 
 /// A line the recogniser read, kept so each new search can ask it where its words are.
@@ -18,8 +59,14 @@ struct RecognizedLine: @unchecked Sendable {
 
 /// Where the query is marked on a page, and the text of each source it was looked for in.
 struct FindRects: Sendable {
+    struct Entry: Sendable, Hashable {
+        var rect: CGRect
+        var source: FindSource
+        var snippet: String = ""
+    }
     var texts: [String] = []
-    var rects: [CGRect] = []
+    var entries: [Entry] = []
+    var rects: [CGRect] { entries.map(\.rect) }
 
     /// Every term is on the page, each within one source's text.
     func holds(_ search: SearchQuery) -> Bool {
@@ -28,7 +75,18 @@ struct FindRects: Sendable {
 
     static func += (found: inout FindRects, more: FindRects) {
         found.texts += more.texts
-        found.rects += more.rects
+        found.entries += more.entries
+    }
+
+    /// A short window of `text` around `range`, for the results list.
+    static func snippet(of text: String, around range: Range<String.Index>) -> String {
+        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard let hit = flat.range(of: String(text[range]), options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return String(flat.prefix(60))
+        }
+        let lower = flat.index(hit.lowerBound, offsetBy: -24, limitedBy: flat.startIndex) ?? flat.startIndex
+        let upper = flat.index(hit.upperBound, offsetBy: 36, limitedBy: flat.endIndex) ?? flat.endIndex
+        return (lower > flat.startIndex ? "…" : "") + flat[lower..<upper] + (upper < flat.endIndex ? "…" : "")
     }
 }
 
@@ -84,10 +142,20 @@ enum NotebookFind {
         var found = FindRects(texts: [SearchQuery.collapsed(page.notes)])
         guard page.hasItems else { return found }
         for item in page.items {
-            guard let box = item.text else { continue }
-            let text = SearchQuery.collapsed(box.string)
+            let raw: String?
+            if let box = item.text { raw = box.string }
+            else if let table = item.table { raw = table.typedText }
+            else if let shape = item.shape { raw = shape.kind.title }
+            else if let connector = item.connector, !connector.label.isEmpty { raw = connector.label }
+            else { raw = nil }
+            guard let raw else { continue }
+            let text = SearchQuery.collapsed(raw)
             found.texts.append(text)
-            if contains(text, anyOf: search) { found.rects.append(item.boundingBox) }
+            if contains(text, anyOf: search) {
+                let range = ranges(of: search, in: text).first
+                found.entries.append(.init(rect: item.boundingBox, source: .typed,
+                                           snippet: range.map { FindRects.snippet(of: text, around: $0) } ?? String(text.prefix(60))))
+            }
         }
         return found
     }
@@ -128,29 +196,40 @@ enum NotebookFind {
     }
 
     /// The image the lines were read from filled the page, so their boxes are fractions of it, measured from the bottom.
-    static func rects(for search: SearchQuery, in lines: [RecognizedLine], pageSize: CGSize) -> FindRects {
+    static func rects(for search: SearchQuery, in lines: [RecognizedLine], pageSize: CGSize,
+                      source: FindSource = .pictureOCR) -> FindRects {
         let flat = FlatText(lines.map(\.text.string))
-        var rects: [CGRect] = []
-        for span in ranges(of: search, in: flat.text).flatMap(flat.spans) {
-            guard let box = try? lines[span.piece].text.boundingBox(for: span.range)?.boundingBox else { continue }
-            let rect = CGRect(x: box.minX * pageSize.width, y: (1 - box.maxY) * pageSize.height,
-                              width: box.width * pageSize.width, height: box.height * pageSize.height)
-            if !rects.contains(rect) { rects.append(rect) }
+        var entries: [FindRects.Entry] = []
+        for range in ranges(of: search, in: flat.text) {
+            let snippet = FindRects.snippet(of: flat.text, around: range)
+            for span in flat.spans(of: range) {
+                guard let box = try? lines[span.piece].text.boundingBox(for: span.range)?.boundingBox else { continue }
+                let rect = CGRect(x: box.minX * pageSize.width, y: (1 - box.maxY) * pageSize.height,
+                                  width: box.width * pageSize.width, height: box.height * pageSize.height)
+                if !entries.contains(where: { $0.rect == rect }) {
+                    entries.append(.init(rect: rect, source: source, snippet: snippet))
+                }
+            }
         }
-        return FindRects(texts: [flat.text], rects: rects)
+        return FindRects(texts: [flat.text], entries: entries)
     }
 
     static func pdfRects(for search: SearchQuery, on page: PDFPage, pageSize: CGSize) -> FindRects {
         guard let string = page.string else { return FindRects() }
         let toPage = transform(of: page, to: pageSize), flat = FlatText([string])
-        var rects: [CGRect] = []
-        for span in ranges(of: search, in: flat.text).flatMap(flat.spans) {
-            for line in page.selection(for: NSRange(span.range, in: string))?.selectionsByLine() ?? [] {
-                let rect = line.bounds(for: page).applying(toPage).standardized
-                if rect.width > 0, rect.height > 0 { rects.append(rect) }
+        var entries: [FindRects.Entry] = []
+        for range in ranges(of: search, in: flat.text) {
+            let snippet = FindRects.snippet(of: flat.text, around: range)
+            for span in flat.spans(of: range) {
+                for line in page.selection(for: NSRange(span.range, in: string))?.selectionsByLine() ?? [] {
+                    let rect = line.bounds(for: page).applying(toPage).standardized
+                    if rect.width > 0, rect.height > 0 {
+                        entries.append(.init(rect: rect, source: .pdf, snippet: snippet))
+                    }
+                }
             }
         }
-        return FindRects(texts: [flat.text], rects: rects)
+        return FindRects(texts: [flat.text], entries: entries)
     }
 
     /// From a PDF page's own space to the page as it is shown: the same turn and flip the page is drawn with.
@@ -197,35 +276,53 @@ actor FindReader {
         // A whiteboard is read as the part of it that has something on it, and what is found is put back where it lies.
         let piece = Whiteboard.whole(page, ink: ink)
         let key = "ink-\(page.id.uuidString)-\(NotebookFind.fingerprint(ink))" + (piece.cut == nil ? "" : "-\(piece.inkRect)")
-        var found = await rects(for: search, key: key, pageSize: piece.size) {
+        var found = await rects(for: search, key: key, pageSize: piece.size, source: .handwriting) {
             PageRenderer.image(of: piece, ink: ink, assets: assets, width: Whiteboard.readingWidth(for: piece), includeBackground: false)
         }
         guard let cut = piece.cut else { return found }
-        found.rects = found.rects.map { $0.offsetBy(dx: cut.x, dy: cut.y) }
+        found.entries = found.entries.map { entry in
+            var entry = entry
+            entry.rect = entry.rect.offsetBy(dx: cut.x, dy: cut.y)
+            return entry
+        }
         return found
     }
 
     func pictureRects(for search: SearchQuery, file: URL, pageSize: CGSize) async -> FindRects {
-        await rects(for: search, key: "picture-\(file.lastPathComponent)", pageSize: pageSize) { UIImage(contentsOfFile: file.path(percentEncoded: false)) }
+        // The stamp is part of the key: a picture replaced under the same
+        // name is read again, so a deleted word cannot come back from cache.
+        await rects(for: search, key: "picture-\(file.lastPathComponent)-\(Self.stamp(of: file))", pageSize: pageSize) {
+            UIImage(contentsOfFile: file.path(percentEncoded: false))
+        }
+    }
+
+    private static func stamp(of file: URL) -> String {
+        let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        return "\(values?.fileSize ?? 0)-\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
     }
 
     /// A placed picture is read as it shows, cropped, and what is found is taken through its turn to where it lies.
     func placedPictureRects(for search: SearchQuery, item: PageItem, assets: URL) async -> FindRects {
         guard let file = item.assetFile, let key = item.readingKey else { return FindRects() }
-        var found = await rects(for: search, key: "item-\(key)", pageSize: item.size) {
+        var found = await rects(for: search, key: "item-\(key)-\(Self.stamp(of: assets.appending(path: file)))", pageSize: item.size) {
             PageItemRenderer.image(file, assets: assets, crop: item.crop, cached: false).map(UIImage.init(cgImage:))
         }
-        found.rects = found.rects.map { $0.applying(item.placement) }
+        found.entries = found.entries.map { entry in
+            var entry = entry
+            entry.rect = entry.rect.applying(item.placement).standardized
+            return entry
+        }
         return found
     }
 
-    private func rects(for search: SearchQuery, key: String, pageSize: CGSize, image: () -> UIImage?) async -> FindRects {
+    private func rects(for search: SearchQuery, key: String, pageSize: CGSize,
+                       source: FindSource = .pictureOCR, image: () -> UIImage?) async -> FindRects {
         if lines[key] == nil {
             guard let image = image(), let read = await NotebookFind.readInBackground(image) else { return FindRects() }
             if lines.count > 400 { lines.removeAll() }
             lines[key] = read
         }
-        return NotebookFind.rects(for: search, in: lines[key] ?? [], pageSize: pageSize)
+        return NotebookFind.rects(for: search, in: lines[key] ?? [], pageSize: pageSize, source: source)
     }
 
     func pdfRects(for search: SearchQuery, file: URL, index: Int, pageSize: CGSize) async -> FindRects {
@@ -244,6 +341,16 @@ final class NotebookFinder: ObservableObject {
     @Published private(set) var matches: [FindMatch] = []
     @Published private(set) var current: FindMatch?
     @Published private(set) var isSearching = false
+    /// 本页 / 全本 / 含子页 (spec G01). 子页 are pages drilled into from a
+    /// preview card; 全本 leaves them out, 含子页 searches them too.
+    @Published private(set) var scope: FindScope = .bookWithSubpages
+    /// Tags the page must carry, combined with the words; empty is no limit.
+    @Published private(set) var selectedTags: [String] = []
+    /// True: every selected tag must be on the page; false: any one of them.
+    @Published private(set) var tagsAll = true
+    /// Pages read so far in this search, for the progress line.
+    @Published private(set) var searchedPages = 0
+    @Published private(set) var totalPages = 0
     private let document: NotebookDocument
     private let reader = FindReader()
     private var task: Task<Void, Never>?
@@ -262,8 +369,38 @@ final class NotebookFinder: ObservableObject {
     func search(_ text: String) {
         task?.cancel()
         query = text
-        let search = SearchQuery(text)
-        guard !search.isEmpty else { return reset() }
+        restart()
+    }
+
+    func setScope(_ scope: FindScope) {
+        guard scope != self.scope else { return }
+        self.scope = scope
+        restart()
+    }
+
+    func toggleTag(_ tag: String) {
+        if let index = selectedTags.firstIndex(where: { Tags.key($0) == Tags.key(tag) }) {
+            selectedTags.remove(at: index)
+        } else {
+            selectedTags.append(tag)
+        }
+        restart()
+    }
+
+    func setTagsAll(_ all: Bool) {
+        guard all != tagsAll else { return }
+        tagsAll = all
+        restart()
+    }
+
+    /// Every tag carried by a page of this notebook, for the tag chips.
+    var availableTags: [String] { document.manifest.pageTags }
+
+    private func restart() {
+        task?.cancel()
+        let search = SearchQuery(query)
+        // Words, tags, or both: tags alone list the pages carrying them.
+        guard !search.isEmpty || !selectedTags.isEmpty else { return reset() }
         isSearching = true
         task = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)
@@ -272,9 +409,20 @@ final class NotebookFinder: ObservableObject {
         }
     }
 
+    /// Jump straight to a result tapped in the list: the canvas brings its
+    /// page and rectangle into view and highlights it.
+    func select(_ match: FindMatch) {
+        guard matches.contains(match) else { return }
+        current = match
+        onChange?()
+        LegacyAccessibility.Announcement(
+            "第 \(match.page + 1) 页，\(match.source.title)").post()
+    }
+
     func clear() {
         task?.cancel()
         query = ""
+        selectedTags = []
         reset()
     }
 
@@ -282,6 +430,8 @@ final class NotebookFinder: ObservableObject {
         matches = []
         current = nil
         isSearching = false
+        searchedPages = 0
+        totalPages = 0
         onChange?()
     }
 
@@ -292,9 +442,12 @@ final class NotebookFinder: ObservableObject {
         guard !pages.isEmpty else { return reset() }
         matches = []
         current = nil
+        searchedPages = 0
+        totalPages = scopedIndices(in: pages).count
         onChange?()
         guard await look(for: search, in: pages) else { return }
-        if matches.isEmpty, search.canBeNear {
+        if matches.isEmpty, !search.isEmpty, search.canBeNear {
+            searchedPages = 0
             guard await look(for: search.nearly, in: pages) else { return }
         }
         isSearching = false
@@ -302,16 +455,47 @@ final class NotebookFinder: ObservableObject {
         LegacyAccessibility.Announcement(count == 0 ? String(localized: "No matches") : String(localized: "\(count) matches")).post()
     }
 
+    /// Page indices the scope covers, in document order.
+    private func scopedIndices(in pages: [NotebookPage]) -> [Int] {
+        switch scope {
+        case .page:
+            let start = min(max(startPage(), 0), max(pages.count - 1, 0))
+            return pages.indices.contains(start) ? [start] : []
+        case .book:
+            return pages.indices.filter { pages[$0].owlParentID == nil }
+        case .bookWithSubpages:
+            return Array(pages.indices)
+        }
+    }
+
+    /// Whether a page carries the selected tags (the notebook's own tags
+    /// count toward 全满足, as in the library's tag rule).
+    private func tagsMatch(_ page: NotebookPage) -> Bool {
+        guard !selectedTags.isEmpty else { return true }
+        let rule = TagRule(tags: selectedTags, match: tagsAll ? .all : .any)
+        return rule.lists(page: page.tags, in: document.manifest.library.tags)
+    }
+
     /// Reads from the page being looked at to the end, then from the start, so the nearest match ahead comes first.
     /// False when a newer search took over.
     private func look(for search: SearchQuery, in pages: [NotebookPage]) async -> Bool {
-        let start = min(max(startPage(), 0), pages.count - 1)
+        let scoped = scopedIndices(in: pages)
+        let start = min(max(startPage(), 0), max(pages.count - 1, 0))
+        // Nearest ahead first, then wrap, within the scope.
+        let order = scoped.filter { $0 >= start } + scoped.filter { $0 < start }
         var found: [Int: [FindMatch]] = [:]
-        for index in Array(start..<pages.count) + Array(0..<start) {
-            let rects = await rects(for: search, on: pages[index])
+        for index in order {
             if Task.isCancelled { return false }
-            guard !rects.isEmpty else { continue }
-            found[index] = rects.map { FindMatch(pageID: pages[index].id, page: index, rect: $0) }
+            searchedPages += 1
+            guard tagsMatch(pages[index]) else { continue }
+            let entries = await entries(for: search, on: pages[index])
+            if Task.isCancelled { return false }
+            guard !entries.isEmpty else { continue }
+            let locked = document.manifest.library.isLocked
+            found[index] = entries.map {
+                FindMatch(pageID: pages[index].id, page: index, rect: $0.rect, source: $0.source,
+                          snippet: locked ? "已锁定，不显示摘要" : $0.snippet)
+            }
             matches = found.keys.sorted().flatMap { found[$0] ?? [] }
             if current == nil { current = found[index]?.first }
             onChange?()
@@ -319,8 +503,13 @@ final class NotebookFinder: ObservableObject {
         return true
     }
 
-    /// Marks only a page that has every term somewhere on it.
-    private func rects(for search: SearchQuery, on page: NotebookPage) async -> [CGRect] {
+    /// Marks only a page that has every term somewhere on it. With no words
+    /// (tags alone), the page itself is the match, marked at its head.
+    private func entries(for search: SearchQuery, on page: NotebookPage) async -> [FindRects.Entry] {
+        if search.isEmpty {
+            let rect = CGRect(x: 24, y: 24, width: min(page.size.width - 48, 320), height: 44)
+            return [.init(rect: rect, source: .tag, snippet: Tags.line(page.tags))]
+        }
         let package = document.package, unsaved = document.hasUnsavedInk(page.id)
         // What the page was last read as, while that is still what is on it, says whether it is worth reading again.
         if !unsaved, let text = await package.readText(page.id), text.hasPrefix(HandwritingIndexer.header(for: page)),
@@ -345,7 +534,7 @@ final class NotebookFinder: ObservableObject {
             let ink = await document.ink(page.id)
             found += await reader.inkRects(for: search, page: page, ink: ink, assets: package.assetsDirectory)
         }
-        return found.holds(search) ? NotebookFind.inReadingOrder(found.rects) : []
+        return found.holds(search) ? NotebookFind.inReadingOrder(found.entries) { $0.rect } : []
     }
 
     /// The next match, or the one before; past either end it comes round again.

@@ -10,6 +10,7 @@ enum OwlPanelRequest: String, Identifiable, Equatable {
     case editMenu, imageEdit, scanCorrect, symbols, table, pageStyle, layers
     case goPage, addLink, comment, size, opacity, align, filter, options
     case saveSymbol, migratePage, pdfLink, favoritesEdit, typeFilter
+    case events, shapeStyle, connectorStyle, connectTo
     var id: String { rawValue }
 }
 
@@ -43,6 +44,15 @@ extension PageItem {
     /// The kind name type filtering and the Edit Menu group by.
     var owlKindKey: String {
         if isLocalVideo { return "video" }
+        // D01 kinds are finer than the storage kinds: a video screenshot
+        // and its time chip, and a recording marker, filter separately
+        // from an ordinary picture/link.
+        if source == OwlVideoItemPairs.markSource {
+            if assetFile != nil { return "screenshot" }
+            if link?.owlVideoID != nil { return "timecard" }
+        }
+        if link?.owlRecordingLink == true || attachedLink?.owlRecordingLink == true { return "recording" }
+        if link?.owlVideoLink == true || attachedLink?.owlVideoLink == true { return "video" }
         switch content {
         case .image: return "image"
         case .sticker: return "sticker"
@@ -51,6 +61,8 @@ extension PageItem {
         case .table: return "table"
         case .subpage: return "subpage"
         case .tape: return "tape"
+        case .shape: return "shape"
+        case .connector: return "connector"
         case .unknown: return "unknown"
         }
     }
@@ -66,6 +78,11 @@ extension PageItem {
         case "table": return String(localized: "表格")
         case "subpage": return String(localized: "子页面")
         case "tape": return String(localized: "学习胶带")
+        case "shape": return String(localized: "形状")
+        case "connector": return String(localized: "连接线")
+        case "screenshot": return String(localized: "截图")
+        case "timecard": return String(localized: "时间卡")
+        case "recording": return String(localized: "录音")
         default: return String(localized: "对象")
         }
     }
@@ -91,6 +108,11 @@ enum OwlItemKind {
         ("video", String(localized: "视频"), "film"),
         ("subpage", String(localized: "子页面"), "doc.on.doc"),
         ("tape", String(localized: "学习胶带"), "rectangle.dashed"),
+        ("shape", String(localized: "形状"), "pentagon"),
+        ("connector", String(localized: "连接线"), "arrow.up.right"),
+        ("screenshot", String(localized: "截图"), "camera"),
+        ("timecard", String(localized: "时间卡"), "clock"),
+        ("recording", String(localized: "录音"), "mic"),
     ]
 }
 
@@ -168,7 +190,7 @@ extension EditorSession {
             item.content != .unknown
                 && (owlTypeFilter.isEmpty || owlTypeFilter.contains(item.owlKindKey))
                 && (owlSelectLocked || !item.owlLocked)
-                && !OwlLayers.isHidden(item)
+                && !OwlLayers.isProtected(item, notebook: document.id)
         }
         guard !items.isEmpty else {
             owlNotice(String(localized: "本页没有可选中对象"))
@@ -185,7 +207,7 @@ extension EditorSession {
         let current = Set(owlTargets()?.items.map(\.id) ?? [])
         let rest = page.items.filter {
             $0.content != .unknown && !current.contains($0.id)
-                && (owlSelectLocked || !$0.owlLocked) && !OwlLayers.isHidden($0)
+                && (owlSelectLocked || !$0.owlLocked) && !OwlLayers.isHidden($0, notebook: document.id) && !OwlLayers.isLocked($0, notebook: document.id)
         }
         if rest.isEmpty {
             owlClearMulti()
@@ -203,6 +225,7 @@ extension EditorSession {
         let items = pool.filter {
             (kind == nil || $0.owlKindKey == kind)
                 && $0.content != .unknown && (owlSelectLocked || !$0.owlLocked)
+                && !OwlLayers.isProtected($0, notebook: document.id)
         }
         if items.isEmpty {
             owlNotice(String(localized: "没有这类对象"))
@@ -234,7 +257,10 @@ extension EditorSession {
 
     /// Copies the working set: as objects for this app, as a picture for others.
     func owlCopyTargets(asImage: Bool = false) {
-        guard let (_, items) = owlTargets() else { return }
+        guard let (_, items) = owlTargets() else {
+            owlNotice(String(localized: "先选中对象再拷贝"))
+            return
+        }
         let bounds = items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
         let picture = Self.owlRender(items: items, bounds: bounds,
                                      assets: document.package.assetsDirectory)
@@ -385,20 +411,28 @@ extension EditorSession {
 
     func owlDuplicateTargets() {
         guard let (pageID, targets) = owlTargets(),
-              let page = document.pages.first(where: { $0.id == pageID }) else { return }
+              let page = document.pages.first(where: { $0.id == pageID }) else {
+            owlNotice(String(localized: "先选中对象再复制"))
+            return
+        }
         let unlocked = targets.filter { !$0.owlLocked }
         guard !unlocked.isEmpty else { owlNotice(String(localized: "对象已锁定，先解锁")); return }
         var groupMap: [UUID: UUID] = [:]
+        var copyIDs: [UUID: UUID] = [:]
+        for item in unlocked { copyIDs[item.id] = UUID() }
         let copies: [PageItem] = unlocked.map { item in
             var copy = item
-            copy.id = UUID()
-            copy.center = CGPoint(x: min(item.center.x + 24, page.size.width),
-                                  y: min(item.center.y + 24, page.size.height))
+            copy.id = copyIDs[item.id] ?? UUID()
+            let offset = CGSize(width: min(item.center.x + 24, page.size.width) - item.center.x,
+                                height: min(item.center.y + 24, page.size.height) - item.center.y)
+            copy.center = CGPoint(x: item.center.x + offset.width, y: item.center.y + offset.height)
             if let group = item.owlGroupID {
                 if groupMap[group] == nil { groupMap[group] = UUID() }
                 copy.owlGroupID = groupMap[group]
             }
             copy.raw["owlVideoShotID"] = nil
+            // Connectors copied with their objects join the copies (E01).
+            copy = OwlConnectorLayout.retargeted(copy, copyIDs: copyIDs, offset: offset)
             return copy
         }
         document.updateItems(onPage: pageID, actionName: String(localized: "Duplicate")) { $0 += copies }
@@ -407,7 +441,10 @@ extension EditorSession {
     }
 
     func owlDeleteTargets() {
-        guard let (pageID, targets) = owlTargets() else { return }
+        guard let (pageID, targets) = owlTargets() else {
+            owlNotice(String(localized: "先选中对象再删除"))
+            return
+        }
         let ids = Set(targets.filter { !$0.owlLocked }.map(\.id))
         guard !ids.isEmpty else { owlNotice(String(localized: "对象已锁定，先解锁再删除")); return }
         owlClearMulti()
@@ -560,18 +597,40 @@ extension EditorSession {
         }
     }
 
+    /// 等距分布 (D04): the first and last objects stay exactly where
+    /// they are and the *net gaps* between neighbours come out equal —
+    /// not the centres, which leaves unequal gaps whenever the objects
+    /// differ in size. With the span from the first object's near edge
+    /// to the last object's far edge fixed:
+    ///     gap = (span - sum of sizes) / (count - 1)
+    /// and each object is laid after the previous one plus that gap, so
+    /// the last object's far edge lands back on the span's end. A locked
+    /// or layer-protected object cannot move, so it is left out of the
+    /// reckoning entirely rather than silently breaking the equality.
+    /// One undo step through `owlMutateTargets`, as before.
     func owlDistributeTargets(horizontal: Bool) {
-        guard let (_, targets) = owlTargets(), targets.count > 2 else {
-            owlNotice(String(localized: "分布需要选中三个以上对象"))
+        let movable = (owlTargets()?.items ?? []).filter {
+            !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id)
+        }
+        guard movable.count > 2 else {
+            owlNotice(String(localized: "分布需要选中三个以上未锁定对象"))
             return
         }
-        let sorted = targets.sorted { horizontal ? $0.center.x < $1.center.x : $0.center.y < $1.center.y }
+        let sorted = movable.sorted { horizontal ? $0.center.x < $1.center.x : $0.center.y < $1.center.y }
         guard let first = sorted.first, let last = sorted.last else { return }
-        let start = horizontal ? first.center.x : first.center.y
-        let end = horizontal ? last.center.x : last.center.y
+        func near(_ item: PageItem) -> CGFloat { horizontal ? item.owlBounds.minX : item.owlBounds.minY }
+        func far(_ item: PageItem) -> CGFloat { horizontal ? item.owlBounds.maxX : item.owlBounds.maxY }
+        func size(_ item: PageItem) -> CGFloat { horizontal ? item.owlBounds.width : item.owlBounds.height }
+        let span = far(last) - near(first)
+        let gap = (span - sorted.reduce(0) { $0 + size($1) }) / CGFloat(sorted.count - 1)
         var places: [UUID: CGFloat] = [:]
-        for (index, item) in sorted.enumerated() {
-            places[item.id] = start + (end - start) * CGFloat(index) / CGFloat(sorted.count - 1)
+        var cursor = near(first)
+        for item in sorted {
+            // Shift the centre by however far its near edge must move;
+            // the first shift is 0 and the last lands on its own place.
+            let shift = cursor - near(item)
+            places[item.id] = (horizontal ? item.center.x : item.center.y) + shift
+            cursor += size(item) + gap
         }
         owlMutateTargets(horizontal ? String(localized: "水平分布") : String(localized: "垂直分布")) { items, ids in
             for index in items.indices where ids.contains(items[index].id) {
@@ -634,17 +693,15 @@ extension EditorSession {
 
     // MARK: Layers
 
+    /// Objects and lasso-caught ink alike (see `EditorSession.setSelectedLayer`).
     func owlMoveTargetsToLayer(_ layerID: UUID) {
-        owlMutateTargets(String(localized: "移到图层")) { items, ids in
-            for index in items.indices where ids.contains(items[index].id) {
-                items[index].raw["layer"] = .string(layerID.uuidString)
-            }
+        if setSelectedLayer(layerID) == 0 {
+            owlNotice(String(localized: "先选中对象或用套索选中墨迹，再移到图层"))
         }
     }
 
     func owlMoveTargetsToCurrentLayer() {
         owlMoveTargetsToLayer(OwlLayers.currentLayerID(notebook: document.id))
-        owlNotice(String(localized: "已移到当前图层"))
     }
 
     /// Duplicate current layer / flatten unlocked layers (ZoomNotes Layers).
@@ -652,8 +709,17 @@ extension EditorSession {
         let layers = OwlLayers.layers(notebook: document.id)
         let current = OwlLayers.currentID(notebook: document.id, layers: layers)
         guard let page = shownPage else { return }
-        let source = page.items.filter { $0.raw["layer"]?.stringValue == current.uuidString }
-        guard !source.isEmpty else { owlNotice(String(localized: "当前图层在本页没有对象")); return }
+        let source = page.items.filter {
+            OwlLayerLogic.resolve(tagged: $0.raw["layer"]?.stringValue, in: layers)?.id == current
+        }
+        let ink = document.loadedInk(page.id)
+        let map = OwlLayers.inkLayerMap(of: page)
+        let sourceStrokes = ink?.strokes.filter {
+            OwlLayerLogic.resolve(tagged: map[OwlLayers.strokeKey($0)], in: layers)?.id == current
+        } ?? []
+        guard !source.isEmpty || !sourceStrokes.isEmpty else {
+            owlNotice(String(localized: "当前图层在本页没有内容")); return
+        }
         var copy = OwlLayer(name: (layers.first { $0.id == current }?.name ?? "图层") + " 副本")
         copy.opacity = layers.first { $0.id == current }?.opacity ?? 1
         OwlLayers.save(layers + [copy], notebook: document.id)
@@ -663,9 +729,21 @@ extension EditorSession {
             item.raw["layer"] = .string(copy.id.uuidString)
             return item
         }
-        document.updateItems(onPage: page.id, actionName: String(localized: "复制当前图层")) { $0 += copies }
+        if !copies.isEmpty {
+            document.updateItems(onPage: page.id, actionName: String(localized: "复制当前图层")) { $0 += copies }
+        }
+        if let ink, !sourceStrokes.isEmpty {
+            // Copies are strokes of their own, tagged with the new layer.
+            let duplicated = sourceStrokes.map {
+                PKStroke(ink: $0.ink, path: $0.path, transform: $0.transform, mask: $0.mask, randomSeed: $0.randomSeed)
+            }
+            _ = document.updateInk([page.id: PKDrawing(strokes: ink.strokes + duplicated)],
+                                   actionName: String(localized: "复制当前图层"))
+            document.setInkLayer(keysByPage: [page.id: duplicated.map(OwlLayers.strokeKey)],
+                                 to: copy.id, actionName: String(localized: "复制当前图层"))
+        }
         canvas?.refreshItemViews()
-        owlNotice(String(localized: "已复制当前图层（\(copies.count) 个对象）"))
+        owlNotice(String(localized: "已复制当前图层（\(copies.count) 个对象、\(sourceStrokes.count) 笔墨迹）"))
     }
 
     func owlFlattenUnlockedLayers() {
@@ -675,10 +753,22 @@ extension EditorSession {
         guard let page = shownPage else { return }
         document.updateItems(onPage: page.id, actionName: String(localized: "合并未锁定图层")) { items in
             for index in items.indices {
-                if let raw = items[index].raw["layer"]?.stringValue,
-                   let id = UUID(uuidString: raw), unlocked.contains(id) {
+                if let layer = OwlLayerLogic.resolve(tagged: items[index].raw["layer"]?.stringValue, in: layers),
+                   unlocked.contains(layer.id) {
                     items[index].raw["layer"] = .string(current.uuidString)
                 }
+            }
+        }
+        if let ink = document.loadedInk(page.id) {
+            let map = OwlLayers.inkLayerMap(of: page)
+            let keys = ink.strokes.compactMap { stroke -> String? in
+                guard let layer = OwlLayerLogic.resolve(tagged: map[OwlLayers.strokeKey(stroke)], in: layers),
+                      unlocked.contains(layer.id) else { return nil }
+                return OwlLayers.strokeKey(stroke)
+            }
+            if !keys.isEmpty {
+                document.setInkLayer(keysByPage: [page.id: keys], to: current,
+                                     actionName: String(localized: "合并未锁定图层"))
             }
         }
         canvas?.refreshItemViews()
@@ -947,12 +1037,21 @@ extension EditorSession {
         canvas?.refreshItemViews()
     }
 
-    /// Numbers the pick holds: table cells and text boxes that read as numbers.
+    /// Writing into cells turns Has text on, so the words show on the page.
+    func owlTurnTableTextOn() {
+        guard let selection, let item = selectedItem, item.table != nil,
+              !OwlTableStyle(item: item).hasText else { return }
+        var style = OwlTableStyle(item: item)
+        style.hasText = true
+        updateSelectedTableStyle(style)
+    }
+
+    /// Numbers the pick holds: table cells (Has text on) and text boxes.
     private func owlSelectedNumbers() -> [Double] {
         guard let (_, items) = owlTargets() else { return [] }
         var numbers: [Double] = []
         for item in items {
-            if let table = item.table {
+            if let table = item.table, OwlTableStyle(item: item).hasText {
                 numbers += table.cells.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             } else if let box = item.text {
                 numbers += box.string.split(whereSeparator: { $0.isWhitespace || $0 == "," })
@@ -1035,6 +1134,7 @@ extension EditorSession {
             owlNotice(String(localized: "先选中一张表格"))
             return
         }
+        owlTurnTableTextOn()
         updateSelectedTable { table in
             var number = 1
             for row in 0..<table.rows {
@@ -1056,6 +1156,10 @@ extension EditorSession {
     func owlExtractTableText() {
         guard let selection, let item = selectedItem, let table = item.table else {
             owlNotice(String(localized: "先选中一张表格"))
+            return
+        }
+        guard OwlTableStyle(item: item).hasText else {
+            owlNotice(String(localized: "这张表关了「文字入表」，先在表格面板打开再提取"))
             return
         }
         let cellW = item.size.width / CGFloat(table.cols)
@@ -1102,6 +1206,7 @@ extension EditorSession {
             consumed.insert(item.id)
         }
         guard !consumed.isEmpty else { owlNotice(String(localized: "表格上没有重叠的文字框")); return }
+        owlTurnTableTextOn()
         let filled = table
         document.updateItems(onPage: pageID, actionName: String(localized: "文字入表")) { items in
             items.removeAll { consumed.contains($0.id) }
@@ -1129,10 +1234,17 @@ extension EditorSession {
         }
         let rgb: (CGFloat, CGFloat, CGFloat) = switch box.tint {
         case .ink: (0.11, 0.13, 0.19)
+        case .slate: (0.43, 0.45, 0.49)
+        case .brown: (0.48, 0.32, 0.19)
         case .tomato: (0.85, 0.25, 0.18)
-        case .cobalt: (0.15, 0.35, 0.85)
+        case .orange: (0.85, 0.42, 0.08)
+        case .mustard: (0.66, 0.48, 0.04)
         case .moss: (0.30, 0.55, 0.30)
+        case .teal: (0.08, 0.48, 0.47)
+        case .cobalt: (0.15, 0.35, 0.85)
+        case .sky: (0.18, 0.50, 0.72)
         case .plum: (0.50, 0.25, 0.55)
+        case .pink: (0.76, 0.26, 0.49)
         }
         let colour = UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
         toolbox.changePen(pen.id) { preset in
@@ -1153,9 +1265,12 @@ extension EditorSession {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         colour.getRed(&r, green: &g, blue: &b, alpha: &a)
         let tints: [(TextBox.Tint, (CGFloat, CGFloat, CGFloat))] = [
-            (.ink, (0.11, 0.13, 0.19)), (.tomato, (0.85, 0.25, 0.18)),
-            (.cobalt, (0.15, 0.35, 0.85)), (.moss, (0.30, 0.55, 0.30)),
-            (.plum, (0.50, 0.25, 0.55)),
+            (.ink, (0.11, 0.13, 0.19)), (.slate, (0.43, 0.45, 0.49)),
+            (.brown, (0.48, 0.32, 0.19)), (.tomato, (0.85, 0.25, 0.18)),
+            (.orange, (0.85, 0.42, 0.08)), (.mustard, (0.66, 0.48, 0.04)),
+            (.moss, (0.30, 0.55, 0.30)), (.teal, (0.08, 0.48, 0.47)),
+            (.cobalt, (0.15, 0.35, 0.85)), (.sky, (0.18, 0.50, 0.72)),
+            (.plum, (0.50, 0.25, 0.55)), (.pink, (0.76, 0.26, 0.49)),
         ]
         let nearest = tints.min {
             pow($0.1.0 - r, 2) + pow($0.1.1 - g, 2) + pow($0.1.2 - b, 2)
@@ -1183,10 +1298,25 @@ extension EditorSession {
         guard let page = shownPage, !document.isReadOnly else { return }
         owlClearMulti()
         canvas?.select(nil)
+        canvas?.clearInkSelection()
         document.updateItems(onPage: page.id, actionName: String(localized: "清空本页")) { items in
-            items.removeAll { !$0.owlLocked && !OwlLayers.isLocked($0) }
+            items.removeAll { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }
         }
         canvas?.refreshItemViews()
+        // The ink goes too; strokes on locked/hidden layers stay.
+        document.perform {
+            let ink = await self.document.ink(page.id)
+            let kept = ink.strokes.filter {
+                OwlLayers.strokeIsProtected($0, page: page, notebook: self.document.id)
+            }
+            if kept.count < ink.strokes.count {
+                _ = self.document.updateInk([page.id: PKDrawing(strokes: kept)],
+                                            actionName: String(localized: "清空本页"))
+            }
+            self.owlNotice(kept.isEmpty
+                ? String(localized: "本页已清空（对象与墨迹，可撤销）")
+                : String(localized: "本页已清空，锁定/隐藏图层的内容保留"))
+        }
     }
 
     /// Reset hidden: hidden-layer objects on this page come back by moving to
@@ -1196,7 +1326,7 @@ extension EditorSession {
         let current = OwlLayers.currentLayerID(notebook: document.id)
         var count = 0
         document.updateItems(onPage: page.id, actionName: String(localized: "恢复隐藏对象")) { items in
-            for index in items.indices where OwlLayers.isHidden(items[index]) {
+            for index in items.indices where OwlLayers.isHidden(items[index], notebook: document.id) {
                 items[index].raw["layer"] = .string(current.uuidString)
                 count += 1
             }
@@ -1215,6 +1345,10 @@ extension EditorSession {
         for target in document.pages where target.id != page.id && target.template != nil {
             document.setPaper(template: template, color: page.paperColor, forPage: target.id)
             document.setPageSize(page.size, forPage: target.id)
+            for key in ["owlTexture", "owlLineSpacing", "owlLineWidth", "owlLineColour",
+                        "owlMargin", "owlSurroundColour"] {
+                document.setPageStyleValue(page.extra[key], key: key, forPage: target.id)
+            }
         }
         owlNotice(String(localized: "页面属性已复制到全部模板页"))
     }
@@ -1382,7 +1516,10 @@ extension EditorSession {
     // MARK: Picture operations (ZoomNotes Image class)
 
     func owlSetOpacity(_ opacity: Double) {
-        guard let (_, items) = owlTargets() else { return }
+        guard let (_, items) = owlTargets() else {
+            owlNotice(String(localized: "先选中对象再调透明度"))
+            return
+        }
         owlMutateTargets(String(localized: "透明度")) { items, ids in
             for index in items.indices where ids.contains(items[index].id) {
                 items[index].owlOpacity = opacity
@@ -1514,7 +1651,7 @@ extension EditorSession {
             canvas?.refreshItemViews()
             return
         }
-        let items = page.items.filter { !$0.owlLocked && !OwlLayers.isLocked($0) }
+        let items = page.items.filter { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }
         guard !items.isEmpty else { owlNotice(String(localized: "本页没有可压平的对象")); return }
         let bounds = CGRect(origin: .zero, size: page.size)
         let assets = document.package.assetsDirectory
@@ -1585,11 +1722,17 @@ extension EditorSession {
 // MARK: - Edit Menu panel (anchored, Build19 style)
 
 /// The full Edit Menu: Cut/Copy/Paste up top, then every category from
-/// ZoomNotes' Other list that this app's objects support, grouped and scrollable.
+/// ZoomNotes' Other list that this app's objects support. Every function is
+/// a compact grid cell (icon + small label, four across) under its category,
+/// so the whole menu is a short scroll instead of one tall row per function
+/// with a long empty run after it. No function is dropped and every tap
+/// does exactly what its old row did.
 struct OwlEditMenuPanel: View {
     @ObservedObject var session: EditorSession
     var close: () -> Void
     @State private var notice: String?
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: Space.x2), count: 4)
 
     private var targets: [PageItem] { session.owlTargets()?.items ?? [] }
     private var hasTargets: Bool { !targets.isEmpty }
@@ -1604,7 +1747,7 @@ struct OwlEditMenuPanel: View {
             Text(hasTargets ? "编辑菜单 · 已选 \(targets.count) 个" : "编辑菜单")
         } content: {
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.x4) {
+                VStack(alignment: .leading, spacing: Space.x3) {
                     if let notice {
                         Text(notice)
                             .font(.footnote.weight(.semibold))
@@ -1627,10 +1770,11 @@ struct OwlEditMenuPanel: View {
                     filterSizeAlignSection
                     indexSection
                 }
-                .padding(Space.x4)
+                .padding(Space.x3)
             }
-            .frame(width: 380)
-            .frame(maxHeight: 620)
+            // Wide enough for four readable cells; PanelPlacement clamps it
+            // to the window and keeps its top below the docked top rows.
+            .frame(idealWidth: 520, maxWidth: 520, maxHeight: 700)
         }
         .onReceive(session.$owlEditNotice) { value in
             if let value { notice = value }
@@ -1661,11 +1805,11 @@ struct OwlEditMenuPanel: View {
 
     private func mainButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: Space.x1) {
-                Image(systemName: symbol).font(.title3)
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.body)
                 Text(title).font(.caption)
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(Color.ink)
             .background(Color.paper, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
@@ -1679,29 +1823,36 @@ struct OwlEditMenuPanel: View {
     private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Space.x1) {
             Text(title).metaStyle(.footnote).accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) { rows() }
-                .background(Color.paper, in: RoundedRectangle.plate)
-                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            LazyVGrid(columns: columns, spacing: Space.x2) { rows() }
         }
     }
 
+    /// One function, one grid cell: icon over a small label, in the same
+    /// paper plate the main row uses. The full title stays the
+    /// accessibility label even where the small label wraps to two lines.
     private func row(_ title: String, _ symbol: String, enabled: Bool = true,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: Space.x3) {
-                Image(systemName: symbol).frame(width: 22).foregroundStyle(Color.ink)
-                Text(title).foregroundStyle(Color.ink)
-                Spacer(minLength: 0)
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.body).foregroundStyle(Color.ink)
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(Color.ink)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
             }
-            .font(.subheadline)
-            .padding(.horizontal, Space.x3)
-            .frame(minHeight: 42)
+            .padding(.horizontal, Space.x1)
+            .padding(.vertical, Space.x1)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color.paper, in: RoundedRectangle.plate)
+            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
-        .overlay(alignment: .bottom) { HairlineRule().padding(.leading, Space.x3 + 22) }
+        .accessibilityLabel(Text(title))
     }
 
     private var selectionSection: some View {
@@ -1802,7 +1953,10 @@ struct OwlEditMenuPanel: View {
                 nudgeButton("chevron.down", dx: 0, dy: 1)
             }
             .padding(.horizontal, Space.x3)
-            .frame(minHeight: 42)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Color.paper, in: RoundedRectangle.plate)
+            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            .gridCellColumns(4)
         }
     }
 
@@ -2047,14 +2201,14 @@ struct OwlEditSubPanel: View {
                 alignButton("底对齐", "align.vertical.bottom") { session.owlAlignTargets(.bottom) }
             }
             HStack(spacing: Space.x2) {
-                alignButton("水平分布", "distribute.horizontal") { session.owlDistributeTargets(horizontal: true) }
-                alignButton("垂直分布", "distribute.vertical") { session.owlDistributeTargets(horizontal: false) }
+                alignButton("水平分布", "distribute.horizontal", enabled: session.owlTargetCount > 2) { session.owlDistributeTargets(horizontal: true) }
+                alignButton("垂直分布", "distribute.vertical", enabled: session.owlTargetCount > 2) { session.owlDistributeTargets(horizontal: false) }
                 alignButton("网格对齐", "grid") { session.owlGridTargets() }
             }
         }
     }
 
-    private func alignButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func alignButton(_ title: String, _ symbol: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button {
             action()
             close()
@@ -2068,13 +2222,15 @@ struct OwlEditSubPanel: View {
             .background(Color.paper, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
             .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.4)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     private var filterContent: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
-            Text("只选中这一类对象（墨迹用套索选）。")
+            Text("只选中这一类对象；之后套索也只选这一类（取消过滤恢复全部）。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
             ForEach(OwlItemKind.all, id: \.key) { kind in
                 Button {
@@ -2111,7 +2267,9 @@ struct OwlEditSubPanel: View {
         VStack(alignment: .leading, spacing: Space.x3) {
             Toggle("可选中锁定对象", isOn: $session.owlSelectLocked)
                 .foregroundStyle(Color.ink)
-            Text("类型过滤：全选与过滤只选勾选的类型；不勾选任何类型等于全部。")
+            Toggle("只选当前层（套索）", isOn: $session.owlSelectCurrentLayerOnly)
+                .foregroundStyle(Color.ink)
+            Text("类型过滤：全选、过滤与套索只选勾选的类型；不勾选任何类型等于全部。套索设置里是反过来的「可选中种类」开关，改的是同一份过滤。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
             ForEach(OwlItemKind.all, id: \.key) { kind in
                 Toggle(kind.name, isOn: Binding(
@@ -2123,7 +2281,7 @@ struct OwlEditSubPanel: View {
                     .foregroundStyle(Color.ink)
                     .font(.subheadline)
             }
-            Text("套索规则与形状在笔栏的套索设置里（矩形/自由、沾边/包住）。")
+            Text("套索规则、形状（自由/矩形/拖扫）与加选/减选在笔栏的套索设置里。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
         }
     }

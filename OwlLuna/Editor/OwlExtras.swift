@@ -1,4 +1,5 @@
 import SwiftUI
+import PencilKit
 
 // MARK: - Pen collections （笔集合）
 
@@ -104,6 +105,16 @@ final class PenCollections: ObservableObject {
         return collections[current + step].id
     }
 
+    /// One pen a step left or right inside its collection strip.
+    func movePen(_ id: UUID, in collectionID: UUID, by step: Int) {
+        guard step == -1 || step == 1,
+              let owner = collections.firstIndex(where: { $0.id == collectionID }),
+              let from = collections[owner].pens.firstIndex(where: { $0.id == id }),
+              collections[owner].pens.indices.contains(from + step) else { return }
+        collections[owner].pens.swapAt(from, from + step)
+        persist()
+    }
+
     func removePen(_ id: UUID, from collectionID: UUID) {
         guard let index = collections.firstIndex(where: { $0.id == collectionID }) else { return }
         collections[index].pens.removeAll { $0.id == id }
@@ -144,17 +155,18 @@ struct PenCollectionsPanel: View {
     @State private var status: String?
     @State private var moving: UUID?
     @Environment(\.dismiss) private var dismiss
+    @State private var gate = TrayHoldGate()
 
     var body: some View {
         VStack(spacing: 0) {
             header
             rule
-            if let penID, let current = store.current, current.pens.contains(where: { $0.id == penID }) {
+            if let penID, let owner = store.collections.first(where: { $0.pens.contains { $0.id == penID } }) {
                 ScrollView {
                     PenOptions(id: penID, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight,
                                session: session, closePanel: { dismiss() }) {
                         self.penID = nil
-                        store.removePen(penID, from: current.id)
+                        store.removePen(penID, from: owner.id)
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -169,7 +181,7 @@ struct PenCollectionsPanel: View {
             rule
             footer
         }
-        .frame(idealWidth: 366, maxWidth: 395, idealHeight: 435, maxHeight: 540)
+        .frame(idealWidth: 420, maxWidth: 460, idealHeight: 620, maxHeight: 700)
         .background(Color.board)
         .foregroundStyle(Color.ink)
         .legacyOnChange(of: store.openID) { _, _ in penID = nil; status = nil }
@@ -199,7 +211,7 @@ struct PenCollectionsPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(penID != nil ? "编辑集合中的笔" : managing ? "管理笔集合" : (store.current?.name ?? "笔集合"))
                     .font(.headline).accessibilityAddTraits(.isHeader)
-                Text(managing ? "长按拖动排序，左滑重命名或删除" : "共 \(store.collections.count) 个集合")
+                Text(managing ? "长按拖动排序，左滑重命名或删除" : "共 \(store.collections.count) 个集合，每条全部展开，点笔直接用")
                     .font(.caption).foregroundStyle(Color.textSecondary)
             }
             Spacer(minLength: 0)
@@ -214,83 +226,185 @@ struct PenCollectionsPanel: View {
         .frame(minHeight: 54)
     }
 
+    /// Every collection as its own strip, one under another, all of its
+    /// pens tiled in the strip: no switching into a collection to see or
+    /// pick its pens. Managing keeps the drag-reorder list of collections.
     private var collectionList: some View {
-        List {
+        Group {
             if managing {
-                Section {
-                    ForEach(Array(store.collections.enumerated()), id: \.element.id) { index, collection in
-                        collectionRow(collection, index: index)
-                            .listRowBackground(Color.board)
-                            .listRowInsets(EdgeInsets(top: 1, leading: Space.x3, bottom: 1, trailing: Space.x3))
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button { deleting = collection.id } label: { Label("删除", systemImage: "trash") }.tint(.red)
-                                Button { beginRename(collection) } label: { Label("重命名", systemImage: "pencil") }
-                                    .tint(Color.accentColor)
-                            }
-                            .onDrag {
-                                moving = collection.id
-                                return OwlToolbarDrag.provider(type: .collections)
-                            }
-                            .onDrop(of: [OwlToolbarDrag.Kind.collections.rawValue], isTargeted: nil) { _ in
-                                guard let source = moving else { return false }
-                                moving = nil
-                                guard let from = store.collections.firstIndex(where: { $0.id == source }),
-                                      let to = store.collections.firstIndex(where: { $0.id == collection.id }) else { return false }
-                                store.reorder(IndexSet(integer: from), to: to > from ? to + 1 : to)
-                                return true
-                            }
-                    }
-                } header: {
-                    Text("所有集合").font(.subheadline.weight(.semibold)).textCase(nil)
-                }
-            } else {
-                Section {
-                    if let current = store.current, store.collections.count > 1 {
-                        Menu {
-                            ForEach(store.collections) { collection in
-                                Button { store.select(collection.id) } label: {
-                                    if collection.id == current.id { Label(collection.name, systemImage: "checkmark") }
-                                    else { Text(collection.name) }
+                List {
+                    Section {
+                        ForEach(Array(store.collections.enumerated()), id: \.element.id) { index, collection in
+                            collectionRow(collection, index: index)
+                                .listRowBackground(Color.board)
+                                .listRowInsets(EdgeInsets(top: 1, leading: Space.x3, bottom: 1, trailing: Space.x3))
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button { deleting = collection.id } label: { Label("删除", systemImage: "trash") }.tint(.red)
+                                    Button { beginRename(collection) } label: { Label("重命名", systemImage: "pencil") }
+                                        .tint(Color.accentColor)
                                 }
-                            }
-                        } label: {
-                            HStack {
-                                Text("切换集合").foregroundStyle(Color.ink)
-                                Spacer()
-                                Text(current.name)
-                                Image(systemName: "chevron.down").font(.caption2)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                                .onDrag {
+                                    moving = collection.id
+                                    return OwlToolbarDrag.provider(type: .collections)
+                                }
+                                .onDrop(of: [OwlToolbarDrag.Kind.collections.rawValue], isTargeted: nil) { _ in
+                                    guard let source = moving else { return false }
+                                    moving = nil
+                                    guard let from = store.collections.firstIndex(where: { $0.id == source }),
+                                          let to = store.collections.firstIndex(where: { $0.id == collection.id }) else { return false }
+                                    store.reorder(IndexSet(integer: from), to: to > from ? to + 1 : to)
+                                    return true
+                                }
                         }
-                        .listRowBackground(Color.board)
-                        .accessibilityIdentifier("editor.pens.switch")
+                    } header: {
+                        Text("所有集合").font(.subheadline.weight(.semibold)).textCase(nil)
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.x3) {
+                        ForEach(store.collections) { collection in
+                            collectionStrip(collection)
+                        }
+                    }
+                    .padding(Space.x3)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
+        }
+        .accessibilityIdentifier("editor.pens.details")
+    }
 
-            if let current = store.current {
-                let pens = current.pens.filter { $0.inkType != nil }
-                Section {
-                    if pens.isEmpty {
-                        Text("这里还是空的，可把最近用过的笔加进来。")
-                            .font(.footnote).foregroundStyle(Color.textSecondary)
-                            .listRowBackground(Color.board)
+    /// One collection strip: name, count and its own + / … on the first
+    /// line, every pen tiled under it. Tapping a pen takes it up at once
+    /// and makes this the current collection; holding a pen edits it.
+    private func collectionStrip(_ collection: PenCollection) -> some View {
+        let pens = collection.pens.filter { $0.inkType != nil }
+        let isCurrent = store.openID == collection.id
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                Button { store.select(collection.id) } label: {
+                    HStack(spacing: Space.x2) {
+                        Text(collection.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text("\(pens.count) 支笔").font(.caption).foregroundStyle(Color.textSecondary)
+                        if isCurrent {
+                            Image(systemName: "checkmark.circle.fill").font(.caption)
+                                .foregroundStyle(Color.accentColor)
+                        }
                     }
+                    .frame(minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("笔集合 \(collection.name)，\(pens.count) 支笔\(isCurrent ? "，当前集合" : "")"))
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                Spacer(minLength: 0)
+                Button { addLastPen(to: collection) } label: {
+                    Image(systemName: "plus").frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.textSecondary)
+                .accessibilityLabel(Text("把最近用的笔加入\(collection.name)"))
+                Menu {
+                    Button { store.select(collection.id) } label: {
+                        Label("设为当前集合", systemImage: "checkmark.circle")
+                    }
+                    Button { beginRename(collection) } label: { Label("改名", systemImage: "pencil") }
+                    Button { store.move(collection.id, by: -1) } label: {
+                        Label("集合上移", systemImage: "arrow.up")
+                    }
+                    Button { store.move(collection.id, by: 1) } label: {
+                        Label("集合下移", systemImage: "arrow.down")
+                    }
+                    Divider()
+                    Button(role: .destructive) { deleting = collection.id } label: {
+                        Label("删除集合", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("集合 \(collection.name) 的操作"))
+            }
+            if pens.isEmpty {
+                Text("空集合：点 + 把最近用过的笔加进来。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: Space.x2)],
+                          alignment: .leading, spacing: Space.x2) {
                     ForEach(pens) { pen in
-                        penRow(pen)
-                            .listRowInsets(EdgeInsets(top: 1, leading: Space.x3, bottom: 1, trailing: Space.x3))
-                            .listRowBackground(Color.board)
+                        penTile(pen, in: collection)
                     }
-                } header: {
-                    Text("\(current.name) · \(pens.count) 支笔")
-                        .font(.subheadline.weight(.semibold)).textCase(nil)
                 }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .accessibilityIdentifier("editor.pens.details")
+        .padding(Space.x2)
+        .background(Color.paper, in: RoundedRectangle.plate)
+        .overlay {
+            RoundedRectangle.plate.strokeBorder(isCurrent ? Color.accentColor : Color.hairline,
+                                                lineWidth: isCurrent ? 1.5 : 1)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func penTile(_ pen: ToolPreset, in collection: PenCollection) -> some View {
+        let chosen = toolbox.choice == .pen(pen.id)
+        return Button {
+            store.select(collection.id)
+            toolbox.takeExternal(pen)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            VStack(spacing: 2) {
+                WavePreview(pen: pen, onDark: session.inkIsLight, turned: session.paperIsNight)
+                    .frame(width: 48, height: 22)
+                Text("\(pen.widthName) pt").font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.textSecondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.vertical, Space.x1)
+            .background(Color.board, in: RoundedRectangle.plate)
+            .overlay {
+                RoundedRectangle.plate.strokeBorder(chosen ? Color.accentColor : Color.hairline,
+                                                    lineWidth: chosen ? 2 : 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(pen.name(light: InkStyle.inkIsLight(session))))
+        .accessibilityValue(Text("线宽 \(pen.widthName)，不透明度 \(pen.opacityName)"))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("editor.pens.tile.\(pen.id.uuidString)")
+        .contextMenu {
+            Button {
+                store.select(collection.id)
+                toolbox.takeExternal(pen)
+                penID = pen.id
+            } label: { Label("编辑这支笔", systemImage: "info.circle") }
+            Button { store.movePen(pen.id, in: collection.id, by: -1) } label: {
+                Label("左移", systemImage: "arrow.left")
+            }
+            Button { store.movePen(pen.id, in: collection.id, by: 1) } label: {
+                Label("右移", systemImage: "arrow.right")
+            }
+            Button(role: .destructive) { store.removePen(pen.id, from: collection.id) } label: {
+                Label("从集合移除", systemImage: "trash")
+            }
+        }
+    }
+
+    private func addLastPen(to collection: PenCollection) {
+        guard let pen = toolbox.lastUsedPen else {
+            status = "还没有最近使用的笔。先在页面上写一笔再来添加。"
+            return
+        }
+        if store.append(pen, to: collection.id) {
+            store.select(collection.id)
+            status = "已将最近用过的笔加入「\(collection.name)」。"
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
     }
 
     private var footer: some View {
@@ -360,38 +474,6 @@ struct PenCollectionsPanel: View {
         }
     }
 
-    private func penRow(_ pen: ToolPreset) -> some View {
-        let chosen = toolbox.choice == .pen(pen.id)
-        return HStack(spacing: Space.x2) {
-            Button { toolbox.takeExternal(pen); UISelectionFeedbackGenerator().selectionChanged() } label: {
-                HStack(spacing: Space.x2) {
-                    Image(systemName: pen.symbol).frame(width: 20)
-                    WavePreview(pen: pen, onDark: session.inkIsLight, turned: session.paperIsNight)
-                        .frame(width: 44, height: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(pen.kindName).font(.subheadline).lineLimit(1)
-                        Text("\(pen.colorName(light: session.inkIsLight || session.paperIsNight)) · \(pen.widthName) pt · \(pen.opacityName)")
-                            .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
-                    }
-                    Spacer(minLength: 0)
-                    if chosen { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Color.accentColor) }
-                }
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(chosen ? .isSelected : [])
-            Button {
-                toolbox.takeExternal(pen)
-                penID = pen.id
-            } label: {
-                Image(systemName: "info.circle").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("编辑这支笔")
-        }
-    }
-
     private func beginRename(_ collection: PenCollection) {
         draft = collection.name
         editing = collection.id
@@ -435,76 +517,86 @@ struct WavePreview: View {
 
 // MARK: - Layers （图层）
 
-/// One layer of a notebook. Objects carry their layer in `raw["layer"]`; ink lives on the first
-/// layer (one PencilKit canvas a page), so that layer's lock / opacity / visibility govern the ink.
-/// A master layer's objects are shown on every page: they are stored once, on the page they were
-/// placed on, and drawn as virtual copies elsewhere (ink cannot cross pages, so the first layer
-/// cannot be a master layer).
-struct OwlLayer: Codable, Identifiable, Hashable {
-    var id = UUID()
-    var name: String
-    var visible = true
-    var locked = false
-    /// 0...1, shown on the checkerboard slider.
-    var opacity = 1.0
-    var isMaster = false
-
-    enum CodingKeys: String, CodingKey { case id, name, visible, locked, opacity, isMaster }
-
-    init(id: UUID = UUID(), name: String, visible: Bool = true, locked: Bool = false, opacity: Double = 1, isMaster: Bool = false) {
-        self.id = id
-        self.name = name
-        self.visible = visible
-        self.locked = locked
-        self.opacity = opacity
-        self.isMaster = isMaster
-    }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        name = try values.decode(String.self, forKey: .name)
-        visible = try values.decodeIfPresent(Bool.self, forKey: .visible) ?? true
-        locked = try values.decodeIfPresent(Bool.self, forKey: .locked) ?? false
-        opacity = min(max(try values.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
-        isMaster = try values.decodeIfPresent(Bool.self, forKey: .isMaster) ?? false
-    }
-}
-
 extension Notification.Name {
     /// A notebook's layers changed (object: its ID); canvases re-apply lock / opacity / visibility.
     static let owlLayersDidChange = Notification.Name("OwlLayersDidChange")
 }
 
+/// Layer definitions live in the notebook manifest (`owlLayers`) so they travel with the
+/// document; UserDefaults is the working cache every surface reads without opening the
+/// document, kept in step by `NotebookDocument` on open and on every change. Content tags:
+/// objects in `raw["layer"]`, ink strokes in the page's `owlInkLayers` map keyed by
+/// `OwlLayerLogic.strokeKey`. Untagged or orphan-tagged content belongs to the base layer.
 enum OwlLayers {
+    // Decoded definitions, cached: isHidden/opacity are asked per object per refresh, and
+    // decoding UserDefaults each time would tax scrolling. Guarded for background exports.
+    private static let cacheLock = NSLock()
+    private static var cache: [UUID: (data: Data, layers: [OwlLayer])] = [:]
+    private static var opacityCache: [String: Double]?
+
     private static func key(_ notebook: UUID) -> String { "owlLayers.\(notebook.uuidString)" }
     private static func backgroundKey(_ notebook: UUID) -> String { "owlBackgroundOpacity.\(notebook.uuidString)" }
 
     /// The notebook's layers, first on top. A notebook that never had any gets its base layer
-    /// written down at once, so objects tagged with it keep pointing at the same layer.
+    /// written down at once, so content tagged with it keeps pointing at the same layer.
     static func layers(notebook: UUID) -> [OwlLayer] {
-        if let data = UserDefaults.standard.data(forKey: key(notebook)),
-           let saved = try? JSONDecoder().decode([OwlLayer].self, from: data), !saved.isEmpty {
-            return saved
-        }
+        if let saved = cachedLayers(notebook: notebook) { return saved }
         let base = [OwlLayer(name: "图层 1")]
         save(base, notebook: notebook)
         return base
     }
 
+    /// The cached definitions without creating any: nil when this notebook's layers were
+    /// never written here (they may still be carried in its manifest).
+    static func cachedLayers(notebook: UUID) -> [OwlLayer]? {
+        guard let data = UserDefaults.standard.data(forKey: key(notebook)) else { return nil }
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let hit = cache[notebook], hit.data == data { return hit.layers }
+        guard let saved = try? JSONDecoder().decode([OwlLayer].self, from: data), !saved.isEmpty else { return nil }
+        cache[notebook] = (data, saved)
+        return saved
+    }
+
+    /// Layer definitions as carried in a notebook manifest's extra fields.
+    static func manifestLayers(in extra: [String: JSONValue]) -> [OwlLayer]? {
+        guard let value = extra["owlLayers"], let data = try? value.serialized(pretty: false),
+              let layers = try? JSONDecoder().decode([OwlLayer].self, from: data), !layers.isEmpty else { return nil }
+        return layers
+    }
+
+    static func manifestValue(_ layers: [OwlLayer]) -> JSONValue? {
+        guard let data = try? JSONEncoder().encode(layers) else { return nil }
+        return try? JSONValue.parse(data)
+    }
+
+    /// Adopts definitions read from a document manifest (the document is the source of truth
+    /// when a notebook arrives from elsewhere), refreshing the registries without notifying:
+    /// the caller is opening the notebook, its canvases apply state when they appear.
+    static func adopt(_ layers: [OwlLayer], notebook: UUID) {
+        guard !layers.isEmpty else { return }
+        store(layers, notebook: notebook)
+    }
+
     static func save(_ layers: [OwlLayer], notebook: UUID) {
         let layers = layers.isEmpty ? [OwlLayer(name: "图层 1")] : layers
+        store(layers, notebook: notebook)
+        NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
+    }
+
+    private static func store(_ layers: [OwlLayer], notebook: UUID) {
         if let data = try? JSONEncoder().encode(layers) {
             UserDefaults.standard.set(data, forKey: key(notebook))
+            cacheLock.lock(); cache[notebook] = (data, layers); opacityCache = nil; cacheLock.unlock()
         }
-        // Registries the canvas reads without knowing which notebook an object belongs to.
+        // Registries for surfaces that read an object without knowing its notebook. Tagged
+        // content resolves exactly; untagged content needs the notebook (base layer), and
+        // every such surface now passes it.
         updateRegistry("owlHiddenLayers", layers: layers) { !$0.visible }
         updateRegistry("owlLockedLayers", layers: layers) { $0.locked }
         updateRegistry("owlMasterLayers", layers: layers) { $0.isMaster }
         var opacities = UserDefaults.standard.dictionary(forKey: "owlLayerOpacity") as? [String: Double] ?? [:]
         for layer in layers { opacities[layer.id.uuidString] = layer.opacity }
         UserDefaults.standard.set(opacities, forKey: "owlLayerOpacity")
-        NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
     }
 
     private static func updateRegistry(_ key: String, layers: [OwlLayer], _ include: (OwlLayer) -> Bool) {
@@ -520,9 +612,19 @@ enum OwlLayers {
         return layers.first?.id ?? UUID()
     }
 
-    /// The layer new objects land on.
+    /// The layer new ink and objects land on.
     static func currentLayerID(notebook: UUID) -> UUID {
         currentID(notebook: notebook, layers: layers(notebook: notebook))
+    }
+
+    static func currentLayer(notebook: UUID) -> OwlLayer? {
+        let layers = layers(notebook: notebook)
+        return layers.first { $0.id == currentID(notebook: notebook, layers: layers) } ?? layers.first
+    }
+
+    /// Whether writing may land on the current layer right now.
+    static func currentIsWritable(notebook: UUID) -> Bool {
+        OwlLayerLogic.isWritable(currentLayer(notebook: notebook))
     }
 
     static func setCurrent(_ id: UUID, notebook: UUID) {
@@ -530,9 +632,15 @@ enum OwlLayers {
         NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
     }
 
-    /// The layer the ink belongs to: the first. Its lock freezes drawing and erasing,
-    /// its opacity fades the ink, hiding it hides the ink.
-    static func inkLayer(notebook: UUID) -> OwlLayer? { layers(notebook: notebook).first }
+    /// A short stamp of everything about the layers that changes how a page looks, for
+    /// thumbnail/presentation cache keys: hiding a layer must not serve a stale picture.
+    static func stateFingerprint(notebook: UUID) -> String {
+        let layers = cachedLayers(notebook: notebook) ?? []
+        let text = layers.map {
+            "\($0.id.uuidString):\($0.visible):\($0.locked):\($0.opacity):\($0.isMaster):\($0.excludedPageIDs.count)"
+        }.joined(separator: "|")
+        return String(fnv1a(text), radix: 16)
+    }
 
     static func backgroundOpacity(notebook: UUID) -> Double {
         let stored = UserDefaults.standard.object(forKey: backgroundKey(notebook)) as? Double
@@ -544,11 +652,29 @@ enum OwlLayers {
         NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
     }
 
-    // What an object is subject to, by the layer it carries. Untagged objects are on the base
-    // layer and always show at full strength until they are moved to a layer.
-    static func isHidden(_ item: PageItem) -> Bool { registry("owlHiddenLayers").contains(layerID(of: item)) }
-    static func isLocked(_ item: PageItem) -> Bool { registry("owlLockedLayers").contains(layerID(of: item)) }
-    static func isMaster(_ item: PageItem) -> Bool { registry("owlMasterLayers").contains(layerID(of: item)) }
+    // MARK: Objects
+
+    /// What an object is subject to. With the notebook, untagged/orphan objects resolve to the
+    /// base layer; without it only an explicit tag can hide/lock/fade the object.
+    static func isHidden(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+        guard let notebook else { return registry("owlHiddenLayers").contains(layerID(of: item)) }
+        return OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+    }
+
+    static func isLocked(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+        guard let notebook else { return registry("owlLockedLayers").contains(layerID(of: item)) }
+        return OwlLayerLogic.isLocked(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+    }
+
+    static func isProtected(_ item: PageItem, notebook: UUID) -> Bool {
+        OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+    }
+
+    static func isMaster(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+        guard let notebook else { return registry("owlMasterLayers").contains(layerID(of: item)) }
+        return OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))?.isMaster == true
+            && item.raw["layer"] != nil
+    }
 
     /// A page-local copy made by "copy layer to selected pages": shown only on its own page,
     /// never a cross-page source.
@@ -556,8 +682,10 @@ enum OwlLayers {
 
     /// Every master object in the notebook, once, in page order. These are the sources drawn
     /// virtually on pages that don't store them.
-    static func masterItems(in pages: [NotebookPage]) -> [PageItem] {
-        let masterIDs = registry("owlMasterLayers")
+    static func masterItems(in pages: [NotebookPage], notebook: UUID? = nil) -> [PageItem] {
+        let layers = notebook.map { layers(notebook: $0) }
+        let masterIDs = layers.map { Set($0.filter(\.isMaster).map { $0.id.uuidString }) }
+            ?? registry("owlMasterLayers")
         guard !masterIDs.isEmpty else { return [] }
         var seen = Set<UUID>(), result: [PageItem] = []
         for page in pages {
@@ -568,18 +696,46 @@ enum OwlLayers {
         return result
     }
 
-    /// What a page shows: its own objects, then visible master objects stored on other pages.
-    static func displayedItems(of page: NotebookPage, masterItems: [PageItem]) -> [PageItem] {
+    /// What a page shows: its own objects, then master objects stored on other pages, unless
+    /// this page is excluded from that master layer. Hidden objects stay in the list and are
+    /// hidden by their views, so unhiding needs no re-sync of identity.
+    static func displayedItems(of page: NotebookPage, masterItems: [PageItem], notebook: UUID? = nil) -> [PageItem] {
         let own = page.items
         guard !page.isBoard else { return own }
         let ownIDs = Set(own.map(\.id))
-        return own + masterItems.filter { !ownIDs.contains($0.id) && !isHidden($0) }
+        let layers = notebook.map { layers(notebook: $0) } ?? []
+        let master = masterItems.filter { item in
+            guard !ownIDs.contains(item.id), !isHidden(item, notebook: notebook) else { return false }
+            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers) else { return true }
+            return !layer.excludedPageIDs.contains(page.id)
+        }
+        guard !layers.isEmpty else { return own + master }
+        // The list's top layer is the foreground: draw bottom layers first, keeping each
+        // layer's own arrange order. Ink stays on its canvas above objects (architecture),
+        // so this orders objects among themselves and against master objects.
+        func depth(_ item: PageItem) -> Int {
+            guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers),
+                  let index = layers.firstIndex(where: { $0.id == layer.id }) else { return 0 }
+            return index
+        }
+        return (own + master).enumerated()
+            .sorted { depth($0.element) != depth($1.element)
+                ? depth($0.element) > depth($1.element) : $0.offset < $1.offset }
+            .map(\.element)
     }
 
-    static func opacity(of item: PageItem) -> Double {
-        guard let layer = item.raw["layer"]?.stringValue,
-              let opacities = UserDefaults.standard.dictionary(forKey: "owlLayerOpacity") as? [String: Double],
-              let opacity = opacities[layer] else { return 1 }
+    static func opacity(of item: PageItem, notebook: UUID? = nil) -> Double {
+        if let notebook {
+            return OwlLayerLogic.opacity(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+        }
+        guard let layer = item.raw["layer"]?.stringValue else { return 1 }
+        cacheLock.lock()
+        if opacityCache == nil {
+            opacityCache = UserDefaults.standard.dictionary(forKey: "owlLayerOpacity") as? [String: Double] ?? [:]
+        }
+        let opacity = opacityCache?[layer]
+        cacheLock.unlock()
+        guard let opacity else { return 1 }
         return min(max(opacity, 0), 1)
     }
 
@@ -588,11 +744,175 @@ enum OwlLayers {
     private static func registry(_ key: String) -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
     }
+
+    // MARK: Ink
+
+    /// Stroke key -> layer ID, as stored on the page. Strokes with no entry are base-layer ink
+    /// (everything written before per-stroke layers, and imports).
+    static func inkLayerMap(of page: NotebookPage) -> [String: String] {
+        page.extra["owlInkLayers"]?.objectValue?.compactMapValues(\.stringValue) ?? [:]
+    }
+
+    static func strokeKey(_ stroke: PKStroke) -> String {
+        OwlLayerLogic.strokeKey(creationDate: stroke.path.creationDate.timeIntervalSinceReferenceDate,
+                                randomSeed: stroke.randomSeed)
+    }
+
+    static func layer(of stroke: PKStroke, map: [String: String], in layers: [OwlLayer]) -> OwlLayer? {
+        OwlLayerLogic.resolve(tagged: map[strokeKey(stroke)], in: layers)
+    }
+
+    /// Whether a stroke may be selected/erased/moved: its layer is visible and unlocked.
+    static func strokeIsProtected(_ stroke: PKStroke, page: NotebookPage, notebook: UUID) -> Bool {
+        OwlLayerLogic.isProtected(tagged: inkLayerMap(of: page)[strokeKey(stroke)], in: layers(notebook: notebook))
+    }
+
+    /// The ink as the canvas shows it: same strokes, same order, same count (so lasso indices
+    /// and PencilKit undo keep meaning what they meant), with each stroke's alpha scaled by
+    /// its layer — zero when hidden. The document keeps the original ink; only this display
+    /// copy is faded, and `reconciled` restores originals on commit.
+    static func displayInk(_ ink: PKDrawing, page: NotebookPage, notebook: UUID) -> PKDrawing {
+        let layers = layers(notebook: notebook)
+        guard layers.contains(where: { !$0.visible || $0.opacity < 1 }) else { return ink }
+        let map = inkLayerMap(of: page)
+        return PKDrawing(strokes: ink.strokes.map { stroke in
+            let alpha = OwlLayerLogic.displayAlpha(original: Double(stroke.ink.color.cgColor.alpha),
+                                                   tagged: map[strokeKey(stroke)], in: layers)
+            return faded(stroke, to: CGFloat(alpha))
+        })
+    }
+
+    /// The ink as an export carries it: hidden-layer strokes left out entirely, visible ones
+    /// at their layer's opacity.
+    static func exportInk(_ ink: PKDrawing, page: NotebookPage, notebook: UUID) -> PKDrawing {
+        let layers = layers(notebook: notebook)
+        let map = inkLayerMap(of: page)
+        let kept = ink.strokes.compactMap { stroke -> PKStroke? in
+            let tagged = map[strokeKey(stroke)]
+            guard !OwlLayerLogic.isHidden(tagged: tagged, in: layers) else { return nil }
+            let alpha = OwlLayerLogic.displayAlpha(original: Double(stroke.ink.color.cgColor.alpha),
+                                                   tagged: tagged, in: layers)
+            return faded(stroke, to: CGFloat(alpha))
+        }
+        return kept.count == ink.strokes.count && layers.allSatisfy({ $0.opacity >= 1 }) ? ink : PKDrawing(strokes: kept)
+    }
+
+    /// A page as an export/thumbnail draws it: displayed objects (master included, exclusions
+    /// honoured) minus hidden-layer ones. Opacity is applied by the renderer via
+    /// `PageItemRenderer` reading the same registries; hidden is filtered here so no export
+    /// path can leak it.
+    static func exportPage(_ page: NotebookPage, allPages: [NotebookPage], notebook: UUID) -> NotebookPage {
+        var page = page
+        let layers = layers(notebook: notebook)
+        page.items = displayedItems(of: page, masterItems: masterItems(in: allPages, notebook: notebook), notebook: notebook)
+            .filter { !isHidden($0, notebook: notebook) }
+            .map { item in
+                // Write the resolved layer in, so renderers that only see the object
+                // (opacity registries) treat untagged base content correctly.
+                var item = item
+                if let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers) {
+                    item.raw["layer"] = .string(layer.id.uuidString)
+                }
+                return item
+            }
+        return page
+    }
+
+    /// A canvas commit, made safe: protected (hidden/locked) strokes the canvas erased,
+    /// moved or restyled are restored exactly as they were; every other stroke gets its
+    /// original alpha back (the canvas held a layer-faded display copy); strokes that are
+    /// new to the page are tagged with the current layer. Returns the ink to store and the
+    /// page's updated stroke->layer map.
+    static func reconciled(before: PKDrawing, incoming: PKDrawing, page: NotebookPage, notebook: UUID)
+        -> (ink: PKDrawing, map: [String: String]) {
+        let layers = layers(notebook: notebook)
+        var map = inkLayerMap(of: page)
+        let beforeStrokes = before.strokes
+        var beforeByKey: [String: [PKStroke]] = [:]
+        for stroke in beforeStrokes { beforeByKey[strokeKey(stroke), default: []].append(stroke) }
+        let protectedKeys = Set(beforeStrokes.compactMap { stroke -> String? in
+            OwlLayerLogic.isProtected(tagged: map[strokeKey(stroke)], in: layers) ? strokeKey(stroke) : nil
+        })
+        // Incoming strokes in order; protected ones are swapped back for their originals.
+        var queues = beforeByKey
+        var result: [PKStroke] = []
+        var incomingKeys: [String] = []
+        for stroke in incoming.strokes {
+            let key = strokeKey(stroke)
+            incomingKeys.append(key)
+            var original: PKStroke?
+            if var queue = queues[key], !queue.isEmpty {
+                original = queue.removeFirst()
+                queues[key] = queue
+            }
+            if protectedKeys.contains(key), let original {
+                result.append(original)
+            } else if let original {
+                result.append(faded(stroke, to: original.ink.color.cgColor.alpha))
+            } else {
+                result.append(stroke)
+                if map[key] == nil { map[key] = currentLayerID(notebook: notebook).uuidString }
+            }
+        }
+        // Protected strokes the canvas dropped go back where they were.
+        let order = OwlLayerLogic.reconciledKeys(before: beforeStrokes.map(strokeKey),
+                                                 incoming: incomingKeys, protected: protectedKeys)
+        if order.count != result.count {
+            var restored: [PKStroke] = []
+            var pool = result
+            var owed = queues
+            for key in order {
+                if let index = pool.firstIndex(where: { strokeKey($0) == key }) {
+                    restored.append(pool.remove(at: index))
+                } else if var queue = owed[key], !queue.isEmpty {
+                    restored.append(queue.removeFirst())
+                    owed[key] = queue
+                }
+            }
+            result = restored + pool
+        }
+        return (PKDrawing(strokes: result), map)
+    }
+
+    /// Tags strokes arriving on a page (lasso move/copy, paste, shape, highlight) that have
+    /// no layer yet: a stroke known on another page keeps its layer, a genuinely new one
+    /// lands on the current layer. Returns the updated map, or nil when nothing changed.
+    static func taggingArrivals(_ ink: PKDrawing, page: NotebookPage, allPages: [NotebookPage], notebook: UUID)
+        -> [String: String]? {
+        var map = inkLayerMap(of: page)
+        var changed = false
+        for stroke in ink.strokes {
+            let key = strokeKey(stroke)
+            guard map[key] == nil else { continue }
+            let known = allPages.lazy.compactMap { inkLayerMap(of: $0)[key] }.first
+            map[key] = known ?? currentLayerID(notebook: notebook).uuidString
+            changed = true
+        }
+        return changed ? map : nil
+    }
+
+    /// The stroke at another alpha, as a stroke PencilKit has not met (it keeps the picture of
+    /// a known stroke whose ink alone changed). Unchanged alpha returns the stroke itself.
+    static func faded(_ stroke: PKStroke, to alpha: CGFloat) -> PKStroke {
+        guard abs(stroke.ink.color.cgColor.alpha - alpha) > 0.0001,
+              let color = stroke.ink.color.cgColor.copy(alpha: min(max(alpha, 0), 1)) else { return stroke }
+        var copy = PKStroke(ink: PKInk(stroke.ink.inkType, color: UIColor(cgColor: color)),
+                            path: stroke.path, transform: stroke.transform, mask: stroke.mask,
+                            randomSeed: stroke.randomSeed)
+        #if OWL_SDK27
+        if #available(iOS 27.0, *) {
+            copy.renderGroupID = stroke.renderGroupID
+            copy.renderState = stroke.renderState
+        }
+        #endif
+        return copy
+    }
 }
 
-/// The layers panel, as ZoomNotes lays it out: name, current, show, lock and an opacity slider a
-/// layer; background opacity under them. The current layer can't be locked, and a locked layer
-/// can't become current — unlock it first, as ZoomNotes has it.
+/// The layers panel, as ZoomNotes lays it out: name (tap = current), show, lock and an opacity
+/// slider a layer; background opacity under them. A locked/hidden layer can be current
+/// but takes no writing until it is unlocked/shown, and
+/// locking or hiding the current layer stops writing until a writable layer is chosen.
 struct OwlLayersPanel: View {
     @ObservedObject var session: EditorSession
     @State private var layers: [OwlLayer] = []
@@ -606,18 +926,21 @@ struct OwlLayersPanel: View {
     @State private var copyingLayer: OwlLayer?
     @State private var copyTargets: Set<UUID> = []
     @State private var copyStatus: String?
+    @State private var deletingLayer: OwlLayer?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.x2) {
-                Button("完成") { dismiss() }
+                Button("完成") { if !gate.tapSuppressed { dismiss() } }
                     .frame(minWidth: 44, minHeight: 36)
+                    .trayHold(gate: gate) {}
                     .accessibilityIdentifier("editor.layers.done")
                 Spacer()
                 Text("图层").font(.headline).foregroundStyle(Color.ink)
                 Spacer()
                 Button(masterMode ? "页面图层" : "Master layers") {
+                    guard !gate.tapSuppressed else { return }
                     // Leaving a mode drops manage/reorder with it: a List left
                     // in edit mode swallows the row buttons' taps, which read
                     // as "switched back and nothing responds".
@@ -626,10 +949,13 @@ struct OwlLayersPanel: View {
                 }
                     .font(.subheadline.weight(masterMode ? .semibold : .regular))
                     .frame(minHeight: 36)
+                    .trayHold(gate: gate) {}
                     .accessibilityIdentifier("editor.layers.master")
                     .accessibilityHint(Text("主图层上的对象在每一页显示"))
             }
             .padding(.horizontal, 12)
+            .contentShape(Rectangle())
+            .modifier(PanelDragSurface())
             Divider()
             HStack(spacing: Space.x2) {
                 HStack(spacing: 6) {
@@ -657,6 +983,23 @@ struct OwlLayersPanel: View {
                     .font(.caption2).foregroundStyle(Color.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            if let current = layers.first(where: { $0.id == currentID }), !OwlLayerLogic.isWritable(current) {
+                Text("当前图层「\(current.name)」\(current.locked ? "已锁定" : "已隐藏")，不能写入；点另一层名设为当前。")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            Divider()
+            // Display strips: page layers and master layers, all chipped
+            // and readable without entering either collection. Selecting a
+            // chip is the row's own tap-to-make-current; eye, lock, opacity
+            // and ownership stay with the rows below.
+            OwlLayerStripsView(layers: layers, currentID: currentID) { layer in
+                if !layer.locked {
+                    currentID = layer.id
+                    OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+                }
             }
             Divider()
             List {
@@ -730,6 +1073,18 @@ struct OwlLayersPanel: View {
             copySheet(layer)
                 .presentationBackground(Color.board)
                 .presentationCompactAdaptation(.popover)
+        }
+        .confirmationDialog("删除图层「\(deletingLayer?.name ?? "")」？",
+                            isPresented: Binding(get: { deletingLayer != nil },
+                                                 set: { if !$0 { deletingLayer = nil } }),
+                            titleVisibility: .visible) {
+            if let deletingLayer {
+                Button("保留内容，移到其他图层") { remove(deletingLayer, keepingContent: true) }
+                Button("连同内容一起删除", role: .destructive) { remove(deletingLayer, keepingContent: false) }
+                Button("取消", role: .cancel) { self.deletingLayer = nil }
+            }
+        } message: {
+            Text("保留内容会把这一层的墨迹和对象移到第一层；连同删除会删掉它们（可撤销）。")
         }
     }
 
@@ -818,8 +1173,11 @@ struct OwlLayersPanel: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Button {
-                    draft = layer.name
-                    renaming = layer
+                    // Spec E05: tapping the layer name makes it current.
+                    if !layer.locked {
+                        currentID = layer.id
+                        OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+                    }
                 } label: {
                     Text(layer.name)
                         .font(.subheadline.weight(isCurrent ? .semibold : .regular))
@@ -831,8 +1189,8 @@ struct OwlLayersPanel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("图层 \(layer.name)，点按改名"))
-                if index == 0 { badge("墨迹", accent: false) }
+                .accessibilityLabel(Text("图层 \(layer.name)，点按设为当前层"))
+                if index == 0 { badge("基础", accent: false) }
                 if layer.isMaster { badge("主图层", accent: true) }
                 Spacer(minLength: 0)
                 if isCurrent {
@@ -864,14 +1222,26 @@ struct OwlLayersPanel: View {
                         .frame(width: 32, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isCurrent || layers.count < 2)
-                .opacity(isCurrent || layers.count < 2 ? 0.35 : 1)
+                .disabled(layers.count < 2)
+                .opacity(layers.count < 2 ? 0.35 : 1)
                 .accessibilityLabel(Text(layer.locked ? "解锁图层 \(layer.name)" : "锁定图层 \(layer.name)"))
-                .accessibilityHint(Text(isCurrent ? "当前层不能锁定，先把别的层设为当前" : "锁定后这一层的对象不能选、不能改"))
+                .accessibilityHint(Text(isCurrent && !layer.locked
+                    ? "锁定当前层后停止写入，需选可写图层"
+                    : "锁定后这一层的墨迹和对象不能选、不能改"))
                 Menu {
-                    if session.selection != nil, !layer.locked {
+                    if session.selection != nil || session.inkSelectionCount > 0 || session.lassoObjectCount > 0 {
                         Button { session.setSelectedLayer(layer.id) } label: {
-                            Label("把选中对象放此层", systemImage: "square.3.layers.3d")
+                            Label("把选中内容放此层", systemImage: "square.3.layers.3d")
+                        }
+                        .disabled(layer.locked)
+                    }
+                    if layer.isMaster {
+                        Button { toggleMasterExclusion(layer) } label: {
+                            let pageID = session.document.pages.indices.contains(session.currentPage)
+                                ? session.document.pages[session.currentPage].id : nil
+                            Label(pageID.map { layer.excludedPageIDs.contains($0) } == true
+                                  ? "在本页显示主图层" : "在本页隐藏主图层",
+                                  systemImage: "eye.slash")
                         }
                     }
                     Button { toggleMaster(layer) } label: {
@@ -893,7 +1263,7 @@ struct OwlLayersPanel: View {
                         Label("重命名…", systemImage: "pencil")
                     }
                     Divider()
-                    Button(role: .destructive) { remove(layer) } label: {
+                    Button(role: .destructive) { deletingLayer = layer } label: {
                         Label("删除图层", systemImage: "trash")
                     }
                     .disabled(layers.count < 2)
@@ -940,7 +1310,9 @@ struct OwlLayersPanel: View {
             var counter = layers.filter(\.isMaster).count + 1
             while layers.contains(where: { $0.name == "主图层 \(counter)" }) { counter += 1 }
             let layer = OwlLayer(name: "主图层 \(counter)", isMaster: true)
-            layers.append(layer)
+            // Foreground side, just under the base layer (list top = foreground; the base
+            // layer stays first because untagged content resolves to it).
+            layers.insert(layer, at: min(1, layers.count))
             persist()
             // Ready to receive objects at once, as in ZoomNotes: unlock (it starts unlocked),
             // make current, add objects, then switch away and lock it.
@@ -950,7 +1322,23 @@ struct OwlLayersPanel: View {
         }
         var counter = layers.count + 1
         while layers.contains(where: { $0.name == "\(counter)" }) { counter += 1 }
-        layers.append(OwlLayer(name: "\(counter)"))
+        let layer = OwlLayer(name: "\(counter)")
+        layers.insert(layer, at: min(1, layers.count))
+        persist()
+        // New layer becomes current at once, so the next stroke/object lands on it.
+        currentID = layer.id
+        OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+    }
+
+    private func toggleMasterExclusion(_ layer: OwlLayer) {
+        guard session.document.pages.indices.contains(session.currentPage),
+              let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        let pageID = session.document.pages[session.currentPage].id
+        if let at = layers[index].excludedPageIDs.firstIndex(of: pageID) {
+            layers[index].excludedPageIDs.remove(at: at)
+        } else {
+            layers[index].excludedPageIDs.append(pageID)
+        }
         persist()
     }
 
@@ -967,24 +1355,36 @@ struct OwlLayersPanel: View {
     }
 
     private func toggleLocked(_ layer: OwlLayer) {
-        guard layer.id != currentID, layers.count > 1,
+        guard layers.count > 1,
               let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
         layers[index].locked.toggle()
         persist()
-        if layers[index].locked, let selection = session.selection,
-           let item = session.selectedItem, OwlLayers.isLocked(item) {
-            _ = selection
+        if layers[index].locked, let item = session.selectedItem,
+           OwlLayers.isLocked(item, notebook: session.document.id) {
             session.canvas?.select(nil)
         }
     }
 
-    private func remove(_ layer: OwlLayer) {
+    private func remove(_ layer: OwlLayer, keepingContent: Bool) {
+        deletingLayer = nil
+        guard layers.count > 1 else { return }
+        let isBase = layers.first?.id == layer.id
+        let target = OwlLayerLogic.migrationTarget(deleting: layer.id, in: layers)
         layers.removeAll { $0.id == layer.id }
         if currentID == layer.id, let first = layers.first {
             currentID = first.id
             OwlLayers.setCurrent(first.id, notebook: session.document.id)
         }
         persist()
+        if keepingContent, let target {
+            session.document.migrateLayerContent(from: layer.id, to: target.id)
+            copyStatus = "已删除「\(layer.name)」，内容移到「\(target.name)」。"
+        } else if !keepingContent {
+            let document = session.document
+            document.perform { await document.deleteLayerContent(layer.id, isBase: isBase) }
+            copyStatus = "已删除「\(layer.name)」及其内容，可撤销。"
+        }
+        session.canvas?.refreshItemViews()
     }
 
     private func persist() {
@@ -1061,18 +1461,25 @@ extension PageLink {
 /// slider to drag, close.
 struct RecordingPlaybackBar: View {
     @ObservedObject var recorder: NotebookRecorder
+    /// Standing on a side edge: the same controls in a column.
+    var vertical = false
     @State private var scrubbing: Double?
+    @State private var gate = TrayHoldGate()
 
     var body: some View {
         if let id = recorder.playingID,
            let recording = recorder.recordings.first(where: { $0.id == id }) {
-            HStack(spacing: 12) {
+            (vertical ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))) {
                 Button {
+                    guard !gate.tapSuppressed else { return }
                     if recorder.isPaused { recorder.resume() } else { recorder.pause() }
                 } label: {
                     Image(systemName: recorder.isPaused ? "play.fill" : "pause.fill")
                         .font(.title3)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
+                .trayHold(gate: gate) {}
                 VStack(alignment: .leading, spacing: 2) {
                     Text(recording.name).font(.caption.weight(.semibold)).lineLimit(1)
                     Slider(value: Binding(
@@ -1087,13 +1494,16 @@ struct RecordingPlaybackBar: View {
                 }
                 Text("\(clock(scrubbing ?? recorder.currentTime)) / \(clock(recording.duration))")
                     .font(.caption.monospacedDigit())
-                Button { recorder.stopPlayback() } label: {
+                Button { if !gate.tapSuppressed { recorder.stopPlayback() } } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
+                .trayHold(gate: gate) {}
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .frame(maxWidth: 520)
+            .frame(width: vertical ? 190 : nil, maxWidth: vertical ? nil : 520)
             .board(in: RoundedRectangle.bar)
             .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         }
@@ -1111,11 +1521,22 @@ struct RecordingPlaybackBar: View {
 /// page count, add page — like ZoomNotes' side strip.
 struct ZoomPageRail: View {
     @ObservedObject var session: EditorSession
+    /// Standing on a side edge (the default, flush left); on the top
+    /// or bottom edge the same buttons stand in a row.
+    var vertical = true
     var onPageSettings: (() -> Void)?
     @State private var showingBookmarks = false
+    @State private var gate = TrayHoldGate()
+
+    private var rule: some View {
+        Rectangle().fill(Color.hairline)
+            .frame(width: vertical ? 22 : 1, height: vertical ? 1 : 22)
+            .padding(vertical ? .vertical : .horizontal, 2)
+            .accessibilityHidden(true)
+    }
 
     var body: some View {
-        VStack(spacing: 2) {
+        (vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))) {
             railButton("视角回退", symbol: "arrow.uturn.backward") { session.viewBack() }
                 .disabled(!session.viewHistory.canBack)
                 .opacity(session.viewHistory.canBack ? 1 : 0.35)
@@ -1125,9 +1546,13 @@ struct ZoomPageRail: View {
                 .opacity(session.viewHistory.canForward ? 1 : 0.35)
                 .accessibilityIdentifier("editor.view.forward")
             railButton("视图书签", symbol: "bookmark") { showingBookmarks = true }
+                .dockedPopover(isPresented: $showingBookmarks, arrowEdge: vertical ? .leading : .top) {
+                    OwlViewBookmarksPanel(session: session)
+                        .presentationBackground(Color.board)
+                        .presentationCompactAdaptation(.popover)
+                }
                 .accessibilityIdentifier("editor.bookmarks.open")
-            Rectangle().fill(Color.hairline).frame(width: 22, height: 1).padding(.vertical, 2)
-                .accessibilityHidden(true)
+            rule
             railButton("上一页", symbol: "doc.badge.arrow.up") {
                 session.go(to: max(session.currentPage - 1, 0))
             }
@@ -1145,23 +1570,21 @@ struct ZoomPageRail: View {
                     .accessibilityIdentifier("editor.page.settings")
             }
         }
-        .padding(.vertical, 6).padding(.horizontal, 3)
+        .padding(.vertical, vertical ? 6 : 3).padding(.horizontal, vertical ? 3 : 6)
         .board(in: RoundedRectangle.plate)
-        .sheet(isPresented: $showingBookmarks) {
-            OwlViewBookmarksPanel(session: session)
-                .presentationBackground(Color.board)
-                .presentationCompactAdaptation(.popover)
-        }
+        .accessibilityHint(Text("长按拖动可吸附到任意一边"))
     }
 
     private func railButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { if !gate.tapSuppressed { action() } } label: {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .light))
                 .foregroundStyle(Color.ink)
                 .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .trayHold(gate: gate) {}
         .accessibilityLabel(Text(title))
     }
 }

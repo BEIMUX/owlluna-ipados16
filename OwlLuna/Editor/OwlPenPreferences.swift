@@ -89,6 +89,37 @@ struct OwlPenPaletteSelection: Codable, Equatable {
         if selected == id { selected = Self.defaultID }
     }
 
+    /// One colour collection a step up or down the strip list; the colours
+    /// and the selection stay as they are.
+    mutating func renamePalette(_ id: UUID, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let index = custom.firstIndex(where: { $0.id == id }) else { return }
+        custom[index].name = clean
+    }
+
+    mutating func movePalette(_ id: UUID, by step: Int) {
+        guard step == -1 || step == 1, let from = custom.firstIndex(where: { $0.id == id }),
+              custom.indices.contains(from + step) else { return }
+        custom.swapAt(from, from + step)
+    }
+
+    /// Reorder / remove / add a swatch of one named collection, whichever
+    /// collection is selected: the strips all show their colours, so each
+    /// strip is edited in place. False when nothing changed; a collection
+    /// keeps at least one colour and at most `limit`.
+    @discardableResult
+    mutating func editSwatches(of id: UUID, _ edit: (inout [UInt32]) -> Void) -> Bool {
+        guard let index = custom.firstIndex(where: { $0.id == id }) else { return false }
+        var swatches = custom[index].swatches
+        let before = swatches
+        edit(&swatches)
+        var seen = Set<UInt32>()
+        swatches = swatches.filter { seen.insert($0).inserted }
+        guard !swatches.isEmpty, swatches.count <= Self.limit, swatches != before else { return false }
+        custom[index].swatches = swatches
+        return true
+    }
+
     /// The swatches on show: the chosen palette's, or the caller's built-in set while no palette is chosen.
     func swatches(fallback: [UInt32]) -> [UInt32] { active?.swatches ?? fallback }
 

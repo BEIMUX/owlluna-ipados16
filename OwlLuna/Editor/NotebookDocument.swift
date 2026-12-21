@@ -40,6 +40,7 @@ final class NotebookDocument: ObservableObject {
     private var lastRun: (id: UUID, page: UUID, step: Int)?
     private var heaviestEditedPage = 0
     weak var inkObserver: InkObserver?
+    private var layerObserver: NSObjectProtocol?
     /// The editor's recorder, so closing a window can stop a recording before the last save.
     weak var recorder: NotebookRecorder?
     /// Called after any change to the page list or a page's appearance, including undo and redo.
@@ -144,6 +145,27 @@ final class NotebookDocument: ObservableObject {
         }
         for recording in load.adoptedRecordings {
             notices.append(DocumentNotice(kind: .recordingStopped, message: RecordingStop.quit.message(at: recording.duration)))
+        }
+        // Layer definitions travel in the manifest; UserDefaults is the working cache.
+        // A manifest that carries them wins (the notebook may have come from elsewhere);
+        // otherwise the cache's definitions are written in on the next save.
+        if let carried = OwlLayers.manifestLayers(in: manifest.extra) {
+            OwlLayers.adopt(carried, notebook: id)
+        } else if !isReadOnly, let cached = OwlLayers.cachedLayers(notebook: id) {
+            manifest.extra["owlLayers"] = OwlLayers.manifestValue(cached)
+            manifestVersion += 1
+        }
+        layerObserver = NotificationCenter.default.addObserver(
+            forName: .owlLayersDidChange, object: id, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isReadOnly,
+                      let layers = OwlLayers.cachedLayers(notebook: self.id) else { return }
+                let value = OwlLayers.manifestValue(layers)
+                guard self.manifest.extra["owlLayers"] != value else { return }
+                self.manifest.extra["owlLayers"] = value
+                self.manifestVersion += 1
+                self.scheduleSave()
+            }
         }
         if manifestVersion != savedManifestVersion { scheduleSave(after: .zero) }
         #if DEBUG
@@ -284,6 +306,16 @@ final class NotebookDocument: ObservableObject {
     func canvasDidChangeInk(_ pageID: UUID, to drawing: PKDrawing) {
         guard !isReadOnly else { return }
         let before = inks[pageID]?.drawing
+        // The canvas held a layer-faded display copy: protected (hidden/locked) strokes are
+        // restored exactly, other strokes get their original alpha back, and strokes new to
+        // the page are tagged with the current layer.
+        var drawing = drawing
+        if let before, let index = index(of: pageID) {
+            let reconciled = OwlLayers.reconciled(before: before, incoming: drawing,
+                                                  page: manifest.pages[index], notebook: id)
+            drawing = reconciled.ink
+            writeInkLayerMap(reconciled.map, pageID: pageID)
+        }
         setInk(pageID, drawing)
         if let before { registerInkUndo(pageID, restoring: before, then: drawing) }
         inkChanged()
@@ -328,8 +360,29 @@ final class NotebookDocument: ObservableObject {
     @discardableResult
     func updateInk(_ changes: [UUID: PKDrawing], actionName: String) -> Bool {
         guard !isReadOnly, !changes.isEmpty, changes.keys.allSatisfy({ inks[$0] != nil && index(of: $0) != nil }) else { return false }
+        tagArrivals(changes)
         applyInk(changes, actionName: actionName)
         return true
+    }
+
+    /// Strokes arriving on a page by lasso, paste, shape or highlight keep the layer they
+    /// had elsewhere; genuinely new ones land on the current layer.
+    private func tagArrivals(_ changes: [UUID: PKDrawing]) {
+        for (pageID, drawing) in changes {
+            guard let index = index(of: pageID),
+                  let map = OwlLayers.taggingArrivals(drawing, page: manifest.pages[index],
+                                                      allPages: manifest.pages, notebook: id) else { continue }
+            writeInkLayerMap(map, pageID: pageID)
+        }
+    }
+
+    private func writeInkLayerMap(_ map: [String: String], pageID: UUID) {
+        guard let index = index(of: pageID) else { return }
+        let value: JSONValue? = map.isEmpty ? nil : .object(map.mapValues(JSONValue.string))
+        guard manifest.pages[index].extra["owlInkLayers"] != value else { return }
+        manifest.pages[index].extra["owlInkLayers"] = value
+        manifestVersion += 1
+        scheduleSave()
     }
 
     private func applyInk(_ changes: [UUID: PKDrawing], actionName: String) {
@@ -355,6 +408,7 @@ final class NotebookDocument: ObservableObject {
         guard !isReadOnly, !touched.isEmpty, touched.allSatisfy({ index(of: $0) != nil }) else { return false }
         let oldInk = ink.keys.compactMap { id in inks[id].map { (id, $0.drawing) } }
         guard oldInk.count == ink.count else { return false }
+        tagArrivals(ink)
         var before = LassoContent(ink: Dictionary(uniqueKeysWithValues: oldInk), items: [:])
         var after = LassoContent(ink: ink, items: [:])
         for (id, replacement) in items {
@@ -487,10 +541,18 @@ final class NotebookDocument: ObservableObject {
         let chosen = Set(ids)
         var loaded: [UUID: PKDrawing] = [:]
         for page in manifest.pages where chosen.contains(page.id) { loaded[page.id] = await ink(page.id) }
+        // The whole set is mapped before any copy is made, so links
+        // between copied pages are rewritten to the copies (B05) and
+        // links out of the set keep their original target. One insert,
+        // one undo step; undo/redo remove and re-insert these same
+        // copies, so their identities and rewritten links survive.
+        let pageMap = Dictionary(uniqueKeysWithValues: manifest.pages
+            .filter { chosen.contains($0.id) && (inks[$0.id]?.drawing ?? loaded[$0.id]) != nil }
+            .map { ($0.id, UUID()) })
         var copies: [NotebookPage] = [], inked: [UUID: PKDrawing] = [:], last: Int?
         for (index, page) in manifest.pages.enumerated() where chosen.contains(page.id) {
             guard let drawing = inks[page.id]?.drawing ?? loaded[page.id] else { continue }
-            var copy = page.duplicated()
+            var copy = page.duplicated(pageMap: pageMap, notebookID: id)
             copy.inkHash = nil
             copies.append(copy)
             if !drawing.strokes.isEmpty { inked[copy.id] = drawing }
@@ -517,6 +579,69 @@ final class NotebookDocument: ObservableObject {
         undoManager.setActionName(actionName)
     }
 
+    /// The outline entries added by hand in the page manager (B05), kept in the manifest's extra
+    /// so older builds carry them untouched. PDF contents are read from the PDF, not stored here.
+    var owlOutline: [OwlOutlineEntry] {
+        (manifest.extra["owlOutline"]?.arrayValue ?? []).compactMap(OwlOutlineEntry.init(json:))
+    }
+
+    /// Replaces the hand-added outline as one undo step. Deleting an entry never deletes its page.
+    func setOwlOutline(_ entries: [OwlOutlineEntry], actionName: String = String(localized: "Outline")) {
+        guard !isReadOnly else { return }
+        let before = owlOutline
+        guard before != entries else { return }
+        manifest.extra["owlOutline"] = entries.isEmpty ? nil : .array(entries.map(\.json))
+        structureChanged()
+        undoManager.registerUndo(withTarget: self) { $0.setOwlOutline(before, actionName: actionName) }
+        undoManager.setActionName(actionName)
+    }
+
+    /// Moves pages between sub-page levels together, as one undo step: under `parent`, or back to
+    /// the top level when it is nil. A page can't become its own ancestor, so pages that already
+    /// contain `parent` (or are it) are left where they are.
+    func setParent(of ids: [UUID], to parent: UUID?, actionName: String = String(localized: "Move Pages")) {
+        guard !isReadOnly else { return }
+        let chosen = Set(ids)
+        var before: [UUID: UUID?] = [:]
+        for index in manifest.pages.indices where chosen.contains(manifest.pages[index].id) {
+            let page = manifest.pages[index]
+            guard page.owlParentID != parent, page.id != parent,
+                  !isAncestor(page.id, of: parent) else { continue }
+            before[page.id] = .some(page.owlParentID)
+            manifest.pages[index].owlParentID = parent
+        }
+        guard !before.isEmpty else { return }
+        structureChanged()
+        undoManager.registerUndo(withTarget: self) { document in
+            document.restoreParents(before, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func restoreParents(_ parents: [UUID: UUID?], actionName: String) {
+        var before: [UUID: UUID?] = [:]
+        for index in manifest.pages.indices {
+            guard let parent = parents[manifest.pages[index].id] else { continue }
+            before[manifest.pages[index].id] = .some(manifest.pages[index].owlParentID)
+            manifest.pages[index].owlParentID = parent
+        }
+        guard !before.isEmpty else { return }
+        structureChanged()
+        undoManager.registerUndo(withTarget: self) { $0.restoreParents(before, actionName: actionName) }
+        undoManager.setActionName(actionName)
+    }
+
+    /// Whether `ancestor` already contains `page` through sub-page parents.
+    private func isAncestor(_ ancestor: UUID, of page: UUID?) -> Bool {
+        var seen: Set<UUID> = []
+        var current = page
+        while let id = current, seen.insert(id).inserted {
+            if id == ancestor { return true }
+            current = manifest.pages.first { $0.id == id }?.owlParentID
+        }
+        return false
+    }
+
     /// Returns where the copy went.
     @discardableResult
     func duplicatePage(at index: Int) async -> Int? {
@@ -524,7 +649,7 @@ final class NotebookDocument: ObservableObject {
         let original = manifest.pages[index]
         let drawing = await ink(original.id)
         guard let position = self.index(of: original.id) else { return nil }
-        var copy = original.duplicated()
+        var copy = original.duplicated(pageMap: [original.id: UUID()], notebookID: id)
         copy.inkHash = nil
         insertPages([copy], at: position + 1, ink: drawing.strokes.isEmpty ? [:] : [copy.id: drawing], actionName: String(localized: "Duplicate Page"))
         return position + 1
@@ -603,6 +728,128 @@ final class NotebookDocument: ObservableObject {
             : CGSize(width: size.width, height: (size.width * page.size.height / max(page.size.width, 1)).rounded())
         guard target != page.size else { return }
         updatePage(pageID, actionName: String(localized: "页面设置")) { $0.size = target }
+    }
+
+    // MARK: Layer content
+
+    /// Moves the given strokes (by key, per page) to a layer, as one undo step. This is how
+    /// lasso-caught ink is put on a layer; objects move through `updateItems`.
+    func setInkLayer(keysByPage: [UUID: [String]], to layerID: UUID, actionName: String) {
+        guard !isReadOnly, !keysByPage.isEmpty else { return }
+        let before = manifest.pages
+        var changed = false
+        for (pageID, keys) in keysByPage {
+            guard let index = index(of: pageID) else { continue }
+            var map = OwlLayers.inkLayerMap(of: manifest.pages[index])
+            for key in keys where map[key] != layerID.uuidString {
+                map[key] = layerID.uuidString
+                changed = true
+            }
+            manifest.pages[index].extra["owlInkLayers"] =
+                map.isEmpty ? nil : .object(map.mapValues(JSONValue.string))
+        }
+        guard changed else { manifest.pages = before; return }
+        structureChanged()
+        NotificationCenter.default.post(name: .owlLayersDidChange, object: id)
+        registerPagesRestore(before, actionName: actionName)
+    }
+
+    /// Deleting a layer, keeping its content: everything explicitly on it is retagged to
+    /// `target`. Untagged content already resolves to the base layer, so when the base is
+    /// deleted it follows the new first layer with no retagging. One undo step.
+    func migrateLayerContent(from layerID: UUID, to target: UUID) {
+        guard !isReadOnly, layerID != target else { return }
+        let before = manifest.pages
+        for index in manifest.pages.indices {
+            var items = manifest.pages[index].items
+            var touched = false
+            for itemIndex in items.indices where items[itemIndex].raw["layer"]?.stringValue == layerID.uuidString {
+                items[itemIndex].raw["layer"] = .string(target.uuidString)
+                touched = true
+            }
+            if touched { manifest.pages[index].items = items }
+            var map = OwlLayers.inkLayerMap(of: manifest.pages[index])
+            var mapTouched = false
+            for (key, value) in map where value == layerID.uuidString {
+                map[key] = target.uuidString
+                mapTouched = true
+            }
+            if mapTouched {
+                manifest.pages[index].extra["owlInkLayers"] = .object(map.mapValues(JSONValue.string))
+            }
+        }
+        guard manifest.pages != before else { return }
+        structureChanged()
+        NotificationCenter.default.post(name: .owlLayersDidChange, object: id)
+        registerPagesRestore(before, actionName: String(localized: "删除图层"))
+    }
+
+    /// Deleting a layer with its content: its objects and strokes go from every page, as one
+    /// undo step. Ink is loaded first so no page is skipped. `isBase` also takes the untagged
+    /// content that resolves to the base layer.
+    func deleteLayerContent(_ layerID: UUID, isBase: Bool) async {
+        guard !isReadOnly else { return }
+        var beforeInk: [UUID: PKDrawing] = [:]
+        for page in manifest.pages { beforeInk[page.id] = await ink(page.id) }
+        let beforePages = manifest.pages
+        var afterInk: [UUID: PKDrawing] = [:]
+        for index in manifest.pages.indices {
+            let page = manifest.pages[index]
+            let map = OwlLayers.inkLayerMap(of: page)
+            manifest.pages[index].items = page.items.filter { item in
+                let tagged = item.raw["layer"]?.stringValue
+                return tagged != layerID.uuidString && !(isBase && tagged == nil)
+            }
+            var keptMap = map
+            if let drawing = beforeInk[page.id] {
+                let kept = drawing.strokes.filter { stroke in
+                    let tagged = map[OwlLayers.strokeKey(stroke)]
+                    return tagged != layerID.uuidString && !(isBase && tagged == nil)
+                }
+                if kept.count != drawing.strokes.count {
+                    afterInk[page.id] = PKDrawing(strokes: kept)
+                }
+                let keptKeys = Set(kept.map(OwlLayers.strokeKey))
+                keptMap = map.filter { keptKeys.contains($0.key) }
+            }
+            manifest.pages[index].extra["owlInkLayers"] =
+                keptMap.isEmpty ? nil : .object(keptMap.mapValues(JSONValue.string))
+        }
+        let afterPages = manifest.pages
+        guard afterPages != beforePages || !afterInk.isEmpty else { return }
+        applyLayerDeletion(pages: afterPages, ink: afterInk,
+                           restoringPages: beforePages, restoringInk: beforeInk)
+    }
+
+    private func applyLayerDeletion(pages: [NotebookPage], ink changes: [UUID: PKDrawing],
+                                    restoringPages: [NotebookPage], restoringInk: [UUID: PKDrawing]) {
+        manifest.pages = pages
+        for (pageID, drawing) in changes { replaceInk(pageID, with: drawing) }
+        structureChanged()
+        NotificationCenter.default.post(name: .owlLayersDidChange, object: id)
+        undoManager.registerUndo(withTarget: self) { document in
+            document.applyLayerDeletion(pages: restoringPages, ink: restoringInk,
+                                        restoringPages: pages, restoringInk: changes)
+        }
+        undoManager.setActionName(String(localized: "删除图层"))
+    }
+
+    private func registerPagesRestore(_ before: [NotebookPage], actionName: String) {
+        undoManager.registerUndo(withTarget: self) { document in
+            let current = document.manifest.pages
+            document.manifest.pages = before
+            // Ink itself didn't change in a layer move: keep each page's current hash,
+            // as registerPageRestore does, so undo doesn't roll it back.
+            for index in document.manifest.pages.indices {
+                if let now = current.first(where: { $0.id == document.manifest.pages[index].id }) {
+                    document.manifest.pages[index].inkHash = now.inkHash
+                }
+            }
+            document.structureChanged()
+            NotificationCenter.default.post(name: .owlLayersDidChange, object: document.id)
+            document.registerPagesRestore(current, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
     }
 
     /// Copies every object on `layerID` to each of `pageIDs`, as one undo step. The copies are

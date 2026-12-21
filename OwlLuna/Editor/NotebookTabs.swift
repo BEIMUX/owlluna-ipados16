@@ -25,6 +25,8 @@ struct TabStrip: View {
     let select: (UUID) -> Void
     let close: (UUID) -> Void
     let closeOthers: (UUID) -> Void
+    /// Closes every tab named, saving each; closing them all goes back to the library.
+    let closeMany: ([UUID]) -> Void
     /// Moves a tab's notebook into a pane beside the first. Nil when the window has no room for one, or has one already.
     let openBeside: ((UUID) -> Void)?
     @EnvironmentObject private var window: EditorWindow
@@ -33,6 +35,13 @@ struct TabStrip: View {
     @IndexQuery(filter: { $0.deletedAt == nil }) private var records: [NotebookRecord]
     @State private var dragging: UUID?
     @State private var dropTarget: UUID?
+    /// The tabs ticked while selecting, nil while not selecting. Holding a tab starts it.
+    @State private var ticked: Set<UUID>?
+    /// The tab ticked last, where a held tab's run of ticks begins.
+    @State private var anchor: UUID?
+    @State private var confirmingCloseAll = false
+
+    private var selecting: Bool { ticked != nil }
 
     /// With two notebooks side by side, the shortcuts belong to the tabs only while the first pane is the one being worked in.
     private var takesShortcuts: Bool { window.active == nil || window.active == window.selected }
@@ -63,10 +72,14 @@ struct TabStrip: View {
             .accessibilityElement(children: .contain)
             .legacyTabBarTraits()
             .accessibilityLabel(Text("Open Notebooks"))
-            Button { window.pickingTab = true } label: { Label("Open Another Notebook in a Tab", systemImage: "plus") }
-                .buttonStyle(.plateIcon)
-                .disabled(tabs.count >= EditorWindow.tabLimit)
-                .accessibilityIdentifier("tabs.add")
+            if selecting {
+                selectionControls(tabs: tabs)
+            } else {
+                Button { window.pickingTab = true } label: { Label("Open Another Notebook in a Tab", systemImage: "plus") }
+                    .buttonStyle(.plateIcon)
+                    .disabled(tabs.count >= EditorWindow.tabLimit)
+                    .accessibilityIdentifier("tabs.add")
+            }
         }
         .padding(.horizontal, Space.x4)
         .clearsTrafficLights()
@@ -75,6 +88,17 @@ struct TabStrip: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background { shortcuts }
         .background(Color.board)
+        .legacyOnChange(of: window.tabs.map(\.id)) { _, ids in
+            // Tabs closed some other way leave the selection; with fewer than two left there is
+            // nothing to batch, so selecting ends.
+            ticked?.formIntersection(ids)
+            if ids.count < 2 { ticked = nil; anchor = nil }
+        }
+        .notice("Close All Tabs?", isPresented: $confirmingCloseAll,
+                message: Text("Every open notebook is saved and closed, and you go back to the library.")) {
+            Button("Cancel", role: .cancel) {}
+            Button("Close All", role: .destructive) { closeTicked() }
+        }
         .task(id: records.count) {
             let present = Set(records.map(\.id))
             if !present.isEmpty { window.keepTabs { present.contains($0) } }
@@ -87,19 +111,33 @@ struct TabStrip: View {
         let index = number - 1
         // ZoomNotes-style tabs: wide flat segments in one row, each with
         // its own × at the left and the notebook's name centred.
+        let isTicked = ticked?.contains(id) == true
         return HStack(spacing: 0) {
-            Button { close(id) } label: {
-                Image(systemName: "xmark.circle")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(selected ? Color.ink : Color.textSecondary)
-                    .frame(width: 30, height: 36)
-                    .contentShape(Rectangle())
+            if selecting {
+                Button { toggle(id) } label: {
+                    Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 17, weight: .regular))
+                        .foregroundStyle(isTicked ? Color.mustard : Color.textSecondary)
+                        .frame(width: 30, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isTicked ? Text("Deselect \(title)") : Text("Select \(title)"))
+                .accessibilityIdentifier("tabs.tick.\(title)")
+            } else {
+                Button { close(id) } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(selected ? Color.ink : Color.textSecondary)
+                        .frame(width: 30, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Close \(title)"))
+                .accessibilityShowsLargeContentViewer { Label("Close \(title)", systemImage: "xmark") }
+                .accessibilityIdentifier("tabs.close.\(title)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Close \(title)"))
-            .accessibilityShowsLargeContentViewer { Label("Close \(title)", systemImage: "xmark") }
-            .accessibilityIdentifier("tabs.close.\(title)")
-            Button { select(id) } label: {
+            Button { selecting ? toggle(id) : select(id) } label: {
                 Text(title)
                     .font(.footnote.weight(selected ? .semibold : .medium))
                     .foregroundStyle(Color.ink.opacity(selected ? 1 : 0.85))
@@ -109,15 +147,20 @@ struct TabStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .heldAction(when: count > 1) { hold(id) }
             .accessibilityLabel(Text(title))
-            .accessibilityValue(Text("Tab \(number) of \(count)"))
-            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityValue(Text(selecting ? "Tab \(number) of \(count), \(isTicked ? "selected" : "not selected")"
+                                                : "Tab \(number) of \(count)"))
+            .accessibilityAddTraits(selected || isTicked ? .isSelected : [])
+            .accessibilityHint(selecting ? Text("Selects or deselects this tab")
+                                         : Text("Opens this notebook. Hold to select tabs to close together."))
             .accessibilityActions {
                 if index > 0 { Button("Move Left") { move(id, to: index - 1) } }
                 if index < count - 1 { Button("Move Right") { move(id, to: index + 1) } }
+                if !selecting, count > 1 { Button("Select Tabs") { hold(id) } }
             }
             .accessibilityIdentifier("tabs.tab.\(title)")
-            if count > 1 {
+            if count > 1, !selecting {
                 // Avoid attaching a window-level hold and an item drag to
                 // the selection button. A tap anywhere in the title stays
                 // native, and scrolling the row remains a normal pan.
@@ -139,7 +182,7 @@ struct TabStrip: View {
         }
         .background {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.ink.opacity(selected ? 0.095 : 0.025))
+                .fill(isTicked ? Color.mustard.opacity(0.22) : Color.ink.opacity(selected ? 0.095 : 0.025))
                 .padding(.horizontal, 2)
                 .allowsHitTesting(false)
         }
@@ -197,8 +240,87 @@ struct TabStrip: View {
             }
         }
         Divider()
+        Button { hold(id) } label: { Label("Select Tabs…", systemImage: "checkmark.rectangle") }
         Button { closeOthers(id) } label: { Label("Close Other Tabs", systemImage: "xmark.rectangle") }
         Button { close(id) } label: { Label("Close Tab", systemImage: "xmark") }
+    }
+
+    // MARK: Selecting tabs
+
+    /// Count, Select All / Invert, Close Selected and Cancel, in place of the add button.
+    @ViewBuilder
+    private func selectionControls(tabs: [OpenNotebook]) -> some View {
+        let count = ticked?.count ?? 0
+        Text("\(count) selected")
+            .font(.footnote.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Color.ink)
+            .lineLimit(1)
+            .accessibilityIdentifier("tabs.selection.count")
+        Button {
+            ticked = count == tabs.count ? [] : Set(tabs.map(\.id))
+        } label: {
+            Label(count == tabs.count ? "Deselect All" : "Select All",
+                  systemImage: count == tabs.count ? "rectangle.stack" : "checkmark.rectangle.stack")
+        }
+        .buttonStyle(.plateIcon)
+        .accessibilityIdentifier("tabs.selection.all")
+        Button {
+            ticked = Set(tabs.map(\.id)).subtracting(ticked ?? [])
+        } label: {
+            Label("Invert Selection", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .buttonStyle(.plateIcon)
+        .accessibilityIdentifier("tabs.selection.invert")
+        Button(role: .destructive) {
+            if count == tabs.count { confirmingCloseAll = true } else { closeTicked() }
+        } label: {
+            Label("Close Selected", systemImage: "xmark.rectangle")
+        }
+        .buttonStyle(.plateIcon)
+        .disabled(count == 0)
+        .accessibilityHint(Text("Saves and closes the selected tabs"))
+        .accessibilityIdentifier("tabs.selection.close")
+        Button { endSelecting() } label: { Label("Cancel", systemImage: "escape") }
+            .buttonStyle(.plateIcon)
+            .accessibilityHint(Text("Stops selecting tabs"))
+            .accessibilityIdentifier("tabs.selection.cancel")
+    }
+
+    private func toggle(_ id: UUID) {
+        guard ticked != nil else { return }
+        if ticked?.remove(id) == nil {
+            ticked?.insert(id)
+            anchor = id
+        } else if anchor == id {
+            anchor = nil
+        }
+    }
+
+    /// Holding a tab starts selecting with it ticked; holding another ticks the run between.
+    private func hold(_ id: UUID) {
+        if ticked == nil {
+            ticked = [id]
+            anchor = id
+            return
+        }
+        let ids = window.tabs.map(\.id)
+        guard let end = ids.firstIndex(of: id) else { return }
+        let start = anchor.flatMap(ids.firstIndex(of:)) ?? end
+        ticked?.formUnion(ids[min(start, end)...max(start, end)])
+        anchor = id
+    }
+
+    private func endSelecting() {
+        ticked = nil
+        anchor = nil
+    }
+
+    private func closeTicked() {
+        let ids = window.tabs.map(\.id).filter { ticked?.contains($0) == true }
+        endSelecting()
+        guard !ids.isEmpty else { return }
+        closeMany(ids)
+        LegacyAccessibility.Announcement(String(localized: "Closed \(ids.count) tabs")).post()
     }
 
     @discardableResult

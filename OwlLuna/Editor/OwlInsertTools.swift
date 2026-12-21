@@ -194,8 +194,8 @@ extension EditorSession {
 // MARK: - Panels
 
 /// A table's look beyond its cells, kept in the item's raw keys so older
-/// builds keep it untouched. The panel preview honours all of it; the page
-/// renderer (OwlTableArt) still draws its own fixed look for now.
+/// builds keep it untouched. The panel preview and the page renderer
+/// (OwlTableArt) both honour all of it, in the editor and in exports.
 struct OwlTableStyle: Equatable {
     var lineHex = "1C2130"
     var lineWidth = 1.0
@@ -282,6 +282,14 @@ enum OwlSavedTables {
         var lineHex: String
         var fillHex: String
         var headerHex: String
+        // The rest of the style; absent in styles saved by older builds.
+        var lineWidth: Double?
+        var alternateRows: Bool?
+        var shadow: Bool?
+        var hasText: Bool?
+        var cornerRadius: Double?
+        var cellAlignment: String?
+        var fontSize: Double?
     }
 
     private static let key = "owlSavedTables"
@@ -330,20 +338,25 @@ struct OwlTablePanel: View {
         if let close { close() } else { dismiss() }
     }
 
+    /// "RRGGBB" or a pen tint's "RRGGBBAA", as the RRGGBB the preview draws.
+    static func rgb(_ hex: String) -> UInt32 {
+        let value = UInt32(hex, radix: 16) ?? 0x1C2130
+        return hex.count == 8 ? value >> 8 : value
+    }
+
     var body: some View {
         PanelChrome(fill: Color.board, done: finish) {
             Text(draft == nil ? "插入表格" : "编辑表格")
         } content: {
             VStack(spacing: 0) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: Space.x2) {
+                HStack(spacing: Space.x1) {
                         ForEach(tabs, id: \.key) { entry in
                             Button { tab = entry.key } label: {
                                 Text(entry.name)
-                                    .font(.subheadline.weight(tab == entry.key ? .semibold : .regular))
+                                    .font(.footnote.weight(tab == entry.key ? .semibold : .regular))
                                     .foregroundStyle(Color.ink)
-                                    .padding(.horizontal, Space.x3)
-                                    .frame(minHeight: 36)
+                                    .padding(.horizontal, Space.x2)
+                                    .frame(maxWidth: .infinity, minHeight: 34)
                                     .background(tab == entry.key ? Color.well : Color.paper, in: Capsule())
                                     .overlay { Capsule().strokeBorder(tab == entry.key ? Color.accentColor : Color.hairline) }
                                     .contentShape(Capsule())
@@ -352,10 +365,8 @@ struct OwlTablePanel: View {
                             .accessibilityIdentifier("editor.table.tab.\(entry.key)")
                         }
                     }
-                    .padding(.horizontal, Space.x4)
-                    .padding(.vertical, Space.x2)
-                }
-                .scrollIndicators(.hidden)
+                .padding(.horizontal, Space.x3)
+                .padding(.vertical, Space.x2)
                 HairlineRule()
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x4) {
@@ -375,8 +386,8 @@ struct OwlTablePanel: View {
                 }
                 .padding(Space.x3)
             }
-            .frame(width: 430)
-            .frame(maxHeight: 640)
+            .frame(width: 500)
+            .frame(maxHeight: 680)
         }
         .onAppear(perform: load)
         .accessibilityIdentifier("editor.table.panel")
@@ -409,7 +420,7 @@ struct OwlTablePanel: View {
                                 && col >= $0.col && col < $0.col + $0.colSpan
                                 && !(row == $0.row && col == $0.col)
                         }
-                        Text(covered ? "" : table.cell(row: row, col: col))
+                        Text(covered || !style.hasText ? "" : table.cell(row: row, col: col))
                             .font(.system(size: CGFloat(style.fontSize),
                                           weight: table.headerRow && row == 0 ? .semibold : .regular))
                             .foregroundStyle(Color.ink)
@@ -420,7 +431,7 @@ struct OwlTablePanel: View {
                             .padding(.horizontal, Space.x2)
                             .background(cellColour(row: row, header: table.headerRow))
                             .overlay {
-                                Rectangle().strokeBorder(Color(hex: UInt32(style.lineHex, radix: 16) ?? 0x1C2130),
+                                Rectangle().strokeBorder(Color(hex: Self.rgb(style.lineHex)),
                                                          lineWidth: CGFloat(style.lineWidth))
                             }
                     }
@@ -430,7 +441,7 @@ struct OwlTablePanel: View {
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(style.cornerRadius)))
         .overlay {
             RoundedRectangle(cornerRadius: CGFloat(style.cornerRadius))
-                .strokeBorder(Color(hex: UInt32(style.lineHex, radix: 16) ?? 0x1C2130),
+                .strokeBorder(Color(hex: Self.rgb(style.lineHex)),
                               lineWidth: CGFloat(style.lineWidth))
         }
         .shadow(color: style.shadow ? .black.opacity(0.25) : .clear, radius: 6, y: 3)
@@ -510,13 +521,12 @@ struct OwlTablePanel: View {
     private func colourRow(_ title: String, hex: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             Text(title).foregroundStyle(Color.ink)
-            ScrollView(.horizontal) {
-                HStack(spacing: Space.x2) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 30), spacing: Space.x2)], alignment: .leading, spacing: Space.x2) {
                     ForEach(colourChoices, id: \.hex) { choice in
                         Button { hex.wrappedValue = choice.hex } label: {
                             Circle()
                                 .fill(Color(hex: UInt32(choice.hex, radix: 16) ?? 0))
-                                .frame(width: 34, height: 34)
+                                .frame(width: 30, height: 30)
                                 .overlay {
                                     Circle().strokeBorder(hex.wrappedValue == choice.hex
                                                           ? Color.accentColor : Color.hairline,
@@ -526,9 +536,7 @@ struct OwlTablePanel: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text("\(title)\(choice.name)"))
                     }
-                }
             }
-            .scrollIndicators(.hidden)
         }
         .font(.subheadline)
     }
@@ -628,7 +636,7 @@ struct OwlTablePanel: View {
                     .disabled(style.merged.isEmpty)
             }
             if !style.merges.isEmpty {
-                Text("已合并 \(style.merges.count) 处；合并区的文字保留在左上格。页面渲染暂按普通网格画，合并信息已存入表格。")
+                Text("已合并 \(style.merges.count) 处；合并区的文字保留在左上格，页面上按合并区绘制。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
             }
         }
@@ -667,7 +675,7 @@ struct OwlTablePanel: View {
             }
             .font(.subheadline)
             Toggle("投影", isOn: $style.shadow).foregroundStyle(Color.ink).font(.subheadline)
-            Text("外形（圆角/投影）保存在表格里，面板预览即时可见；页面渲染器暂用固定圆角。")
+            Text("外形（圆角/投影）保存在表格里，面板预览与页面上即时可见，导出同样呈现。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
         }
     }
@@ -679,7 +687,11 @@ struct OwlTablePanel: View {
                 savedTables.insert(OwlSavedTables.Saved(
                     name: "\(table.rows)×\(table.cols) 表格", rows: table.rows, cols: table.cols,
                     headerRow: table.headerRow, lineHex: style.lineHex,
-                    fillHex: style.fillHex, headerHex: style.headerHex), at: 0)
+                    fillHex: style.fillHex, headerHex: style.headerHex,
+                    lineWidth: style.lineWidth, alternateRows: style.alternateRows,
+                    shadow: style.shadow, hasText: style.hasText,
+                    cornerRadius: style.cornerRadius, cellAlignment: style.cellAlignment,
+                    fontSize: style.fontSize), at: 0)
                 OwlSavedTables.save(savedTables)
             }
             .buttonStyle(.owlLuna(.secondary, compact: true))
@@ -702,6 +714,14 @@ struct OwlTablePanel: View {
                         style.lineHex = saved.lineHex
                         style.fillHex = saved.fillHex
                         style.headerHex = saved.headerHex
+                        if let value = saved.lineWidth { style.lineWidth = value }
+                        if let value = saved.alternateRows { style.alternateRows = value }
+                        if let value = saved.shadow { style.shadow = value }
+                        if let value = saved.hasText { style.hasText = value }
+                        if let value = saved.cornerRadius { style.cornerRadius = value }
+                        if let value = saved.cellAlignment { style.cellAlignment = value }
+                        if let value = saved.fontSize { style.fontSize = value }
+                        newHeaderRow = saved.headerRow
                         if draft != nil {
                             draft = currentTable.resized(rows: saved.rows, cols: saved.cols)
                             draft?.headerRow = saved.headerRow
@@ -741,10 +761,12 @@ struct OwlTablePanel: View {
     }
 }
 
-/// The symbol library (ZoomNotes Symbols), anchored in Build19 style: symbol
-/// sets across the top, tap a symbol to place it, long-press for its preview
-/// and options (move to a set, rename, delete). Built-in glyphs are grouped
-/// into their own sets; the selected object can be saved into a chosen set.
+/// The symbol library (ZoomNotes Symbols), anchored in Build19 style: every
+/// symbol set is its own strip, one under another, with all of its symbols
+/// tiled in the strip — no entering a set to see or place its symbols.
+/// Built-in glyph sets are strips too. Tap a symbol to place it; hold it for
+/// preview, move-to-set, reorder, rename and delete. The selected object
+/// can be saved into a chosen set from the top.
 struct OwlSymbolPanel: View {
     @ObservedObject var session: EditorSession
     var close: (() -> Void)? = nil
@@ -752,11 +774,7 @@ struct OwlSymbolPanel: View {
 
     @State private var saved: [OwlSymbolLibrary.Saved] = []
     @State private var sets: [OwlSymbolSets.Set_] = []
-    /// nil = all saved, .some(nil) is not expressible, so "ungrouped" is a flag.
-    @State private var chosenSetID: UUID?
-    @State private var showingUngrouped = false
-    @State private var showingGlyphs = false
-    @State private var glyphSetName: String?
+    @State private var search = ""
     @State private var naming = false
     @State private var name = ""
     @State private var saveSetID: UUID?
@@ -771,26 +789,16 @@ struct OwlSymbolPanel: View {
         if let close { close() } else { dismiss() }
     }
 
-    private var columns: [GridItem] { [GridItem(.adaptive(minimum: 84), spacing: Space.x3)] }
+    private var columns: [GridItem] { [GridItem(.adaptive(minimum: 68), spacing: Space.x2)] }
 
-    private var shownSaved: [OwlSymbolLibrary.Saved] {
-        if showingGlyphs { return [] }
-        if showingUngrouped {
-            return saved.filter { OwlSymbolSets.setID(of: $0.id) == nil }
-        }
-        if let chosenSetID {
-            return saved.filter { OwlSymbolSets.setID(of: $0.id) == chosenSetID }
-        }
-        return saved
+    private func symbols(in setID: UUID?) -> [OwlSymbolLibrary.Saved] {
+        saved.filter { OwlSymbolSets.setID(of: $0.id) == setID }
+            .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
-    private var shownGlyphs: [(name: String, glyph: String)] {
-        guard showingGlyphs else { return [] }
-        if let glyphSetName,
-           let set = OwlSymbolSets.glyphSets.first(where: { $0.name == glyphSetName }) {
-            return OwlSymbolLibrary.glyphs.filter { set.glyphs.contains($0.glyph) }
-        }
-        return OwlSymbolLibrary.glyphs
+    private func glyphs(in set: (name: String, glyphs: [String])) -> [(name: String, glyph: String)] {
+        OwlSymbolLibrary.glyphs.filter { set.glyphs.contains($0.glyph) }
+            .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {
@@ -798,24 +806,31 @@ struct OwlSymbolPanel: View {
             Text("符号库")
         } content: {
             VStack(spacing: 0) {
-                setChips
+                headerRow
                 HairlineRule()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Space.x5) {
+                    VStack(alignment: .leading, spacing: Space.x4) {
                         if session.selection != nil || !session.owlMultiIDs.isEmpty {
                             saveSection
                         }
-                        if showingGlyphs {
-                            glyphSection
-                        } else {
-                            savedSection
+                        ForEach(sets) { set in
+                            savedStrip(name: set.name, setID: set.id, set: set)
                         }
+                        if !symbols(in: nil).isEmpty || sets.isEmpty {
+                            savedStrip(name: sets.isEmpty ? "我的符号" : "未分组", setID: nil, set: nil)
+                        }
+                        ForEach(OwlSymbolSets.glyphSets, id: \.name) { set in
+                            glyphStrip(set)
+                        }
+                        Text("点按插入到当前页；长按看预览与选项（移动到集、排序、改名、删除）。")
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
                     }
                     .padding(Space.x4)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(width: 440)
-            .frame(maxHeight: 640)
+            .frame(width: 540)
+            .frame(maxHeight: 680)
         }
         .onAppear(perform: load)
         .alert("创建符号集", isPresented: $creatingSet) {
@@ -824,11 +839,8 @@ struct OwlSymbolPanel: View {
             Button("创建") {
                 let name = setNameDraft.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return }
-                let set = OwlSymbolSets.create(name: name)
+                _ = OwlSymbolSets.create(name: name)
                 sets = OwlSymbolSets.sets()
-                chosenSetID = set.id
-                showingUngrouped = false
-                showingGlyphs = false
                 setNameDraft = ""
             }
         }
@@ -866,86 +878,32 @@ struct OwlSymbolPanel: View {
         sets = OwlSymbolSets.sets()
     }
 
-    private var setChips: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: Space.x2) {
-                chip("全部", chosen: !showingGlyphs && !showingUngrouped && chosenSetID == nil) {
-                    showingGlyphs = false
-                    showingUngrouped = false
-                    chosenSetID = nil
-                }
-                chip("未分组", chosen: showingUngrouped) {
-                    showingGlyphs = false
-                    showingUngrouped = true
-                    chosenSetID = nil
-                }
-                ForEach(sets) { set in
-                    chip(set.name, chosen: chosenSetID == set.id && !showingGlyphs) {
-                        showingGlyphs = false
-                        showingUngrouped = false
-                        chosenSetID = set.id
-                    }
-                    .heldMenu(Text(set.name)) {
-                        Button {
-                            setNameDraft = set.name
-                            renamingSet = set
-                        } label: {
-                            Label("符号集改名", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            OwlSymbolSets.remove(set.id)
-                            sets = OwlSymbolSets.sets()
-                            if chosenSetID == set.id { chosenSetID = nil }
-                        } label: {
-                            Label("删除符号集（符号保留）", systemImage: "trash")
-                        }
-                    }
-                }
-                Button {
-                    setNameDraft = ""
-                    creatingSet = true
-                } label: {
-                    Label("新建集", systemImage: "plus")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.ink)
-                        .padding(.horizontal, Space.x3)
-                        .frame(minHeight: 36)
-                        .background(Color.paper, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Color.hairline) }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("editor.symbols.newSet")
-                Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
-                chip("内置符号", chosen: showingGlyphs && glyphSetName == nil) {
-                    showingGlyphs = true
-                    glyphSetName = nil
-                }
-                ForEach(OwlSymbolSets.glyphSets, id: \.name) { set in
-                    chip(set.name, chosen: showingGlyphs && glyphSetName == set.name) {
-                        showingGlyphs = true
-                        glyphSetName = set.name
-                    }
-                }
+    private var headerRow: some View {
+        HStack(spacing: Space.x2) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
+                TextField("搜索符号", text: $search)
             }
-            .padding(.horizontal, Space.x4)
-            .padding(.vertical, Space.x2)
+            .padding(.horizontal, 8).frame(height: 32)
+            .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+            Button {
+                setNameDraft = ""
+                creatingSet = true
+            } label: {
+                Label("新建集", systemImage: "plus")
+                    .font(.footnote)
+                    .foregroundStyle(Color.ink)
+                    .padding(.horizontal, Space.x2)
+                    .frame(minHeight: 32)
+                    .background(Color.paper, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Color.hairline) }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("editor.symbols.newSet")
         }
-        .scrollIndicators(.hidden)
-    }
-
-    private func chip(_ title: String, chosen: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(chosen ? .semibold : .regular))
-                .foregroundStyle(Color.ink)
-                .padding(.horizontal, Space.x3)
-                .frame(minHeight: 36)
-                .background(chosen ? Color.well : Color.paper, in: Capsule())
-                .overlay { Capsule().strokeBorder(chosen ? Color.accentColor : Color.hairline) }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        .padding(.horizontal, Space.x4)
+        .padding(.vertical, Space.x2)
     }
 
     private var saveSection: some View {
@@ -963,6 +921,11 @@ struct OwlSymbolPanel: View {
                                                    setID: saveSetID)
                     saved = OwlSymbolLibrary.saved()
                     name = ""
+                    // Several objects save as a rendered picture, a beat later.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        saved = OwlSymbolLibrary.saved()
+                    }
                 }
                 .buttonStyle(.owlLuna(.primary, compact: true))
                 .accessibilityIdentifier("editor.symbols.save")
@@ -972,90 +935,162 @@ struct OwlSymbolPanel: View {
         }
     }
 
-    private var savedSection: some View {
-        VStack(alignment: .leading, spacing: Space.x3) {
-            Text(showingUngrouped ? "未分组符号"
-                 : chosenSetID.flatMap { id in sets.first { $0.id == id }?.name } ?? "我的符号")
-                .metaStyle(.footnote)
-                .accessibilityAddTraits(.isHeader)
-            if shownSaved.isEmpty {
-                Text("这个集里还没有符号。选中页面上的图片、文字或表格，在上面存入；长按已有符号可移动到集。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-            }
-            LazyVGrid(columns: columns, spacing: Space.x3) {
-                ForEach(shownSaved) { symbol in
-                    tile(label: symbol.name, systemImage: "seal") {
-                        session.insertSymbol(symbol)
-                        finish()
-                    }
-                    .heldMenu(Text(symbol.name)) {
-                        Button {} label: {
-                            Label(symbolPreview(symbol), systemImage: "seal")
-                        }
-                        .disabled(true)
-                        Button {
-                            session.insertSymbol(symbol)
-                            finish()
-                        } label: {
-                            Label("插入到当前页", systemImage: "plus.square.on.square")
-                        }
-                        ForEach(sets) { set in
+    /// One set strip: its name and count, its … menu, and every symbol in
+    /// the set tiled under it.
+    @ViewBuilder
+    private func savedStrip(name: String, setID: UUID?, set: OwlSymbolSets.Set_?) -> some View {
+        let members = symbols(in: setID)
+        if search.isEmpty || !members.isEmpty {
+            VStack(alignment: .leading, spacing: Space.x2) {
+                HStack(spacing: Space.x2) {
+                    Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(members.count) 个").font(.caption).foregroundStyle(Color.textSecondary)
+                    Spacer(minLength: 0)
+                    if let set {
+                        Menu {
                             Button {
-                                OwlSymbolSets.assign(symbolID: symbol.id, to: set.id)
+                                setNameDraft = set.name
+                                renamingSet = set
+                            } label: { Label("符号集改名", systemImage: "pencil") }
+                            Button {
+                                OwlSymbolSets.move(set.id, by: -1)
+                                sets = OwlSymbolSets.sets()
+                            } label: { Label("集合上移", systemImage: "arrow.up") }
+                            Button {
+                                OwlSymbolSets.move(set.id, by: 1)
+                                sets = OwlSymbolSets.sets()
+                            } label: { Label("集合下移", systemImage: "arrow.down") }
+                            Divider()
+                            Button(role: .destructive) {
+                                OwlSymbolSets.remove(set.id)
+                                sets = OwlSymbolSets.sets()
                                 saved = OwlSymbolLibrary.saved()
-                            } label: {
-                                Label("移动到集「\(set.name)」", systemImage: "folder")
-                            }
-                        }
-                        Button {
-                            OwlSymbolSets.assign(symbolID: symbol.id, to: nil)
-                            saved = OwlSymbolLibrary.saved()
+                            } label: { Label("删除符号集（符号保留）", systemImage: "trash") }
                         } label: {
-                            Label("移出集（未分组）", systemImage: "folder.badge.minus")
+                            Image(systemName: "ellipsis")
+                                .foregroundStyle(Color.textSecondary)
+                                .frame(width: 36, height: 32).contentShape(Rectangle())
                         }
-                        Button {
-                            symbolNameDraft = symbol.name
-                            renamingSymbol = symbol
-                        } label: {
-                            Label("改名", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) { remove(symbol) } label: {
-                            Label("删除符号", systemImage: "trash")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("符号集 \(set.name) 的操作"))
+                    }
+                }
+                if members.isEmpty {
+                    Text("这个集里还没有符号。选中页面上的图片、文字或表格，在上面存入；长按已有符号可移动到集。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                } else {
+                    LazyVGrid(columns: columns, spacing: Space.x3) {
+                        ForEach(members) { symbol in
+                            symbolTile(symbol, among: members)
                         }
                     }
-                    .accessibilityIdentifier("editor.symbols.saved.\(symbol.id.uuidString)")
                 }
             }
-            Text("点按插入；长按看预览与选项（移动到集、改名、删除）。")
-                .font(.footnote).foregroundStyle(Color.textSecondary)
+            .padding(Space.x3)
+            .background(Color.paper, in: RoundedRectangle.plate)
+            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("符号集 \(name)，\(members.count) 个"))
         }
     }
 
-    private var glyphSection: some View {
-        VStack(alignment: .leading, spacing: Space.x3) {
-            Text(glyphSetName.map { "内置符号 · \($0)" } ?? "内置符号")
-                .metaStyle(.footnote)
-                .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, spacing: Space.x3) {
-                ForEach(shownGlyphs, id: \.glyph) { entry in
+    private func symbolTile(_ symbol: OwlSymbolLibrary.Saved,
+                            among members: [OwlSymbolLibrary.Saved]) -> some View {
+        tile(label: symbol.name, systemImage: "seal") {
+            session.insertSymbol(symbol)
+            finish()
+        }
+        .heldMenu(Text(symbol.name)) {
+            Button {} label: {
+                Label(symbolPreview(symbol), systemImage: "seal")
+            }
+            .disabled(true)
+            Button {
+                session.insertSymbol(symbol)
+                finish()
+            } label: {
+                Label("插入到当前页", systemImage: "plus.square.on.square")
+            }
+            if let index = members.firstIndex(where: { $0.id == symbol.id }) {
+                if index > 0 {
                     Button {
-                        session.insertGlyph(entry.glyph)
-                        finish()
-                    } label: {
-                        VStack(spacing: Space.x1) {
-                            Text(entry.glyph).font(.title2).foregroundStyle(Color.ink)
-                            Text(entry.name).font(.caption).foregroundStyle(Color.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(Color.paper, in: RoundedRectangle.plate)
-                        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("插入符号 \(entry.name)"))
-                    .accessibilityIdentifier("editor.symbols.glyph.\(entry.name)")
+                        OwlSymbolLibrary.swap(symbol.id, members[index - 1].id)
+                        saved = OwlSymbolLibrary.saved()
+                    } label: { Label("左移", systemImage: "arrow.left") }
+                }
+                if index < members.count - 1 {
+                    Button {
+                        OwlSymbolLibrary.swap(symbol.id, members[index + 1].id)
+                        saved = OwlSymbolLibrary.saved()
+                    } label: { Label("右移", systemImage: "arrow.right") }
                 }
             }
+            ForEach(sets) { set in
+                Button {
+                    OwlSymbolSets.assign(symbolID: symbol.id, to: set.id)
+                    saved = OwlSymbolLibrary.saved()
+                } label: {
+                    Label("移动到集「\(set.name)」", systemImage: "folder")
+                }
+            }
+            Button {
+                OwlSymbolSets.assign(symbolID: symbol.id, to: nil)
+                saved = OwlSymbolLibrary.saved()
+            } label: {
+                Label("移出集（未分组）", systemImage: "folder.badge.minus")
+            }
+            Button {
+                symbolNameDraft = symbol.name
+                renamingSymbol = symbol
+            } label: {
+                Label("改名", systemImage: "pencil")
+            }
+            Button(role: .destructive) { remove(symbol) } label: {
+                Label("删除符号", systemImage: "trash")
+            }
+        }
+        .accessibilityIdentifier("editor.symbols.saved.\(symbol.id.uuidString)")
+    }
+
+    @ViewBuilder
+    private func glyphStrip(_ set: (name: String, glyphs: [String])) -> some View {
+        let members = glyphs(in: set)
+        if search.isEmpty || !members.isEmpty {
+            VStack(alignment: .leading, spacing: Space.x2) {
+                HStack(spacing: Space.x2) {
+                    Text("内置符号 · \(set.name)")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(members.count) 个").font(.caption).foregroundStyle(Color.textSecondary)
+                    Spacer(minLength: 0)
+                }
+                LazyVGrid(columns: columns, spacing: Space.x3) {
+                    ForEach(members, id: \.glyph) { entry in
+                        Button {
+                            session.insertGlyph(entry.glyph)
+                            finish()
+                        } label: {
+                            VStack(spacing: Space.x1) {
+                                Text(entry.glyph).font(.title2).foregroundStyle(Color.ink)
+                                Text(entry.name).font(.caption).foregroundStyle(Color.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 72)
+                            .background(Color.board, in: RoundedRectangle.plate)
+                            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("插入符号 \(entry.name)"))
+                        .accessibilityIdentifier("editor.symbols.glyph.\(entry.name)")
+                    }
+                }
+            }
+            .padding(Space.x3)
+            .background(Color.paper, in: RoundedRectangle.plate)
+            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("内置符号集 \(set.name)，\(members.count) 个"))
         }
     }
 
@@ -1067,7 +1102,7 @@ struct OwlSymbolPanel: View {
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, minHeight: 72)
-            .background(Color.paper, in: RoundedRectangle.plate)
+            .background(Color.board, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
             .contentShape(Rectangle())
         }

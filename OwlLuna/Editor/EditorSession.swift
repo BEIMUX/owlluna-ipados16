@@ -50,6 +50,8 @@ protocol EditorCanvasControlling: AnyObject {
     /// Opens the card on the caught ink, as a tap on it does.
     func showInkMenu()
     func deleteInkSelection()
+    /// Puts the lasso-caught ink on a layer; returns how many strokes moved.
+    @discardableResult func moveInkSelectionToLayer(_ layerID: UUID) -> Int
     func copyInkSelection()
     func cutInkSelection()
     var canPasteInk: Bool { get }
@@ -154,6 +156,10 @@ final class EditorSession: ObservableObject {
     @Published var shapeDisclosure: OwlShapeDisclosure?
     /// Views settled at, for stepping back and forward (ZoomNotes view rewind). Not saved.
     @Published private(set) var viewHistory = OwlViewHistory()
+    /// A bookmark presentation in progress, if one is playing (G05).
+    @Published var bookmarkPlayback: OwlBookmarkPlayback?
+    var bookmarkPlaybackTask: Task<Void, Never>?
+    var bookmarkPlaybackGeneration = 0
     /// A restore is under way; the settling it causes must not record itself as a new view.
     private var restoringView = false
     /// The eyedropper is armed: the next tap on the pages picks its colour for `eyedropperApply`.
@@ -171,8 +177,19 @@ final class EditorSession: ObservableObject {
     @Published var owlPanelRequest: OwlPanelRequest?
     /// Type filtering (ZoomNotes Select tool options): only these kinds can be picked by
     /// select-all / filter; empty means every kind. Locked objects join in only when asked.
-    @Published var owlTypeFilter: Set<String> = []
-    @Published var owlSelectLocked = false
+    @Published var owlTypeFilter: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "owlTypeFilter") ?? []) {
+        didSet { UserDefaults.standard.set(Array(owlTypeFilter), forKey: "owlTypeFilter") }
+    }
+    @Published var owlSelectLocked = UserDefaults.standard.bool(forKey: "owlSelectLocked") {
+        didSet { UserDefaults.standard.set(owlSelectLocked, forKey: "owlSelectLocked") }
+    }
+    /// 只选当前层 (D01): the lasso catches only ink/objects on the
+    /// current layer. Hidden layers never hit either way, and a locked
+    /// layer stays protected even when locked objects may be viewed.
+    @Published var owlSelectCurrentLayerOnly = UserDefaults.standard.bool(forKey: "owlSelectCurrentLayerOnly") {
+        didSet { UserDefaults.standard.set(owlSelectCurrentLayerOnly, forKey: "owlSelectCurrentLayerOnly") }
+    }
     /// Last thing an Edit Menu action wants the reader to see (a sum, a length, a size).
     @Published var owlEditNotice: String?
     /// The colours and line widths of what the lasso has caught. The canvas keeps it; nil with nothing caught.
@@ -323,6 +340,11 @@ final class EditorSession: ObservableObject {
 
     func enter(_ newMode: EditorMode) {
         guard newMode != mode, newMode != .replaying || replay != nil else { return }
+        // Leaving presenting by any route ends a bookmark presentation and
+        // puts the working view back (spec G05).
+        if mode == .presenting, newMode != .presenting, bookmarkPlayback != nil {
+            stopBookmarkPlayback(restoring: true, leavingPresenting: false)
+        }
         guard newMode != .selecting || !document.isReadOnly else { return }
         guard newMode != .selectingText || document.hasPDFPages else { return }
         if mode == .replaying { stopReplay() }
@@ -456,7 +478,11 @@ final class EditorSession: ObservableObject {
             linkReturn = document.index(of: origin) == index ? nil : origin
         case .web(let url):
             canvas?.select(nil)
-            if link.owlVideoLink { if let id = link.owlVideoID { openOwlVideoBookmark?(id) } }
+            if let missing = link.owlMissingSourcePage {
+                // B03 选页留下的缺失目标：说明去向，不打开假网址。
+                owlNotice(String(localized: "链接目标缺失：原第 \(missing) 页未导入"))
+            }
+            else if link.owlVideoLink { if let id = link.owlVideoID { openOwlVideoBookmark?(id) } }
             else if link.owlRecordingLink { if let id = link.owlRecordingID { openRecording?(id) } }
             else { openURL(url) }
         case .notebook(let notebook, let page, _):
@@ -499,9 +525,11 @@ final class EditorSession: ObservableObject {
         restoreView(target)
     }
 
-    /// Goes to a saved view. Where the reader was is recorded first, so view-back returns there.
+    /// Goes to a saved view, with the layers it saved showing. Where the
+    /// reader was is recorded first, so view-back returns there.
     func jump(to bookmark: OwlViewBookmark) {
         noteViewSettled()
+        applyLayerVisibility(bookmark.layerVisibility)
         restoreView(bookmark.place)
         var history = viewHistory
         history.record(bookmark.place)
@@ -563,11 +591,30 @@ final class EditorSession: ObservableObject {
         item.raw["layer"] = .string(OwlLayers.currentLayerID(notebook: document.id).uuidString)
     }
 
-    func setSelectedLayer(_ layerID: UUID) {
-        updateSelectedItem(actionName: "图层") { item in
-            item.raw["layer"] = .string(layerID.uuidString)
+    /// Puts everything selected — the single object, the multi pick, and lasso-caught ink —
+    /// on a layer, and says what moved. Moving into a hidden layer hides it at once; moving
+    /// into a locked layer is refused by the callers that offer the choice.
+    @discardableResult
+    func setSelectedLayer(_ layerID: UUID) -> Int {
+        var moved = canvas?.moveInkSelectionToLayer(layerID) ?? 0
+        if let (pageID, targets) = owlTargets() {
+            let ids = Set(targets.filter { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }.map(\.id))
+            if !ids.isEmpty {
+                document.updateItems(onPage: pageID, actionName: String(localized: "移到图层")) { items in
+                    for index in items.indices where ids.contains(items[index].id) {
+                        items[index].raw["layer"] = .string(layerID.uuidString)
+                    }
+                }
+                moved += ids.count
+            }
         }
         canvas?.refreshItemViews()
+        if moved > 0 {
+            let name = OwlLayers.layers(notebook: document.id).first { $0.id == layerID }?.name ?? "图层"
+            owlEditNotice = "已把 \(moved) 项移到「\(name)」"
+            LegacyAccessibility.Announcement(owlEditNotice ?? "").post()
+        }
+        return moved
     }
 
     func setLinkLabel(_ label: String) {
@@ -651,6 +698,11 @@ final class EditorSession: ObservableObject {
     }
 
     func placeText(onPage pageID: UUID, at point: CGPoint) {
+        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+            owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
+            setTextPlacement(false)
+            return
+        }
         guard isPlacingText, !isEditingText, !document.isReadOnly,
               let index = document.index(of: pageID), let canvas else { return }
         let page = document.pages[index]
@@ -732,6 +784,10 @@ final class EditorSession: ObservableObject {
                  configure: (inout PageItem) -> Void = { _ in }) {
         let index = index ?? currentPage
         guard !document.isReadOnly, document.pages.indices.contains(index) else { return }
+        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+            owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
+            return
+        }
         let page = document.pages[index]
         // A whiteboard is opened first, so the new thing lands in the part of it that is looked at.
         if page.isBoard { go(to: index, animated: false) }
@@ -1123,6 +1179,9 @@ final class EditorSession: ObservableObject {
         let copies = items.filter { ids.contains($0.id) }.map { item in
             var copy = pairs.retargeted(item, copyIDs: map)
             copy.center = CGPoint(x: copy.center.x + d.width, y: copy.center.y + d.height)
+            // A connector copied with both its objects joins the copies; a
+            // lone copy keeps its place as a free line (spec E01).
+            copy = OwlConnectorLayout.retargeted(copy, copyIDs: map, offset: d)
             return copy
         }
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "Duplicate")) { $0 += copies }
