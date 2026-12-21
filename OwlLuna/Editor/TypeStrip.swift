@@ -447,9 +447,9 @@ struct OwlTextMoreFormats: View {
             }
             headingRow
             HStack(spacing: Space.x2) {
-                stepper("缩进", value: indent, range: 0...6) { setParagraph { $0.indent = $1 } }
-                stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) {
-                    setParagraph { $0.lineSpacing = Double($1) / 10 }
+                stepper("缩进", value: indent, range: 0...6) { v in setParagraph { $0.indent = v } }
+                stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) { lineSpacingValue in
+                    setParagraph { $0.lineSpacing = Double(lineSpacingValue) / 10 }
                 }
             }
             Toggle("绕排（避开图片/图形）", isOn: Binding(
