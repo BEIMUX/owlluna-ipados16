@@ -168,9 +168,9 @@ enum NotebookExporter {
         // Defence in depth: `destination` already refuses targets outside the
         // exported set, but a jump that somehow points outside it is dropped
         // here too, so one such link can never fail the whole file.
-        let jumps = jumps.filter { outputIndex[$0.target] != nil && input.pages.indices.contains($0.source) }
-        guard !jumps.isEmpty else { return }
-        for jump in jumps {
+        let keptJumps = jumps.filter { outputIndex[$0.target] != nil && input.pages.indices.contains($0.source) }
+        guard !keptJumps.isEmpty else { return }
+        for jump in keptJumps {
             guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
             guard let index = outputIndex[jump.target], let targetPage = pdf.page(at: index),
                   let sourcePage = pdf.page(at: jump.source) else { continue }
@@ -193,7 +193,7 @@ enum NotebookExporter {
         // Ensure these annotations survive serialization rather than shipping
         // a file that looks right yet doesn't contain the actual jump actions.
         // Match source position and destination index for all actual jumps.
-        let wanted = Dictionary(grouping: jumps, by: { $0.source })
+        let wanted = Dictionary(grouping: keptJumps, by: { $0.source })
         for (source, group) in wanted {
             guard let page = checked.page(at: source) else { throw ImportError.unreadable }
             let actual = page.annotations.compactMap { annotation -> (CGRect, Int)? in
