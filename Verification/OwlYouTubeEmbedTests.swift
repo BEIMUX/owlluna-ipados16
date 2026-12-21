@@ -20,7 +20,7 @@ enum OwlYouTubeEmbedTests {
         precondition(html.contains("https://www.youtube.com/iframe_api"))
         precondition(html.contains("strict-origin-when-cross-origin"))
         precondition(html.contains("playsinline=1"))
-        precondition(html.contains("autoplay=0"))
+        precondition(html.contains("autoplay=1"))
         precondition(html.contains("enablejsapi=1"))
         precondition(html.contains("<iframe id=\"owl-player\""))
         let direct = OwlYouTubeEmbed.embedURL(videoID: "M7lc1UVf-VE", playlistID: nil,
@@ -43,6 +43,51 @@ enum OwlYouTubeEmbedTests {
         if let i = CommandLine.arguments.firstIndex(of: "--write-html"), i + 1 < CommandLine.arguments.count {
             try! html.write(toFile: CommandLine.arguments[i + 1], atomically: true, encoding: .utf8)
         }
+        // Caption picker chooses a real track (zh first, then ASR).
+        precondition(html.contains("pickCaptions"))
+        precondition(html.contains("t.kind === 'asr'"))
+        precondition(html.contains("loadPlaylist"))
+        // Navigation whitelist: YouTube + sign-in chain + app origin
+        // root only; lookalike hosts and app-origin paths refused.
+        for host in ["www.youtube.com", "m.youtube.com", "accounts.google.com",
+                     "accounts.youtube.com", "consent.youtube.com"] {
+            precondition(OwlYouTubeEmbed.allowsMainFrame(
+                host: host, appOriginHost: "org.owlluna.test", path: "/watch"), host)
+        }
+        precondition(OwlYouTubeEmbed.allowsMainFrame(
+            host: "org.owlluna.test", appOriginHost: "org.owlluna.test", path: "/"))
+        precondition(!OwlYouTubeEmbed.allowsMainFrame(
+            host: "org.owlluna.test", appOriginHost: "org.owlluna.test", path: "/x"))
+        precondition(!OwlYouTubeEmbed.allowsMainFrame(
+            host: "www.youtube.com.evil.test", appOriginHost: "org.owlluna.test", path: "/watch"))
+        precondition(!OwlYouTubeEmbed.allowsMainFrame(
+            host: "evil.test", appOriginHost: nil, path: "/"))
+        // Stall degrader: walled embed degrades, tap-to-play and
+        // already-played / paused-by-user cases do not.
+        precondition(OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 15, ready: false, everPlayed: false, playing: false,
+            playIntent: true, playerState: -1, duration: 0, alreadyDegraded: false))
+        precondition(!OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 10, ready: false, everPlayed: false, playing: false,
+            playIntent: true, playerState: -1, duration: 0, alreadyDegraded: false))
+        precondition(OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 17, ready: true, everPlayed: false, playing: false,
+            playIntent: true, playerState: -1, duration: 0, alreadyDegraded: false))
+        precondition(!OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 20, ready: true, everPlayed: false, playing: false,
+            playIntent: true, playerState: 5, duration: 600, alreadyDegraded: false))
+        precondition(OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 31, ready: true, everPlayed: false, playing: false,
+            playIntent: true, playerState: 5, duration: 600, alreadyDegraded: false))
+        precondition(!OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 60, ready: true, everPlayed: true, playing: false,
+            playIntent: true, playerState: 2, duration: 600, alreadyDegraded: false))
+        precondition(!OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 60, ready: false, everPlayed: false, playing: false,
+            playIntent: false, playerState: -1, duration: 0, alreadyDegraded: false))
+        precondition(!OwlYouTubeEmbed.shouldDegradeToWatch(
+            elapsed: 60, ready: false, everPlayed: false, playing: false,
+            playIntent: true, playerState: -1, duration: 0, alreadyDegraded: true))
         print("PASS: app origin, embed configuration, playlist index, start time, and validation")
     }
 }

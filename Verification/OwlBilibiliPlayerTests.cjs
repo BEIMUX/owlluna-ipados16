@@ -74,5 +74,5 @@ assert.deepEqual(focus({wanted:true, control:false}), ["pending", 0]);
 assert.deepEqual(focus({wanted:true, mayClick:false}), ["pending", 0]);
 assert.deepEqual(focus({wanted:true, noPlayer:true}), ["pending", 0]);
 assert.match(source, /OwlBilibiliEmbed\.watchURL\(bvid: bvid, episode: episode, start: start\)/);
-assert.match(source.match(/func captureFrame\(\)[\s\S]*?private struct WebCaptureSample/)[0], /bilibiliMP4Frame/);
+assert.match(source.match(/func captureFrame\(at[\s\S]*?private struct WebCaptureSample/)[0], /bilibiliMP4Frame/);
 console.log("PASS: official watch-page web fullscreen uses only site's public mode toggle; MP4 frame composite for black-layer captures");

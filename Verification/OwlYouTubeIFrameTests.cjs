@@ -5,7 +5,7 @@ const src = readFileSync(process.argv[2], 'utf8');
 const script = src.match(/<script>([\s\S]*?)<\/script>/)[1];
 const config = JSON.parse(script.match(/const config = (.+);/)[1]);
 let options, cue;
-const api = {cuePlaylist: x => { cue = {...x}; }};
+const api = {cuePlaylist: x => { cue = {...x}; }, loadPlaylist: x => { cue = {...x}; }, playVideo: () => {}};
 const context = {window:{}, YT:{Player:function(id, params) {
   assert.equal(id, 'owl-player'); options = params; return api;
 }}};
@@ -19,7 +19,7 @@ assert.equal(address.hostname, 'www.youtube.com');
 assert.equal(address.pathname, '/embed/' + config.videoID);
 assert.equal(address.searchParams.get('origin'), config.origin);
 assert.equal(address.searchParams.get('controls'), '1');
-assert.equal(address.searchParams.get('autoplay'), '0');
+assert.equal(address.searchParams.get('autoplay'), config.autoplay ? '1' : '0');
 assert.equal(address.searchParams.get('enablejsapi'), '1');
 assert.equal(address.searchParams.get('playsinline'), '1');
 options.events.onReady({target:api});
@@ -33,4 +33,20 @@ options.events.onError({data:153});
 assert.equal(context.window.owlYT.error, 153);
 options.events.onError({data:101});
 assert.equal(context.window.owlYT.error, 101);
+// Caption picker: ASR-only English video must select the ASR track
+// under its real code, not a guessed zh-Hans.
+let chosen = null;
+api.getOption = (mod, key) => key === 'tracklist'
+  ? [{languageCode: 'en', kind: 'asr'}] : null;
+api.loadModule = () => {};
+api.setOption = (mod, key, value) => { chosen = value.languageCode; };
+context.window.owlYT.captionAttempts = 0;
+options.events.onApiChange();
+assert.equal(chosen, 'en');
+// A zh track wins over ASR when present.
+api.getOption = (mod, key) => key === 'tracklist'
+  ? [{languageCode: 'en', kind: 'asr'}, {languageCode: 'zh-Hans', kind: ''}] : null;
+context.window.owlYT.captionAttempts = 0;
+options.events.onApiChange();
+assert.equal(chosen, 'zh-Hans');
 console.log('PASS: official IFrame configuration and callbacks (mock, no real playback)');

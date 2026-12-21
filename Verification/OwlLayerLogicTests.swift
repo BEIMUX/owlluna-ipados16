@@ -1,0 +1,79 @@
+import Foundation
+
+// Compiled with OwlLuna/Editor/OwlLayerLogic.swift by Build-Legacy.sh. Covers the layer
+// rules every surface shares: untagged/orphan content resolves to the base layer, hidden
+// and locked layers protect content, current-layer writability, delete migration target,
+// and protected-stroke restoration order after a canvas commit.
+@main struct OwlLayerLogicTests {
+    static func main() {
+        var failures = 0
+        func check(_ condition: Bool, _ name: String) {
+            if !condition { failures += 1; print("FAIL \(name)") }
+        }
+
+        let base = OwlLayer(name: "图层 1")
+        var second = OwlLayer(name: "2")
+        var master = OwlLayer(name: "主图层", isMaster: true)
+        let layers = [base, second, master]
+
+        // Untagged and orphan-tagged content belongs to the base layer.
+        check(OwlLayerLogic.resolve(tagged: nil, in: layers)?.id == base.id, "untagged is base")
+        check(OwlLayerLogic.resolve(tagged: UUID().uuidString, in: layers)?.id == base.id, "orphan is base")
+        check(OwlLayerLogic.resolve(tagged: second.id.uuidString, in: layers)?.id == second.id, "tagged resolves")
+
+        // Hiding the base layer hides untagged content (the reported bug).
+        var hiddenBase = base; hiddenBase.visible = false
+        check(OwlLayerLogic.isHidden(tagged: nil, in: [hiddenBase, second]), "hidden base hides untagged")
+        check(!OwlLayerLogic.isHidden(tagged: second.id.uuidString, in: [hiddenBase, second]), "hidden base spares layer 2")
+        check(OwlLayerLogic.displayAlpha(original: 0.8, tagged: nil, in: [hiddenBase, second]) == 0, "hidden alpha 0")
+
+        // Opacity scales alpha; locked protects without hiding.
+        second.opacity = 0.5
+        check(abs(OwlLayerLogic.displayAlpha(original: 0.8, tagged: second.id.uuidString,
+                                             in: [base, second]) - 0.4) < 0.0001, "opacity scales alpha")
+        second.locked = true
+        check(OwlLayerLogic.isProtected(tagged: second.id.uuidString, in: [base, second]), "locked protects")
+        check(!OwlLayerLogic.isHidden(tagged: second.id.uuidString, in: [base, second]), "locked still shows")
+        check(!OwlLayerLogic.isWritable(second), "locked current not writable")
+        second.locked = false; second.visible = false
+        check(!OwlLayerLogic.isWritable(second), "hidden current not writable")
+        second.visible = true
+        check(OwlLayerLogic.isWritable(second), "visible unlocked writable")
+        check(!OwlLayerLogic.isWritable(nil), "no layer not writable")
+
+        // Deleting a layer: content migrates to the first remaining layer.
+        check(OwlLayerLogic.migrationTarget(deleting: second.id, in: layers)?.id == base.id, "migrate to base")
+        check(OwlLayerLogic.migrationTarget(deleting: base.id, in: layers)?.id == second.id, "deleting base migrates to next")
+        check(OwlLayerLogic.migrationTarget(deleting: base.id, in: [base]) == nil, "last layer no target")
+
+        // Stroke keys are stable and distinct.
+        let key = OwlLayerLogic.strokeKey(creationDate: 123.456, randomSeed: 7)
+        check(key == OwlLayerLogic.strokeKey(creationDate: 123.456, randomSeed: 7), "key stable")
+        check(key != OwlLayerLogic.strokeKey(creationDate: 123.456, randomSeed: 8), "key seed matters")
+        check(key != OwlLayerLogic.strokeKey(creationDate: 123.457, randomSeed: 7), "key date matters")
+
+        // Protected strokes dropped by the canvas come back where they were.
+        check(OwlLayerLogic.reconciledKeys(before: ["a", "b", "c"], incoming: ["a", "c"],
+                                           protected: ["b"]) == ["a", "b", "c"], "protected restored in place")
+        check(OwlLayerLogic.reconciledKeys(before: ["a", "b"], incoming: ["a", "b", "d"],
+                                           protected: ["b"]) == ["a", "b", "d"], "new stroke kept")
+        check(OwlLayerLogic.reconciledKeys(before: ["a", "b"], incoming: ["a"],
+                                           protected: []) == ["a"], "unprotected erase stands")
+        // Copies share a key: losing one of two protected copies restores exactly one.
+        check(OwlLayerLogic.reconciledKeys(before: ["a", "a", "b"], incoming: ["a", "b"],
+                                           protected: ["a"]) == ["a", "a", "b"], "duplicate key count restored")
+        check(OwlLayerLogic.reconciledKeys(before: ["a", "b"], incoming: [],
+                                           protected: ["a", "b"]) == ["a", "b"], "all protected restored")
+
+        // Master exclusion survives Codable round-trip; old payloads without it decode.
+        master.excludedPageIDs = [UUID()]
+        let encoded = try! JSONEncoder().encode([master])
+        let decoded = try! JSONDecoder().decode([OwlLayer].self, from: encoded)
+        check(decoded.first?.excludedPageIDs == master.excludedPageIDs, "exclusions codable")
+        let legacy = #"[{"id":"\#(UUID().uuidString)","name":"图层 1","visible":true,"locked":false,"opacity":1,"isMaster":false}]"#
+        check((try? JSONDecoder().decode([OwlLayer].self, from: Data(legacy.utf8)))?.count == 1, "legacy payload decodes")
+
+        if failures > 0 { print("OwlLayerLogicTests \(failures) failures"); exit(1) }
+        print("OwlLayerLogicTests PASS")
+    }
+}

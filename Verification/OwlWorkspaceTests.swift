@@ -39,13 +39,28 @@ enum Whiteboard {
                     precondition(local.minX <= -PageStackLayout.side && local.minY == -PageStackLayout.aboveBelow)
                     precondition(local.maxY >= physical.height + PageStackLayout.aboveBelow)
                 }
-                precondition(layout.pageIndex(atY: world.minY + 1) == index)
-                precondition(layout.pageIndex(atY: world.maxY - 1) == index)
+                // Ownership follows the paper, not the workspace's reach across the gap.
+                precondition(layout.pageIndex(atY: physical.minY + 1) == index)
+                precondition(layout.pageIndex(atY: physical.maxY - 1) == index)
             }
         }
         let stack = PageStackLayout(pages: pages)
-        precondition(stack.workspaces[0].maxY < stack.workspaces[1].minY)
-        precondition(stack.range(from: stack.workspaces[1].minY + 1, to: stack.workspaces[1].minY + 3) == (1...1))
+        // Papers stack a small gap apart, board card included, while the workspaces still reach
+        // aboveBelow past each paper and so overlap the neighbours.
+        precondition(stack.frames[1].minY - stack.frames[0].maxY == PageStackLayout.pageGap)
+        precondition(stack.frames[2].minY - stack.frames[1].maxY == PageStackLayout.pageGap)
+        precondition(stack.workspaces[0].maxY > stack.frames[1].minY)
+        precondition(stack.workspaces[1].minY < stack.frames[0].maxY)
+        // The gap's midpoint divides ownership inside the overlap, on paper and beside it.
+        let mid = stack.frames[0].maxY + PageStackLayout.pageGap / 2
+        precondition(stack.pageIndex(atY: mid - 1) == 0 && stack.pageIndex(atY: mid + 1) == 1)
+        precondition(stack.ownerIndex(at: CGPoint(x: stack.frames[1].midX, y: stack.frames[1].minY + 10)) == 1)
+        precondition(stack.ownerIndex(at: CGPoint(x: stack.workspaces[0].minX + 1, y: mid - 1)) == 0)
+        precondition(stack.ownerIndex(at: CGPoint(x: stack.workspaces[1].minX + 1, y: mid + 1)) == 1)
+        precondition(stack.ownerIndex(at: CGPoint(x: stack.workspaces[0].minX - 1, y: mid)) == nil)
+        // A stretch just inside the second paper still builds the first page, whose off-paper ink
+        // beside that paper may show.
+        precondition(stack.range(from: stack.frames[1].minY + 1, to: stack.frames[1].minY + 3) == (0...1))
         precondition(!stack.isLaidOut(2, in: pages))
         print("Workspace: paper/board separation, stacked ownership and geometry round trips passed")
     }

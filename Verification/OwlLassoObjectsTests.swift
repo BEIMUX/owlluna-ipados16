@@ -24,8 +24,8 @@ struct PageItem: Equatable {
     var locked = false
 }
 enum OwlLayers {
-    static func isHidden(_ item: PageItem) -> Bool { item.hidden }
-    static func isLocked(_ item: PageItem) -> Bool { item.locked }
+    static func isHidden(_ item: PageItem, notebook: UUID? = nil) -> Bool { item.hidden }
+    static func isLocked(_ item: PageItem, notebook: UUID? = nil) -> Bool { item.locked }
 }
 struct InkBox {
     var center: CGPoint

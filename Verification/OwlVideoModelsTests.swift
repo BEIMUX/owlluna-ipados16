@@ -85,11 +85,37 @@ struct OwlVideoModelsTests {
         // Bookmarks + chip labels.
         let page = UUID()
         let mark = OwlVideoBookmark(sourceID: clip.id, episode: 7, milliseconds: 754_250, pageID: page, label: "  重点  ")
-        precondition(mark.seconds == 754.25 && mark.timeLabel == "12:34" && mark.label == "重点")
-        precondition(mark.chipLabel == "P07 12:34")
-        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 754_000, pageID: page).chipLabel == "12:34")
-        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 3_661_000, pageID: page).timeLabel == "1:01:01")
-        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: -1, pageID: page).timeLabel == "00:00")
+        // F06: chip shows the stored milliseconds, not just mm:ss.
+        precondition(mark.seconds == 754.25 && mark.timeLabel == "12:34.250" && mark.label == "重点")
+        precondition(mark.chipLabel == "P07 12:34.250")
+        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 754_000, pageID: page).chipLabel == "12:34.000")
+        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 3_661_000, pageID: page).timeLabel == "1:01:01.000")
+        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: -1, pageID: page).timeLabel == "00:00.000")
+        precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 73_420, pageID: page).chipLabel == "01:13.420")
+
+        // F06/F07/F08 time arithmetic: click ms, actual frame ms beside
+        // it, manual entry, and floored integer-second starts.
+        precondition(OwlVideoTime.milliseconds(seconds: 73.420) == 73_420)
+        precondition(OwlVideoTime.startSecond(seconds: 201.8) == 201)
+        precondition(OwlVideoTime.startSecond(milliseconds: 201_800) == 201)
+        precondition(OwlVideoTime.startSecond(seconds: 201.0) == 201)
+        precondition(OwlVideoTime.startSecond(seconds: -5) == 0)
+        precondition(OwlVideoTime.parseManualTime("03:21.800") == 201_800)
+        precondition(OwlVideoTime.parseManualTime("3:21") == 201_000)
+        precondition(OwlVideoTime.parseManualTime("1:02:03.5") == 3_723_500)
+        precondition(OwlVideoTime.parseManualTime("201.8") == 201_800)
+        precondition(OwlVideoTime.parseManualTime(" 03:21.80 ") == 201_800)
+        for invalid in ["", "abc", "03:99", "1:60:00", "-3:21", "3:21.8000", "3::21", "3:21x"] {
+            precondition(OwlVideoTime.parseManualTime(invalid) == nil, invalid)
+        }
+        let manual = OwlVideoBookmark(sourceID: clip.id, episode: 2, milliseconds: 201_800,
+                                      pageID: page, origin: "manual")
+        precondition(manual.isManual && manual.chipLabel == "P02 03:21.800")
+        precondition(OwlVideoTime.startSecond(milliseconds: manual.milliseconds) == 201)
+        let framed = OwlVideoBookmark(sourceID: clip.id, milliseconds: 73_420, pageID: page,
+                                      frameMilliseconds: 73_433, origin: "auto")
+        precondition(framed.milliseconds == 73_420 && framed.frameMilliseconds == 73_433)
+        precondition(!framed.isManual)
 
         // Bilibili view API fixture → title + full part list.
         let apiJSON = """
@@ -162,7 +188,9 @@ struct OwlVideoModelsTests {
         precondition(legacy.sources.first?.initialEpisode == 7)
         precondition(legacy.sources.first?.displayTitle == "B站视频 BV1qW4y1a7fU")
         precondition(legacy.sources.first?.favorite == nil && legacy.sources.first?.episodes == nil)
-        precondition(legacy.bookmarks.first?.chipLabel == "P07 12:34")
+        precondition(legacy.bookmarks.first?.chipLabel == "P07 12:34.250")
+        precondition(legacy.bookmarks.first?.frameMilliseconds == nil
+                     && legacy.bookmarks.first?.origin == nil)
         precondition(legacy.bookmarks.first?.isVideoPlacement == nil && legacy.bookmarks.first?.videoID == nil)
 
         // Screenshot frame sources: pagelist cid, playurl segments, videoshot tiles.
