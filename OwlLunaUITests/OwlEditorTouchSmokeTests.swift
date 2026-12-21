@@ -73,10 +73,10 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         XCTAssertTrue(inlineEditor.waitForExistence(timeout: 5))
         XCTAssertTrue(textBar.waitForExistence(timeout: 5))
         XCTAssertLessThan(textBar.frame.midY, inlineEditor.frame.midY)
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "editor.type.done").count, 1)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "editor.type.topDone").count, 1)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.28)).tap()
         XCTAssertTrue(inlineEditor.exists, "Blank page tap must not end editing")
-        tap("editor.type.done")
+        tap("editor.type.topDone")
         XCTAssertFalse(inlineEditor.exists)
 
         let bookmark = element("editor.bookmark")

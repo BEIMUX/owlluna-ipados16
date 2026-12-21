@@ -447,8 +447,8 @@ struct OwlTextMoreFormats: View {
             }
             headingRow
             HStack(spacing: Space.x2) {
-                stepper("缩进", value: indent, range: 0...6) { v in setParagraph { $0.indent = v } }
-                stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) { lineSpacingValue in
+                stepper("缩进", value: indent, range: 0...6) { _, v in setParagraph { $0.indent = v } }
+                stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) { _, lineSpacingValue in
                     setParagraph { $0.lineSpacing = Double(lineSpacingValue) / 10 }
                 }
             }

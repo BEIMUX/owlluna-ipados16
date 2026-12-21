@@ -146,7 +146,7 @@ enum InkLasso {
         changedShot.size.height = 30
         var arranged = items
         OwlVideoItemPairs.apply(explicit.arranging(changedShot, in: items), to: &arranged)
-        precondition(arranged[2].center == CGPoint(x: 67, y: 13)) // follows upper-left bounds on resize
+        precondition(arranged[2].center == CGPoint(x: 73, y: 39)) // F06 lower-left anchor, inset 6
         precondition(arranged[2].size == chip.size)
         precondition(arranged[2].link?.owlVideoID == bookmark && arranged[0].assetFile == "screen-image")
         precondition(explicit.arranging(shot, in: items).isEmpty) // no-op doesn't update stored data

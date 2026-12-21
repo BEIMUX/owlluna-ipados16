@@ -82,9 +82,16 @@ struct OwlVideoItemPairs {
         var result = [retargeted(changed)]
         guard let otherID = companion(of: changed.id), let original = items.first(where: { $0.id == otherID }) else { return result }
         var other = retargeted(original)
-        let was = chip(forScreenshot: changed.id) == nil ? previous.center : Self.upperLeft(previous)
-        let now = chip(forScreenshot: changed.id) == nil ? changed.center : Self.upperLeft(changed)
-        other.center = CGPoint(x: other.center.x + now.x - was.x, y: other.center.y + now.y - was.y)
+        if chip(forScreenshot: changed.id) != nil {
+            // F06: the time label anchors to the screenshot's lower-left
+            // corner, inset 6pt, following move/resize/rotate/crop.
+            let corner = Self.lowerLeft(changed)
+            other.center = CGPoint(x: corner.x + 6 + other.size.width / 2,
+                                   y: corner.y - 6 - other.size.height / 2)
+        } else {
+            other.center = CGPoint(x: other.center.x + changed.center.x - previous.center.x,
+                                   y: other.center.y + changed.center.y - previous.center.y)
+        }
         result.append(other)
         return result
     }

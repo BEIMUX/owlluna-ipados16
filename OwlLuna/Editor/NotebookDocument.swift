@@ -131,12 +131,12 @@ final class NotebookDocument: ObservableObject {
         self.package = package
         manifest = load.manifest
         fileReadOnly = load.isReadOnly
+        indexedSignature = IndexSignature(load.manifest)
         // A notebook that arrives (sync/backup) carrying the read-only
         // mark opens read-only here too.
-        if manifest.library.extra[OwlUserReadOnly.manifestKey]?.boolValue == true {
+        if load.manifest.library.extra[OwlUserReadOnly.manifestKey]?.boolValue == true {
             OwlUserReadOnly.set(true, for: id)
         }
-        indexedSignature = IndexSignature(load.manifest)
         undoManager.levelsOfUndo = UndoBudget.levels.upperBound
         if manifest.pages.isEmpty, !isReadOnly {
             manifest.pages = [manifest.defaults.newPage()]

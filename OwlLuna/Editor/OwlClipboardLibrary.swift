@@ -88,6 +88,8 @@ final class OwlClipLibrary: ObservableObject {
     /// Wiring: EditorView/PageStack observes and inserts the items.
     static let pasteNote = Notification.Name("owlluna.clipLibrary.paste")
     static let clipIDKey = "clipID"
+    static let pasteTokenKey = "pasteToken"
+    private var claimedPasteTokens: Set<UUID> = []
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
@@ -122,7 +124,17 @@ final class OwlClipLibrary: ObservableObject {
 
     func requestPaste(_ clip: OwlClip) {
         NotificationCenter.default.post(name: Self.pasteNote, object: nil,
-                                        userInfo: [Self.clipIDKey: clip.id])
+                                        userInfo: [Self.clipIDKey: clip.id, Self.pasteTokenKey: UUID()])
+    }
+
+    /// One paste request is claimed by exactly one editor, however many
+    /// panels/windows are listening (D03).
+    func claimPaste(_ note: Notification) -> OwlClip? {
+        guard let token = note.userInfo?[Self.pasteTokenKey] as? UUID,
+              claimedPasteTokens.insert(token).inserted,
+              let id = note.userInfo?[Self.clipIDKey] as? UUID else { return nil }
+        if claimedPasteTokens.count > 64 { claimedPasteTokens = [token] }
+        return clips.first { $0.id == id }
     }
 
     private func persist() {
