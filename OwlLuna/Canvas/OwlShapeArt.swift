@@ -91,10 +91,17 @@ enum OwlShapeArt {
         case .curve:
             let bend = max(abs(end.x - start.x), abs(end.y - start.y)) * 0.35
             let c1 = CGPoint(x: start.x + bend, y: start.y), c2 = CGPoint(x: end.x - bend, y: end.y)
-            let points = (0...40).map { step -> CGPoint in
-                let u = CGFloat(step) / 40, v = 1 - u
-                return CGPoint(x: v * v * v * start.x + 3 * v * v * u * c1.x + 3 * v * u * u * c2.x + u * u * u * end.x,
-                               y: v * v * v * start.y + 3 * v * v * u * c1.y + 3 * v * u * u * c2.y + u * u * u * end.y)
+            var points: [CGPoint] = []
+            for step in 0...40 {
+                let u: CGFloat = CGFloat(step) / 40
+                let v: CGFloat = 1 - u
+                let a: CGFloat = v * v * v
+                let b: CGFloat = 3 * v * v * u
+                let c: CGFloat = 3 * v * u * u
+                let d: CGFloat = u * u * u
+                let x: CGFloat = a * start.x + b * c1.x + c * c2.x + d * end.x
+                let y: CGFloat = a * start.y + b * c1.y + c * c2.y + d * end.y
+                points.append(CGPoint(x: x, y: y))
             }
             return point(along: points, t: t)
         }
