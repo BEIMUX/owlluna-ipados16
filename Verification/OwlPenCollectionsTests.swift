@@ -7,6 +7,9 @@ struct ToolPreset: Codable, Identifiable, Hashable {
     var color: UInt32
     var width: Double
     var inkType: String? { ink == "unsupported" ? nil : ink }
+    func isSameTool(as other: ToolPreset) -> Bool {
+        ink == other.ink && color == other.color && abs(width - other.width) < (min(width, other.width) < 1 ? 0.001 : 0.15)
+    }
 }
 
 @main
