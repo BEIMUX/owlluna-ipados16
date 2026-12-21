@@ -30,14 +30,14 @@ enum OwlPressureProfile {
     /// maximum the canvas was configured with; the min/γ pair and the
     /// speed mode come from the toolbox's eraser, so panel changes apply
     /// to the very next stroke without reconfiguring the canvas.
-    @MainActor
-    static func width(base: CGFloat, force: CGFloat, limit: CGFloat) -> CGFloat {
+    static func width(base: CGFloat, force: CGFloat, limit: CGFloat,
+                      minimumWidth: Double = 0.1, gamma: Double = 1) -> CGFloat {
         guard base.isFinite, base > 0 else { return 1 }
-        let eraser = Toolbox.shared.eraser
+        guard force.isFinite, limit.isFinite, limit > 1 else { return base }
         let p = normalised(force: force, limit: limit)
-        return CGFloat(diameter(minimum: eraser.minimumWidth,
+        return CGFloat(diameter(minimum: minimumWidth,
                                 maximum: Double(base),
-                                gamma: eraser.gamma,
+                                gamma: gamma,
                                 pressure: Double(p)))
     }
 
@@ -45,14 +45,13 @@ enum OwlPressureProfile {
     /// with sweep speed between the same min/max pair, reaching the
     /// maximum around 1400 page points a second. A still touch erases at
     /// the minimum, so precise work stays possible.
-    @MainActor
-    static func width(base: CGFloat, speed: CGFloat) -> CGFloat {
+    static func width(base: CGFloat, speed: CGFloat,
+                      minimumWidth: Double = 0.1, gamma: Double = 1) -> CGFloat {
         guard base.isFinite, base > 0 else { return 1 }
-        let eraser = Toolbox.shared.eraser
         let p = min(max(speed.isFinite ? speed / 1400 : 0, 0), 1)
-        return CGFloat(diameter(minimum: eraser.minimumWidth,
+        return CGFloat(diameter(minimum: minimumWidth,
                                 maximum: Double(base),
-                                gamma: eraser.gamma,
+                                gamma: gamma,
                                 pressure: Double(p)))
     }
 }

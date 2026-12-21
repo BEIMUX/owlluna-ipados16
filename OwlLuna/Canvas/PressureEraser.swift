@@ -332,9 +332,9 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
                 }
             }
             lastSample = (point, touch.timestamp)
-            applied = OwlPressureProfile.width(base: width, speed: speed)
+            applied = OwlPressureProfile.width(base: width, speed: speed, minimumWidth: Toolbox.shared.eraser.minimumWidth, gamma: Toolbox.shared.eraser.gamma)
         } else {
-            applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce)
+            applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce, minimumWidth: Toolbox.shared.eraser.minimumWidth, gamma: Toolbox.shared.eraser.gamma)
         }
         let last = contacts.last
         let radius = atLift && touch.force <= 0 ? last?.radius ?? applied / 2 : applied / 2
