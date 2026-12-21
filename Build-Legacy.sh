@@ -12,6 +12,9 @@ swiftc OwlLuna/Canvas/LassoObjects.swift OwlLuna/Canvas/OwlPressureProfile.swift
   OwlLuna/Models/OwlVideoItemPairs.swift Verification/OwlLassoObjectsTests.swift \
   -o "$scratch/owl-lasso-tests"
 "$scratch/owl-lasso-tests"
+swiftc OwlLuna/Editor/OwlLayerLogic.swift Verification/OwlLayerLogicTests.swift \
+  -o "$scratch/owl-layer-logic-tests"
+"$scratch/owl-layer-logic-tests"
 swiftc OwlLuna/Canvas/PageStackLayout.swift Verification/OwlWorkspaceTests.swift -o "$scratch/owl-workspace-tests"
 "$scratch/owl-workspace-tests"
 swiftc OwlLuna/Editor/OwlVideoGestureRules.swift Verification/OwlVideoGestureTests.swift \

@@ -560,8 +560,10 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]" = NO;
 				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=macosx*]" = YES;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "OwlLuna reads today's events to print them on a page when you ask it to. They are read on this device, and once printed they are part of the notebook.";
-				INFOPLIST_KEY_NSCalendarsUsageDescription = "OwlLuna reads today's events to print them on a page when you ask it to. They are read on this device, and once printed they are part of the notebook.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "OwlLuna reads today's events to print them on a page, and writes events you create from a page into your calendar with a link back to the page, when you ask it to.";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "OwlLuna reads today's events to print them on a page, and writes events you create from a page into your calendar with a link back to the page, when you ask it to.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "OwlLuna writes reminders you create from a page into Reminders when you ask it to, with a link back to the page.";
+				INFOPLIST_KEY_NSRemindersUsageDescription = "OwlLuna writes reminders you create from a page into Reminders when you ask it to, with a link back to the page.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "OwlLuna uses the camera to scan paper and take photos for your notebooks.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "OwlLuna uses Face ID to open the notebooks you have locked.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OwlLuna records audio alongside your notes when you tap the record button.";
@@ -607,8 +609,10 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]" = NO;
 				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=macosx*]" = YES;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "OwlLuna reads today's events to print them on a page when you ask it to. They are read on this device, and once printed they are part of the notebook.";
-				INFOPLIST_KEY_NSCalendarsUsageDescription = "OwlLuna reads today's events to print them on a page when you ask it to. They are read on this device, and once printed they are part of the notebook.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "OwlLuna reads today's events to print them on a page, and writes events you create from a page into your calendar with a link back to the page, when you ask it to.";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "OwlLuna reads today's events to print them on a page, and writes events you create from a page into your calendar with a link back to the page, when you ask it to.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "OwlLuna writes reminders you create from a page into Reminders when you ask it to, with a link back to the page.";
+				INFOPLIST_KEY_NSRemindersUsageDescription = "OwlLuna writes reminders you create from a page into Reminders when you ask it to, with a link back to the page.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "OwlLuna uses the camera to scan paper and take photos for your notebooks.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "OwlLuna uses Face ID to open the notebooks you have locked.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OwlLuna records audio alongside your notes when you tap the record button.";

@@ -40,21 +40,27 @@ final class PageItemView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(_ newItem: PageItem, onDark: Bool = false, links: LinkTitles = LinkTitles(), lifted: Bool = false) {
+    func update(_ newItem: PageItem, onDark: Bool = false, links: LinkTitles = LinkTitles(), lifted: Bool = false, notebook: UUID? = nil) {
         let title = newItem.link.map(links.title(for:)) ?? "", resolved = newItem.link.map(links.resolves) ?? true
         let changed = newItem.content != item.content || onDark != self.onDark || title != linkTitle || resolved != linkResolved || lifted != isLifted
             || newItem.localVideoFile != item.localVideoFile || newItem.localVideoDuration != item.localVideoDuration
             || newItem.attachedLink != item.attachedLink || newItem.subpageTitle != item.subpageTitle
+            || OwlTableStyle(item: newItem) != OwlTableStyle(item: item)
+            || newItem.shape != item.shape || newItem.connector != item.connector
+            || (newItem.connector != nil && (newItem.center != item.center || newItem.size != item.size))
         item = newItem
-        isHidden = OwlLayers.isHidden(newItem)
-        alpha = CGFloat(OwlLayers.opacity(of: newItem))
+        isHidden = OwlLayers.isHidden(newItem, notebook: notebook)
+        // Edit Menu opacity: pictures bake it into their file, every other
+        // kind carries it in owlOpacity and is faded here.
+        alpha = CGFloat(OwlLayers.opacity(of: newItem, notebook: notebook)
+                        * (newItem.assetFile == nil ? newItem.owlOpacity : 1))
         self.onDark = onDark
         linkTitle = title
         linkResolved = resolved
         isLifted = lifted
         // Tape takes the touches that land on it, so a tap lifts it and nothing is written on it.
         // A locked layer's tape can't be lifted either.
-        isUserInteractionEnabled = newItem.isOverInk && !OwlLayers.isLocked(newItem)
+        isUserInteractionEnabled = newItem.isOverInk && !OwlLayers.isLocked(newItem, notebook: notebook)
         if changed { reload() }
     }
 
@@ -163,6 +169,14 @@ final class PageItemView: UIView {
             accessibilityLabel = String(localized: "子页面，\(item.subpageTitle.isEmpty ? String(localized: "未命名") : item.subpageTitle)")
             accessibilityHint = String(localized: "双击进入子页面。长按移动或调整大小。")
             accessibilityTraits = .button
+        case .shape(let spec):
+            accessibilityLabel = String(localized: "形状，\(spec.kind.title)")
+            accessibilityHint = String(localized: "长按移动或调整大小。选中后在上方栏改填充和描边。")
+            accessibilityTraits = .button
+        case .connector(let spec):
+            accessibilityLabel = spec.label.isEmpty ? String(localized: "连接线") : String(localized: "连接线，\(spec.label)")
+            accessibilityHint = String(localized: "选中后在上方栏改线型、箭头和标签。")
+            accessibilityTraits = .button
         case .tape:
             accessibilityLabel = String(localized: "Study tape")
             accessibilityValue = isLifted ? String(localized: "Lifted") : String(localized: "Covering")
@@ -232,11 +246,15 @@ final class PageItemView: UIView {
                              compact: link.owlVideoLink || link.owlRecordingLink, recording: link.owlRecordingLink,
                              compactScale: rect.width / max(item.size.width, 1), in: ctx, rect: rect)
         case .table(let table):
-            OwlTableArt.draw(table, in: ctx, rect: rect)
+            OwlTableArt.draw(table, style: OwlTableStyle(item: item), in: ctx, rect: rect)
         case .subpage:
             OwlSubpageArt.draw(title: item.subpageTitle, resolved: true, in: ctx, rect: rect)
         case .tape(let color):
             TapeArt.draw(color, lifted: isLifted, in: ctx, rect: rect)
+        case .shape(let spec):
+            OwlShapeArt.draw(spec, in: ctx, rect: rect, scale: rect.width / max(item.size.width, 1))
+        case .connector(let spec):
+            OwlShapeArt.draw(spec, item: item, in: ctx, rect: rect, scale: rect.width / max(item.size.width, 1))
         case .image, .unknown:
             break
         }

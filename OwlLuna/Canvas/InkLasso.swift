@@ -40,7 +40,7 @@ enum InkLasso {
         return drawing.strokes.enumerated().compactMap { index, stroke in
             guard stroke.renderBounds.intersects(box) else { return nil }
             var total = 0, inside = 0
-            for sample in stroke.path.interpolatedPoints(by: .distance(8)) {
+            for sample in stroke.path.interpolatedPoints(by: .distance(8 / stroke.owlTransformScale)) {
                 total += 1
                 if contains(polygon, sample.location.applying(stroke.transform)) { inside += 1 }
             }
@@ -390,6 +390,14 @@ final class InkLassoOverlay: UIView {
             if lassoShape == .rectangle, path.count == 4 { line.close() }
             lasso.path = path.isEmpty ? nil : line.cgPath
             lassoUnder.path = lasso.path
+            // 拖扫 draws the swept band itself: a thick translucent stroke
+            // whose width is the hit disc's diameter on screen.
+            let sweeping = lassoShape == .sweep && !path.isEmpty
+            lasso.lineWidth = sweeping ? max(sweepRadius * 2 * scale, 2) : 2
+            lasso.lineDashPattern = sweeping ? nil : [7, 5]
+            lasso.opacity = sweeping ? 0.35 : 1
+            lassoUnder.lineWidth = sweeping ? max(sweepRadius * 2 * scale, 2) : 3.5
+            lassoUnder.opacity = sweeping ? 0.18 : 1
             if let layout {
                 let size = layout.outline
                 let stitched = UIBezierPath(roundedRect: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
@@ -437,8 +445,11 @@ final class InkLassoOverlay: UIView {
     // MARK: The lasso
 
     private var lassoShape: OwlLassoShape = .free
-    func begin(at point: CGPoint, shape: OwlLassoShape = .free) {
+    /// 拖扫 hit radius in stack points, set when the sweep begins.
+    private(set) var sweepRadius: CGFloat = 24
+    func begin(at point: CGPoint, shape: OwlLassoShape = .free, sweepRadius: CGFloat = 24) {
         lassoShape = shape
+        self.sweepRadius = sweepRadius
         path = [point]
         redraw()
     }

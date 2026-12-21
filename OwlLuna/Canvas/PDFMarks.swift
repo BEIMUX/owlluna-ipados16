@@ -91,10 +91,33 @@ extension PageItem {
     }
 }
 
+extension PageLink {
+    /// A PDF link whose target page was not imported (B03 选页: source
+    /// page 3 linking to the unselected source page 2). Kept on the page
+    /// and marked, instead of dropped or left pointing at a page that
+    /// does not exist; following it says the target is missing.
+    static let owlMissingHost = "owl-missing-page.invalid"
+
+    static func owlMissingPage(sourcePage: Int, label: String) -> PageLink {
+        let note = String(localized: "目标缺失：原第 \(sourcePage) 页未导入")
+        return PageLink(.web(URL(string: "https://\(owlMissingHost)/\(sourcePage)")!),
+                        label: label.isEmpty ? note : "\(label)（\(note)）")
+    }
+
+    /// The 1-based source page this link meant to open, when that page
+    /// was not imported.
+    var owlMissingSourcePage: Int? {
+        guard case .web(let url) = destination, url.host?.lowercased() == Self.owlMissingHost else { return nil }
+        return Int(url.lastPathComponent)
+    }
+}
+
 extension PDFImport {
     /// Adds the links of the PDF at `url`, kept as `file`, to those of `pages` standing on it that haven't had them read.
-    /// A link to another page of the PDF opens the first of `pages` standing on that page; one to a page that isn't there,
-    /// or to anything but a web address, is left out. They go behind what is on the page already.
+    /// A link to another page of the PDF opens the first of `pages` standing on that page — with a selected-pages
+    /// import that is the target's new position (source 1 -> 3 becomes new 1 -> new 2). A link to a page of the
+    /// PDF that isn't among `pages` is kept marked as a missing target (B03); one to anything but a web address
+    /// or a page of this PDF is left out. They go behind what is on the page already.
     static func addLinks(to pages: inout [NotebookPage], from url: URL, file: String, progress: Progress? = nil) {
         var shown: [Int: UUID] = [:]
         for page in pages.reversed() where page.paperID == nil {
@@ -122,13 +145,15 @@ extension PDFImport {
             // under a shown one — come in once.
             var seen: Set<String> = []
             let links = page.annotations.compactMap { annotation -> PageItem? in
-                guard annotation.type == "Link", let destination = destination(of: annotation, in: kit, shown: shown) else { return nil }
+                guard annotation.type == "Link", let link = link(of: annotation, in: kit, shown: shown) else { return nil }
                 let area = annotation.bounds.applying(toPage).intersection(CGRect(origin: .zero, size: size))
                 guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
-                let key = "\(Int(area.minX.rounded()))/\(Int(area.minY.rounded()))/\(Int(area.width.rounded()))/\(Int(area.height.rounded()))/\(destination)"
+                let key = "\(Int(area.minX.rounded()))/\(Int(area.minY.rounded()))/\(Int(area.width.rounded()))/\(Int(area.height.rounded()))/\(link.destination)"
                 guard seen.insert(key).inserted else { return nil }
                 let label = annotation.contents?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                var item = PageItem(content: .link(PageLink(destination, label: label)),
+                let placed = link.owlMissingSourcePage.map { PageLink.owlMissingPage(sourcePage: $0, label: label) }
+                    ?? PageLink(link.destination, label: label)
+                var item = PageItem(content: .link(placed),
                                     center: CGPoint(x: area.midX, y: area.midY), size: area.size)
                 item.isPDFLink = true
                 return item
@@ -138,12 +163,16 @@ extension PDFImport {
         }
     }
 
-    private static func destination(of link: PDFAnnotation, in document: PDFDocument, shown: [Int: UUID]) -> PageLink.Destination? {
-        if let url = (link.action as? PDFActionURL)?.url, let web = webDestination(url) { return web }
+    private static func link(of link: PDFAnnotation, in document: PDFDocument, shown: [Int: UUID]) -> PageLink? {
+        if let url = (link.action as? PDFActionURL)?.url, let web = webDestination(url) { return PageLink(web) }
         // A link into another file: a web address still opens; a file on disk isn't in this notebook.
-        if let url = (link.action as? PDFActionRemoteGoTo)?.url, let web = webDestination(url) { return web }
+        if let url = (link.action as? PDFActionRemoteGoTo)?.url, let web = webDestination(url) { return PageLink(web) }
         guard let page = (link.destination ?? (link.action as? PDFActionGoTo)?.destination)?.page, page.document === document else { return nil }
-        return shown[document.index(for: page)].map { .page($0) }
+        let sourceIndex = document.index(for: page)
+        if let target = shown[sourceIndex] { return PageLink(.page(target)) }
+        // The target page exists in the PDF but was not imported (选页
+        // left it out): keep the link, marked with where it meant to go.
+        return PageLink.owlMissingPage(sourcePage: sourceIndex + 1, label: "")
     }
 
     /// A web address, or a mail/phone address a ZoomNotes link may carry.

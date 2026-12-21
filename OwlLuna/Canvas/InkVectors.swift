@@ -109,15 +109,18 @@ enum InkVectors {
         return Placement(color: color, alpha: alpha, whole: whole, even: even, scale: even ? sqrt(determinant) : 1, turn: even ? atan2(whole.b, whole.a) : 0)
     }
 
-    /// The stroke's path half a point at a time, or the points it was given where it has no length.
-    static func points(of stroke: PKStroke) -> [PKStrokePoint] {
-        let interpolated = Array(stroke.path.interpolatedPoints(by: .distance(0.5)))
+    /// The stroke's path half a page point at a time, or the points it was
+    /// given where it has no length. The path's own coordinates may be
+    /// scaled (a fine pen's are recorded larger), so the spacing is divided
+    /// by the placement's scale.
+    static func points(of stroke: PKStroke, at placement: Placement) -> [PKStrokePoint] {
+        let interpolated = Array(stroke.path.interpolatedPoints(by: .distance(0.5 / max(placement.scale, 0.0001))))
         return interpolated.isEmpty ? Array(stroke.path) : interpolated
     }
 
     static func samples(of stroke: PKStroke, at placement: Placement) -> [Sample] {
         let placed = placement.placed
-        return points(of: stroke).map { point in
+        return points(of: stroke, at: placement).map { point in
             Sample(location: rounded(point.location.applying(placed)), radius: radius(point) * placement.scale, azimuth: point.azimuth + placement.turn)
         }
     }

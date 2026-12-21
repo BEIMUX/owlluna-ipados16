@@ -8,48 +8,108 @@ enum OwlTableArt {
         CGSize(width: max(160, CGFloat(cols) * 96), height: max(72, CGFloat(rows) * 36))
     }
 
-    static func draw(_ table: OwlTable, in ctx: CGContext, rect: CGRect) {
+    /// Draws the table with the look its panel set (border, fill, header and
+    /// alternating rows, corner, shadow, alignment, merged cells), the same in
+    /// the editor, thumbnails and exports. A table that never had a style set
+    /// draws with the panel's defaults, which are the look it always had.
+    static func draw(_ table: OwlTable, style: OwlTableStyle = OwlTableStyle(), in ctx: CGContext, rect: CGRect) {
         guard rect.width > 4, rect.height > 4 else { return }
         let unit = rect.height / max(CGFloat(table.rows) * 36, 1)
         let cellWidth = rect.width / CGFloat(table.cols)
         let cellHeight = rect.height / CGFloat(table.rows)
+        let line = UIColor(hexString: style.lineHex) ?? UIColor(hex: 0x1C2130)
+        let fill = UIColor(hexString: style.fillHex) ?? .white
+        let headerFill = UIColor(hexString: style.headerHex) ?? UIColor(hex: 0xF2C14E)
+        let lineWidth = min(max(CGFloat(style.lineWidth) * unit, 0.5), min(rect.width, rect.height) / 4)
+        let corner = min(max(CGFloat(style.cornerRadius) * unit, 0), min(rect.width, rect.height) / 2)
+        let merges = sanitisedMerges(style, table: table)
+        func merge(atRow row: Int, col: Int) -> (row: Int, col: Int, rowSpan: Int, colSpan: Int)? {
+            merges.first { $0.row == row && $0.col == col }
+        }
+        func covered(row: Int, col: Int) -> Bool {
+            merges.contains {
+                row >= $0.row && row < $0.row + $0.rowSpan
+                    && col >= $0.col && col < $0.col + $0.colSpan
+                    && !(row == $0.row && col == $0.col)
+            }
+        }
+        func cellRect(row: Int, col: Int) -> CGRect {
+            let span = merge(atRow: row, col: col)
+            return CGRect(x: rect.minX + CGFloat(col) * cellWidth,
+                          y: rect.minY + CGFloat(row) * cellHeight,
+                          width: CGFloat(span?.colSpan ?? 1) * cellWidth,
+                          height: CGFloat(span?.rowSpan ?? 1) * cellHeight)
+        }
+
+        let plate = CGPath(roundedRect: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2),
+                           cornerWidth: corner, cornerHeight: corner, transform: nil)
+        if style.shadow {
+            // Offset plates rather than a context shadow, whose direction
+            // flips with the tile and SVG contexts this is also drawn in.
+            ctx.saveGState()
+            for (drop, alpha) in [(4 * unit, CGFloat(0.08)), (2 * unit, CGFloat(0.14))] {
+                ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+                                       .offsetBy(dx: 0, dy: drop),
+                                   cornerWidth: corner, cornerHeight: corner, transform: nil))
+                ctx.setFillColor(UIColor.black.withAlphaComponent(alpha).cgColor)
+                ctx.fillPath()
+            }
+            ctx.restoreGState()
+        }
         ctx.saveGState()
-        let plate = CGPath(roundedRect: rect.insetBy(dx: unit / 2, dy: unit / 2),
-                           cornerWidth: 6 * unit, cornerHeight: 6 * unit, transform: nil)
         ctx.addPath(plate)
         ctx.clip()
-        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.setFillColor(fill.cgColor)
         ctx.fill(rect)
-        if table.headerRow {
-            ctx.setFillColor(ArtPalette.mustard.withAlphaComponent(0.35).cgColor)
-            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: cellHeight))
+        // Header and alternating-row washes, a merged region washed as one.
+        for row in 0..<table.rows {
+            for col in 0..<table.cols where !covered(row: row, col: col) {
+                if table.headerRow, row == 0 {
+                    ctx.setFillColor(headerFill.withAlphaComponent(0.55).cgColor)
+                    ctx.fill(cellRect(row: row, col: col))
+                } else if style.alternateRows, row % 2 == 1 {
+                    // Cream over the fill, as the wash always was, so the
+                    // alternation shows whatever colour the fill is.
+                    ctx.setFillColor(ArtPalette.cream.withAlphaComponent(0.45).cgColor)
+                    ctx.fill(cellRect(row: row, col: col))
+                }
+            }
         }
-        // Alternating row wash, so a wide table stays readable across.
-        ctx.setFillColor(ArtPalette.cream.withAlphaComponent(0.55).cgColor)
-        for row in 0..<table.rows where row % 2 == 1 && !(table.headerRow && row == 0) {
-            ctx.fill(CGRect(x: rect.minX, y: rect.minY + CGFloat(row) * cellHeight,
-                            width: rect.width, height: cellHeight))
-        }
-        ctx.setStrokeColor(ArtPalette.ink.withAlphaComponent(0.35).cgColor)
-        ctx.setLineWidth(max(unit, 0.5))
+        // The grid, leaving out the edges a merged region spans across.
+        ctx.setStrokeColor(line.cgColor)
+        ctx.setLineWidth(lineWidth)
         for col in 1..<table.cols {
             let x = rect.minX + CGFloat(col) * cellWidth
-            ctx.move(to: CGPoint(x: x, y: rect.minY))
-            ctx.addLine(to: CGPoint(x: x, y: rect.maxY))
+            for row in 0..<table.rows
+            where !merges.contains(where: {
+                row >= $0.row && row < $0.row + $0.rowSpan && col > $0.col && col < $0.col + $0.colSpan
+            }) {
+                ctx.move(to: CGPoint(x: x, y: rect.minY + CGFloat(row) * cellHeight))
+                ctx.addLine(to: CGPoint(x: x, y: rect.minY + CGFloat(row + 1) * cellHeight))
+            }
         }
         for row in 1..<table.rows {
             let y = rect.minY + CGFloat(row) * cellHeight
-            ctx.move(to: CGPoint(x: rect.minX, y: y))
-            ctx.addLine(to: CGPoint(x: rect.maxX, y: y))
+            for col in 0..<table.cols
+            where !merges.contains(where: {
+                col >= $0.col && col < $0.col + $0.colSpan && row > $0.row && row < $0.row + $0.rowSpan
+            }) {
+                ctx.move(to: CGPoint(x: rect.minX + CGFloat(col) * cellWidth, y: y))
+                ctx.addLine(to: CGPoint(x: rect.minX + CGFloat(col + 1) * cellWidth, y: y))
+            }
         }
         ctx.strokePath()
 
-        let fontSize = min(max(cellHeight * 0.42, 8 * unit), 15 * max(unit, 0.6))
+        let fontSize = min(max(CGFloat(style.fontSize) * unit, 6 * unit), cellHeight * 0.75)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.alignment = style.cellAlignment == "center" ? .center
+            : style.cellAlignment == "trailing" ? .right : .left
+        // Has text off: the cells keep their words but the table draws as a
+        // plain grid (editor, thumbnails and exports alike).
         UIGraphicsPushContext(ctx)
-        for row in 0..<table.rows {
-            for col in 0..<table.cols {
+        for row in 0..<table.rows where style.hasText {
+            for col in 0..<table.cols where !covered(row: row, col: col) {
                 let text = table.cell(row: row, col: col)
                 guard !text.isEmpty else { continue }
                 let header = table.headerRow && row == 0
@@ -58,12 +118,11 @@ enum OwlTableArt {
                     .foregroundColor: ArtPalette.ink,
                     .paragraphStyle: paragraph,
                 ])
-                let cell = CGRect(x: rect.minX + CGFloat(col) * cellWidth + 6 * unit,
-                                  y: rect.minY + CGFloat(row) * cellHeight,
-                                  width: max(cellWidth - 12 * unit, 1), height: cellHeight)
-                let line = string.size().height
-                string.draw(with: CGRect(x: cell.minX, y: cell.minY + (cellHeight - line) / 2,
-                                         width: cell.width, height: line),
+                let cell = cellRect(row: row, col: col).insetBy(dx: 6 * unit, dy: 0)
+                guard cell.width > 1 else { continue }
+                let lineHeight = string.size().height
+                string.draw(with: CGRect(x: cell.minX, y: cell.minY + (cell.height - lineHeight) / 2,
+                                         width: cell.width, height: lineHeight),
                             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             }
         }
@@ -72,10 +131,30 @@ enum OwlTableArt {
 
         ctx.saveGState()
         ctx.addPath(plate)
-        ctx.setStrokeColor(ArtPalette.ink.withAlphaComponent(0.45).cgColor)
-        ctx.setLineWidth(max(unit, 0.5))
+        ctx.setStrokeColor(line.cgColor)
+        ctx.setLineWidth(lineWidth)
         ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    /// The merges that fit this table: clamped to its edges, spans of one let
+    /// go, and where two overlap the first one set wins.
+    private static func sanitisedMerges(_ style: OwlTableStyle, table: OwlTable)
+        -> [(row: Int, col: Int, rowSpan: Int, colSpan: Int)] {
+        var kept: [(row: Int, col: Int, rowSpan: Int, colSpan: Int)] = []
+        for merge in style.merges {
+            guard (0..<table.rows).contains(merge.row), (0..<table.cols).contains(merge.col) else { continue }
+            let rowSpan = min(max(merge.rowSpan, 1), table.rows - merge.row)
+            let colSpan = min(max(merge.colSpan, 1), table.cols - merge.col)
+            guard rowSpan > 1 || colSpan > 1 else { continue }
+            let candidate = (row: merge.row, col: merge.col, rowSpan: rowSpan, colSpan: colSpan)
+            let overlaps = kept.contains {
+                candidate.row < $0.row + $0.rowSpan && $0.row < candidate.row + candidate.rowSpan
+                    && candidate.col < $0.col + $0.colSpan && $0.col < candidate.col + candidate.colSpan
+            }
+            if !overlaps { kept.append(candidate) }
+        }
+        return kept
     }
 }
 

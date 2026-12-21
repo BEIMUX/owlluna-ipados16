@@ -185,7 +185,7 @@ enum EvenHighlights {
     /// PencilKit's picture is half as strong as the line: a line fades over its last point, a tap over one side.
     static func outline(of stroke: PKStroke, at placement: InkVectors.Placement, breadth: CGFloat? = nil) -> CGPath? {
         let placed = placement.placed, scale = placement.scale, turn = placement.turn, single = stroke.path.count == 1
-        var points = Array(stroke.path.interpolatedPoints(by: .distance(3)))
+        var points = Array(stroke.path.interpolatedPoints(by: .distance(3 / max(scale, 0.0001))))
         if points.isEmpty {
             points = Array(stroke.path)
         } else if stroke.path.count > 1 {

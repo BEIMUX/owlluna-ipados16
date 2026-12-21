@@ -8,8 +8,12 @@ enum PageItemRenderer {
                      overInk: Bool = false, lifted: Set<UUID> = []) {
         guard !items.isEmpty, pageSize.width > 0 else { return }
         let scale = size.width / pageSize.width
-        for item in items where item.isOverInk == overInk && !lifted.contains(item.id) {
+        for item in OwlConnectorLayout.reconciled(items) where item.isOverInk == overInk && !lifted.contains(item.id) {
+            // Layer opacity (hidden items are filtered before rendering; exportPage writes
+            // the resolved layer into untagged items so this registry read is exact).
             ctx.saveGState()
+            ctx.setAlpha(CGFloat(OwlLayers.opacity(of: item)
+                                 * (item.assetFile == nil ? item.owlOpacity : 1)))
             ctx.translateBy(x: item.center.x * scale, y: item.center.y * scale)
             ctx.rotate(by: item.rotation)
             let rect = CGRect(x: -item.size.width * scale / 2, y: -item.size.height * scale / 2, width: item.size.width * scale, height: item.size.height * scale)
@@ -37,13 +41,17 @@ enum PageItemRenderer {
                                  compact: link.owlVideoLink || link.owlRecordingLink, recording: link.owlRecordingLink,
                                  compactScale: scale, in: ctx, rect: rect)
             case .table(let table):
-                OwlTableArt.draw(table, in: ctx, rect: rect)
+                OwlTableArt.draw(table, style: OwlTableStyle(item: item), in: ctx, rect: rect)
             case .subpage(let target):
                 OwlSubpageArt.draw(title: item.subpageTitle,
                                    resolved: links?.resolves(PageLink(target: target)) ?? true,
                                    in: ctx, rect: rect)
             case .tape(let color):
                 TapeArt.draw(color, in: ctx, rect: rect)
+            case .shape(let spec):
+                OwlShapeArt.draw(spec, in: ctx, rect: rect, scale: scale)
+            case .connector(let spec):
+                OwlShapeArt.draw(spec, item: item, in: ctx, rect: rect, scale: scale)
             case .unknown:
                 break
             }

@@ -12,7 +12,7 @@ enum OwlLassoRule: String, CaseIterable, Identifiable {
 }
 
 enum OwlLassoShape: String, CaseIterable, Identifiable {
-    case free, rectangle
+    case free, rectangle, sweep
     var id: Self { self }
     static let key = "owlLassoShape"
     static var current: Self { UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .free }
@@ -20,6 +20,16 @@ enum OwlLassoShape: String, CaseIterable, Identifiable {
     func outline(from first: CGPoint, to last: CGPoint) -> [CGPoint] {
         [first, CGPoint(x: last.x, y: first.y), last, CGPoint(x: first.x, y: last.y)]
     }
+}
+
+/// How a new catch H combines with the standing selection S (D01):
+/// replace makes S = H, add makes S = S ∪ H, subtract makes S = S − H.
+/// H is what passes the geometry and the type/locked/layer filters.
+enum OwlLassoCombine: String, CaseIterable, Identifiable {
+    case replace, add, subtract
+    var id: Self { self }
+    static let key = "owlLassoCombine"
+    static var current: Self { UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .replace }
 }
 
 /// Page-local nonzero fill path, after converting a hand-drawn self-crossing
@@ -30,6 +40,36 @@ struct OwlLassoRegion {
 
     init(_ outline: [CGPoint]) {
         area = Self.polygon(outline).normalized(using: .evenOdd)
+        bounds = area.boundingBoxOfPath
+    }
+
+    /// 拖扫 (D01): the union of discs of `radius` swept along the drag
+    /// trajectory. Sweeping is always "touching" — a disc either reaches
+    /// an object or it does not — so callers pair this with `.touching`
+    /// whatever the range setting says.
+    init(sweep trajectory: [CGPoint], radius: CGFloat) {
+        var swept = CGPath(rect: .zero, transform: nil)
+        let radius = max(radius, 1)
+        let points = trajectory.filter { $0.x.isFinite && $0.y.isFinite }
+        func disc(_ centre: CGPoint) -> CGPath {
+            CGPath(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius,
+                                     width: radius * 2, height: radius * 2), transform: nil)
+        }
+        if let first = points.first {
+            swept = disc(first)
+            // Step along each leg at half a radius so the union has no
+            // waist between discs however fast the drag was sampled.
+            for (from, to) in zip(points, points.dropFirst()) {
+                let length = hypot(to.x - from.x, to.y - from.y)
+                let steps = min(64, max(1, Int((length / (radius / 2)).rounded(.up))))
+                for step in 1...steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    swept = swept.union(disc(CGPoint(x: from.x + (to.x - from.x) * t,
+                                                     y: from.y + (to.y - from.y) * t)))
+                }
+            }
+        }
+        area = swept
         bounds = area.boundingBoxOfPath
     }
 
@@ -52,9 +92,17 @@ struct OwlLassoRegion {
 }
 
 enum LassoObjects {
-    static func isSelectable(_ item: PageItem) -> Bool {
-        // PDF annotations and the study-tape mask are intentionally left to their existing tools.
-        item.content != .unknown && !item.isPDFLink && !item.isOverInk && !OwlLayers.isHidden(item) && !OwlLayers.isLocked(item)
+    /// Whether the lasso may hold this object at all: PDF annotations and
+    /// the study-tape mask are left to their existing tools, and
+    /// hidden/locked-layer objects are never caught (spec E05/D01: lock
+    /// the background, lasso only moves the foreground; a hidden layer
+    /// never hits). Type filtering, locked objects and current-layer-only
+    /// are *catch* filters, applied in `catchInk` from the session — not
+    /// here, so editing the filter afterwards cannot make an already
+    /// caught selection unbound or invisible.
+    static func isSelectable(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+        item.content != .unknown && !item.isPDFLink && !item.isOverInk
+            && !OwlLayers.isHidden(item, notebook: notebook) && !OwlLayers.isLocked(item, notebook: notebook)
     }
 
     static func box(of item: PageItem) -> InkBox {

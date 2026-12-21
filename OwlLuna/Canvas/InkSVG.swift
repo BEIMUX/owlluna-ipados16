@@ -168,7 +168,7 @@ enum InkSVG {
 
     /// A stroke PencilKit draws as a picture, as the shape its tip sweeps and one opacity for the whole of it.
     private static func likeness(of stroke: PKStroke, at placement: InkVectors.Placement) -> (pieces: [InkVectors.Piece], opacity: CGFloat) {
-        let ink = stroke.ink.inkType, points = InkVectors.points(of: stroke), placed = placement.placed, scale = placement.scale
+        let ink = stroke.ink.inkType, points = InkVectors.points(of: stroke, at: placement), placed = placement.placed, scale = placement.scale
         guard !points.isEmpty else { return ([], 1) }
         let tips = points.map { tip(for: $0, ink: ink) }, single = stroke.path.count == 1
         let samples = zip(points, tips).map { point, shape in
