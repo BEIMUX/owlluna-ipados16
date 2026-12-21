@@ -26,16 +26,24 @@ struct ToolTray: View {
     @State private var showingCollections = false
     @State private var showingColors = false
     @State private var showingLassoOptions = false
+    /// The shortcut being replaced, only ever set inside the customise panel.
     @State private var reassigning: ToolExtra?
+    /// A shortcut with no panel of its own, held: its small menu is showing.
+    @State private var menuExtra: ToolExtra?
+    /// One gate for every button on the bar: a hold that opens a panel or
+    /// drags the tray must not also fire the button's tap on release.
+    @State private var gate = TrayHoldGate()
+    @State private var trayAnchor: CGPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let height: CGFloat = 48
+    /// One of the three top rows, all 40 tall.
+    static let height: CGFloat = 40
     /// What is left under the tray, above the home indicator's margin or the zoom window.
     static let gap = Space.x2
-    static let slot: CGFloat = 38
-    static let button: CGFloat = 44
+    static let slot: CGFloat = 34
+    static let button: CGFloat = 36
     private static let inset = Space.x2
-    private static let rule: CGFloat = 17
+    private static let rule: CGFloat = 13
     private static let margin = Space.x4
     private static let fade: CGFloat = 20
 
@@ -45,7 +53,9 @@ struct ToolTray: View {
         var extras: Int
     }
 
-    /// The eraser, the lasso and the customise menu always show. Shortcuts give way, the last first, until three pens fit.
+    /// Kept for callers that still ask how a tray would be shared out. The tray
+    /// itself no longer hides shortcuts to fit: it is as wide as its content,
+    /// and scrolls as one strip when the room is short (see `tray`).
     static func plan(pens: Int, extras: Int, room: CGFloat) -> Plan {
         let need: CGFloat = CGFloat(pens + (pens < ToolShelf.limit ? 1 : 0)) * slot
         let fixed: CGFloat = button * 3 + rule * 2 + inset * 2
@@ -68,6 +78,15 @@ struct ToolTray: View {
                 row
             } else {
                 tray
+            }
+        }
+        .modifier(TrayDockGesture(gesture: dockGesture))
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin in
+            if let trayAnchor, hypot(origin.x - trayAnchor.x, origin.y - trayAnchor.y) > 12 {
+                gate.trayMoved()
+                self.trayAnchor = origin
+            } else if trayAnchor == nil {
+                trayAnchor = origin
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -162,7 +181,7 @@ struct ToolTray: View {
         .environment(\.panelsOpenBeside, true)
         .overlay(alignment: dockEdge == "leading" ? .trailing : .leading) {
             if toolbox.shape != nil {
-                ShapeStrip(session: session, toolbox: toolbox, axis: .vertical)
+                ShapeStrip(session: session, toolbox: toolbox, axis: .vertical, gate: gate)
                     .alignmentGuide(.trailing) { $0[.leading] - Space.x2 }
                     .alignmentGuide(.leading) { $0[.trailing] + Space.x2 }
                     .transition(.opacity)
@@ -170,57 +189,46 @@ struct ToolTray: View {
         }
     }
 
+    /// The bar at its content's full width — every pen, the eraser, the
+    /// lasso, every shortcut and customise — floating or docked alike; it
+    /// never shrinks by hiding tools. Only when the room the editor gives it
+    /// is shorter than the content does the whole strip scroll sideways,
+    /// with faded ends and chevrons saying so.
     @ViewBuilder
     private var tray: some View {
         let pens = toolbox.shelf.usable
         let extras = shownTrayExtras
-        let available = max(0, room)
-        let plan = Self.plan(pens: pens.count, extras: extras.count, room: available)
-        let scrollsPens = plan.pens < CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1)) * Self.slot - 0.5
+        let penSlots = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
+        let content = penSlots * Self.slot + Self.rule * 2
+            + CGFloat(2 + extras.count + 1) * Self.button + Self.inset * 2
+        let available = room > 0 ? room : content
+        let width = min(content, available)
+        let scrolls = content > width + 0.5
         let top = dockEdge == "top"
-        HStack(spacing: 0) {
-            if available < 260 || (!extras.isEmpty && plan.extras == 0) {
-                // Don't drop shortcuts on a narrow split pane. The whole
-                // tools section slides sideways, while Customise stays put.
-                ScrollView(.horizontal) {
-                    HStack(spacing: 0) {
-                        penItems(pens)
-                        rule
-                        eraserButton
-                        lassoButton
-                        rule
-                        ForEach(extras) { extraButton($0) }
-                    }
-                    .frame(height: Self.button)
-                }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .frame(width: max(0, available - Self.button - Self.inset * 2 - Self.margin))
-            } else {
-                penRow(pens)
-                    .frame(width: plan.pens, height: Self.button)
-                    .mask { edgeFade(scrollsPens) }
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                penItems(pens)
                 rule
                 eraserButton
                 lassoButton
                 rule
-                if plan.extras < extras.count {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 0) { ForEach(extras) { extraButton($0) } }
-                    }
-                    .frame(width: CGFloat(plan.extras) * Self.button, height: Self.button)
-                } else {
-                    ForEach(extras) { extraButton($0) }
-                }
+                ForEach(extras) { extraButton($0) }
+                customiseButton
             }
-            customiseButton
+            .padding(.horizontal, Self.inset)
+            .frame(height: Self.button)
         }
-        .padding(.horizontal, dockGesture == nil ? Self.inset : max(Self.inset, 12))
-        .frame(height: Self.height)
-        .overlay(alignment: .leading) {
-            if dockGesture != nil { dockingSurface { Color.clear.frame(width: max(Self.inset, 12), height: Self.height) } }
-        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollIndicators(.hidden)
+        .legacyScrollChange(for: Edge.Set.self) { geometry in
+            let x = geometry.contentOffset.x, end = geometry.contentSize.width - geometry.containerSize.width
+            return (x > 1 ? Edge.Set.leading : []).union(x < end - 1 ? .trailing : [])
+        } action: { _, edges in hidden = edges }
+        .frame(width: width, height: Self.height)
+        .mask { edgeFade(scrolls) }
+        .overlay(alignment: .leading) { if scrolls, hidden.contains(.leading) { scrollHint("chevron.left") } }
         .overlay(alignment: .trailing) {
-            if dockGesture != nil { dockingSurface { Color.clear.frame(width: max(Self.inset, 12), height: Self.height) } }
+            if scrolls, hidden.isEmpty || hidden.contains(.trailing) { scrollHint("chevron.right") }
         }
         .background { if top { Color.board } else { Color.clear } }
         .modifier(DockedTraySurface(top: top))
@@ -230,7 +238,7 @@ struct ToolTray: View {
         .accessibilityActions { dockingActions }
         .overlay(alignment: top ? .bottom : .top) {
             if toolbox.shape != nil {
-                ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room))
+                ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room), gate: gate)
                     .alignmentGuide(.top) { $0[.bottom] + Space.x2 }
                     .alignmentGuide(.bottom) { $0[.top] - Space.x2 }
                     .transition(.opacity)
@@ -254,20 +262,35 @@ struct ToolTray: View {
 
     private var rule: some View {
         dockingSurface {
-            Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
+            Rectangle().fill(Color.hairline).frame(width: 1, height: 20)
                 .frame(width: Self.rule, height: Self.button)
         }
+    }
+
+    /// Says the strip runs on past this end. Never takes a touch.
+    private func scrollHint(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color.textSecondary)
+            .frame(width: 16, height: 16)
+            .background(Color.board.opacity(0.85), in: Circle())
+            .overlay { Circle().strokeBorder(Color.hairline, lineWidth: 1) }
+            .padding(.horizontal, 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var shownTrayExtras: [ToolExtra] {
         toolbox.shortcutOrder.filter(toolbox.extras.contains)
     }
 
-    /// Hold the bar's own surface or a separator to drag. Button hit areas
-    /// never run a second, racing dock gesture.
+    /// The bar's own surface and separators are plain content now: the dock
+    /// drag is one simultaneous gesture on the whole bar (see
+    /// `TrayDockGesture`), so holding anywhere — a button included — and
+    /// moving drags the bar, while a still hold on a button opens that
+    /// tool's own panel on release (`trayHold`).
     @ViewBuilder private func dockingSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if let dockGesture { content().contentShape(.interaction, Rectangle()).gesture(dockGesture) }
-        else { content() }
+        content().contentShape(.interaction, Rectangle())
     }
 
     @ViewBuilder private var dockingActions: some View {
@@ -319,8 +342,9 @@ struct ToolTray: View {
             penButton(pen, at: index, of: pens.count).id(pen.id)
         }
         if !toolbox.shelf.isFull {
-            Button(action: addPen) { Label("New Pen", systemImage: "plus") }
+            Button { if !gate.tapSuppressed { addPen() } } label: { Label("New Pen", systemImage: "plus") }
                 .buttonStyle(NewPenButtonStyle(turned: vertical))
+                .trayHold(gate: gate) { addPen() }
                 .accessibilityHint(Text("Adds a pen like the one in hand, in another colour"))
                 .accessibilityIdentifier("editor.tools.add")
         }
@@ -329,11 +353,14 @@ struct ToolTray: View {
     private func penButton(_ pen: ToolPreset, at index: Int, of count: Int) -> some View {
         let inHand = toolbox.choice == .pen(pen.id) && !session.isQuickZooming, name = pen.name(light: InkStyle.inkIsLight(session))
         // The pen in hand opens; any other is taken up.
-        return Button { if inHand { editing = pen.id } else { take(.pen(pen.id), named: name) } } label: {
+        return Button {
+            guard !gate.tapSuppressed else { return }
+            if inHand { editing = pen.id } else { take(.pen(pen.id), named: name) }
+        } label: {
             ToolSwatch(preset: pen, inUse: inHand, onDark: session.inkIsLight, turned: session.paperIsNight)
         }
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
-        .toolHold { change(pen) }
+        .trayHold(gate: gate) { change(pen) }
         .popover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } })) {
             OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }, remove: { remove(pen) })
@@ -386,11 +413,14 @@ struct ToolTray: View {
 
     private var eraserButton: some View {
         let inHand = toolbox.choice == .eraser && !session.isQuickZooming
-        return Button { if inHand { editingEraser = true } else { take(.eraser, named: String(localized: "Eraser")) } } label: {
+        return Button {
+            guard !gate.tapSuppressed else { return }
+            if inHand { editingEraser = true } else { take(.eraser, named: String(localized: "Eraser")) }
+        } label: {
             Label("Eraser", systemImage: "eraser")
         }
         .buttonStyle(TrayIconStyle(isOn: inHand))
-        .toolHold(showEraser)
+        .trayHold(gate: gate, showEraser)
         .panel("Eraser", isPresented: $editingEraser) {
             ScrollView { EraserOptions(toolbox: toolbox) }
                 .scrollBounceBehavior(.basedOnSize)
@@ -411,11 +441,12 @@ struct ToolTray: View {
         let inHand = toolbox.choice == .lasso && !session.isQuickZooming
         // Tap takes it up; tapping again (or holding) opens its settings, as with the pen and eraser.
         return Button {
+            guard !gate.tapSuppressed else { return }
             if toolbox.choice == .lasso { showingLassoOptions = true }
             else { take(.lasso, named: String(localized: "Lasso")) }
         } label: { Label("Lasso", systemImage: "lasso") }
         .buttonStyle(TrayIconStyle(isOn: inHand))
-        .toolHold {
+        .trayHold(gate: gate) {
             take(.lasso, named: String(localized: "Lasso"))
             showingLassoOptions = true
         }
@@ -454,83 +485,196 @@ struct ToolTray: View {
 
     private var collectionButton: some View {
         let extra = ToolExtra.penCollections
-        return Button { use(extra) } label: { Label(extra.title, systemImage: extra.symbol) }
+        return Button { if !gate.tapSuppressed { use(extra) } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: collectionsVisible))
-            .toolHold { showingCollections = true }
+            .trayHold(gate: gate) { showingCollections = true }
             .popover(isPresented: $showingCollections) {
                 PenCollectionsPanel(session: session)
                     .presentationBackground(Color.board)
                     .presentationCompactAdaptation(.popover)
             }
-            .popover(isPresented: Binding(get: { reassigning == extra },
-                                           set: { if !$0, reassigning == extra { reassigning = nil } })) {
-                toolGrid(replacing: extra)
-            }
             .accessibilityAddTraits(collectionsVisible ? .isSelected : [])
-            .accessibilityHint(Text("轻点显示当前集合，长按管理集合"))
+            .accessibilityHint(Text("轻点显示当前集合，长按管理集合；长按拖动移动笔栏"))
             .accessibilityActions {
                 Button("管理笔集合") { showingCollections = true }
-                Button("换这个按钮的工具") { reassigning = extra }
             }
+    }
+
+    /// Shortcuts whose tap already opens their own panel or picker: holding
+    /// one opens that same subordinate function, never a replace grid.
+    private func hasOwnPanel(_ extra: ToolExtra) -> Bool {
+        switch extra {
+        case .picture, .sticker, .link, .video, .layers, .table, .subpage, .symbols, .penColor, .penCollections:
+            true
+        case .text, .tape, .ruler, .zoomWindow, .typing, .shapes:
+            false
+        }
     }
 
     private func styledShortcut(_ extra: ToolExtra, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(extra.title, systemImage: extra.symbol) }
+        Button { if !gate.tapSuppressed { action() } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: on))
-            .toolHold { reassigning = extra }
-            .popover(isPresented: Binding(get: { reassigning == extra },
-                                           set: { if !$0, reassigning == extra { reassigning = nil } })) {
-                toolGrid(replacing: extra)
+            .trayHold(gate: gate) {
+                // Hold still and let go: the tool's own function. Replacing a
+                // shortcut lives in the customise panel, entered on purpose.
+                if hasOwnPanel(extra) { action() } else { menuExtra = extra }
+            }
+            .popover(isPresented: Binding(get: { menuExtra == extra },
+                                           set: { if !$0, menuExtra == extra { menuExtra = nil } })) {
+                shortcutMenu(extra, action: action)
             }
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityHint(Text("长按换这个按钮的工具"))
+            .accessibilityHint(Text(hasOwnPanel(extra)
+                ? "长按打开这个工具的功能；长按拖动移动笔栏"
+                : "长按打开这个工具的菜单；长按拖动移动笔栏"))
     }
 
-    /// Long-press tool grid: pick which tool occupies this button.
-    private func toolGrid(replacing slot: ToolExtra) -> some View {
-        PanelChrome(fill: Color.board, done: { reassigning = nil }) { Text("换工具") } content: {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: Space.x2), count: 4),
-                      spacing: Space.x2) {
-                ForEach(toolbox.shortcutOrder) { candidate in
-                    Button {
-                        toolbox.replaceShortcut(slot, with: candidate)
-                        reassigning = nil
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: candidate.symbol).font(.title3)
-                            Text(candidate.title).font(.caption2).lineLimit(2)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(width: 76, height: 64)
-                        .background(candidate == slot ? Color.well : Color.clear,
-                                    in: RoundedRectangle.plate)
+    /// The small menu for a shortcut with no panel of its own.
+    private func shortcutMenu(_ extra: ToolExtra, action: @escaping () -> Void) -> some View {
+        PanelChrome(fill: Color.board, done: { menuExtra = nil }) { Text(extra.title) } content: {
+            VStack(alignment: .leading, spacing: Space.x1) {
+                Button {
+                    menuExtra = nil
+                    action()
+                } label: {
+                    Label("使用", systemImage: extra.symbol)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(candidate == slot ? .isSelected : [])
                 }
+                .accessibilityIdentifier("editor.tools.extra.menu.use")
+                Button {
+                    menuExtra = nil
+                    customising = true
+                } label: {
+                    Label("在调整模式中替换这个工具", systemImage: "slider.horizontal.3")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.tools.extra.menu.customise")
+                Text("替换、显示或隐藏、调整顺序都在调整模式里。")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
             .padding(Space.x3)
+            .frame(width: 260)
         }
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
     }
 
+    /// Replace grid, reached only from inside the customise panel: pick which
+    /// tool occupies this shortcut's place.
+    private func toolGrid(replacing slot: ToolExtra) -> some View {
+        PanelChrome(fill: Color.board, done: { reassigning = nil }) { Text("替换「\(slot.title)」") } content: {
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: Space.x2), count: 4),
+                          spacing: Space.x2) {
+                    ForEach(toolbox.shortcutOrder) { candidate in
+                        Button {
+                            toolbox.replaceShortcut(slot, with: candidate)
+                            reassigning = nil
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: candidate.symbol).font(.title3)
+                                Text(candidate.title).font(.caption2).lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(width: 76, height: 64)
+                            .background(candidate == slot ? Color.well : Color.clear,
+                                        in: RoundedRectangle.plate)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(candidate == slot ? .isSelected : [])
+                    }
+                }
+                .padding(Space.x3)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
     private var customiseButton: some View {
-        Button { customising = true } label: { Label("Customise Tools", systemImage: "slider.horizontal.3") }
+        Button { if !gate.tapSuppressed { customising = true } } label: {
+            Label("Customise Tools", systemImage: "slider.horizontal.3")
+        }
             .buttonStyle(TrayIconStyle(isOn: customising))
+            .trayHold(gate: gate) { customising = true }
             // A native popover owns re-anchoring and dismissal when the dock reflows. The old full-screen
             // PanelPresenter could keep its Boolean true while waiting for a recycled geometry marker.
             .popover(isPresented: $customising) {
-                PanelChrome(fill: Color.board, done: { customising = false }) {
-                    Text("Customise Tools")
-                } content: {
-                    ShortcutOptions(toolbox: toolbox)
+                Group {
+                    if let slot = reassigning {
+                        toolGrid(replacing: slot)
+                    } else {
+                        PanelChrome(fill: Color.board, done: { customising = false }) {
+                            Text("Customise Tools")
+                        } content: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ShortcutOptions(toolbox: toolbox)
+                                    .frame(height: 330)
+                                Divider()
+                                replaceSection
+                            }
+                        }
+                    }
                 }
-                .frame(idealWidth: 345, maxWidth: 380, idealHeight: 440, maxHeight: 510)
+                .frame(idealWidth: 345, maxWidth: 380, idealHeight: 520, maxHeight: 620)
                 .presentationBackground(Color.board)
             }
+            .legacyOnChange(of: customising) { _, open in if !open { reassigning = nil } }
             .accessibilityIdentifier("editor.tools.customise")
+    }
+
+    /// Replacing a shortcut starts here, in the customise panel, on purpose:
+    /// pick the shortcut standing in the tray, then its replacement.
+    private var replaceSection: some View {
+        let shown = shownTrayExtras
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            Text("替换快捷工具").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            if shown.isEmpty {
+                Text("笔栏上还没有快捷工具。先在上面点亮一个，再回来替换它。")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: Space.x2) {
+                        ForEach(shown) { extra in
+                            Button { reassigning = extra } label: {
+                                HStack(spacing: Space.x1) {
+                                    Image(systemName: extra.symbol).font(.footnote.weight(.semibold))
+                                    Text(extra.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                                    Image(systemName: "arrow.left.arrow.right").font(.caption2)
+                                }
+                                .foregroundStyle(Color.ink)
+                                .padding(.horizontal, Space.x2)
+                                .frame(minHeight: 36)
+                                .background(Color.well, in: RoundedRectangle.plate)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("editor.tools.customise.replace.\(extra.rawValue)")
+                            .accessibilityHint(Text("选择哪个工具替换它"))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .padding(.horizontal, Space.x3)
+        .padding(.vertical, Space.x2)
+    }
+}
+
+/// The editor's hold-then-drag dock gesture, run simultaneously with the
+/// bar's buttons and its sideways scroll: a tap taps, a quick swipe scrolls,
+/// a still hold followed by travel drags the whole bar to its landing.
+struct TrayDockGesture: ViewModifier {
+    let gesture: ToolTray.DockGesture?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let gesture { content.simultaneousGesture(gesture) } else { content }
     }
 }
 
@@ -570,7 +714,7 @@ private struct TrayPenColors: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 320, maxWidth: 340, idealHeight: 470, maxHeight: 620)
+        .frame(minWidth: 320, maxWidth: 340, idealHeight: 400, maxHeight: 620)
     }
 }
 
@@ -581,20 +725,24 @@ struct ShapeStrip: View {
     @ObservedObject var toolbox: Toolbox
     var button = ToolTray.button
     var axis = Axis.horizontal
+    /// The tray's hold gate, so holding a shape to drag the tray doesn't also pick it.
+    var gate = TrayHoldGate()
 
     var body: some View {
         let across = axis == .horizontal
         (across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))) {
             ForEach(ShapeKind.allCases) { kind in
                 let chosen = toolbox.shape == kind
-                Button { pick(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
+                Button { if !gate.tapSuppressed { pick(kind) } } label: { Label(kind.title, systemImage: kind.symbol) }
                     .buttonStyle(TrayIconStyle(isOn: chosen, width: button))
+                    .trayHold(gate: gate) { pick(kind) }
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     .accessibilityIdentifier("editor.tools.shape.\(kind.rawValue)")
             }
-            Rectangle().fill(Color.hairline).frame(width: across ? 1 : 24, height: across ? 24 : 1).padding(across ? .horizontal : .vertical, Space.x2)
-            Button { session.document.undoManager.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+            Rectangle().fill(Color.hairline).frame(width: across ? 1 : 20, height: across ? 20 : 1).padding(across ? .horizontal : .vertical, Space.x2)
+            Button { if !gate.tapSuppressed { session.document.undoManager.undo() } } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(TrayIconStyle(width: button))
+                .trayHold(gate: gate) { session.document.undoManager.undo() }
                 .disabled(!session.canUndo)
                 .accessibilityIdentifier("editor.tools.shapes.undo")
         }
@@ -630,7 +778,7 @@ private struct NewPenButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .labelStyle(.iconOnly)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.ink)
                 .frame(width: ToolSwatch.side, height: ToolSwatch.side)
                 .background { if configuration.isPressed || showBorders { ToolSwatch.shape.fill(Color.well) } }

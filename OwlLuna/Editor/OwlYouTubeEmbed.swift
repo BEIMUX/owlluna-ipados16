@@ -39,14 +39,15 @@ enum OwlYouTubeEmbed {
     }
 
     static func page(videoID: String, playlistID: String?, index: Int,
-                     start: Int, origin: URL, token: UUID) -> String? {
+                     start: Int, origin: URL, token: UUID, autoplay: Bool = true) -> String? {
         guard let address = embedURL(videoID: videoID, playlistID: playlistID,
                                      start: start, origin: origin, javascript: true) else { return nil }
         let source = address.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
         let safeIndex = max(1, min(index, 10_000)) - 1
         let params: [String: Any] = [
             "videoID": videoID, "playlistID": playlistID ?? "", "index": safeIndex,
-            "start": max(0, start), "origin": origin.absoluteString, "token": token.uuidString
+            "start": max(0, start), "origin": origin.absoluteString, "token": token.uuidString,
+            "autoplay": autoplay
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject: params) else { return nil }
         let config = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
@@ -61,7 +62,8 @@ enum OwlYouTubeEmbed {
           src="\(source)"></iframe>
         <script>
         const config = \(config);
-        window.owlYT = {token: config.token, player:null, ready:false, error:0, userGestureRequired:false};
+        window.owlYT = {token: config.token, player:null, ready:false, error:0,
+          userGestureRequired:false, captionsWanted:true, captionTried:false};
         window.onYouTubeIframeAPIReady = function () {
           const state = window.owlYT;
           state.player = new YT.Player('owl-player', {
@@ -73,11 +75,24 @@ enum OwlYouTubeEmbed {
                                         index:config.index, startSeconds:config.start});
                   }
                   state.ready = true;
+                  if (config.autoplay && e.target.playVideo) e.target.playVideo();
                 } catch (_) { state.error = 5; }
               },
               onError:function(e){state.error = Number(e.data) || 5;},
               onAutoplayBlocked:function(){state.userGestureRequired = true;},
-              onStateChange:function(e){if(e.data === 1) state.userGestureRequired = false;}
+              onStateChange:function(e){if(e.data === 1) state.userGestureRequired = false;},
+              onApiChange:function(){
+                // cc_load_policy alone often leaves ASR-only videos
+                // without captions; selecting a track turns them on.
+                // Undocumented, so fail silently and only try once —
+                // never fight a later user choice to turn them off.
+                if (!state.captionsWanted || state.captionTried) return;
+                state.captionTried = true;
+                try {
+                  state.player.loadModule('captions');
+                  state.player.setOption('captions', 'track', {languageCode: 'zh-Hans'});
+                } catch (_) {}
+              }
             }
           });
         };
@@ -98,9 +113,14 @@ enum OwlYouTubeEmbed {
         url.path = "/embed/\(videoID)"
         var query: [URLQueryItem] = [
             .init(name: "origin", value: origin.absoluteString),
+            .init(name: "widget_referrer", value: origin.absoluteString),
             .init(name: "playsinline", value: "1"),
             .init(name: "controls", value: "1"),
-            .init(name: "autoplay", value: "0")
+            .init(name: "autoplay", value: "0"),
+            .init(name: "cc_load_policy", value: "1"),
+            .init(name: "cc_lang_pref", value: "zh-Hans"),
+            .init(name: "hl", value: "zh-Hans"),
+            .init(name: "rel", value: "0")
         ]
         if javascript { query.append(.init(name: "enablejsapi", value: "1")) }
         if start > 0 { query.append(.init(name: "start", value: String(min(start, 315_360_000)))) }

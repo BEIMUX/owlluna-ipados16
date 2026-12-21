@@ -610,58 +610,60 @@ struct OwlLayersPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: Space.x2) {
                 Button("完成") { dismiss() }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 36)
                     .accessibilityIdentifier("editor.layers.done")
                 Spacer()
                 Text("图层").font(.headline).foregroundStyle(Color.ink)
                 Spacer()
-                Button(masterMode ? "页面图层" : "Master layers") { masterMode.toggle() }
+                Button(masterMode ? "页面图层" : "Master layers") {
+                    // Leaving a mode drops manage/reorder with it: a List left
+                    // in edit mode swallows the row buttons' taps, which read
+                    // as "switched back and nothing responds".
+                    managing = false
+                    masterMode.toggle()
+                }
                     .font(.subheadline.weight(masterMode ? .semibold : .regular))
-                    .frame(minHeight: 44)
+                    .frame(minHeight: 36)
                     .accessibilityIdentifier("editor.layers.master")
                     .accessibilityHint(Text("主图层上的对象在每一页显示"))
             }
-            .padding(.horizontal, 16).padding(.vertical, 4)
+            .padding(.horizontal, 12)
             Divider()
-            HStack(spacing: 18) {
-                Button(action: addLayer) { Image(systemName: "plus").font(.title3) }
-                    .frame(width: 44, height: 44)
+            HStack(spacing: Space.x2) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
+                    TextField("搜索", text: $search)
+                }
+                .padding(.horizontal, 8).frame(height: 32)
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+                Button(action: addLayer) { Image(systemName: "plus").font(.body.weight(.semibold)) }
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
                     .accessibilityLabel(Text(masterMode ? "添加主图层" : "添加图层"))
                     .accessibilityIdentifier("editor.layers.add")
-                Image(systemName: "line.3.horizontal").foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                Spacer()
-                Button(managing ? "完成管理" : "管理") { managing.toggle() }
-                    .frame(minHeight: 44)
+                Button(managing ? "完成" : "管理") { managing.toggle() }
+                    .font(.subheadline)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .disabled(masterMode || !search.isEmpty)
                     .accessibilityIdentifier("editor.layers.manage")
+                    .accessibilityHint(Text("拖动排序图层"))
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            if masterMode {
+                Text(layers.contains(where: \.isMaster)
+                     ? "主图层对象在每一页显示；设为当前后添加对象，再切走并锁定。"
+                     : "还没有主图层。点 + 新建，设为当前后添加对象，它们会出现在每一页。")
+                    .font(.caption2).foregroundStyle(Color.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 4)
+            }
             Divider()
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
-                TextField("搜索", text: $search)
-            }
-            .padding(8)
-            .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            Text(masterMode ? "主图层（对象在每一页显示；解锁并设为当前后添加对象，再把别的层设为当前并锁定）"
-                            : "页面图层（第一层是墨迹层）")
-                .font(.caption).foregroundStyle(Color.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16).padding(.vertical, 6)
-            if masterMode, !layers.contains(where: \.isMaster) {
-                Text("还没有主图层。点 + 新建，设为当前后添加图片、文字或链接，它们会出现在每一页；墨迹仍只在本页。")
-                    .font(.caption).foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16).padding(.bottom, 6)
-            }
             List {
                 ForEach(layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.contains(search)) }) { layer in
                     layerRow(layer)
                         .listRowBackground(Color.board)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 8))
                 }
                 .onMove { from, to in
                     guard search.isEmpty, !masterMode else { return }
@@ -673,34 +675,41 @@ struct OwlLayersPanel: View {
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(managing && search.isEmpty && !masterMode ? .active : .inactive))
             Divider()
-            VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: Space.x2) {
                 Text("背景").font(.caption).foregroundStyle(Color.textSecondary)
-                HStack {
-                    Text("背景不透明度").foregroundStyle(Color.ink)
-                    Spacer()
-                    Text(backgroundOpacity.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
-                }
-                OwlOpacitySlider(value: $backgroundOpacity) { opacity in
+                OwlOpacitySlider(value: $backgroundOpacity, height: 24) { opacity in
                     OwlLayers.setBackgroundOpacity(opacity, notebook: session.document.id)
                 }
                 .accessibilityLabel(Text("背景不透明度"))
-                Text("墨迹在第一层：锁住它就不能书写和擦除，调它的不透明度会淡化全部墨迹；对象按所属图层锁定和淡化。主图层对象跨页显示，在它所在的那一页解锁编辑。")
-                    .font(.caption).foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let copyStatus {
-                    Text(copyStatus).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(backgroundOpacity.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
+                    .frame(width: 38, alignment: .trailing)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            if let copyStatus {
+                Text(copyStatus).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 6)
+            }
         }
         .frame(idealWidth: 370, maxWidth: 400, idealHeight: 620, maxHeight: 660)
         .background(Color.board)
         .onAppear {
+            // The panel is reached from a popover and from a sheet; whichever
+            // door, it opens clean. Leftover manage mode, a rename alert or a
+            // copy sheet from last time must not greet (or block) this visit.
+            managing = false
+            renaming = nil
+            copyingLayer = nil
             layers = OwlLayers.layers(notebook: session.document.id)
             currentID = OwlLayers.currentID(notebook: session.document.id, layers: layers)
             backgroundOpacity = OwlLayers.backgroundOpacity(notebook: session.document.id)
+        }
+        .onDisappear {
+            managing = false
+            renaming = nil
+            copyingLayer = nil
         }
         .alert("图层名称", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $draft)
@@ -798,11 +807,16 @@ struct OwlLayersPanel: View {
         session.canvas?.refreshItemViews()
     }
 
+    /// Two compact lines a layer, so three or four fit a screen: name,
+    /// current, eye and lock on the first; the opacity slider on the second.
+    /// Master, copy, rename and delete live in the row's … menu. Every
+    /// button is `.plain`: a default-styled button in a List row lets the
+    /// row (and edit mode) swallow its tap.
     private func layerRow(_ layer: OwlLayer) -> some View {
         let isCurrent = layer.id == currentID
         let index = layers.firstIndex(where: { $0.id == layer.id }) ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: Space.x2) {
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
                 Button {
                     draft = layer.name
                     renaming = layer
@@ -811,107 +825,106 @@ struct OwlLayersPanel: View {
                         .font(.subheadline.weight(isCurrent ? .semibold : .regular))
                         .foregroundStyle(Color.ink)
                         .lineLimit(1)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
                         .overlay(RoundedRectangle(cornerRadius: 4)
                             .stroke(isCurrent ? Color.accentColor : Color.hairline, lineWidth: isCurrent ? 1.2 : 0.7))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("图层 \(layer.name)，点按改名"))
-                if index == 0 {
-                    Text("墨迹").font(.caption2.weight(.semibold)).foregroundStyle(Color.textSecondary)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(Color.well, in: Capsule())
-                }
-                if layer.isMaster {
-                    Text("主图层").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(Color.well, in: Capsule())
-                }
+                if index == 0 { badge("墨迹", accent: false) }
+                if layer.isMaster { badge("主图层", accent: true) }
                 Spacer(minLength: 0)
-                if session.selection != nil, !layer.locked {
-                    Button("放此层") { session.setSelectedLayer(layer.id) }
-                        .font(.caption)
-                        .frame(minHeight: 36)
-                }
                 if isCurrent {
-                    Text("当前").foregroundStyle(Color.accentColor).font(.subheadline)
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                    Label("当前", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                        .labelStyle(.titleAndIcon)
                 } else {
                     Button("设为当前") {
                         currentID = layer.id
                         OwlLayers.setCurrent(layer.id, notebook: session.document.id)
                     }
-                    .font(.caption)
-                    .frame(minHeight: 36)
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    .frame(minHeight: 30).contentShape(Rectangle())
                     .disabled(layer.locked)
+                    .opacity(layer.locked ? 0.35 : 1)
                     .accessibilityHint(Text(layer.locked ? "先解锁才能设为当前层" : "新对象落到这一层"))
                 }
-            }
-            HStack(spacing: Space.x3) {
-                Text("显示").foregroundStyle(Color.ink)
                 Button { toggleVisible(layer) } label: {
-                    Image(systemName: layer.visible ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 36, height: 36).contentShape(Rectangle())
+                    Image(systemName: layer.visible ? "eye" : "eye.slash")
+                        .foregroundStyle(layer.visible ? Color.ink : Color.textSecondary)
+                        .frame(width: 32, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(layer.visible ? "隐藏图层 \(layer.name)" : "显示图层 \(layer.name)"))
-                Image(systemName: layer.visible ? "eye" : "eye.slash").foregroundStyle(Color.textSecondary)
-                    .accessibilityHidden(true)
-                Spacer()
                 Button { toggleLocked(layer) } label: {
                     Image(systemName: layer.locked ? "lock.fill" : "lock.open")
                         .foregroundStyle(layer.locked ? Color.accentColor : Color.textSecondary)
-                        .frame(width: 44, height: 36).contentShape(Rectangle())
+                        .frame(width: 32, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isCurrent || layers.count < 2)
                 .opacity(isCurrent || layers.count < 2 ? 0.35 : 1)
                 .accessibilityLabel(Text(layer.locked ? "解锁图层 \(layer.name)" : "锁定图层 \(layer.name)"))
                 .accessibilityHint(Text(isCurrent ? "当前层不能锁定，先把别的层设为当前" : "锁定后这一层的对象不能选、不能改"))
+                Menu {
+                    if session.selection != nil, !layer.locked {
+                        Button { session.setSelectedLayer(layer.id) } label: {
+                            Label("把选中对象放此层", systemImage: "square.3.layers.3d")
+                        }
+                    }
+                    Button { toggleMaster(layer) } label: {
+                        Label(layer.isMaster ? "取消主图层" : "设为主图层",
+                              systemImage: layer.isMaster ? "checkmark.circle.fill" : "square.3.layers.3d")
+                    }
+                    .disabled(index == 0)
+                    Button {
+                        copyTargets = []
+                        copyStatus = nil
+                        copyingLayer = layer
+                    } label: {
+                        Label("复制到选定页…", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        draft = layer.name
+                        renaming = layer
+                    } label: {
+                        Label("重命名…", systemImage: "pencil")
+                    }
+                    Divider()
+                    Button(role: .destructive) { remove(layer) } label: {
+                        Label("删除图层", systemImage: "trash")
+                    }
+                    .disabled(layers.count < 2)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(width: 32, height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("图层 \(layer.name) 的更多操作"))
+                .accessibilityIdentifier("editor.layers.row.menu")
+            }
+            HStack(spacing: Space.x2) {
+                Text("不透明度").font(.caption2).foregroundStyle(Color.textSecondary)
+                    .frame(width: 44, alignment: .leading)
+                OwlOpacitySlider(value: opacityBinding(layer), height: 24) { _ in persist() }
+                    .accessibilityLabel(Text("图层 \(layer.name) 不透明度"))
                 Text(layer.opacity.formatted(.percent.precision(.fractionLength(0))))
                     .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
-                    .frame(width: 40, alignment: .trailing)
-            }
-            OwlOpacitySlider(value: opacityBinding(layer)) { _ in persist() }
-                .accessibilityLabel(Text("图层 \(layer.name) 不透明度"))
-            HStack(spacing: Space.x3) {
-                Button { toggleMaster(layer) } label: {
-                    Label {
-                        Text(layer.isMaster ? "取消主图层" : "设为主图层")
-                    } icon: {
-                        Image(systemName: layer.isMaster ? "checkmark.circle.fill" : "square.3.layers.3d")
-                    }
-                    .font(.caption)
-                }
-                .frame(minHeight: 36)
-                .disabled(index == 0)
-                .opacity(index == 0 ? 0.35 : 1)
-                .accessibilityIdentifier("editor.layers.master.toggle")
-                .accessibilityHint(Text(index == 0 ? "墨迹层不能设为主图层，墨迹只在本页"
-                                         : "这一层的对象在每一页显示"))
-                Spacer()
-                Button {
-                    copyTargets = []
-                    copyStatus = nil
-                    copyingLayer = layer
-                } label: {
-                    Label("复制到选定页…", systemImage: "doc.on.doc").font(.caption)
-                }
-                .frame(minHeight: 36)
-                .accessibilityIdentifier("editor.layers.copy")
-            }
-            if managing, layers.count > 1 {
-                Button(role: .destructive) { remove(layer) } label: {
-                    Label("删除图层", systemImage: "trash")
-                }
-                .font(.caption)
-                .frame(minHeight: 36)
+                    .frame(width: 38, alignment: .trailing)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
+    }
+
+    private func badge(_ text: String, accent: Bool) -> some View {
+        Text(text).font(.caption2.weight(.semibold))
+            .foregroundStyle(accent ? Color.accentColor : Color.textSecondary)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(Color.well, in: Capsule())
     }
 
     private func opacityBinding(_ layer: OwlLayer) -> Binding<Double> {
@@ -983,20 +996,21 @@ struct OwlLayersPanel: View {
 /// An opacity slider over a checkerboard, as ZoomNotes draws it: the colour washes out to the board.
 struct OwlOpacitySlider: View {
     @Binding var value: Double
+    var height: CGFloat = 36
     var settled: (Double) -> Void = { _ in }
 
     var body: some View {
         ZStack {
             Checkerboard()
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .frame(height: 18)
+                .frame(height: max(12, height - 10))
                 .accessibilityHidden(true)
             Slider(value: $value, in: 0...1) { editing in
                 if !editing { settled(value) }
             }
             .tint(Color.accentColor)
         }
-        .frame(height: 36)
+        .frame(height: height)
         .accessibilityValue(Text(value.formatted(.percent.precision(.fractionLength(0)))))
     }
 

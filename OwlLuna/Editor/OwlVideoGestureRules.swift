@@ -14,9 +14,24 @@ enum OwlVideoGestureRules {
         return originX >= width / 2 ? .volume : .brightness
     }
 
-    /// Keep the official embedded controls and their ads, links, settings,
-    /// and caption menus in charge of their own taps. The host adds no view
-    /// in front of official media and never cancels its underlying touches.
+    /// Whether our pan recognizer should take this touch at all.
+    /// Controls hidden: dragging the picture moves the window in every
+    /// mode (native, Bilibili original, YouTube), fullscreen aside.
+    /// Controls shown: the swipe is seek/volume/brightness once the
+    /// player is ready; before that (loading, consent, login) and while
+    /// browsing the Bilibili page with controls up, the page keeps the
+    /// drag so it can scroll. Browsing with controls hidden still moves
+    /// the window — that was the dead-drag case.
+    static func panActs(controlsVisible: Bool, fullscreen: Bool,
+                        ready: Bool, browsingPage: Bool) -> Bool {
+        if !controlsVisible { return !fullscreen }
+        if browsingPage { return false }
+        return ready
+    }
+
+    /// Taps only: keep the official player's own top/bottom control
+    /// bars in charge of their taps. Pans and pinches are not banded —
+    /// once a drag is judged a move/swipe it cancels the web touch.
     static func acceptsPictureGesture(y: Double, height: Double) -> Bool {
         guard y.isFinite, height.isFinite, height > 0 else { return false }
         let inset = min(42, height * 0.22)

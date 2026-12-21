@@ -163,6 +163,18 @@ final class EditorSession: ObservableObject {
     /// How many strokes the lasso has caught, with the tray's lasso in hand or while selecting ink.
     @Published var inkSelectionCount = 0
     @Published var lassoObjectCount = 0
+    /// Objects picked together by the Edit Menu (select all / type filter / a group), on one page.
+    /// The canvas still shows its single selection; these are the Edit Menu's working set.
+    @Published var owlMultiPageID: UUID?
+    @Published var owlMultiIDs: Set<UUID> = []
+    /// A panel the Edit Menu or the favourites bar asked the chrome to open, anchored.
+    @Published var owlPanelRequest: OwlPanelRequest?
+    /// Type filtering (ZoomNotes Select tool options): only these kinds can be picked by
+    /// select-all / filter; empty means every kind. Locked objects join in only when asked.
+    @Published var owlTypeFilter: Set<String> = []
+    @Published var owlSelectLocked = false
+    /// Last thing an Edit Menu action wants the reader to see (a sum, a length, a size).
+    @Published var owlEditNotice: String?
     /// The colours and line widths of what the lasso has caught. The canvas keeps it; nil with nothing caught.
     @Published var inkLook: InkLook?
     /// The card open on the page for ink, on what is caught or where bare paper was tapped. The canvas opens it.
@@ -1063,7 +1075,27 @@ final class EditorSession: ObservableObject {
     }
 
     func deleteSelection() {
+        // A multi pick (or a group) deletes together; locked objects stay.
+        if !owlMultiIDs.isEmpty, owlMultiPageID != nil {
+            owlDeleteTargets()
+            return
+        }
         guard let selection else { return }
+        if let item = selectedItem, item.owlLocked {
+            owlEditNotice = String(localized: "对象已锁定，先解锁再删除")
+            return
+        }
+        // Deleting one member of a group deletes the group (ZoomNotes).
+        if let item = selectedItem, let group = item.owlGroupID,
+           let page = document.pages.first(where: { $0.id == selection.pageID }) {
+            let members = page.items.filter { $0.owlGroupID == group && !$0.owlLocked }
+            if members.count > 1 {
+                owlMultiPageID = selection.pageID
+                owlMultiIDs = Set(members.map(\.id))
+                owlDeleteTargets()
+                return
+            }
+        }
         canvas?.select(nil)
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "Delete")) { items in
             let removed = OwlVideoItemPairs(items).expanded([selection.itemID])
@@ -1072,7 +1104,15 @@ final class EditorSession: ObservableObject {
     }
 
     func duplicateSelection() {
+        if !owlMultiIDs.isEmpty, owlMultiPageID != nil {
+            owlDuplicateTargets()
+            return
+        }
         guard let selection, let page = document.pages.first(where: { $0.id == selection.pageID }) else { return }
+        if let item = selectedItem, item.owlLocked {
+            owlEditNotice = String(localized: "对象已锁定，先解锁再复制")
+            return
+        }
         let items = page.items, pairs = OwlVideoItemPairs(items)
         let ids = pairs.expanded([selection.itemID]), anchorID = pairs.anchor(for: selection.itemID)
         guard let anchor = items.first(where: { $0.id == anchorID }) else { return }
@@ -1092,6 +1132,10 @@ final class EditorSession: ObservableObject {
     /// One step forward or back in the page's stack of pictures and stickers.
     func moveSelection(forward: Bool) {
         guard let selection else { return }
+        if let item = selectedItem, item.owlLocked {
+            owlEditNotice = String(localized: "对象已锁定，先解锁再调整顺序")
+            return
+        }
         document.updateItems(onPage: selection.pageID, actionName: forward ? String(localized: "Bring Forward") : String(localized: "Send Backward")) { items in
             guard let index = items.firstIndex(where: { $0.id == selection.itemID }) else { return }
             let target = index + (forward ? 1 : -1)

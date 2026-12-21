@@ -39,6 +39,7 @@ struct PenOptions: View {
     var closePanel: (() -> Void)? = nil
     let remove: () -> Void
     @AppStorage(SettingsKey.evenHighlights) private var evenHighlights = false
+    @State private var customColour = false
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
 
@@ -76,18 +77,10 @@ struct PenOptions: View {
                 toolbox.changePen(id) { $0.ink = kind.rawValue; $0.width = Double(kind.defaultWidth) }
             }), ink: solid, paper: paper, night: night)
                 .accessibilityIdentifier("editor.tools.pen.kind")
-            // ZoomNotes-style selector: saved strip, vertical palette, eyedropper, colour detail.
-            // Where ink is written light the swatches are as it is written, on what it is written on.
-            OwlColourPaletteView(fallback: ToolPreset.palette(for: ink), current: pen.tint, light: light,
-                                 apply: { tint in toolbox.changePen(id) { $0.setTint(tint) } },
-                                 eyedropper: session.map { session in
-                                     { [weak session] in
-                                         session?.armEyedropper { tint in
-                                             toolbox.changePen(id) { $0.setTint(tint) }
-                                         }
-                                         closePanel?()
-                                     }
-                                 })
+            // The pen's own colours as a plain grid of tiles, with a custom
+            // colour entry under it — not the full palette manager, which
+            // lives on the tray's 笔颜色 shortcut.
+            colourGrid(pen, ink)
             WidthBar(travel: Binding(get: { pen.widthTravel }, set: { travel in
                 toolbox.changePen(id) { $0.width = ToolPreset.width(at: travel, of: ink) }
             }), ink: solid, paper: paper, night: night, value: width, identifier: "editor.tools.pen.width",
@@ -95,8 +88,12 @@ struct PenOptions: View {
                          toolbox.changePen(id) { $0.width = width }
                      }))
             if pen.width <= ToolPreset.minimumWidth(of: ink) + 0.000_001 {
-                Text("已是最小有效宽度：书写时与松手后的粗细一致。")
+                Text("已是最细（\(ToolPreset.leastWidth.formatted(.number.precision(.fractionLength(0...2))))）。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
+            } else if pen.width < Double(ink.validWidthRange.lowerBound) {
+                Text("比系统最细还细：书写时按系统最细显示，松手后落到设定的粗细。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             // The slider moves in single percentage points; the number field can enter values directly.
             WidthBar(measure: .opacity, travel: Binding(get: { (pen.opacity - faintest) / (1 - faintest) }, set: { travel in
@@ -109,6 +106,72 @@ struct PenOptions: View {
             place(pen)
         }
         .padding(Space.x4)
+    }
+
+    /// Build 19's colour choice: the ink's palette as one grid of tiles
+    /// (shown as the ink writes where ink is light), then 取色 and a custom
+    /// colour mixer folded away until asked for.
+    private func colourGrid(_ pen: ToolPreset, _ ink: PKInkingTool.InkType) -> some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
+                ForEach(ToolPreset.palette(for: ink), id: \.self) { tint in
+                    Button { toolbox.changePen(id) { $0.setTint(tint) } } label: {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(InkStyle.shown(tint, light: light))
+                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.ink.opacity(scheme == .dark ? 0.45 : 0.25), lineWidth: 1) }
+                            .overlay {
+                                if tint == pen.tint {
+                                    Image(systemName: "checkmark").font(.caption.weight(.bold))
+                                        .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                                }
+                            }
+                            .frame(height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(ToolPreset.colorName(tint, light: light)))
+                    .accessibilityAddTraits(tint == pen.tint ? .isSelected : [])
+                }
+            }
+            .accessibilityIdentifier("editor.tools.pen.colours")
+            HStack(spacing: Space.x2) {
+                if let session {
+                    Button {
+                        session.armEyedropper { tint in
+                            toolbox.changePen(id) { $0.setTint(tint) }
+                        }
+                        closePanel?()
+                    } label: {
+                        Label("取色", systemImage: "eyedropper")
+                            .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                            .background(Color.well, in: RoundedRectangle.plate)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("editor.tools.pen.eyedropper")
+                }
+                Button { customColour.toggle() } label: {
+                    HStack(spacing: Space.x1) {
+                        Text("自定义颜色")
+                        Image(systemName: customColour ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                    .background(Color.well, in: RoundedRectangle.plate)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.tools.pen.customColour")
+                .accessibilityAddTraits(customColour ? .isSelected : [])
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline)
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
+            if customColour {
+                InkMixer(color: ToolPreset.uiColor(pen.tint), inset: false) { colour in
+                    toolbox.changePen(id) { $0.setTint(ToolPreset.bytes(of: colour) | 0xFF) }
+                }
+            }
+        }
     }
 
     /// One setting for every highlighter: where highlights cross they keep their strength.

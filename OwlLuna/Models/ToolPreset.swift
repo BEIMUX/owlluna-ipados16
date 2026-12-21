@@ -90,36 +90,77 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
                 blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: CGFloat(color & 0xFF) / 255)
     }
 
-    /// The narrowest width that still draws a continuous line live *and* landed. PencilKit clamps a live tool to
-    /// its native lower bound, so anything narrower used to write at that bound and only shrink to the set width
-    /// when the stroke landed. Textured inks need more room again: a pencil or crayon under about 2 and a
-    /// highlighter chisel under about 6 break up into dots, live and in the even-highlight wash alike.
-    static func minimumWidth(of ink: PKInkingTool.InkType) -> Double {
-        let native = Double(ink.validWidthRange.lowerBound)
-        switch OwlInkKind(ink) {
-        case .pencil, .crayon, .watercolor: return max(native, 2)
-        case .marker: return max(native, 6)
-        default: return max(native, 0.5)
-        }
-    }
+    /// The narrowest width a pen can be set to, every ink alike. The small end
+    /// belongs to the user: no ink's floor is raised above this, however
+    /// textured it is. PencilKit still clamps a *live* tool to its native
+    /// lower bound, so a set width under that bound writes live at the bound
+    /// and is scaled down to the set width when the stroke lands (see
+    /// `landedScale` / `rescaled(_:by:)`); the set width itself is never
+    /// silently raised.
+    static let leastWidth = 0.05
 
-    /// The preset's continuous range, from the narrowest width that draws as set to PencilKit's broadest.
+    static func minimumWidth(of ink: PKInkingTool.InkType) -> Double { leastWidth }
+
+    /// The preset's continuous range, from `leastWidth` to PencilKit's broadest.
     static func widths(of ink: PKInkingTool.InkType) -> ClosedRange<Double> {
-        minimumWidth(of: ink)...Double(ink.validWidthRange.upperBound)
+        leastWidth...Double(ink.validWidthRange.upperBound)
     }
 
-    /// The width a stroke is actually drawn at, live and landed alike: the set width kept inside `widths(of:)`,
-    /// with the floor following the zoom. Zoomed out (`zoom` screen points per page point below 1) the floor
-    /// rises so the narrowest line still covers `minimumWidth` on screen instead of thinning into dots; it never
-    /// drops below the floor itself, so zooming in never makes the set width draw narrower than it lands.
+    /// The width the user set, kept inside `widths(of:)` and nothing more: no
+    /// per-ink floor, no zoom floor. This is the width a landed stroke has.
     static func drawingWidth(_ width: Double, for ink: PKInkingTool.InkType, zoom: CGFloat = 1) -> CGFloat {
         let range = widths(of: ink)
-        let follow = zoom.isFinite && zoom > 0 ? min(range.lowerBound / Double(zoom), range.lowerBound * 3) : range.lowerBound
-        let floor = max(range.lowerBound, follow)
-        return CGFloat(min(max(width.isFinite ? width : floor, floor), range.upperBound))
+        return CGFloat(min(max(width.isFinite ? width : range.lowerBound, range.lowerBound), range.upperBound))
     }
 
-    /// This pen with its width kept inside the range that draws as set; older saves below the floor come up to it.
+    /// The width PencilKit will actually draw live: the set width, but not
+    /// under the ink's native lower bound, which PencilKit enforces anyway.
+    static func liveWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
+        max(drawingWidth(width, for: ink), ink.validWidthRange.lowerBound)
+    }
+
+    /// How much a landed stroke's point sizes shrink so it lands at the set
+    /// width after writing live at `liveWidth`. 1 when the set width is at or
+    /// above the native bound and nothing needs doing.
+    static func landedScale(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
+        let live = liveWidth(width, for: ink)
+        guard live > 0 else { return 1 }
+        return min(1, drawingWidth(width, for: ink) / live)
+    }
+
+    var landedScale: CGFloat {
+        guard let inkType else { return 1 }
+        return Self.landedScale(width, for: inkType)
+    }
+
+    /// The same stroke with every point's size scaled by `scale`, keeping
+    /// location, timing, opacity, force and angles. For landing a stroke
+    /// written live at PencilKit's native floor at a narrower set width.
+    /// Point opacity is raised towards full as the line thins, so a hairline
+    /// pencil or highlighter stays a continuous line instead of breaking
+    /// into faint dots; a point already at full opacity is untouched.
+    static func rescaled(_ stroke: PKStroke, by scale: CGFloat) -> PKStroke {
+        guard scale.isFinite, scale > 0, scale < 1 else { return stroke }
+        let lift = 1 - scale
+        let points = stroke.path.map { point -> PKStrokePoint in
+            let size = CGSize(width: point.size.width * scale, height: point.size.height * scale)
+            let opacity = min(1, point.opacity + (1 - point.opacity) * lift)
+            if #available(iOS 17.0, *) {
+                return PKStrokePoint(location: point.location, timeOffset: point.timeOffset, size: size,
+                                     opacity: opacity, force: point.force, azimuth: point.azimuth,
+                                     altitude: point.altitude, secondaryScale: point.secondaryScale)
+            }
+            return PKStrokePoint(location: point.location, timeOffset: point.timeOffset, size: size,
+                                 opacity: opacity, force: point.force, azimuth: point.azimuth,
+                                 altitude: point.altitude)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: stroke.path.creationDate)
+        return PKStroke(ink: stroke.ink, path: path, transform: stroke.transform,
+                        mask: stroke.mask, randomSeed: stroke.randomSeed)
+    }
+
+    /// This pen with its width kept inside the selectable range; only a save
+    /// under `leastWidth` (or over the broadest) is brought to the bound.
     var withDrawableWidth: ToolPreset {
         guard let inkType else { return self }
         var copy = self
@@ -130,10 +171,13 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
 
     var tool: PKInkingTool? { tool(zoom: 1) }
 
-    /// The tool as a canvas at `zoom` screen points per page point takes it.
+    /// The tool as a canvas takes it. Live, PencilKit draws at no less than
+    /// the ink's native bound (`liveWidth`); a narrower set width is reached
+    /// when the stroke lands and is scaled by `landedScale`. `zoom` no
+    /// longer raises the floor: what is set is what lands, at every zoom.
     func tool(zoom: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
-        return PKInkingTool(inkType, color: uiColor, width: Self.drawingWidth(width, for: inkType, zoom: zoom))
+        return PKInkingTool(inkType, color: uiColor, width: Self.liveWidth(width, for: inkType))
     }
 
     var widthName: String { width.formatted(.number.precision(.fractionLength(0...(width < 1 ? 3 : 2)))) }
@@ -630,8 +674,9 @@ final class Toolbox: ObservableObject {
     /// The tool in hand, as a canvas takes it.
     var tool: PKTool { tool(zoom: 1) }
 
-    /// The tool in hand for a canvas showing `zoom` screen points per page point, so a narrow pen's floor
-    /// follows the zoom (see `ToolPreset.drawingWidth`).
+    /// The tool in hand for a canvas showing `zoom` screen points per page
+    /// point. The set width is drawn as set at every zoom (see
+    /// `ToolPreset.liveWidth` for PencilKit's native live floor).
     func tool(zoom: CGFloat) -> PKTool {
         switch choice {
         case .pen: pen?.tool(zoom: zoom) ?? PKInkingTool(.pen)

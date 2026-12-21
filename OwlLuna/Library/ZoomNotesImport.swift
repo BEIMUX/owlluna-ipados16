@@ -1,14 +1,17 @@
 import Foundation
 import Compression
 
-/// Bringing a ZoomNotes export in. ZoomNotes shares a document as PDF or as its own ZND, and archives
-/// several documents as a zip of PDFs or ZNDs (manual, Sharing / Archive); it has no HTML export, so the
-/// HTML reader here takes a web-page export package — an .html file, alone or in a zip with its media —
-/// from wherever it came, OwlLuna's own HTML export included. A ZND is ZoomNotes' private format and
-/// can't be read: the way in is to export PDF from ZoomNotes instead, whose links, sub-pages and layers
-/// arrive flattened onto the page (manual: Include sub-pages; PDF keeps hyperlinks as link annotations).
+/// Bringing a ZoomNotes export in. ZoomNotes shares a document as PDF, as its own ZND, or (one page
+/// at a time) as SVG, and archives several documents as a zip of PDFs or ZNDs (manual, Sharing /
+/// Archive); it has no HTML export, so the HTML reader here takes a web-page export package — an
+/// .html file, alone or in a zip with its media — from wherever it came, OwlLuna's own HTML export
+/// included. A ZND is ZoomNotes' private format with no public specification, so it is recovered by
+/// container sniffing rather than parsed to a spec — see `OwlZNDImport`, which also carries the SVG
+/// reader and the PDF link supplement. A zip holding a PDF and loose media merges the two: the media
+/// is attached back onto the PDF's pages instead of being left behind.
 enum ZoomNotesImportError: LocalizedError {
-    case znd
+    /// A `.znd` whose container yielded nothing recoverable; the associated value names the container.
+    case zndUnrecoverable(String)
     case unsupportedFile(String)
     case emptyPackage
     case unreadableZip
@@ -18,10 +21,10 @@ enum ZoomNotesImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .znd:
-            String(localized: "This is a ZoomNotes ZND file, which only ZoomNotes can read. In ZoomNotes, share the document as PDF instead — its links stay tappable here — then import that PDF.")
+        case .zndUnrecoverable(let container):
+            String(localized: "This ZoomNotes ZND file couldn't be recovered: its container (\(container)) is ZoomNotes' private format, with no public specification, and nothing readable — no links, pictures, video, recordings or text — could be lifted out of it. Please keep this exact file and share it with the developer as a sample, so the importer can be adapted to its real structure.")
         case .unsupportedFile(let name):
-            String(localized: "“\(name)” isn't a PDF, HTML page or zip OwlLuna can import. From ZoomNotes, export as PDF.")
+            String(localized: "“\(name)” isn't a file OwlLuna can import here. ZoomNotes exports that come in are ZND, PDF, SVG and zip archives.")
         case .emptyPackage:
             String(localized: "Nothing importable was found in this file — no PDF, HTML page, picture, video or recording.")
         case .unreadableZip:
@@ -31,7 +34,7 @@ enum ZoomNotesImportError: LocalizedError {
         case .zipTooLarge:
             String(localized: "This zip file is too large to import safely. Split it into smaller exports and retry.")
         case .unsupportedZipMethod:
-            String(localized: "This zip file uses a compression OwlLuna can't read. Re-zip it with the Files app or export PDF from ZoomNotes.")
+            String(localized: "This zip file uses a compression OwlLuna can't read. Re-zip it with the Files app and retry.")
         }
     }
 }
@@ -244,6 +247,10 @@ struct HTMLImport: Sendable {
         var blocks: [Block] = []
         /// Whether this page came from a `<section class="page">`, rather than the flow.
         var sectioned = false
+        /// Whether the first picture is the page itself, with positioned links laid over it — true
+        /// only for an HTML export's sectioned pages. A recovered `.znd` page is sectioned (it
+        /// starts a notebook page of its own) but its pictures are items on the page, not the page.
+        var overlay = false
     }
 
     var title: String?
@@ -412,7 +419,7 @@ enum HTMLImportReader {
                 if tag.closing {
                     sectionIndex = nil
                 } else if (tag.attributes["class"] ?? "").split(separator: " ").contains("page") {
-                    result.pages.append(HTMLImport.Page(anchor: tag.attributes["id"], sectioned: true))
+                    result.pages.append(HTMLImport.Page(anchor: tag.attributes["id"], sectioned: true, overlay: true))
                     sectionIndex = result.pages.count - 1
                     flowIndex = nil
                     if let id = tag.attributes["id"] { anchor(id) }

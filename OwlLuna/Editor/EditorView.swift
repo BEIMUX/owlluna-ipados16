@@ -164,6 +164,8 @@ fileprivate struct EditorContent: View {
     @State private var photoBecomesPage = true
     @State private var showingStickers = false
     @State private var showingTable = false
+    @AppStorage("owlFavoritesBarShown") private var showingFavoritesBar = false
+    @State private var owlTableInsertNew = false
     @State private var editingTable: OwlTable?
     @State private var showingSymbols = false
     @State private var attachingLink = false
@@ -313,6 +315,7 @@ fileprivate struct EditorContent: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .environment(\.panelTopInset, hasTopTrayRow ? 150 : 110)
                 .overlay(alignment: .topLeading) { floatingTrays(in: paneGeometry) }
                 .overlay(alignment: .topLeading) { textControlsOverlay }
                 // A shape chooser may extend past a floating tray, but
@@ -527,12 +530,19 @@ fileprivate struct EditorContent: View {
                 }
             }
             .overlay { AnyView(InkCard(session: session)) }
+            .overlay(alignment: .top) { owlPanelAnchor }
+            .overlay(alignment: .bottom) { owlFavoritesOverlay }
+            .overlay(alignment: .top) { owlNoticeOverlay }
+            .legacyOnChange(of: session.owlPanelRequest) { _, request in
+                owlHandlePanelRequest(request)
+            }
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.showsToolTray)
             .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.isEditingText)
             .legacyOnChange(of: session.tableEditRequest) { _, request in
                 guard request != nil else { return }
                 editingTable = session.selectedItem?.table
                 session.tableEditRequest = nil
+                session.owlPanelRequest = .table
             }
             .legacyOnChange(of: session.showsToolTray) { session.canvas?.toolTrayDidChange() }
             .legacyOnChange(of: session.mode) { session.dish = nil }
@@ -563,9 +573,9 @@ fileprivate struct EditorContent: View {
         case .penCollections: toggleCollectionTray()
         case .penColor: break // This card is anchored to its tray shortcut.
         case .tape: session.addTape()
-        case .table: showingTable = true
+        case .table: owlTableInsertNew = true; session.owlPanelRequest = .table
         case .subpage: subpageName = ""; namingSubpage = true
-        case .symbols: showingSymbols = true
+        case .symbols: session.owlPanelRequest = .symbols
         case .ruler: Toolbox.shared.isRulerActive.toggle()
         case .typing:
             Toolbox.shared.typesHandwriting.toggle()
@@ -726,37 +736,20 @@ fileprivate struct EditorContent: View {
             .presentationCornerRadius(Radius.sheet)
             .appModels()
         }
-        .sheet(isPresented: $showingTable) {
-            OwlTablePanel(session: session)
-                .presentationCornerRadius(Radius.sheet)
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Color.surface)
-                .appModels()
-        }
-        .sheet(isPresented: Binding(get: { editingTable != nil }, set: { if !$0 { editingTable = nil } })) {
-            OwlTablePanel(session: session, editing: editingTable)
-                .presentationCornerRadius(Radius.sheet)
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Color.surface)
-                .appModels()
-        }
-        .sheet(isPresented: $showingSymbols) {
-            OwlSymbolPanel(session: session)
-                .presentationCornerRadius(Radius.sheet)
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Color.surface)
-                .appModels()
-        }
-        .notice("插入子页面", isPresented: $namingSubpage,
-                message: Text("子页面会以预览卡放在当前页，双击预览进入；子页面里还能再放子页面。")) {
+        // Native alerts here, not the custom notice presenter: the sub-page
+        // prompt is raised from inside a hosted panel (tray shortcut / Add
+        // menu), and the custom overFullScreen host could come up under that
+        // panel's dismissal and swallow every tap, freezing the page until
+        // relaunch. A system alert always owns its buttons.
+        .alert("插入子页面", isPresented: $namingSubpage) {
             TextField("子页面名称（可空）", text: $subpageName)
-        } actions: {
             Button("取消", role: .cancel) {}
             Button("插入") { session.addSubpage(title: subpageName) }
+        } message: {
+            Text("子页面会以预览卡放在当前页，双击预览进入；子页面里还能再放子页面。")
         }
-        .notice("子页面改名", isPresented: $renamingSubpage) {
+        .alert("子页面改名", isPresented: $renamingSubpage) {
             TextField("名称", text: $subpageName)
-        } actions: {
             Button("取消", role: .cancel) {}
             Button("保存") { session.renameSelectedSubpage(subpageName) }
         }
@@ -958,7 +951,8 @@ fileprivate struct EditorContent: View {
         let centre = OwlTrayPlacement.bounded(moved, room: geo.size, bar: traySize)
         // Keep the same active gesture surface until lift; switching a
         // ViewBuilder branch during the drag could cancel the recognizer.
-        let width = edge == .top ? geo.size.width : min(geo.size.width, 650)
+        // Floating tray keeps its full content width; it only shrinks to the pane, never to an arbitrary cap.
+        let width = geo.size.width
         return ToolTray(session: session, room: vertical ? geo.size.height : width,
                         vertical: vertical, dockEdge: edge?.rawValue,
                         dockGesture: trayDockGesture(in: geo, from: resting, drag: $trayDrag, isCollection: false),
@@ -1225,6 +1219,111 @@ fileprivate struct EditorContent: View {
         case .file: importingOwlVideo = true
         case .link: owlVideoLinkText = ""; addingOwlVideoLink = true
         case nil: break
+        }
+    }
+
+    // MARK: Edit Menu / favourites panels (anchored, not sheets)
+
+    /// Requests the chrome itself answers with its existing flows; the rest
+    /// stay set and the anchored panel below presents them.
+    private func owlHandlePanelRequest(_ request: OwlPanelRequest?) {
+        switch request {
+        case .addLink:
+            session.owlPanelRequest = nil
+            if session.selection != nil { attachingLink = true } else { pickingLink = true }
+        case .pageStyle:
+            session.owlPanelRequest = nil
+            if let current = session.shownPage {
+                paperMode = .change(pageID: current.id)
+            }
+        case .layers:
+            session.owlPanelRequest = nil
+            showingLayerSheet = true
+        case .table:
+            editingTable = owlTableInsertNew ? nil : session.selectedItem?.table
+            owlTableInsertNew = false
+        default:
+            break
+        }
+    }
+
+    private var owlPanelAnchor: some View {
+        Color.clear
+            .frame(width: 44, height: 44)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .modifier(PanelPresenter(isPresented: Binding(
+                get: { session.owlPanelRequest != nil },
+                set: { if !$0 { session.owlPanelRequest = nil } })) {
+                owlPanelContent
+            })
+    }
+
+    @ViewBuilder
+    private var owlPanelContent: some View {
+        let close = { session.owlPanelRequest = nil }
+        switch session.owlPanelRequest {
+        case .editMenu:
+            OwlEditMenuPanel(session: session, close: close)
+        case .imageEdit:
+            OwlImageEditPanel(session: session, close: close) {
+                session.owlPanelRequest = .scanCorrect
+            }
+        case .scanCorrect:
+            OwlScanCorrectPanel(session: session, close: close)
+        case .symbols:
+            OwlSymbolPanel(session: session, close: close)
+        case .table:
+            OwlTablePanel(session: session, editing: editingTable, close: close)
+        case .favoritesEdit:
+            OwlFavoritesEditPanel(close: close)
+        case .size, .opacity, .align, .filter, .typeFilter, .options, .comment,
+             .goPage, .migratePage, .pdfLink, .saveSymbol:
+            if let request = session.owlPanelRequest {
+                OwlEditSubPanel(session: session, request: request, close: close)
+                    .id(request)
+            }
+        case .addLink, .pageStyle, .layers, nil:
+            EmptyView()
+        }
+    }
+
+    /// The favourites bar stands above the pen tray at the foot of the editor.
+    @ViewBuilder
+    private var owlFavoritesOverlay: some View {
+        if showingFavoritesBar, offersTrays, session.mode == .writing || session.mode == .focus {
+            OwlFavoritesBar(session: session,
+                            edit: { session.owlPanelRequest = .favoritesEdit },
+                            collapse: { showingFavoritesBar = false })
+                .padding(.horizontal, Space.x3)
+                .padding(.bottom, ToolTray.height + ToolTray.gap * 2 + session.zoomPanelLift)
+                .onLongPressGesture { session.owlPanelRequest = .favoritesEdit }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private var owlNoticeOverlay: some View {
+        if let notice = session.owlEditNotice {
+            HStack(spacing: Space.x2) {
+                Text(notice).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
+                Button {
+                    session.owlEditNotice = nil
+                } label: {
+                    Label("关闭", systemImage: "xmark").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.textSecondary)
+            }
+            .padding(.horizontal, Space.x4)
+            .padding(.vertical, Space.x2)
+            .floatingBar()
+            .padding(.top, 108)
+            .accessibilityIdentifier("editor.owl.notice")
+            .task(id: notice) {
+                try? await Task.sleep(for: .seconds(4))
+                if session.owlEditNotice == notice { session.owlEditNotice = nil }
+            }
         }
     }
 
@@ -1687,7 +1786,7 @@ fileprivate struct EditorContent: View {
         return HStack(spacing: 0) {
             if let box = item?.text {
                 arrangeButton("Edit Text", "keyboard") { session.canvas?.editText() }
-                    .disabled(session.isEditingText)
+                    .disabled(session.isEditingText || item?.owlLocked == true)
                     .accessibilityIdentifier("editor.arrange.edit")
                 AnyView(TextStyleControls(session: session, box: box, roomy: textBarIsRoomy,
                                           shortcuts: isActivePane && !isPresentingModal))
@@ -1705,10 +1804,11 @@ fileprivate struct EditorContent: View {
                     .accessibilityIdentifier("editor.arrange.playVideo")
             } else if item?.assetFile != nil {
                 arrangeButton("Crop", "crop") { session.canvas?.beginCrop() }
+                    .disabled(item?.owlLocked == true)
                     .accessibilityIdentifier("editor.arrange.crop")
             }
             if let table = item?.table {
-                arrangeButton("编辑表格", "tablecells") { editingTable = table }
+                arrangeButton("编辑表格", "tablecells") { editingTable = table; session.owlPanelRequest = .table }
                     .accessibilityIdentifier("editor.arrange.table")
             }
             if let childID = item?.subpageID {
@@ -1735,7 +1835,7 @@ fileprivate struct EditorContent: View {
                     arrangeButton("附上链接", "link") { attachingLink = true }
                         .accessibilityIdentifier("editor.arrange.attach")
                 }
-                arrangeButton("存为符号", "seal") { showingSymbols = true }
+                arrangeButton("存为符号", "seal") { session.owlPanelRequest = .saveSymbol }
                     .accessibilityIdentifier("editor.arrange.symbol")
             }
             if let tape = item?.tape, let id = item?.id {
@@ -1764,6 +1864,12 @@ fileprivate struct EditorContent: View {
                 arrangeButton("Bring Forward", "square.2.layers.3d.top.filled") { session.moveSelection(forward: true) }
                 arrangeButton("Send Backward", "square.2.layers.3d.bottom.filled") { session.moveSelection(forward: false) }
             }
+            arrangeButton("编辑菜单", "list.bullet.rectangle") { session.owlPanelRequest = .editMenu }
+                .accessibilityIdentifier("editor.arrange.editMenu")
+            if item?.assetFile != nil, item?.isLocalVideo != true {
+                arrangeButton("编辑图片", "photo.badge.gearshape") { session.owlPanelRequest = .imageEdit }
+                    .accessibilityIdentifier("editor.arrange.imageEdit")
+            }
             arrangeButton("Delete", "trash", role: .destructive) { session.deleteSelection() }
             barRule
             barDone { session.canvas?.select(nil) }
@@ -1771,6 +1877,9 @@ fileprivate struct EditorContent: View {
         }
         .floatingBar()
         .padding(.top, Space.x2)
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            session.owlPanelRequest = .editMenu
+        })
         .transition(.move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Arrange"))
@@ -1857,6 +1966,10 @@ fileprivate struct EditorContent: View {
                     arrangeButton("Make Flashcard", "rectangle.on.rectangle.angled", action: makeCardFromInk)
                         .accessibilityIdentifier("editor.ink.card")
                 }
+            }
+            if hasSelection {
+                arrangeButton("编辑菜单", "list.bullet.rectangle") { session.owlPanelRequest = .editMenu }
+                    .accessibilityIdentifier("editor.ink.editMenu")
             }
             arrangeButton("Undo", "arrow.uturn.backward") { document.undoManager.undo() }
                 .disabled(!session.canUndo)
@@ -2203,11 +2316,11 @@ fileprivate struct EditorContent: View {
             Button { showingStickers = true } label: { Label("Sticker…", systemImage: "seal") }
             Button { session.addText() } label: { Label("Text Box", systemImage: "character.textbox") }
             Button { pickingLink = true } label: { Label("Link…", systemImage: "link") }
-            Button { showingTable = true } label: { Label("表格…", systemImage: "tablecells") }
+            Button { owlTableInsertNew = true; session.owlPanelRequest = .table } label: { Label("表格…", systemImage: "tablecells") }
                 .accessibilityIdentifier("editor.add.table")
             Button { subpageName = ""; namingSubpage = true } label: { Label("子页面…", systemImage: "doc.on.doc") }
                 .accessibilityIdentifier("editor.add.subpage")
-            Button { showingSymbols = true } label: { Label("符号库…", systemImage: "face.smiling") }
+            Button { session.owlPanelRequest = .symbols } label: { Label("符号库…", systemImage: "face.smiling") }
                 .accessibilityIdentifier("editor.add.symbols")
             Button { session.addTape() } label: { Label("Study Tape", systemImage: "rectangle.dashed") }
             Button(action: addAgenda) { Label("Today's Events", systemImage: "calendar") }
@@ -2255,6 +2368,13 @@ fileprivate struct EditorContent: View {
                 } label: { Label("Whiteboard", systemImage: "scribble.variable") }
             }
             selectRows
+            Button { showingFavoritesBar.toggle() } label: {
+                Label(showingFavoritesBar ? "隐藏常用功能" : "常用功能", systemImage: "star.square.on.square")
+            }
+            .accessibilityIdentifier("editor.more.favorites")
+            Button { session.owlPanelRequest = .editMenu } label: {
+                Label("编辑菜单", systemImage: "list.bullet.rectangle")
+            }
             Menu { studyRows } label: { Label("Study", systemImage: "graduationcap") }
             presentRows
             if DrawingInput.hasPencil {

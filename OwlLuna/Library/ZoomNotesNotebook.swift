@@ -79,10 +79,12 @@ final class ZoomNotesNotebookBuilder {
         return try await build(document, title: title)
     }
 
-    private func build(_ document: HTMLImport, title: String) async throws -> BroughtNotebook {
+    /// The notebook a read document makes — an HTML export, or a recovered `.znd` (whose pages are
+    /// sectioned but not overlay pages: their pictures are items, not the page itself).
+    func build(_ document: HTMLImport, title: String) async throws -> BroughtNotebook {
         blocksTotal = max(document.pages.reduce(0) { $0 + $1.blocks.count }, 1)
         for page in document.pages {
-            if page.sectioned, page.blocks.contains(where: { if case .image = $0 { return true }; return false }) {
+            if page.overlay, page.blocks.contains(where: { if case .image = $0 { return true }; return false }) {
                 try await overlayPage(page, document: document)
             } else {
                 if page.sectioned { startFlowPage() }
@@ -112,9 +114,11 @@ final class ZoomNotesNotebookBuilder {
     }
 
     /// Room for `height` on the flow page, turning to a fresh one when it doesn't fit and this one has anything on it.
+    /// The limit is the flow page's own height, so media attached onto a PDF page taller or shorter
+    /// than A4 turns over where that page actually ends.
     private func room(for height: CGFloat) -> Int {
         if flowPage == nil { startFlowPage() }
-        if cursor + height > Self.pageSize.height - Self.margin, !pages[flowPage!].items.isEmpty {
+        if cursor + height > pages[flowPage!].size.height - Self.margin, !pages[flowPage!].items.isEmpty {
             startFlowPage()
         }
         return flowPage!
@@ -644,4 +648,232 @@ final class ZoomNotesNotebookBuilder {
             }
         }
     }
+}
+
+// MARK: - PDF pages with their media attached back
+
+extension ZoomNotesNotebookBuilder {
+    /// A PDF's pages with loose media from the same package attached back onto them — the shape a
+    /// ZoomNotes document takes when its PDF export (which carries no video or recording bodies)
+    /// is zipped together with the media files themselves. A file whose name carries a page clue
+    /// (`page-3`, `p3-…`, `第3页`) lands on that PDF page; the rest flow onto new pages after the
+    /// last PDF page, under a heading saying so. Every attached file keeps a caption naming it and
+    /// where its placement came from, because the position is the importer's, not the original's.
+    func build(pdfPages: [NotebookPage], title: String, media relativePaths: [String]) async throws -> BroughtNotebook {
+        pages = pdfPages
+        recordings = []
+        videos = OwlVideoLibrary()
+        ordinal = 0
+        flowPage = nil
+        let pdfCount = pages.count
+        var cursors: [Int: CGFloat] = [:]
+        var overflow: Int?
+        var attached = 0
+        var overflowed = 0
+        for relative in relativePaths {
+            let clue = Self.pageClue(in: (relative as NSString).lastPathComponent)
+            let target = clue.flatMap { (1...pdfCount).contains($0) ? $0 - 1 : nil }
+            let caption: String
+            if let target {
+                caption = "\((relative as NSString).lastPathComponent)（按文件名页码线索对应第 \(target + 1) 页，放不下时排在 PDF 页之后；位置可拖动）"
+            } else {
+                caption = "\((relative as NSString).lastPathComponent)（文件名无页码线索，排在 PDF 页之后）"
+            }
+            let placed = await attach(relative, caption: caption, target: target,
+                                      cursors: &cursors, overflow: &overflow)
+            if placed { if target == nil { overflowed += 1 } else { attached += 1 } }
+        }
+        if !relativePaths.isEmpty, pages.indices.contains(0), pages[0].bookmark == nil {
+            pages[0].bookmark = "含合并媒体（贴回 \(attached) 个\(overflowed > 0 ? "，另 \(overflowed) 个在 PDF 页之后" : "")）"
+        }
+        guard pages.contains(where: { !$0.items.isEmpty }) || pdfCount > 0 else {
+            throw ZoomNotesImportError.emptyPackage
+        }
+        return BroughtNotebook(title: title, pages: pages, recordings: recordings,
+                               videos: videos.sources.isEmpty && videos.bookmarks.isEmpty ? nil : videos)
+    }
+
+    /// The page a media file name points at, when it carries one: `page-3`, `page_03`, `p3-…`,
+    /// `…-p3`, `第3页`. A bare number (`IMG_2041`) is not a clue.
+    static func pageClue(in fileName: String) -> Int? {
+        let patterns = [#"(?i)page[-_ ]?(\d{1,4})"#, #"第\s*(\d{1,4})\s*页"#,
+                        #"(?i)(?:^|[-_ ])p(\d{1,4})(?:[-_ .]|$)"#]
+        for pattern in patterns {
+            if let match = fileName.range(of: pattern, options: .regularExpression) {
+                let digits = fileName[match].filter(\.isNumber)
+                if let page = Int(digits), page > 0 { return page }
+            }
+        }
+        return nil
+    }
+
+    /// Places one media file and its caption, on `target` when given, else on the overflow pages.
+    /// False when the file could not be read as the kind its extension claims.
+    private func attach(_ relative: String, caption: String, target: Int?,
+                        cursors: inout [Int: CGFloat], overflow: inout Int?) async -> Bool {
+        let ext = (relative as NSString).pathExtension.lowercased()
+        let name = ((relative as NSString).lastPathComponent as NSString).deletingPathExtension
+        // Work out the height first, so the file and its caption land together or turn over together.
+        var image: (file: String, size: CGSize)?
+        var height: CGFloat = PageLinkArt.compactSize(for: name).height
+        if Self.imageExtensions.contains(ext) {
+            image = try? await imageAsset(relative)
+            guard let image else { return false }
+            let pageWidth = pages[target ?? pages.count - 1].size.width
+            let width = min(260, max(pageWidth - Self.margin * 2, 80))
+            height = min(width * image.size.height / max(image.size.width, 1), 220)
+        }
+        let captionHeight: CGFloat = 52
+        let page = seat(height: height + captionHeight + 8, target: target,
+                        cursors: &cursors, overflow: &overflow)
+        flowPage = page
+        cursor = cursors[page] ?? Self.margin
+        if let image {
+            let pageWidth = pages[page].size.width
+            let width = min(260, max(pageWidth - Self.margin * 2, 80))
+            place(.image(file: image.file), size: CGSize(width: width, height: height), gap: 4)
+        } else if Self.videoExtensions.contains(ext) {
+            guard let resolved = resolve(relative), let sourceID = await localVideoSource(resolved, title: name) else {
+                return false
+            }
+            videoChip(sourceID: sourceID, title: name, seconds: 0, placement: true)
+        } else if Self.audioExtensions.contains(ext) {
+            guard let resolved = resolve(relative), let entry = await recording(resolved, title: name) else {
+                return false
+            }
+            recordingChip(entry)
+        } else {
+            return false
+        }
+        var box = TextBox(string: caption, fontSize: 11)
+        box.tint = .cobalt
+        let captionWidth = min(Self.contentWidth, max(pages[page].size.width - Self.margin * 2, 80))
+        place(.text(box), size: CGSize(width: captionWidth, height: box.height(width: captionWidth)), gap: 12)
+        cursors[page] = cursor
+        if target == nil { overflow = page }
+        return true
+    }
+
+    /// Where the next attached file sits: on its target PDF page below whatever was attached
+    /// before it (starting partway down, so the page's own content stays readable), turning to
+    /// the overflow pages when the target is full; without a target, on the overflow pages.
+    private func seat(height: CGFloat, target: Int?, cursors: inout [Int: CGFloat], overflow: inout Int?) -> Int {
+        if let target {
+            let start = cursors[target] ?? max(Self.margin, pages[target].size.height * 0.58)
+            if start + height <= pages[target].size.height - Self.margin || cursors[target] == nil && start + height <= pages[target].size.height {
+                cursors[target] = start
+                return target
+            }
+        }
+        if let current = overflow {
+            let start = cursors[current] ?? Self.margin
+            if start + height <= pages[current].size.height - Self.margin {
+                cursors[current] = start
+                return current
+            }
+        }
+        let size = pages.first?.size ?? Self.pageSize
+        let page = newPage(size: size)
+        if overflow == nil {
+            var box = TextBox(string: "合并导入的媒体：这些文件在压缩包里与 PDF 在一起，但文件名没有页码线索（或对应页已放满），所以排在 PDF 页之后的新页上。视频与录音可点播，图片与位置都可拖动调整。", fontSize: 13)
+            box.tint = .cobalt
+            let width = min(Self.contentWidth, max(size.width - Self.margin * 2, 80))
+            let headingHeight = box.height(width: width)
+            pages[page].items.append(PageItem(content: .text(box),
+                                              center: CGPoint(x: Self.margin + width / 2, y: Self.margin + headingHeight / 2),
+                                              size: CGSize(width: width, height: headingHeight)))
+            cursors[page] = Self.margin + headingHeight + 14
+            pages[page].bookmark = "合并媒体"
+        } else {
+            cursors[page] = Self.margin
+        }
+        overflow = page
+        return page
+    }
+}
+
+// MARK: - SVG single pages
+
+extension ZoomNotesNotebookBuilder {
+    /// The notebook one SVG page makes: its links, pictures and text on one page, placed by the
+    /// geometry the file states when it states any (scaled from its viewBox onto A4), flowed
+    /// otherwise. The vector drawing is not rendered — page items hold raster pictures — and the
+    /// first text box says so, with the counts.
+    func build(svgAt url: URL, fallbackTitle: String) async throws -> BroughtNotebook {
+        let svg = try await Task.detached(priority: .userInitiated) { try OwlSVGImport.read(url) }.value
+        pages = []
+        recordings = []
+        videos = OwlVideoLibrary()
+        ordinal = 0
+        let size = Self.pageSize
+        let index = newPage(size: size)
+        flowPage = index
+        cursor = Self.margin
+        var links = 0, pictures = 0, texts = 0
+        let scale: (CGRect) -> CGRect? = { rect in
+            guard let viewBox = svg.viewBox, viewBox.width > 0, viewBox.height > 0 else { return nil }
+            let factor = min((size.width - Self.margin * 2) / viewBox.width,
+                             (size.height - Self.margin * 2) / viewBox.height)
+            let placed = CGRect(x: Self.margin + (rect.minX - viewBox.minX) * factor,
+                                y: Self.margin + (rect.minY - viewBox.minY) * factor,
+                                width: rect.width * factor, height: rect.height * factor)
+            let clipped = placed.intersection(CGRect(origin: .zero, size: size))
+            return clipped.isNull || clipped.width < 4 || clipped.height < 4 ? nil : clipped
+        }
+        // The honesty note goes first in the flow; geometry-placed items keep their own places.
+        var honesty = TextBox(string: "由 SVG 单页导入。SVG 的矢量线条未能渲染（OwlLuna 页上对象是位图），保留的是文件里的链接、图片与文字，位置按文件标注的坐标缩放；没有坐标的排在下方。", fontSize: 12)
+        honesty.tint = .cobalt
+        place(.text(honesty), size: CGSize(width: Self.contentWidth, height: honesty.height(width: Self.contentWidth)), gap: 12)
+        for element in svg.elements {
+            switch element {
+            case .link(let href, let label, let rect):
+                links += 1
+                if let rect, let placed = scale(rect), let url = webURL(href) {
+                    var item = PageItem(content: .link(PageLink(.web(url), label: label)),
+                                        center: CGPoint(x: placed.midX, y: placed.midY), size: placed.size)
+                    item.isPDFLink = true
+                    pages[index].items.append(item)
+                } else if webURL(href) != nil || href.hasPrefix("#") {
+                    try await linkBlock(href: href, label: label)
+                } else {
+                    note("链接（未能打开，已按原文保留）：\(label.isEmpty ? href : label + " " + href)")
+                }
+            case .image(let source, let rect):
+                if let picture = try await imageAsset(source) {
+                    pictures += 1
+                    if let rect, let placed = scale(rect) {
+                        pages[index].items.append(PageItem(content: .image(file: picture.file),
+                                                           center: CGPoint(x: placed.midX, y: placed.midY),
+                                                           size: placed.size))
+                    } else {
+                        let width = min(Self.contentWidth, max(picture.size.width, 120))
+                        let height = min(width * picture.size.height / max(picture.size.width, 1),
+                                         size.height - Self.margin * 2)
+                        place(.image(file: picture.file), size: CGSize(width: width, height: height))
+                    }
+                } else if isRemote(source) {
+                    links += 1
+                    linkChip(href: source, label: String(localized: "Picture"))
+                } else {
+                    note("SVG 引用的图片不在包里，未能恢复：\((source as NSString).lastPathComponent)")
+                }
+            case .text(let text, let rect):
+                texts += 1
+                if let rect, let placed = scale(rect) {
+                    let box = TextBox(string: text, fontSize: 13)
+                    let width = max(placed.width, 60)
+                    pages[index].items.append(PageItem(content: .text(box),
+                                                       center: CGPoint(x: placed.minX + width / 2, y: placed.midY),
+                                                       size: CGSize(width: width, height: max(placed.height, box.height(width: width)))))
+                } else {
+                    textBlock(text, heading: nil)
+                }
+            }
+        }
+        let title = svg.title ?? fallbackTitle
+        if pages[index].bookmark == nil { pages[index].bookmark = "SVG 导入（\(links) 链接 · \(pictures) 图 · \(texts) 段文字）" }
+        return BroughtNotebook(title: title, pages: pages, recordings: recordings,
+                               videos: videos.sources.isEmpty && videos.bookmarks.isEmpty ? nil : videos)
+    }
+
 }

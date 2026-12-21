@@ -10,6 +10,8 @@ struct CollectionToolTray: View {
     @ObservedObject private var toolbox = Toolbox.shared
     @State private var warning = false
     @State private var editing: UUID?
+    @State private var gate = TrayHoldGate()
+    @State private var trayAnchor: CGPoint?
 
     var body: some View {
         let bar = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
@@ -25,7 +27,6 @@ struct CollectionToolTray: View {
                     .padding(.horizontal, Space.x1)
                     .frame(width: vertical ? ToolTray.height : nil, height: ToolTray.button)
                     .contentShape(Rectangle())
-                    .gesture(dockGesture)
                     .accessibilityHint(Text("长按并拖动笔栏"))
             } else {
                 ScrollView(vertical ? .vertical : .horizontal) {
@@ -44,6 +45,17 @@ struct CollectionToolTray: View {
         }
         .padding(vertical ? .vertical : .horizontal, Space.x1)
         .frame(width: vertical ? ToolTray.height : nil, height: vertical ? nil : ToolTray.height)
+        // Holding anywhere on the bar, buttons included, and moving drags
+        // the whole bar; a still hold opens the tool's own panel instead.
+        .modifier(TrayDockGesture(gesture: dockGesture))
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin in
+            if let trayAnchor, hypot(origin.x - trayAnchor.x, origin.y - trayAnchor.y) > 12 {
+                gate.trayMoved()
+                self.trayAnchor = origin
+            } else if trayAnchor == nil {
+                trayAnchor = origin
+            }
+        }
         .board(in: RoundedRectangle.bar)
         .environment(\.panelsOpenBeside, vertical)
         .accessibilityElement(children: .contain)
@@ -64,39 +76,42 @@ struct CollectionToolTray: View {
             .frame(width: vertical ? 24 : 1, height: vertical ? 1 : 24)
             .frame(width: vertical ? ToolTray.button : 12, height: vertical ? 12 : ToolTray.button)
             .contentShape(Rectangle())
-            .gesture(dockGesture)
             .accessibilityHidden(true)
     }
 
     private func direction(_ step: Int) -> some View {
         let id = store.adjacent(step)
-        return Button {
+        let stepTo = {
             if let id {
                 store.select(id)
                 UISelectionFeedbackGenerator().selectionChanged()
                 if let name = store.current?.name { LegacyAccessibility.Announcement(name).post() }
             }
-        } label: {
+        }
+        return Button { if !gate.tapSuppressed { stepTo() } } label: {
             Label(step < 0 ? "上一组" : "下一组",
                   systemImage: vertical ? (step < 0 ? "chevron.up" : "chevron.down") : (step < 0 ? "chevron.left" : "chevron.right"))
         }
         .buttonStyle(TrayIconStyle(glyphSize: 10))
+        .trayHold(gate: gate, stepTo)
         .disabled(id == nil)
         .accessibilityIdentifier(step < 0 ? "editor.pens.previous" : "editor.pens.next")
     }
 
     private var addPen: some View {
-        Button {
+        let add = {
             guard let collection = store.current else { store.create(); return }
             guard let pen = toolbox.lastUsedPen else { warning = true; return }
             if store.append(pen, to: collection.id) {
                 UISelectionFeedbackGenerator().selectionChanged()
                 LegacyAccessibility.Announcement("已加入最近用的笔").post()
             }
-        } label: {
+        }
+        return Button { if !gate.tapSuppressed { add() } } label: {
             Label(store.current == nil ? "新建集合" : "加入最近用的笔", systemImage: "plus")
         }
         .buttonStyle(TrayIconStyle())
+        .trayHold(gate: gate, add)
         .accessibilityIdentifier("editor.pens.floatingTray.add")
     }
 
@@ -107,6 +122,7 @@ struct CollectionToolTray: View {
             editing = pen.id
         }
         return Button {
+            guard !gate.tapSuppressed else { return }
             if active { open() }
             else {
                 toolbox.takeExternal(pen)
@@ -114,8 +130,8 @@ struct CollectionToolTray: View {
             }
         } label: {
             WavePreview(pen: pen, onDark: session.inkIsLight, turned: session.paperIsNight)
-                .frame(width: 26, height: 17)
-                .frame(width: 32, height: 32)
+                .frame(width: 24, height: 15)
+                .frame(width: ToolSwatch.side, height: ToolSwatch.side)
                 .background(ToolSwatch.paper(onDark: session.inkIsLight, night: session.paperIsNight), in: RoundedRectangle.plate)
                 .overlay { RoundedRectangle.plate.strokeBorder(active ? Color.accentColor : Color.hairline, lineWidth: active ? 2 : 1) }
                 .frame(width: vertical ? ToolTray.button : ToolTray.slot,
@@ -123,7 +139,7 @@ struct CollectionToolTray: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
-        .toolHold(open)
+        .trayHold(gate: gate, open)
         .accessibilityLabel(Text(pen.name(light: InkStyle.inkIsLight(session))))
         .accessibilityValue(Text("线宽 \(pen.widthName)，不透明度 \(pen.opacityName)"))
         .accessibilityAddTraits(active ? .isSelected : [])

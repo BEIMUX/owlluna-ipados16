@@ -23,6 +23,12 @@ extension EnvironmentValues {
         get { self[LegacyPanelsOpenBesideKey.self] }
         set { self[LegacyPanelsOpenBesideKey.self] = newValue }
     }
+    /// Panels hang below this window-space Y, so a card opened from the top
+    /// toolbar starts under the docked rows instead of behind them.
+    var panelTopInset: CGFloat {
+        get { self[LegacyPanelTopInsetKey.self] }
+        set { self[LegacyPanelTopInsetKey.self] = newValue }
+    }
 }
 
 // MARK: Opening
@@ -232,6 +238,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     @Environment(\.self) private var environment
     @Environment(\.panelAnchorHeight) private var least
     @Environment(\.panelsOpenBeside) private var opensBeside
+    @Environment(\.panelTopInset) private var topInset
 
     func body(content: Content) -> some View {
         content.legacyHoverDisabled(lowered).onContinuousHover { phase in
@@ -315,7 +322,7 @@ struct PanelPresenter<Panel: View>: ViewModifier {
 
     @ViewBuilder
     private var stage: some View {
-        if notice { NoticeStage(panel: panel) } else { PanelStage(anchor: anchor, beside: beside || opensBeside, close: close, panel: panel) }
+        if notice { NoticeStage(panel: panel) } else { PanelStage(anchor: anchor, beside: beside || opensBeside, topInset: topInset, close: close, panel: panel) }
     }
 
     private func close(then action: (() -> Void)?) {
@@ -342,13 +349,14 @@ struct PanelPresenter<Panel: View>: ViewModifier {
 private struct PanelStage<Panel: View>: View {
     let anchor: CGRect
     let beside: Bool
+    var topInset: CGFloat = 0
     let close: (_ then: (() -> Void)?) -> Void
     @ViewBuilder var panel: () -> Panel
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         GeometryReader { proxy in
-            PanelPlacement(anchor: place(in: proxy), beside: beside) {
+            PanelPlacement(anchor: place(in: proxy), beside: beside, topInset: topInset) {
                 panel()
             }
         }
@@ -393,6 +401,7 @@ private struct NoticeStage<Panel: View>: View {
 private struct PanelPlacement: Layout {
     let anchor: CGRect
     let beside: Bool
+    var topInset: CGFloat = 0
 
     private static let margin: CGFloat = 8
     private static let gap: CGFloat = 2
@@ -424,7 +433,10 @@ private struct PanelPlacement: Layout {
             }
         }
         x = min(max(x, margin), bounds.width - margin - width)
-        y = min(max(y, margin), bounds.height - margin - height)
+        // Below the docked top rows, never behind them (unless beside a rail).
+        let floor = beside ? margin : max(margin, topInset)
+        y = min(max(y, floor), max(floor, bounds.height - margin - height))
+        height = min(height, max(120, bounds.height - margin - y))
         panel.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(width: width, height: height))
     }
 }
@@ -524,4 +536,8 @@ private struct LegacyPanelAnchorHeightKey: EnvironmentKey {
 
 private struct LegacyPanelsOpenBesideKey: EnvironmentKey {
     static var defaultValue: Bool { false }
+}
+
+private struct LegacyPanelTopInsetKey: EnvironmentKey {
+    static var defaultValue: CGFloat { 0 }
 }

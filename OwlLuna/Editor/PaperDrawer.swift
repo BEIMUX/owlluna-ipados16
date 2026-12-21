@@ -30,6 +30,22 @@ struct PaperDrawer: View {
     @PaperNight private var night
     @State private var pageSize: PageSize?
     @State private var landscape: Bool
+    // Page style (ZoomNotes Page Settings): turn, custom size, texture, lines,
+    // editing space, defaults. Stored on the page / in the manifest defaults.
+    @State private var customWidth = ""
+    @State private var customHeight = ""
+    @State private var styleLoaded = false
+    @State private var texture = "none"
+    @State private var lineSpacing = 28.0
+    @State private var lineWidth = 1.0
+    @State private var lineHex = "9AA0AE"
+    @State private var margin = 36.0
+    @State private var infiniteCanvas = false
+    @State private var surroundHex = ""
+    @State private var subWidth = ""
+    @State private var subHeight = ""
+    @State private var subTitle = ""
+    @State private var styleNotice: String?
     private let newPageSize: CGSize
 
     init(session: EditorSession, mode: Mode) {
@@ -183,7 +199,304 @@ struct PaperDrawer: View {
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            pageStyleSection
         }
+        .onAppear(perform: loadPageStyle)
+    }
+
+
+    // MARK: Page style (ZoomNotes Page Settings)
+
+    private var pageStyleSection: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            Divider().overlay(Color.hairline)
+            Text("页面样式").metaStyle(.footnote).accessibilityAddTraits(.isHeader)
+            if let styleNotice {
+                Text(styleNotice)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
+                    .padding(Space.x3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.well, in: RoundedRectangle.plate)
+            }
+            turnRow
+            customSizeRow
+            textureRow
+            lineRows
+            editingSpaceRows
+            defaultRows
+            subpageRows
+        }
+    }
+
+    private var turnRow: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("翻动方式").foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                turnButton("连续", "scroll") {
+                    session.pageFlow = .continuous
+                    UserDefaults.standard.set("continuous", forKey: "owlPageTurn")
+                }
+                turnButton("分页", "doc") {
+                    session.pageFlow = .single
+                    UserDefaults.standard.set("single", forKey: "owlPageTurn")
+                }
+                turnButton("横向", "rectangle.split.2x1") {
+                    // The canvas pages vertically; horizontal turn is kept as the
+                    // reader's choice and pages one at a time until it can turn sideways.
+                    session.pageFlow = .single
+                    UserDefaults.standard.set("horizontal", forKey: "owlPageTurn")
+                    styleNotice = "横向翻动已保存，当前以分页方式翻页。"
+                }
+            }
+            Text("当前：\(turnName)")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+        .font(.subheadline)
+    }
+
+    private var turnName: String {
+        switch UserDefaults.standard.string(forKey: "owlPageTurn") {
+        case "horizontal": return "横向"
+        case "single": return "分页"
+        default: return session.pageFlow == .single ? "分页" : "连续"
+        }
+    }
+
+    private func turnButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .foregroundStyle(Color.ink)
+                .background(Color.paper, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var customSizeRow: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("外型尺寸（自定义）").foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                TextField("宽 pt", text: $customWidth)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, Space.x3).frame(minHeight: 42)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                Text("×").foregroundStyle(Color.textSecondary)
+                TextField("高 pt", text: $customHeight)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, Space.x3).frame(minHeight: 42)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                Button("应用") { applyCustomSize() }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+                    .disabled(changing == nil)
+            }
+            Text("预设尺寸在上面的「纸张大小」里（US Letter / A4 / A5 / Widescreen）；自定义宽高立即作用于当前页。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+        .font(.subheadline)
+    }
+
+    private func applyCustomSize() {
+        guard let changing, let width = Double(customWidth), let height = Double(customHeight),
+              width >= 100, height >= 100 else {
+            styleNotice = "宽高至少 100 pt。"
+            return
+        }
+        document.setPageSize(CGSize(width: width, height: height), forPage: changing.id)
+        pageSize = nil
+        landscape = width > height
+        styleNotice = "当前页尺寸已改为 \(Int(width)) × \(Int(height)) pt。"
+    }
+
+    private var textureRow: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("纸张纹理").foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                ForEach([("none", "无"), ("paper", "纸纹"), ("linen", "布纹"), ("grid", "细格纹")], id: \.0) { entry in
+                    Button(entry.1) {
+                        texture = entry.0
+                        storeStyle(.string(entry.0), key: "owlTexture")
+                    }
+                    .buttonStyle(.owlLuna(texture == entry.0 ? .primary : .secondary, compact: true))
+                }
+            }
+            Text("纹理保存在本页；纸面渲染暂不绘制纹理，导出亦然。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+        .font(.subheadline)
+    }
+
+    private var lineRows: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            Text("线条样式").foregroundStyle(Color.ink)
+            HStack {
+                Text("间距").frame(width: 44, alignment: .leading)
+                Slider(value: $lineSpacing, in: 14...56, step: 1) { editing in
+                    if !editing { storeStyle(.number(lineSpacing), key: "owlLineSpacing") }
+                }
+                Text("\(Int(lineSpacing)) pt").monospacedDigit().foregroundStyle(Color.textSecondary)
+            }
+            HStack {
+                Text("粗细").frame(width: 44, alignment: .leading)
+                Slider(value: $lineWidth, in: 0.5...3, step: 0.5) { editing in
+                    if !editing { storeStyle(.number(lineWidth), key: "owlLineWidth") }
+                }
+                Text(String(format: "%.1f pt", lineWidth))
+                    .monospacedDigit().foregroundStyle(Color.textSecondary)
+            }
+            HStack(spacing: Space.x2) {
+                Text("线色").frame(width: 44, alignment: .leading)
+                ForEach(["9AA0AE", "264DE1", "D9402E", "4C8C4C", "1C2130"], id: \.self) { hex in
+                    Button {
+                        lineHex = hex
+                        storeStyle(.string(hex), key: "owlLineColour")
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: UInt32(hex, radix: 16) ?? 0))
+                            .frame(width: 30, height: 30)
+                            .overlay {
+                                Circle().strokeBorder(lineHex == hex ? Color.accentColor : Color.hairline,
+                                                      lineWidth: lineHex == hex ? 2.5 : 1)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("线条颜色"))
+                }
+            }
+            Text("线条样式保存在本页；模板线条的间距/颜色/粗细暂由模板决定，渲染未接。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+        .font(.subheadline)
+    }
+
+    private var editingSpaceRows: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            Text("编辑空间").foregroundStyle(Color.ink)
+            HStack {
+                Text("页边距").frame(width: 56, alignment: .leading)
+                Slider(value: $margin, in: 0...120, step: 4) { editing in
+                    if !editing { storeStyle(.number(margin), key: "owlMargin") }
+                }
+                Text("\(Int(margin)) pt").monospacedDigit().foregroundStyle(Color.textSecondary)
+            }
+            Toggle("无限画布（白板式）", isOn: $infiniteCanvas)
+                .legacyOnChange(of: infiniteCanvas) { _, on in
+                    storeStyle(.bool(on), key: "owlInfiniteCanvas")
+                    if on { styleNotice = "无限画布已记在本页；需要无限延伸请用「添加白板」，本页尺寸不变。" }
+                }
+            HStack(spacing: Space.x2) {
+                Text("环绕色").frame(width: 56, alignment: .leading)
+                ForEach(["E8E2D4", "D8DEE6", "2B2F36", "F7F0DC"], id: \.self) { hex in
+                    Button {
+                        surroundHex = hex
+                        storeStyle(.string(hex), key: "owlSurroundColour")
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: UInt32(hex, radix: 16) ?? 0))
+                            .frame(width: 30, height: 30)
+                            .overlay {
+                                Circle().strokeBorder(surroundHex == hex ? Color.accentColor : Color.hairline,
+                                                      lineWidth: surroundHex == hex ? 2.5 : 1)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("页面环绕色"))
+                }
+            }
+            Text("页边距与环绕色保存在本页，供导出与后续渲染使用；编辑区桌面色暂不随之变。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+        .font(.subheadline)
+    }
+
+    private var defaultRows: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("默认纸张").foregroundStyle(Color.ink)
+            Button("把当前页设为新页默认") {
+                guard let changing else { return }
+                document.setPageDefault(from: changing)
+                styleNotice = "新页将使用当前页的模板、颜色与尺寸。"
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .disabled(changing == nil || changing?.template == nil)
+            .accessibilityIdentifier("paper.setDefault")
+        }
+        .font(.subheadline)
+    }
+
+    private var subpageRows: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("子页面设置").foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                TextField("默认宽 pt", text: $subWidth)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, Space.x3).frame(minHeight: 42)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                Text("×").foregroundStyle(Color.textSecondary)
+                TextField("默认高 pt", text: $subHeight)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, Space.x3).frame(minHeight: 42)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            }
+            TextField("子页面默认标题", text: $subTitle)
+                .padding(.horizontal, Space.x3).frame(minHeight: 42)
+                .background(Color.paper, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            HStack(spacing: Space.x2) {
+                Button("保存子页面默认") {
+                    let defaults = UserDefaults.standard
+                    defaults.set(Double(subWidth) ?? 0, forKey: "owlSubpageDefaultWidth")
+                    defaults.set(Double(subHeight) ?? 0, forKey: "owlSubpageDefaultHeight")
+                    defaults.set(subTitle.trimmingCharacters(in: .whitespaces),
+                                 forKey: "owlSubpageDefaultTitle")
+                    styleNotice = "子页面默认已保存，新建子页面时生效。"
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+                Button("当前页设为子页面默认") {
+                    guard let changing else { return }
+                    subWidth = String(Int(changing.size.width))
+                    subHeight = String(Int(changing.size.height))
+                    let defaults = UserDefaults.standard
+                    defaults.set(Double(changing.size.width), forKey: "owlSubpageDefaultWidth")
+                    defaults.set(Double(changing.size.height), forKey: "owlSubpageDefaultHeight")
+                    styleNotice = "子页面默认尺寸已设为当前页大小。"
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+                .disabled(changing == nil)
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func storeStyle(_ value: JSONValue, key: String) {
+        guard let changing else { return }
+        document.setPageStyleValue(value, key: key, forPage: changing.id)
+    }
+
+    private func loadPageStyle() {
+        guard !styleLoaded else { return }
+        styleLoaded = true
+        let defaults = UserDefaults.standard
+        let width = defaults.double(forKey: "owlSubpageDefaultWidth")
+        let height = defaults.double(forKey: "owlSubpageDefaultHeight")
+        subWidth = width > 0 ? String(Int(width)) : ""
+        subHeight = height > 0 ? String(Int(height)) : ""
+        subTitle = defaults.string(forKey: "owlSubpageDefaultTitle") ?? ""
+        guard let changing else { return }
+        customWidth = String(Int(changing.size.width.rounded()))
+        customHeight = String(Int(changing.size.height.rounded()))
+        texture = changing.extra["owlTexture"]?.stringValue ?? "none"
+        lineSpacing = changing.extra["owlLineSpacing"]?.doubleValue ?? 28
+        lineWidth = changing.extra["owlLineWidth"]?.doubleValue ?? 1
+        lineHex = changing.extra["owlLineColour"]?.stringValue ?? "9AA0AE"
+        margin = changing.extra["owlMargin"]?.doubleValue ?? 36
+        infiniteCanvas = changing.extra["owlInfiniteCanvas"]?.boolValue ?? false
+        surroundHex = changing.extra["owlSurroundColour"]?.stringValue ?? ""
     }
 
     private var sizeName: String { pageSize?.displayName ?? String(localized: "当前尺寸") }

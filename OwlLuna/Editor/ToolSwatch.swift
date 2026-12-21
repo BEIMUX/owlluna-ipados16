@@ -14,7 +14,7 @@ struct ToolSwatch: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
 
-    static let side: CGFloat = 32
+    static let side: CGFloat = 28
     static let shape = RoundedRectangle.plate
     private static let chalkboard = Color(red: PaperColor.chalkboard.rgb.0, green: PaperColor.chalkboard.rgb.1, blue: PaperColor.chalkboard.rgb.2)
 
@@ -58,7 +58,7 @@ struct ToolSwatch: View {
 
     var body: some View {
         let shape = Self.shape
-        let blot = 9 + 11 * preset.widthFraction
+        let blot = 8 + 10 * preset.widthFraction
         // At night the label is a well in the tray, as dark as the rest of it, and the ink is told from it by its rim.
         let night = scheme == .dark && !onDark
         let rim = Self.labelRim(night: night, onDark: onDark, contrast: contrast)
@@ -70,7 +70,7 @@ struct ToolSwatch: View {
                 .frame(width: blot, height: blot)
                 .offset(x: 3, y: 3)
             Image(systemName: preset.symbol)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(night ? Color.textSecondary : onDark ? Color.white.opacity(0.8) : Color.labelInkSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(3)
@@ -96,23 +96,49 @@ struct ToolSwatchButtonStyle: ButtonStyle {
     }
 }
 
+/// Shared by every button on one tray: while a hold is in progress (and for a
+/// moment after it ends) the button's own tap must not also fire, because the
+/// hold either opens the tool's own panel on release or drags the whole tray.
+final class TrayHoldGate {
+    private var suppressUntil = Date.distantPast
+    var tapSuppressed: Bool { Date.now < suppressUntil }
+    func holdBegan() { suppressUntil = .distantFuture }
+    func holdEnded() { suppressUntil = Date.now.addingTimeInterval(0.4) }
+    /// The tray itself moved (a dock drag that began before any button's
+    /// hold did): the release at the end of it is not a tap either.
+    func trayMoved() { suppressUntil = max(suppressUntil, Date.now.addingTimeInterval(0.4)) }
+}
+
 extension View {
     /// Keep the native Button hit recognizer for ordinary taps and accessible
     /// activation. Only a recognized long hold cancels the touch; scrolling
     /// and quick pen changes never wait for a SwiftUI exclusive gesture.
+    /// Fires as soon as the hold is recognized. For tray buttons use
+    /// `trayHold(gate:_:)`, which waits for the release so the same hold can
+    /// turn into a tray drag instead.
     func toolHold(_ action: @escaping () -> Void) -> some View {
-        modifier(ToolHoldAction(action: action))
+        modifier(ToolHoldAction(action: action, gate: nil))
+    }
+
+    /// A tray button's hold: hold still and let go for the tool's own panel;
+    /// hold and move past the threshold and the tray's dock gesture drags the
+    /// whole bar, with no panel and no tap. A quick swipe never reaches the
+    /// hold, so the tray still scrolls sideways as before. The button's tap
+    /// action must check `gate.tapSuppressed` and do nothing while it is set.
+    func trayHold(gate: TrayHoldGate, _ action: @escaping () -> Void) -> some View {
+        modifier(ToolHoldAction(action: action, gate: gate))
     }
 }
 
 private struct ToolHoldAction: ViewModifier {
     let action: () -> Void
+    let gate: TrayHoldGate?
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         content.background {
             if isEnabled {
-                ToolHoldProbe(held: action)
+                ToolHoldProbe(held: action, gate: gate)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -124,20 +150,39 @@ private struct ToolHoldAction: ViewModifier {
 /// target for long press without adding any view in front of it.
 private struct ToolHoldProbe: UIViewRepresentable {
     let held: () -> Void
+    let gate: TrayHoldGate?
 
-    func makeUIView(context: Context) -> Marker { Marker(frame: .zero) }
-    func updateUIView(_ uiView: Marker, context: Context) { uiView.held = held }
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker(frame: .zero)
+        marker.gate = gate
+        return marker
+    }
+    func updateUIView(_ uiView: Marker, context: Context) {
+        uiView.held = held
+        uiView.gate = gate
+    }
     static func dismantleUIView(_ uiView: Marker, coordinator: ()) { uiView.detach() }
 
     final class Marker: UIView, UIGestureRecognizerDelegate {
         var held: (() -> Void)?
+        var gate: TrayHoldGate?
+        /// Past this much travel after the hold, the finger is dragging the tray, not asking for the panel.
+        private static let dragThreshold: CGFloat = 12
+        private var holdActive = false
+        private var movedPastThreshold = false
+        private var holdStart: CGPoint?
+        private var frozenPans: [UIGestureRecognizer] = []
         private lazy var press: UILongPressGestureRecognizer = {
             let read = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
-            read.minimumPressDuration = 0.43
+            // A tray hold starts near the dock gesture's own 0.25s, so the
+            // gate is armed before a hold can turn into a drag.
+            read.minimumPressDuration = gate == nil ? 0.43 : 0.32
             read.allowableMovement = 10
             read.delaysTouchesBegan = false
             read.delaysTouchesEnded = false
-            read.cancelsTouchesInView = true
+            // A tray hold must leave the touch alive for the tray's own dock
+            // drag; the gate, not touch cancellation, keeps the tap out.
+            read.cancelsTouchesInView = gate == nil
             read.delegate = self
             return read
         }()
@@ -149,10 +194,60 @@ private struct ToolHoldProbe: UIViewRepresentable {
             window?.addGestureRecognizer(press)
         }
 
-        func detach() { press.view?.removeGestureRecognizer(press) }
+        func detach() {
+            press.view?.removeGestureRecognizer(press)
+            endHold(fire: false)
+        }
 
         @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
-            if recognizer.state == .began { held?() }
+            guard let gate else {
+                if recognizer.state == .began { held?() }
+                return
+            }
+            switch recognizer.state {
+            case .began:
+                holdActive = true
+                movedPastThreshold = false
+                holdStart = recognizer.location(in: window)
+                gate.holdBegan()
+                freezeScrollPans()
+            case .changed:
+                guard let holdStart else { return }
+                let now = recognizer.location(in: window)
+                if hypot(now.x - holdStart.x, now.y - holdStart.y) > Self.dragThreshold {
+                    movedPastThreshold = true
+                }
+            case .ended:
+                endHold(fire: !movedPastThreshold)
+            case .cancelled, .failed:
+                endHold(fire: false)
+            default:
+                break
+            }
+        }
+
+        private func endHold(fire: Bool) {
+            guard holdActive else { return }
+            holdActive = false
+            holdStart = nil
+            for pan in frozenPans { pan.isEnabled = true }
+            frozenPans = []
+            gate?.holdEnded()
+            if fire { held?() }
+        }
+
+        /// While the tray is being held, no ancestor scroll view (the tray's
+        /// own strip, the page stack) may also pan under the same finger.
+        /// Restored on release, cancellation and dismantling alike.
+        private func freezeScrollPans() {
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView, scroll.panGestureRecognizer.isEnabled {
+                    scroll.panGestureRecognizer.isEnabled = false
+                    frozenPans.append(scroll.panGestureRecognizer)
+                }
+                ancestor = view.superview
+            }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -203,8 +298,8 @@ struct TrayIconStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .labelStyle(.iconOnly)
-                .font(glyphSize.map { .system(size: $0, weight: .semibold) } ?? .body.weight(.medium))
-                .imageScale(glyphSize == nil ? .large : .medium)
+                .font(glyphSize.map { .system(size: $0, weight: .semibold) } ?? .subheadline.weight(.medium))
+                .imageScale(.medium)
                 .foregroundStyle(mustard ? Color.onMustard : Color.ink)
                 .opacity(isEnabled ? 1 : 0.35)
                 .frame(width: ToolSwatch.side, height: ToolSwatch.side)

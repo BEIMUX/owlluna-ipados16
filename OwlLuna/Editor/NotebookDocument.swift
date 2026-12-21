@@ -534,7 +534,15 @@ final class NotebookDocument: ObservableObject {
     /// and otherwise uses the notebook's defaults.
     func newPage(after index: Int?, template: PaperTemplate? = nil) -> NotebookPage {
         var page = manifest.defaults.newPage()
-        if let index, manifest.pages.indices.contains(index), !manifest.pages[index].isBoard,
+        // The reader's page default: a custom size, or a named size turned landscape.
+        if let custom = owlCustomDefaultSize {
+            page.size = custom
+        } else if owlDefaultLandscape, page.size.width < page.size.height {
+            page.size = CGSize(width: page.size.height, height: page.size.width)
+        }
+        // An explicitly set page default wins over matching the page before it.
+        let explicitDefault = manifest.defaults.extra["owlDefaultSet"]?.boolValue == true
+        if !explicitDefault, let index, manifest.pages.indices.contains(index), !manifest.pages[index].isBoard,
            manifest.pages[index].template != nil || manifest.pages[index].notebookPaper != nil {
             let anchor = manifest.pages[index]
             page.size = anchor.size
@@ -1038,5 +1046,54 @@ final class NotebookDocument: ObservableObject {
     func collectGarbage() async {
         guard !hasUnsavedChanges, !isReadOnly, !isSetAside else { return }
         await package.collectGarbage(keeping: manifest)
+    }
+}
+
+// MARK: - Page style defaults (ZoomNotes Page Settings)
+
+extension NotebookDocument {
+    /// Set as page default: new pages take this page's template, colour and size.
+    /// A custom size rides in the defaults' extra keys, older builds keep it.
+    func setPageDefault(from page: NotebookPage) {
+        guard !isReadOnly, let template = page.template else { return }
+        manifest.defaults.templateRaw = template.rawValue
+        manifest.defaults.paperColorRaw = page.paperColorRaw
+        manifest.defaults.paper = nil
+        manifest.defaults.extra["owlDefaultSet"] = .bool(true)
+        if let match = PageSize.matching(page.size) {
+            manifest.defaults.pageSizeRaw = match.size.rawValue
+            manifest.defaults.extra["owlCustomSize"] = nil
+            manifest.defaults.extra["owlLandscape"] = match.landscape ? .bool(true) : nil
+        } else {
+            manifest.defaults.extra["owlCustomSize"] = .array([
+                .number(Double(page.size.width)), .number(Double(page.size.height)),
+            ])
+            manifest.defaults.extra["owlLandscape"] = nil
+        }
+        structureChanged()
+    }
+
+    /// The custom default size, when the reader set one.
+    var owlCustomDefaultSize: CGSize? {
+        guard let values = manifest.defaults.extra["owlCustomSize"]?.arrayValue?
+            .compactMap(\.doubleValue), values.count == 2,
+              values.allSatisfy({ $0.isFinite && $0 >= 100 }) else { return nil }
+        return CGSize(width: values[0], height: values[1])
+    }
+
+    var owlDefaultLandscape: Bool {
+        manifest.defaults.extra["owlLandscape"]?.boolValue == true
+    }
+
+    /// One page-style setting on a page (texture, line spacing, margins…),
+    /// stored in the page's extra keys as one undo step.
+    func setPageStyleValue(_ value: JSONValue?, key: String, forPage pageID: UUID) {
+        updatePage(pageID, actionName: String(localized: "页面样式")) { page in
+            page.extra[key] = value
+        }
+    }
+
+    func pageStyleValue(key: String, forPage pageID: UUID) -> JSONValue? {
+        pages.first { $0.id == pageID }?.extra[key]
     }
 }

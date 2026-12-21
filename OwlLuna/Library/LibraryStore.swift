@@ -176,22 +176,29 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    /// A ZoomNotes export brought in: a PDF (its links stay tappable), an HTML export package, or a zip
-    /// holding either — ZoomNotes archives several documents as a zip of PDFs, each becoming a notebook.
-    /// A zip of loose pictures, videos and recordings becomes one notebook of them. Returns the notebooks made.
+    /// A ZoomNotes export brought in: its own ZND (recovered by container sniffing — see
+    /// `OwlZNDImport`), a PDF (links read, including the shapes PDFKit misses), an SVG page, an
+    /// HTML export package, or a zip holding any of those — ZoomNotes archives several documents
+    /// as a zip of ZNDs or PDFs, each becoming a notebook. A zip holding a PDF together with loose
+    /// pictures, videos and recordings merges them: the media is attached back onto the PDF's
+    /// pages. A zip of loose media alone becomes one notebook of them. Returns the notebooks made.
     @discardableResult
     func importZoomNotes(from url: URL, folder: FolderRecord?, password: PDFImport.Password? = nil,
                          progress: PDFImport.Progress? = nil) async throws -> [UUID] {
         switch url.pathExtension.lowercased() {
         case "pdf":
-            return [try await importPDF(from: url, folder: folder, password: password, progress: progress)]
+            return [try await importPDFDocument(from: url, media: [], base: url.deletingLastPathComponent(),
+                                                files: [], folder: folder, password: password, progress: progress)]
         case "html", "htm":
             return [try await importHTML(from: url, base: url.deletingLastPathComponent(), files: [],
                                          folder: folder, progress: progress)]
         case "zip":
-            return try await importZip(from: url, folder: folder, password: password, progress: progress)
+            return try await importZip(from: url, folder: folder, password: password, progress: progress, depth: 0)
         case "znd":
-            throw ZoomNotesImportError.znd
+            return try await importZND(from: url, folder: folder, password: password, progress: progress, depth: 0)
+        case "svg":
+            return [try await importSVG(from: url, base: url.deletingLastPathComponent(), files: [],
+                                        folder: folder, progress: progress)]
         default:
             throw ZoomNotesImportError.unsupportedFile(url.lastPathComponent)
         }
@@ -205,8 +212,74 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private func importSVG(from url: URL, base: URL, files: [String], folder: FolderRecord?,
+                           progress: PDFImport.Progress?) async throws -> UUID {
+        try await importPages(folder: folder) { package in
+            let builder = ZoomNotesNotebookBuilder(package: package, base: base, files: files, progress: progress)
+            return try await builder.build(svgAt: url, fallbackTitle: url.deletingPathExtension().lastPathComponent)
+        }
+    }
+
+    /// A PDF as a notebook, its links supplemented with the shapes PDFKit does not surface, and
+    /// any loose media from the same package attached back onto its pages.
+    private func importPDFDocument(from url: URL, media: [String], base: URL, files: [String],
+                                   folder: FolderRecord?, password: PDFImport.Password?,
+                                   progress: PDFImport.Progress?) async throws -> UUID {
+        try await importPages(folder: folder) { package in
+            let file = try await package.importAsset(from: url, ext: "pdf")
+            var pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
+            OwlPDFLinkSupplement.supplement(pages: &pages, pdfURL: package.assetURL(file), file: file)
+            let title = url.deletingPathExtension().lastPathComponent
+            guard !media.isEmpty else { return BroughtNotebook(title: title, pages: pages) }
+            let builder = ZoomNotesNotebookBuilder(package: package, base: base, files: files, progress: progress)
+            return try await builder.build(pdfPages: pages, title: title, media: media)
+        }
+    }
+
+    /// A `.znd`: a zip container goes through the zip path (its PDFs, HTML, nested `.znd` files
+    /// and media merged as there); any other container is recovered by `OwlZNDImport`, and whole
+    /// documents lifted out of it are imported as notebooks of their own beside the recovered one.
+    private func importZND(from url: URL, folder: FolderRecord?, password: PDFImport.Password?,
+                           progress: PDFImport.Progress?, depth: Int) async throws -> [UUID] {
+        guard depth <= 3 else { throw ZoomNotesImportError.zndUnrecoverable("嵌套层数过深") }
+        if OwlZNDImport.sniff(url) == .zip {
+            return try await importZip(from: url, folder: folder, password: password, progress: progress, depth: depth)
+        }
+        let title = url.deletingPathExtension().lastPathComponent
+        let recovered = try await Task.detached(priority: .userInitiated) {
+            try OwlZNDImport.recover(from: url, title: title)
+        }.value
+        defer { try? FileManager.default.removeItem(at: recovered.staging) }
+        var made: [UUID] = []
+        var firstFailure: (any Error)?
+        do {
+            made.append(try await importPages(folder: folder) { package in
+                let builder = ZoomNotesNotebookBuilder(package: package, base: recovered.staging,
+                                                       files: recovered.files, progress: progress)
+                return try await builder.build(recovered.document, title: recovered.title)
+            })
+        } catch { firstFailure = error }
+        for pdf in recovered.pdfs {
+            do {
+                made.append(try await importPDFDocument(from: pdf, media: [], base: recovered.staging,
+                                                        files: recovered.files, folder: folder,
+                                                        password: password, progress: progress))
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        for zip in recovered.zips {
+            do {
+                made += try await importZip(from: zip, folder: folder, password: password,
+                                            progress: progress, depth: depth + 1)
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        if made.isEmpty, let firstFailure { throw firstFailure }
+        progress?(1)
+        return made
+    }
+
     private func importZip(from url: URL, folder: FolderRecord?, password: PDFImport.Password?,
-                           progress: PDFImport.Progress?) async throws -> [UUID] {
+                           progress: PDFImport.Progress?, depth: Int) async throws -> [UUID] {
+        guard depth <= 3 else { throw ZoomNotesImportError.zndUnrecoverable("嵌套层数过深") }
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "ZoomNotesImport-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -222,17 +295,53 @@ final class LibraryStore: ObservableObject {
         }
         let htmls = withExtension(["html", "htm"])
         let pdfs = withExtension(["pdf"])
-        let media = withExtension(["png", "jpg", "jpeg", "gif", "heic", "heif", "webp",
+        let znds = withExtension(["znd"])
+        let svgs = withExtension(["svg"])
+        let media = withExtension(["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff",
                                    "mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"])
-        guard !htmls.isEmpty || !pdfs.isEmpty || !media.isEmpty else {
-            if !withExtension(["znd"]).isEmpty { throw ZoomNotesImportError.znd }
-            throw ZoomNotesImportError.emptyPackage
+        if htmls.isEmpty, pdfs.isEmpty, znds.isEmpty, svgs.isEmpty, media.isEmpty {
+            // A zip-container `.znd` may hold only its own parts — a plist, a database, unnamed
+            // blobs. Recover each part the same way a bare `.znd` is recovered.
+            var made: [UUID] = []
+            var firstFailure: (any Error)?
+            for relative in sorted {
+                do {
+                    made += try await importZND(from: directory.appending(path: relative), folder: folder,
+                                                password: password, progress: progress, depth: depth + 1)
+                } catch { if firstFailure == nil { firstFailure = error } }
+            }
+            if made.isEmpty {
+                if let firstFailure { throw firstFailure }
+                throw ZoomNotesImportError.emptyPackage
+            }
+            progress?(1)
+            return made
+        }
+        // Loose media beside a PDF is that document's media, attached back onto its pages: all of
+        // it when there is one PDF, by matching name stem when there are several, and whatever
+        // matches nothing becomes a media notebook of its own rather than being dropped. Beside
+        // HTML or SVG it is those pages' referenced assets, resolved by name during their import.
+        var mediaByPDF: [String: [String]] = [:]
+        var looseMedia: [String] = []
+        if pdfs.count == 1 {
+            mediaByPDF[pdfs[0]] = media
+        } else if !pdfs.isEmpty {
+            for file in media {
+                let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+                let owner = pdfs.first { pdf in
+                    let pdfStem = ((pdf as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+                    return stem.hasPrefix(pdfStem) || pdfStem.hasPrefix(stem)
+                }
+                if let owner { mediaByPDF[owner, default: []].append(file) } else { looseMedia.append(file) }
+            }
+        } else if htmls.isEmpty, svgs.isEmpty {
+            looseMedia = media
         }
         // Each document in the archive comes in on its own; one that fails doesn't stop the rest,
         // and is only reported when nothing at all came in.
         var made: [UUID] = []
         var firstFailure: (any Error)?
-        let jobs = htmls.count + pdfs.count + (htmls.isEmpty && pdfs.isEmpty ? 1 : 0)
+        let jobs = htmls.count + pdfs.count + znds.count + svgs.count + (looseMedia.isEmpty ? 0 : 1)
         var job = 0
         func share() -> PDFImport.Progress? {
             let start = 0.3 + 0.7 * Double(job) / Double(max(jobs, 1))
@@ -248,17 +357,32 @@ final class LibraryStore: ObservableObject {
         }
         for relative in pdfs {
             do {
-                made.append(try await importPDF(from: directory.appending(path: relative), folder: folder,
-                                                password: password, progress: share()))
+                made.append(try await importPDFDocument(from: directory.appending(path: relative),
+                                                        media: mediaByPDF[relative] ?? [], base: directory,
+                                                        files: files, folder: folder, password: password,
+                                                        progress: share()))
             } catch { if firstFailure == nil { firstFailure = error } }
         }
-        if htmls.isEmpty, pdfs.isEmpty {
-            let title = url.deletingPathExtension().lastPathComponent
+        for relative in znds {
+            do {
+                made += try await importZND(from: directory.appending(path: relative), folder: folder,
+                                            password: password, progress: share(), depth: depth + 1)
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        for relative in svgs {
+            do {
+                made.append(try await importSVG(from: directory.appending(path: relative), base: directory,
+                                                files: files, folder: folder, progress: share()))
+            } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        if !looseMedia.isEmpty {
+            let stem = url.deletingPathExtension().lastPathComponent
+            let title = pdfs.isEmpty ? stem : stem + " · 媒体"
             let part = share()
             do {
                 made.append(try await importPages(folder: folder) { package in
                     let builder = ZoomNotesNotebookBuilder(package: package, base: directory, files: files, progress: part)
-                    return try await builder.build(media: media, title: title)
+                    return try await builder.build(media: looseMedia, title: title)
                 })
             } catch { if firstFailure == nil { firstFailure = error } }
         }

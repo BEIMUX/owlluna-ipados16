@@ -219,11 +219,12 @@ struct OwlPaletteEditor: View {
     }
 }
 
-// MARK: - ZoomNotes-style colour palette （竖排色板）
+// MARK: - Colour band （横向色带）
 
-/// The colour selector as ZoomNotes lays it out: a saved-colours strip, the palette as a vertical list
-/// (long-press a swatch and drag to reorder it, drag it out to the right to remove it), an eyedropper
-/// that samples the page, and a detail section with RGB / HSV / mixer and numeric entry.
+/// Every colour of every palette at once, as one band of tiles wrapping onto
+/// as many rows as it needs: no entering a palette to see its colours, no
+/// name under each tile. Management — switching, creating, reordering and
+/// removing swatches, RGB / HSV / mixer detail — lives behind 编辑.
 /// Applying a colour is the caller's work; this view only chooses.
 struct OwlColourPaletteView: View {
     /// The built-in swatches, shown while no custom palette is chosen.
@@ -237,6 +238,7 @@ struct OwlColourPaletteView: View {
 
     @ObservedObject private var store = OwlPenPalettes.shared
     @State private var draft: OwlPaletteDraft?
+    @State private var editing = false
     @State private var detail = false
     @State private var detailMode = DetailMode.rgb
     @State private var dragTint: UInt32?
@@ -251,20 +253,64 @@ struct OwlColourPaletteView: View {
 
     private var swatches: [UInt32] { store.selection.swatches(fallback: fallback) }
 
+    /// All palettes' colours flattened into the one band, first occurrence
+    /// wins so a colour kept in two palettes shows once.
+    private var bandColours: [UInt32] {
+        var seen = Set<UInt32>()
+        var colours: [UInt32] = []
+        for tint in fallback + store.selection.custom.flatMap(\.swatches) where seen.insert(tint).inserted {
+            colours.append(tint)
+        }
+        return colours
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
-            OwlPaletteControls(store: store, currentSwatches: fallback, draft: $draft)
-            if let draft {
-                OwlPaletteEditor(draft: draft, store: store) { self.draft = nil }
-                    .id(draft.id)
-            }
             headerRow
+            if editing {
+                OwlPaletteControls(store: store, currentSwatches: fallback, draft: $draft)
+                if let draft {
+                    OwlPaletteEditor(draft: draft, store: store) { self.draft = nil }
+                        .id(draft.id)
+                }
+            }
             if !store.savedColours.isEmpty { savedStrip }
-            swatchList
-            if detail { detailSection }
+            if editing {
+                Text("正在编辑「\(store.selection.active?.name ?? "默认色盘")」：长按拖动排序，拖出右侧移除。")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+                swatchList
+                if detail { detailSection }
+            } else {
+                colourBand
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("颜色"))
+    }
+
+    /// The band itself: every colour a tile, all visible, tap to use.
+    private var colourBand: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 30), spacing: 6)], spacing: 6) {
+            ForEach(bandColours, id: \.self) { tint in
+                Button { apply(tint) } label: {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(InkStyle.shown(tint, light: light))
+                        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.ink.opacity(scheme == .dark ? 0.45 : 0.25), lineWidth: 1) }
+                        .overlay {
+                            if tint == current {
+                                Image(systemName: "checkmark").font(.caption.weight(.bold))
+                                    .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                            }
+                        }
+                        .frame(height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("\(ToolPreset.colorName(tint, light: light)) \(OwlPenPaletteSelection.hex(tint))"))
+                .accessibilityAddTraits(tint == current ? .isSelected : [])
+            }
+        }
+        .accessibilityIdentifier("editor.tools.colour.band")
     }
 
     /// Eyedropper, keep-current and the detail disclosure, as one row of the selector.
@@ -288,18 +334,32 @@ struct OwlColourPaletteView: View {
             }
             .accessibilityIdentifier("editor.tools.colour.keep")
             Spacer(minLength: 0)
-            Button { detail.toggle() } label: {
-                HStack(spacing: Space.x1) {
-                    Text("颜色详情")
-                    Image(systemName: detail ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
+            if editing {
+                Button { detail.toggle() } label: {
+                    HStack(spacing: Space.x1) {
+                        Text("颜色详情")
+                        Image(systemName: detail ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .frame(minHeight: 44).padding(.horizontal, Space.x2)
+                    .background(Color.well, in: RoundedRectangle.plate)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 44).padding(.horizontal, Space.x2)
-                .background(Color.well, in: RoundedRectangle.plate)
-                .contentShape(Rectangle())
+                .accessibilityIdentifier("editor.tools.colour.detail")
+                .accessibilityAddTraits(detail ? .isSelected : [])
             }
-            .accessibilityIdentifier("editor.tools.colour.detail")
-            .accessibilityAddTraits(detail ? .isSelected : [])
+            Button {
+                editing.toggle()
+                if !editing { draft = nil; detail = false }
+            } label: {
+                Text(editing ? "完成" : "编辑")
+                    .fontWeight(editing ? .semibold : .regular)
+                    .frame(minHeight: 44).padding(.horizontal, Space.x2)
+                    .background(Color.well, in: RoundedRectangle.plate)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("editor.tools.colour.edit")
+            .accessibilityHint(Text(editing ? "回到颜色带" : "管理色盘、排序颜色、RGB 与 HSV"))
         }
         .font(.subheadline)
         .buttonStyle(.plain)
@@ -330,9 +390,11 @@ struct OwlColourPaletteView: View {
                         .accessibilityLabel(Text(OwlPenPaletteSelection.hex(tint)))
                         .accessibilityAddTraits(tint == current ? .isSelected : [])
                         .contextMenu {
-                            Button { store.moveSavedColour(tint, by: -1) } label: { Label("左移", systemImage: "arrow.left") }
-                            Button { store.moveSavedColour(tint, by: 1) } label: { Label("右移", systemImage: "arrow.right") }
-                            Button(role: .destructive) { store.forgetColour(tint) } label: { Label("移除", systemImage: "trash") }
+                            if editing {
+                                Button { store.moveSavedColour(tint, by: -1) } label: { Label("左移", systemImage: "arrow.left") }
+                                Button { store.moveSavedColour(tint, by: 1) } label: { Label("右移", systemImage: "arrow.right") }
+                                Button(role: .destructive) { store.forgetColour(tint) } label: { Label("移除", systemImage: "trash") }
+                            }
                         }
                     }
                 }

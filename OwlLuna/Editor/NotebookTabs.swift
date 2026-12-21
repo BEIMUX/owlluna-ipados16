@@ -70,8 +70,8 @@ struct TabStrip: View {
         }
         .padding(.horizontal, Space.x4)
         .clearsTrafficLights()
-        .padding(.top, 2)
-        .padding(.bottom, 2)
+        // One of the three top rows, all 40 tall: no vertical padding of its own.
+        .frame(height: 40)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background { shortcuts }
         .background(Color.board)
@@ -90,9 +90,9 @@ struct TabStrip: View {
         return HStack(spacing: 0) {
             Button { close(id) } label: {
                 Image(systemName: "xmark.circle")
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(selected ? Color.ink : Color.textSecondary)
-                    .frame(width: 32, height: 40)
+                    .frame(width: 30, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -101,10 +101,10 @@ struct TabStrip: View {
             .accessibilityIdentifier("tabs.close.\(title)")
             Button { select(id) } label: {
                 Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .font(.footnote.weight(selected ? .semibold : .medium))
                     .foregroundStyle(Color.ink.opacity(selected ? 1 : 0.85))
                     .lineLimit(1)
-                    .frame(minWidth: 110, maxWidth: 220, minHeight: 44, alignment: .center)
+                    .frame(minWidth: 110, maxWidth: 220, minHeight: 36, alignment: .center)
                     .padding(.trailing, 12)
                     .contentShape(Rectangle())
             }
@@ -124,7 +124,7 @@ struct TabStrip: View {
                 Image(systemName: "ellipsis")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.textSecondary)
-                    .frame(width: 24, height: 40)
+                    .frame(width: 24, height: 36)
                     .contentShape(Rectangle())
                     .contextMenu { menu(for: id, record: record, at: index, of: count) }
                     .onDrag {
