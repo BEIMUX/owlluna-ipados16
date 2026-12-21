@@ -652,7 +652,7 @@ fileprivate struct EditorContent: View {
     }
 
     /// The editor's sheets, alerts and observers, kept apart from the layout so each stays quick to type-check.
-    private func sheets<Content: View>(_ content: Content) -> some View {
+    private func sheetsHead<Content: View>(_ content: Content) -> some View {
         content
         .sheet(item: $editingNotes) { target in PresenterNotesSheet(document: document, pageID: target.id).presentationCornerRadius(Radius.sheet).appModels() }
         .sheet(item: $readingInk) { target in
@@ -755,6 +755,14 @@ fileprivate struct EditorContent: View {
                 }
             }
         }
+    }
+
+    private func sheets<Content: View>(_ content: Content) -> some View {
+        sheetsTail(sheetsHead(content))
+    }
+
+    private func sheetsTail<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(isPresented: $showingStickers) {
             StickerDrawer { sticker in
                 session.addItem(.sticker(sticker.rawValue), size: sticker.defaultSize)
@@ -2188,6 +2196,7 @@ fileprivate struct EditorContent: View {
     private var inkBar: some View {
         let count = session.inkSelectionCount
         let objects = session.lassoObjectCount
+        let item = session.selectedItem
         let hasSelection = count + objects > 0
         // With a selection, the buttons need the room in a narrow pane and at the largest text sizes.
         let says = !hasSelection || !(isCompact || dynamicTypeSize.isAccessibilitySize)
