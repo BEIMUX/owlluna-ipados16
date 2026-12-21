@@ -164,6 +164,16 @@ enum InkLasso {
         let own = stroke.transform
         guard !change.isEven, abs(own.a * own.d - own.b * own.c) > 1e-9 else {
             result.transform = own.concatenating(change)
+            // D02 线宽跟随: the transform scales the line with the ink. With
+            // following off, point sizes are divided back by the scale so
+            // the line keeps its set width (`scaledLineWidth`).
+            let factor = hypot(change.a, change.b)
+            if change.isEven, factor > 0, abs(factor - 1) > 1e-6,
+               !OwlSelectionSettings.lineWidthFollows {
+                result.path = PKStrokePath(
+                    controlPoints: stroke.path.map { $0.withSize($0.size / factor) },
+                    creationDate: stroke.path.creationDate)
+            }
             return result
         }
         let inPath = own.concatenating(change).concatenating(own.inverted())
@@ -246,6 +256,25 @@ enum InkClipboard {
 }
 
 private extension PKStrokePoint {
+    /// The same touch of the nib at another breadth.
+    func withSize(_ newSize: CGSize) -> PKStrokePoint {
+        #if OWL_SDK27
+        if #available(iOS 27.0, *) {
+            return PKStrokePoint(location: location, timeOffset: timeOffset, size: newSize, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude,
+                                 secondaryScale: secondaryScale, threshold: threshold, lateralJitter: lateralJitter)
+        }
+        #endif
+        if #available(iOS 26.0, *) {
+            return PKStrokePoint(location: location, timeOffset: timeOffset, size: newSize, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude,
+                                 secondaryScale: secondaryScale, threshold: threshold)
+        }
+        if #available(iOS 17.0, *) {
+            return PKStrokePoint(location: location, timeOffset: timeOffset, size: newSize, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude,
+                                 secondaryScale: secondaryScale)
+        }
+        return PKStrokePoint(location: location, timeOffset: timeOffset, size: newSize, opacity: opacity, force: force, azimuth: azimuth, altitude: altitude)
+    }
+
     /// The same touch of the nib at another place.
     func moved(to place: CGPoint) -> PKStrokePoint {
         #if OWL_SDK27

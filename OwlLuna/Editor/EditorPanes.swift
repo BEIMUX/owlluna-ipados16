@@ -14,6 +14,11 @@ struct EditorPanes: View {
     @State private var size = CGSize.zero
     @State private var dragOrigin: CGFloat?
     @State private var leaving: OpenNotebook?
+    /// A background tab whose save failed on close (A01): it stays on the
+    /// bar and the reader chooses retry or a copy, instead of the tab
+    /// vanishing while the document retries unseen.
+    @State private var unsavedTab: (id: UUID, title: String, reason: String)?
+    @State private var closingTab: UUID?
 
     static let dividerWidth: CGFloat = 14
     /// Narrower than this a pane's bar keeps to the essentials, and a window has no room for a second pane.
@@ -35,7 +40,7 @@ struct EditorPanes: View {
     private var showsTabs: Bool { tabRowShown && !window.hidesChrome }
 
     /// A tab can move beside the first pane wherever the title menu would offer to open a notebook there.
-    private var hasRoomBeside: Bool { window.beside == nil && sizeClass != .compact && size.width >= Self.narrowWidth && !Device.isPhone }
+    private var hasRoomBeside: Bool { window.beside == nil && sizeClass != .compact && !OwlWidthTier(width: size.width).isCompact && !Device.isPhone }
 
     var body: some View {
         // First row: the resident toolbar buttons. Second row: the
@@ -60,6 +65,20 @@ struct EditorPanes: View {
             }
             .presentationCornerRadius(Radius.sheet)
             .appModels()
+        }
+        .notice("未保存", isPresented: Binding(get: { unsavedTab != nil },
+                                              set: { if !$0 { unsavedTab = nil } }),
+                message: Text("「\(unsavedTab?.title ?? "")」还没保存上：\(unsavedTab?.reason ?? "")。标签还留着，可以重试保存，或另存一份副本再关。")) {
+            Button("留在原页", role: .cancel) { unsavedTab = nil }
+            Button("重试保存") {
+                if let tab = unsavedTab { unsavedTab = nil; closeTab(tab.id) }
+            }
+            Button("另存副本后关闭") {
+                if let tab = unsavedTab {
+                    unsavedTab = nil
+                    saveCopyAndClose(tab.id)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .owlLunaSelectTab)) { note in
             guard let id = note.object as? UUID, id != window.beside?.id, !window.isLeaving else { return }
@@ -87,8 +106,15 @@ struct EditorPanes: View {
                 EditorScreen(notebookID: beside.id, initialPageID: beside.pageID, sceneID: sceneID) {
                     window.beside = nil
                     window.active = self.current.id
+                    // The same notebook beside itself (B06) shares one
+                    // document; closing the second pane must not
+                    // unregister the first pane's document.
+                    if beside.id == self.current.id,
+                       let document = window.documents[beside.id] {
+                        DocumentRegistry.shared.register(document, scene: sceneID)
+                    }
                 }
-                .id(beside.id)
+                .id("\(beside.id.uuidString)-beside")
                 .environment(\.editorPane, .secondary)
                 .environment(\.editorPaneWidth, size == .zero ? nil : split && !stacked ? size.width - Self.dividerWidth - length : size.width)
             }
@@ -111,6 +137,25 @@ struct EditorPanes: View {
             window.letGoOfTabsOpenElsewhere()
             window.closing = window.tabs.count > 1 ? .tab : .library
             NotificationCenter.default.post(name: .owlLunaCloseEditor, object: id)
+        } else if let document = window.documents[id] {
+            // 脏文档先持久化再释放 (A01): the tab leaves the bar only
+            // once its document is on disk. A failed save keeps the tab
+            // and asks — 未保存，重试或另存副本 — rather than closing
+            // silently into a background retry nobody sees.
+            guard closingTab != id else { return }
+            closingTab = id
+            Task {
+                await document.finishPendingWork()
+                if await document.flush() {
+                    closingTab = nil
+                    window.removeTab(id)
+                    putAway(window.release(id).map { [$0] } ?? [])
+                } else {
+                    closingTab = nil
+                    unsavedTab = (id, document.title,
+                                  document.saveFailureReason ?? String(localized: "the save didn't finish"))
+                }
+            }
         } else {
             window.removeTab(id)
             putAway(window.release(id).map { [$0] } ?? [])
@@ -159,6 +204,18 @@ struct EditorPanes: View {
         window.removeTab(id)
         window.beside = OpenNotebook(id: id)
         window.active = id
+    }
+
+    /// 另存副本： duplicate the notebook as it stands on disk, then close
+    /// the tab keeping the unsaved document retrying in the background —
+    /// nothing the reader wrote is dropped either way.
+    private func saveCopyAndClose(_ id: UUID) {
+        guard let record = store.record(id) else { return }
+        Task {
+            _ = try? await store.duplicate(record)
+            window.removeTab(id)
+            putAway(window.release(id).map { [$0] } ?? [])
+        }
     }
 
     private func putAway(_ documents: [NotebookDocument]) {
@@ -235,6 +292,12 @@ struct EditorPanes: View {
     /// The first notebook only closes once the one beside it has saved and closed.
     private func closeBeside() async -> Bool {
         guard let beside = window.beside else { return true }
+        // The same notebook beside itself shares the primary document:
+        // posting close for its ID would close the primary pane too.
+        if beside.id == current.id {
+            window.beside = nil
+            return true
+        }
         NotificationCenter.default.post(name: .owlLunaCloseEditor, object: beside.id)
         for _ in 0..<100 where window.beside != nil { try? await Task.sleep(for: .milliseconds(100)) }
         return window.beside == nil

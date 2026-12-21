@@ -41,6 +41,18 @@ extension PageLink {
 @MainActor
 final class OwlNotebookVideo: ObservableObject {
     let playback = OwlVideoPlayback()
+    /// J05/J09: buttons light from measured session capability only.
+    var capabilities: OwlMediaCapabilities {
+        guard let source = currentSource, playback.isOpen else { return .none }
+        let kind: OwlMediaSourceKind = source.isWebCard == true ? .webPage
+            : source.isBilibili ? .bilibili
+            : source.isYouTube ? .youtube : .localFile
+        return OwlMediaCapabilityEngine.capabilities(for: OwlMediaSessionState(
+            kind: kind, playerReady: playback.ready,
+            localCopyComplete: kind == .localFile,
+            progressCallback: playback.ready && kind == .bilibili,
+            embedErrorCode: playback.embedRestricted ? 101 : nil))
+    }
     @Published private(set) var sourceID: UUID?
     @Published private(set) var currentSource: OwlVideoSource?
     @Published private(set) var episode: Int?
@@ -56,6 +68,12 @@ final class OwlNotebookVideo: ObservableObject {
     /// True fullscreen: the editor presents the player over everything.
     @Published var fullscreen = false
 
+    /// F06 落点: screenshots land at the next drop point when one is
+    /// armed (long-press blank -> 设为截图落点), else in the current
+    /// viewport when `placeInViewport` is on, else appended below
+    /// the page's existing content as before.
+    @Published var nextDropPoint: (pageID: UUID, point: CGPoint)?
+    @Published var placeInViewport = false
     private var cancellables: Set<AnyCancellable> = []
     private var fetchedYouTubeTitleFor: String?
 
@@ -125,6 +143,8 @@ final class OwlNotebookVideo: ObservableObject {
         let selected = requested ?? source.initialEpisode
         let target: OwlPlaybackTarget
         switch source.location {
+        case .direct(let url) where source.isWebCard == true:
+            target = .web(url)
         case .local:
             guard let url = source.url(in: document.package.assetsDirectory) else {
                 issue = "这个视频链接无法打开。"
@@ -158,8 +178,10 @@ final class OwlNotebookVideo: ObservableObject {
         let resume = (time == nil && !startAtLinkOffset)
             ? Self.resumePoint(sourceID: source.id, episode: target.episode) : nil
         let start = time ?? (startAtLinkOffset ? source.initialSeconds : resume?.seconds)
+        playback.presentation = .floating
         playback.open(target: target, title: source.displayTitle, at: start,
                       initialRate: resume?.rate)
+        wireCaptions(source: source, document: document)
         if fetchMetadata, needsMetadata(source) {
             Task { await self.fetchMetadata(for: source, document: document) }
         }
@@ -220,12 +242,93 @@ final class OwlNotebookVideo: ObservableObject {
     /// Plays a local video object placed on a page, in the floating player. The library source is reused when
     /// it is still there; if it was deleted from the video list, the object still carries the movie's file, so
     /// the source is put back (same id) rather than the tap doing nothing.
+    /// F07: load the source's imported caption file (if any) and let
+    /// the player's 字幕 panel import a new SRT/VTT into the package.
+    private func wireCaptions(source: OwlVideoSource, document: NotebookDocument) {
+        if let file = source.captionFilename {
+            let url = document.package.assetURL(file)
+            if let data = try? Data(contentsOf: url),
+               let timeline = OwlCaptionFile.parse(
+                   data, name: source.captionName ?? file) {
+                playback.setLocalCaptions(timeline)
+            }
+        }
+        playback.prepareEmbeddedCaptions()
+        let sourceID = source.id
+        playback.onCaptionImported = { [weak self] url in
+            guard let self else { return }
+            Task { await self.importCaptionFile(url, sourceID: sourceID,
+                                                document: document) }
+        }
+    }
+
+    func importCaptionFile(_ url: URL, sourceID: UUID,
+                           document: NotebookDocument) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ext = url.pathExtension.lowercased()
+        guard OwlCaptionFile.extensions.contains(ext),
+              let data = try? Data(contentsOf: url),
+              let timeline = OwlCaptionFile.parse(
+                  data, name: url.deletingPathExtension().lastPathComponent)
+        else {
+            issue = "这个字幕文件读不了。请选择 SRT 或 VTT 字幕文件。"
+            return
+        }
+        do {
+            let file = try await document.package.writeAsset(data, ext: ext)
+            _ = change(document) { library in
+                if let index = library.sources.firstIndex(
+                    where: { $0.id == sourceID }) {
+                    library.sources[index].captionFilename = file
+                    library.sources[index].captionName = timeline.name
+                }
+            }
+            if self.sourceID == sourceID {
+                playback.setLocalCaptions(timeline)
+                issue = "字幕已导入（\(timeline.count) 条），截图带字幕可在「字幕」面板开关。"
+            }
+        } catch {
+            issue = "字幕文件没能存进笔记：\(error.localizedDescription)"
+        }
+    }
+
+    /// F09 网页课程卡 edits: title / note / hand-typed time stay on
+    /// the card even when the site cannot be embedded or read.
+    func updateWebCard(_ source: OwlVideoSource, title: String,
+                       note: String, manualText: String,
+                       document: NotebookDocument) {
+        let manual = manualText.trimmingCharacters(in: .whitespaces).isEmpty
+            ? nil : OwlVideoTime.parseManualTime(manualText)
+        if !manualText.trimmingCharacters(in: .whitespaces).isEmpty,
+           manual == nil {
+            issue = "手工时间格式不对。请按 03:21.800 或 3:21 输入。"
+            return
+        }
+        _ = change(document) { library in
+            if let index = library.sources.firstIndex(
+                where: { $0.id == source.id }) {
+                let name = title.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty {
+                    library.sources[index].title = String(name.prefix(256))
+                    library.sources[index].customTitle = true
+                }
+                let noteText = note.trimmingCharacters(in: .whitespaces)
+                library.sources[index].webNote =
+                    noteText.isEmpty ? nil : String(noteText.prefix(1000))
+                library.sources[index].manualMilliseconds = manual
+            }
+        }
+    }
+
     func openLocalVideo(_ item: PageItem, document: NotebookDocument) {
         guard let file = item.localVideoFile else { return }
         let library = document.manifest.owlVideoLibrary
         if let source = library?.sources.first(where: { $0.id == item.localVideoSourceID })
             ?? library?.sources.first(where: { if case .local(let name) = $0.location { return name == file }; return false }) {
             open(source, document: document)
+            // F05 点封面就地播放;顶区「弹出」变浮窗,关闭回封面。
+            playback.presentation = .inline
             return
         }
         let source = OwlVideoSource(id: item.localVideoSourceID ?? UUID(),
@@ -233,6 +336,7 @@ final class OwlNotebookVideo: ObservableObject {
                                     location: .local(filename: file), customTitle: true)
         _ = change(document) { $0.sources.append(source) }
         open(source, document: document)
+        playback.presentation = .inline
     }
 
     // MARK: Metadata (real title + full part list)
@@ -418,6 +522,9 @@ final class OwlNotebookVideo: ObservableObject {
             }
             guard change(document, { $0.sources.append(source) }) else { return }
             open(source, document: document, fetchMetadata: false, startAtLinkOffset: true)
+            if source.isWebCard == true {
+                issue = "已保存为网页课程卡。这个站点没有可靠的进度接口，时间点请手工输入（长按记时间点）；卡片、备注和笔记离线都在。"
+            }
             if let metadataNote {
                 metadataError = metadataNote
                 issue = "视频已添加并开始播放，但\(metadataNote)分集列表可以稍后点「分集」重试获取。"
@@ -482,6 +589,51 @@ final class OwlNotebookVideo: ObservableObject {
                 filename: filename, title: incoming.deletingPathExtension().lastPathComponent)
             guard change(document, { $0.sources.append(source) }) else { return }
             open(source, document: document)
+        } catch {
+            issue = "导入视频失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// F01 文件来源的视频落当前页: same poster-object placement as
+    /// a Photos movie, page frozen at selection time.
+    func importFileOnPage(_ incoming: URL, pageID: UUID,
+                          session: EditorSession) async {
+        let document = session.document
+        guard !document.isReadOnly, document.index(of: pageID) != nil else {
+            issue = "这页已关闭或不可编辑，没有导入视频。"
+            return
+        }
+        let ext = incoming.pathExtension.lowercased()
+        guard ["mp4", "mov", "m4v"].contains(ext) else {
+            issue = "请选择 MP4、MOV 或 M4V 视频。"
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            let asset = AVURLAsset(url: incoming)
+            let duration = try? await asset.load(.duration).seconds
+            let poster = await Self.posterFrame(of: asset, duration: duration)
+            let file = try await document.package.importAsset(
+                from: incoming, ext: ext)
+            let source = try OwlVideoSource.local(
+                filename: file,
+                title: incoming.deletingPathExtension().lastPathComponent)
+            guard document.index(of: pageID) != nil,
+                  change(document, { $0.sources.append(source) }) else {
+                issue = "原页面已不可写，没有导入视频。"
+                return
+            }
+            let placed = (try? await session.addLocalVideoItem(
+                poster: poster, videoFile: file, sourceID: source.id,
+                title: source.displayTitle, duration: duration,
+                pageID: pageID)) ?? false
+            if !placed {
+                _ = change(document) {
+                    $0.sources.removeAll { $0.id == source.id }
+                }
+                issue = "未能在原页面插入视频。"
+            }
         } catch {
             issue = "导入视频失败：\(error.localizedDescription)"
         }
@@ -607,10 +759,11 @@ final class OwlNotebookVideo: ObservableObject {
         let selected = episode
         // F07: while a seek is still landing, marking is disabled —
         // the target is not yet the picture on screen.
-        guard !playback.isSeeking else {
-            issue = "正在定位到目标时间，等画面跳转完成后再记时间点。"
+        guard !playback.isSeeking, !playback.isScrubbing else {
+            issue = "正在拖动/定位进度，等画面跳转完成后再记时间点。"
             return
         }
+        let frozenCM = playback.immediateCMTime()
         busy = true
         defer { busy = false }
         let current: Double?
@@ -650,7 +803,8 @@ final class OwlNotebookVideo: ObservableObject {
         let placed = await placeBookmark(
             session: session, sourceID: source, episode: selected, pageID: page,
             milliseconds: OwlVideoTime.milliseconds(seconds: current),
-            frameMilliseconds: frameMilliseconds, origin: "auto", picture: picture)
+            frameMilliseconds: frameMilliseconds, origin: "auto", picture: picture,
+            cmTime: frozenCM)
         if placed, let captureFailure {
             issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
         }
@@ -688,7 +842,7 @@ final class OwlNotebookVideo: ObservableObject {
     private func placeBookmark(session: EditorSession, sourceID: UUID, episode: Int?,
                                pageID: UUID, milliseconds: Int64,
                                frameMilliseconds: Int64?, origin: String,
-                               picture: UIImage?) async -> Bool {
+                               picture: UIImage?, cmTime: CMTime? = nil) async -> Bool {
         let document = session.document
         guard document.index(of: pageID) != nil else {
             issue = "原页面已不在笔记里，没能保存这个时间点。"
@@ -700,7 +854,9 @@ final class OwlNotebookVideo: ObservableObject {
             videoID: self.sourceID == sourceID
                 ? playback.webVideoID ?? (currentSource?.hasEpisodes == false ? currentSource?.youtubeIDs?.videoID : nil)
                 : nil,
-            frameMilliseconds: frameMilliseconds, origin: origin)
+            frameMilliseconds: frameMilliseconds, origin: origin,
+            cmValue: cmTime.map { Int64($0.value) },
+            cmTimescale: cmTime.map { Int32($0.timescale) })
         guard change(document, { $0.bookmarks.append(time) }) else { return false }
         let link = PageLink.owlVideo(time.id, label: time.chipLabel)
         let placed: Bool
@@ -715,6 +871,164 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "原页面已不可写，没能保存这个时间点。"
             return false
         }
+        attachChipAndPlace(session: session, pageID: pageID, bookmarkID: time.id)
+        return true
+    }
+
+    /// F06 标签附着 + 落点: the time label sits inside the
+    /// screenshot's lower-left corner (6 pt inset), not above it;
+    /// the block then moves to the armed next-drop point or into
+    /// the current viewport when asked. One coalesced undo run with
+    /// the placement, so one undo removes the whole mark.
+    private func attachChipAndPlace(session: EditorSession, pageID: UUID,
+                                    bookmarkID: UUID) {
+        let document = session.document
+        guard let index = document.index(of: pageID) else { return }
+        let items = document.pages[index].items
+        guard let chip = items.last(where: {
+            $0.link?.owlVideoID == bookmarkID
+        }) else { return }
+        let shot = chip.owlVideoShotID.flatMap { id in
+            items.first { $0.id == id }
+        }
+        var block = shot.map {
+            CGRect(x: $0.center.x - $0.size.width / 2,
+                   y: $0.center.y - $0.size.height / 2,
+                   width: $0.size.width, height: $0.size.height)
+        } ?? CGRect(x: chip.center.x - chip.size.width / 2,
+                    y: chip.center.y - chip.size.height / 2,
+                    width: chip.size.width, height: chip.size.height)
+        // Destination origin for the block.
+        var origin = block.origin
+        if let drop = nextDropPoint, drop.pageID == pageID {
+            origin = drop.point
+            nextDropPoint = nil
+        } else if placeInViewport,
+                  let visible = session.canvas?.visibleRect(ofPage: index) {
+            origin = CGPoint(
+                x: visible.midX - block.width / 2,
+                y: visible.midY - block.height / 2)
+        }
+        let sheet = document.pages[index].sheetSize
+        origin.x = min(max(origin.x, 0), max(0, sheet.width - block.width))
+        origin.y = min(max(origin.y, 0), max(0, sheet.height - block.height))
+        let dx = origin.x - block.minX, dy = origin.y - block.minY
+        block.origin = origin
+        document.updateItems(onPage: pageID, actionName: "添加视频时间点") { items in
+            for i in items.indices {
+                if items[i].id == shot?.id {
+                    items[i].center.x += dx
+                    items[i].center.y += dy
+                } else if items[i].id == chip.id {
+                    if let shot {
+                        // Lower-left inset 6 pt; hot area grows to
+                        // 44 pt tall without moving the visual anchor
+                        // (chip art centres in its frame).
+                        let height = max(items[i].size.height, 44)
+                        items[i].size.height = height
+                        items[i].center = CGPoint(
+                            x: block.minX + 6 + items[i].size.width / 2,
+                            y: block.maxY - 6 - height / 2)
+                        _ = shot
+                    } else {
+                        items[i].center.x += dx
+                        items[i].center.y += dy
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: F06 bind existing notes to a time
+
+    /// One bound moment on a handwriting/text/image object. Several
+    /// may stack on the same object (multi time points).
+    struct TimeAnchor: Equatable {
+        var sourceID: UUID
+        var episode: Int?
+        var milliseconds: Int64
+        var origin: String
+    }
+
+    static func anchors(of item: PageItem) -> [TimeAnchor] {
+        (item.raw["owlTimeAnchors"]?.arrayValue ?? []).compactMap { value in
+            guard let object = value.objectValue,
+                  let source = object["source"]?.stringValue
+                      .flatMap(UUID.init(uuidString:)),
+                  let ms = object["ms"]?.doubleValue else { return nil }
+            return TimeAnchor(
+                sourceID: source,
+                episode: object["episode"]?.intValue,
+                milliseconds: Int64(ms),
+                origin: object["origin"]?.stringValue ?? "auto")
+        }
+    }
+
+    /// 选手写/文字/图像 -> 关联当前时间 (append; never replaces the
+    /// object's existing anchors, and unbinding keeps the object).
+    func bindCurrentTime(session: EditorSession, itemIDs: [UUID],
+                         pageID: UUID) async {
+        guard let source = sourceID, !itemIDs.isEmpty else {
+            issue = "先打开一个视频，再选要关联时间的笔记。"
+            return
+        }
+        let frozen = playback.immediateTime()
+        let current: Double?
+        if let frozen { current = frozen }
+        else { current = await playback.currentTime() }
+        guard let current, current.isFinite, current >= 0 else {
+            issue = "读不到播放器时间，可用手工输入时间点后再关联。"
+            return
+        }
+        let anchor = TimeAnchor(
+            sourceID: source, episode: episode,
+            milliseconds: OwlVideoTime.milliseconds(seconds: current),
+            origin: "auto")
+        appendAnchor(anchor, itemIDs: itemIDs, pageID: pageID,
+                     document: session.document)
+    }
+
+    func appendAnchor(_ anchor: TimeAnchor, itemIDs: [UUID],
+                      pageID: UUID, document: NotebookDocument) {
+        var entry: [String: JSONValue] = [
+            "source": .string(anchor.sourceID.uuidString),
+            "ms": .number(Double(anchor.milliseconds)),
+            "origin": .string(anchor.origin),
+        ]
+        if let episode = anchor.episode {
+            entry["episode"] = .number(Double(episode))
+        }
+        document.updateItems(onPage: pageID, actionName: "关联视频时间") { items in
+            for i in items.indices where itemIDs.contains(items[i].id) {
+                var anchors = items[i].raw["owlTimeAnchors"]?.arrayValue ?? []
+                anchors.append(.object(entry))
+                items[i].raw["owlTimeAnchors"] = .array(anchors)
+            }
+        }
+    }
+
+    /// 解除绑定保留截图/笔迹: only the anchors go.
+    func unbindAnchors(itemIDs: [UUID], pageID: UUID,
+                       document: NotebookDocument) {
+        document.updateItems(onPage: pageID, actionName: "解除时间关联") { items in
+            for i in items.indices where itemIDs.contains(items[i].id) {
+                items[i].raw["owlTimeAnchors"] = nil
+            }
+        }
+    }
+
+    /// 播放此处: one anchor jumps directly; several return the list
+    /// for the caller to present (浏览点按/书写长按共用).
+    @discardableResult
+    func playAnchor(_ anchor: TimeAnchor, document: NotebookDocument) -> Bool {
+        guard let library = document.manifest.owlVideoLibrary,
+              let source = library.sources.first(
+                  where: { $0.id == anchor.sourceID }) else {
+            issue = "这个时间点找不到原视频。视频可能已被删除，可重新关联来源。"
+            return false
+        }
+        open(source, document: document, episode: anchor.episode,
+             time: Double(anchor.milliseconds) / 1_000)
         return true
     }
 
@@ -785,10 +1099,16 @@ struct OwlNotebookVideoList: View {
     let onRename: (OwlVideoSource, String) -> Void
     let onDeleteSource: (OwlVideoSource) -> Void
     let onDeleteBookmark: (UUID) -> Void
+    /// F09 网页卡编辑 (title/note/manual time); nil hides the row.
+    var onUpdateWebCard: ((OwlVideoSource, String, String, String) -> Void)?
 
     @State private var renameTarget: OwlVideoSource?
     @State private var renameText = ""
     @State private var deleteTarget: OwlVideoSource?
+    @State private var webEditTarget: OwlVideoSource?
+    @State private var webTitle = ""
+    @State private var webNote = ""
+    @State private var webManual = ""
     @State private var copied = false
 
     private var sortedSources: [OwlVideoSource] {
@@ -815,13 +1135,13 @@ struct OwlNotebookVideoList: View {
             List {
                 if canEdit {
                     Section {
-                        Button(action: onLink) { Label("添加链接（B 站 / YouTube）", systemImage: "plus.circle") }
+                        Button(action: onLink) { Label("添加链接（B 站 / YouTube / 网页课程）", systemImage: "plus.circle") }
                         Button(action: onImport) { Label("从文件导入视频", systemImage: "folder") }
                     }
                 }
                 Section("本笔记的视频") {
                     if library.sources.isEmpty {
-                        Text("还没有视频。点上面的「添加链接」，粘贴 B 站或 YouTube 链接即可。")
+                        Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 或普通网页课程链接即可。")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(sortedSources) { source in
@@ -887,6 +1207,22 @@ struct OwlNotebookVideoList: View {
                     if let target = renameTarget { onRename(target, renameText) }
                     renameTarget = nil
                 }
+            }
+            .alert("网页课程卡", isPresented: Binding(
+                get: { webEditTarget != nil },
+                set: { if !$0 { webEditTarget = nil } })) {
+                TextField("标题", text: $webTitle)
+                TextField("备注（选填）", text: $webNote)
+                TextField("手工时间，如 03:21.800（选填）", text: $webManual)
+                Button("取消", role: .cancel) { webEditTarget = nil }
+                Button("保存") {
+                    if let target = webEditTarget {
+                        onUpdateWebCard?(target, webTitle, webNote, webManual)
+                    }
+                    webEditTarget = nil
+                }
+            } message: {
+                Text("普通网页没有可靠进度接口，时间按你填的保存；原站入口和笔记一直保留。")
             }
             .alert("删除这个视频？", isPresented: Binding(
                 get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
@@ -961,6 +1297,19 @@ struct OwlNotebookVideoList: View {
                 Button { onToggleFavorite(source) } label: {
                     Label(source.isFavorite ? "取消收藏" : "收藏",
                           systemImage: source.isFavorite ? "star.slash" : "star")
+                }
+                if source.isWebCard == true, onUpdateWebCard != nil {
+                    Button {
+                        webTitle = source.displayTitle
+                        webNote = source.webNote ?? ""
+                        webManual = source.manualMilliseconds.map {
+                            OwlVideoTime.preciseLabel(milliseconds: $0)
+                        } ?? ""
+                        webEditTarget = source
+                    } label: {
+                        Label("编辑网页卡（标题/备注/手工时间）",
+                              systemImage: "globe")
+                    }
                 }
                 Button {
                     renameText = source.displayTitle

@@ -142,6 +142,11 @@ enum OwlSymbolLibrary {
         return item
     }
 
+    /// Sync landing (H04): replace saved symbols with the merged list.
+    static func replaceSaved(_ list: [Saved], defaults: UserDefaults = .standard) {
+        store(list, defaults: defaults)
+    }
+
     private struct Stored: Codable {
         var id: UUID
         var name: String

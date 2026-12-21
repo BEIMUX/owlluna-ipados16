@@ -15,7 +15,9 @@ enum OwlTableArt {
     static func draw(_ table: OwlTable, style: OwlTableStyle = OwlTableStyle(), in ctx: CGContext, rect: CGRect) {
         guard rect.width > 4, rect.height > 4 else { return }
         let unit = rect.height / max(CGFloat(table.rows) * 36, 1)
-        let cellWidth = rect.width / CGFloat(table.cols)
+        // E03: dragged separators make uneven rows/columns; shares say how.
+        let colEdges = table.colEdges.map { rect.minX + CGFloat($0) * rect.width }
+        let rowEdges = table.rowEdges.map { rect.minY + CGFloat($0) * rect.height }
         let cellHeight = rect.height / CGFloat(table.rows)
         let line = UIColor(hexString: style.lineHex) ?? UIColor(hex: 0x1C2130)
         let fill = UIColor(hexString: style.fillHex) ?? .white
@@ -35,10 +37,11 @@ enum OwlTableArt {
         }
         func cellRect(row: Int, col: Int) -> CGRect {
             let span = merge(atRow: row, col: col)
-            return CGRect(x: rect.minX + CGFloat(col) * cellWidth,
-                          y: rect.minY + CGFloat(row) * cellHeight,
-                          width: CGFloat(span?.colSpan ?? 1) * cellWidth,
-                          height: CGFloat(span?.rowSpan ?? 1) * cellHeight)
+            let lastCol = min(col + (span?.colSpan ?? 1), table.cols)
+            let lastRow = min(row + (span?.rowSpan ?? 1), table.rows)
+            return CGRect(x: colEdges[col], y: rowEdges[row],
+                          width: colEdges[lastCol] - colEdges[col],
+                          height: rowEdges[lastRow] - rowEdges[row])
         }
 
         let plate = CGPath(roundedRect: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2),
@@ -79,23 +82,23 @@ enum OwlTableArt {
         ctx.setStrokeColor(line.cgColor)
         ctx.setLineWidth(lineWidth)
         for col in 1..<table.cols {
-            let x = rect.minX + CGFloat(col) * cellWidth
+            let x = colEdges[col]
             for row in 0..<table.rows
             where !merges.contains(where: {
                 row >= $0.row && row < $0.row + $0.rowSpan && col > $0.col && col < $0.col + $0.colSpan
             }) {
-                ctx.move(to: CGPoint(x: x, y: rect.minY + CGFloat(row) * cellHeight))
-                ctx.addLine(to: CGPoint(x: x, y: rect.minY + CGFloat(row + 1) * cellHeight))
+                ctx.move(to: CGPoint(x: x, y: rowEdges[row]))
+                ctx.addLine(to: CGPoint(x: x, y: rowEdges[row + 1]))
             }
         }
         for row in 1..<table.rows {
-            let y = rect.minY + CGFloat(row) * cellHeight
+            let y = rowEdges[row]
             for col in 0..<table.cols
             where !merges.contains(where: {
                 col >= $0.col && col < $0.col + $0.colSpan && row > $0.row && row < $0.row + $0.rowSpan
             }) {
-                ctx.move(to: CGPoint(x: rect.minX + CGFloat(col) * cellWidth, y: y))
-                ctx.addLine(to: CGPoint(x: rect.minX + CGFloat(col + 1) * cellWidth, y: y))
+                ctx.move(to: CGPoint(x: colEdges[col], y: y))
+                ctx.addLine(to: CGPoint(x: colEdges[col + 1], y: y))
             }
         }
         ctx.strokePath()
@@ -163,6 +166,24 @@ enum OwlTableArt {
 enum OwlSubpageArt {
     static let defaultSize = CGSize(width: 180, height: 240)
 
+    /// E06 content preview: the child document's first lines and page
+    /// count, registered by the editor whenever it can see the pages
+    /// (the draw call itself only carries title/resolved, so the registry
+    /// is keyed by the preview title; same-titled children share the
+    /// latest registration).
+    private static let lock = NSLock()
+    private static var previews: [String: (lines: [String], pages: Int)] = [:]
+
+    static func register(title: String, lines: [String], pages: Int) {
+        lock.lock(); defer { lock.unlock() }
+        previews[title] = (Array(lines.prefix(6)), pages)
+    }
+
+    static func preview(forTitle title: String) -> (lines: [String], pages: Int)? {
+        lock.lock(); defer { lock.unlock() }
+        return previews[title]
+    }
+
     static func draw(title: String, resolved: Bool, in ctx: CGContext, rect: CGRect) {
         guard rect.width > 8, rect.height > 8 else { return }
         let unit = rect.width / defaultSize.width
@@ -189,17 +210,37 @@ enum OwlSubpageArt {
             .withAlphaComponent(0.45).cgColor)
         ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: band))
 
-        // Ruled lines under the band: a page waiting to be written on.
-        ctx.setStrokeColor(ArtPalette.ink.withAlphaComponent(0.18).cgColor)
-        ctx.setLineWidth(max(unit, 0.5))
-        var y = rect.minY + band + 22 * unit
-        while y < rect.maxY - 14 * unit {
-            ctx.move(to: CGPoint(x: rect.minX + 14 * unit, y: y))
-            ctx.addLine(to: CGPoint(x: rect.maxX - 14 * unit, y: y))
-            y += 22 * unit
+        if let registered, !registered.lines.isEmpty {
+            // The child document's own first lines, as a real preview.
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            UIGraphicsPushContext(ctx)
+            var y = rect.minY + band + 8 * unit
+            for line in registered.lines where y < rect.maxY - 30 * unit {
+                NSAttributedString(string: line, attributes: [
+                    .font: UIFont.systemFont(ofSize: max(11 * unit, 7)),
+                    .foregroundColor: ArtPalette.ink.withAlphaComponent(0.8),
+                    .paragraphStyle: paragraph,
+                ]).draw(with: CGRect(x: rect.minX + 12 * unit, y: y,
+                                     width: max(rect.width - 24 * unit, 1), height: 16 * unit),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                y += 17 * unit
+            }
+            UIGraphicsPopContext()
+        } else {
+            // Ruled lines under the band: a page waiting to be written on.
+            ctx.setStrokeColor(ArtPalette.ink.withAlphaComponent(0.18).cgColor)
+            ctx.setLineWidth(max(unit, 0.5))
+            var y = rect.minY + band + 22 * unit
+            while y < rect.maxY - 14 * unit {
+                ctx.move(to: CGPoint(x: rect.minX + 14 * unit, y: y))
+                ctx.addLine(to: CGPoint(x: rect.maxX - 14 * unit, y: y))
+                y += 22 * unit
+            }
         }
         ctx.strokePath()
 
+        let registered = preview(forTitle: title)
         let name = title.isEmpty ? String(localized: "子页面") : title
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
@@ -208,7 +249,9 @@ enum OwlSubpageArt {
             .foregroundColor: ArtPalette.ink,
             .paragraphStyle: paragraph,
         ])
-        let hint = NSAttributedString(string: resolved ? String(localized: "双击进入") : String(localized: "子页面已删除"),
+        let hintText = !resolved ? String(localized: "子页面已删除")
+            : registered.map { "共 \($0.pages) 页 · 双击进入" } ?? String(localized: "双击进入")
+        let hint = NSAttributedString(string: hintText,
                                       attributes: [
                                         .font: UIFont.systemFont(ofSize: max(11 * unit, 7), weight: .regular),
                                         .foregroundColor: ArtPalette.ink.withAlphaComponent(0.55),

@@ -433,3 +433,55 @@ private extension View {
         }
     }
 }
+
+/// Month/week/day two-way navigation for a planner (spec G03 导航）: pick a
+/// day, land on its day page (else week, else month); duplicate dates list
+/// every candidate and remember the chosen default.
+struct OwlPlannerNav: View {
+    let pages: [NotebookPage]
+    var onOpen: (Int) -> Void
+    @State private var day = Date.now
+    @State private var defaults: [String: UUID] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                DatePicker("日期", selection: $day, displayedComponents: .date)
+                    .labelsHidden()
+                ForEach(["month", "week", "day"], id: \.self) { kind in
+                    Button(kind == "month" ? "月" : kind == "week" ? "周" : "日") {
+                        open(kind: kind)
+                    }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+                    .disabled(OwlPlanner.target(day: key, kind: kind, pages: pages, defaults: defaults) == nil)
+                }
+                Button("今天") { day = .now; open(kind: "day") }
+                    .buttonStyle(.owlLuna(.primary, compact: true))
+            }
+            let candidates = OwlPlanner.index(pages: pages)[key] ?? []
+            if candidates.count > 1 {
+                Text("这一天有 \(candidates.count) 页，选默认目标：")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                HStack(spacing: Space.x2) {
+                    ForEach(candidates, id: \.self) { index in
+                        Button("第 \(index + 1) 页\(pages[index].owlPlannerKind.map { "（\($0)）" } ?? "")") {
+                            defaults[key] = pages[index].id
+                            onOpen(index)
+                        }
+                        .buttonStyle(.owlLuna(defaults[key] == pages[index].id ? .primary : .secondary, compact: true))
+                    }
+                }
+            } else if candidates.isEmpty {
+                Text("这一天还没有页面。").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
+        .accessibilityIdentifier("planner.nav")
+    }
+
+    private var key: String { DailyJournal.dayKey(for: day) }
+    private func open(kind: String) {
+        if let index = OwlPlanner.target(day: key, kind: kind, pages: pages, defaults: defaults) {
+            onOpen(index)
+        }
+    }
+}

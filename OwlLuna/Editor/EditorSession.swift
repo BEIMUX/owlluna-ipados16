@@ -23,6 +23,11 @@ protocol EditorCanvasControlling: AnyObject {
     func select(_ selection: ItemSelection?)
     func editText()
     func finishText()
+    /// Inserts at the live editor's cursor, replacing its selection
+    /// (D07 公式插入点）. False when no text is being edited.
+    @discardableResult func insertTextAtCursor(_ text: String) -> Bool
+    /// Discards the live editor without committing (D05 取消）.
+    func cancelTextEditing()
     func textInputDidChange()
     func refreshTextEditor()
     func beginCrop()
@@ -192,6 +197,17 @@ final class EditorSession: ObservableObject {
     }
     /// Last thing an Edit Menu action wants the reader to see (a sum, a length, a size).
     @Published var owlEditNotice: String?
+    /// The live text editor's selection, reported by the canvas (D05).
+    @Published var owlTextSelectionRange: NSRange?
+    /// F: play the time anchor(s) bound to an item. The chrome owns the
+    /// video engine; returns false when the item has no anchor to play.
+    var playTimeAnchor: ((PageItem, UUID) -> Bool)?
+    /// F: a long-press on blank paper sets where the next screenshot or
+    /// time chip drops. The chrome owns the video state.
+    var setNextDropPoint: ((UUID, CGPoint) -> Void)?
+    /// F: the tapped local-video cover's frame in window points, so inline
+    /// playback can anchor on the cover instead of a corner.
+    var owlLocalVideoAnchorRect: CGRect?
     /// The colours and line widths of what the lasso has caught. The canvas keeps it; nil with nothing caught.
     @Published var inkLook: InkLook?
     /// The card open on the page for ink, on what is caught or where bare paper was tapped. The canvas opens it.
@@ -707,10 +723,11 @@ final class EditorSession: ObservableObject {
               let index = document.index(of: pageID), let canvas else { return }
         let page = document.pages[index]
         let box = TextBox(string: "")
-        let width = max(1, min(280, (page.size.width * 0.6).rounded()))
+        // D05: 220pt wide (narrower only when the paper itself is), and
+        // the tap is the box's exact top-left — no silent clamping.
+        let width = max(1, min(TextPlacement.defaultWidth, page.size.width))
         let size = CGSize(width: width, height: box.height(width: width))
-        let workspace = canvas.workspaceRect(ofPage: index) ?? CGRect(origin: .zero, size: page.size)
-        let anchor = TextPlacement.anchor(at: point, box: size, in: workspace)
+        let anchor = TextPlacement.exactAnchor(at: point)
         var draft = PageItem(content: .text(box), center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2), size: size)
         tagCurrentLayer(&draft)
         if page.isBoard, openBoard != pageID { go(to: index, animated: false) }
@@ -732,6 +749,46 @@ final class EditorSession: ObservableObject {
                              size: CGSize(width: max(item.size.width, PageItem.minimumWidth),
                                           height: max(item.size.height, 28)),
                              rotation: item.rotation)
+        tagCurrentLayer(&draft)
+        textDraft = draft
+        canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
+        canvas.editText()
+        if !isEditingText {
+            textDraft = nil
+            canvas.select(nil)
+        }
+    }
+
+    /// D06 双击空白： a text box filling the page (36pt margins), as a
+    /// draft until words are typed.
+    func beginFullPageText(onPage pageID: UUID) {
+        guard !document.isReadOnly, !isEditingText,
+              let index = document.index(of: pageID), let canvas else { return }
+        let page = document.pages[index]
+        let frame = TextPlacement.fullPageBox(page: page.sheetSize)
+        var draft = PageItem(content: .text(TextBox(string: "")),
+                             center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
+        tagCurrentLayer(&draft)
+        textDraft = draft
+        canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
+        canvas.editText()
+        if !isEditingText {
+            textDraft = nil
+            canvas.select(nil)
+        }
+    }
+
+    /// D06 两指双击： a 220pt box whose top-left is the tap, exactly.
+    func beginTextAt(_ point: CGPoint, onPage pageID: UUID) {
+        guard !document.isReadOnly, !isEditingText,
+              document.index(of: pageID) != nil, let canvas else { return }
+        let box = TextBox(string: "")
+        let width = TextPlacement.defaultWidth
+        let size = CGSize(width: width, height: box.height(width: width))
+        let anchor = TextPlacement.exactAnchor(at: point)
+        var draft = PageItem(content: .text(box),
+                             center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2),
+                             size: size)
         tagCurrentLayer(&draft)
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
@@ -783,7 +840,14 @@ final class EditorSession: ObservableObject {
                  actionName: String = String(localized: "Add to Page"), source: String? = nil,
                  configure: (inout PageItem) -> Void = { _ in }) {
         let index = index ?? currentPage
-        guard !document.isReadOnly, document.pages.indices.contains(index) else { return }
+        guard document.pages.indices.contains(index) else { return }
+        guard !document.isReadOnly else {
+            // B04: refused at the document layer, and said out loud.
+            owlEditNotice = document.isUserReadOnly
+                ? OwlUserReadOnly.reason(title: document.title)
+                : String(localized: "这本笔记是只读的，不能添加内容")
+            return
+        }
         guard OwlLayers.currentIsWritable(notebook: document.id) else {
             owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
             return
@@ -812,6 +876,10 @@ final class EditorSession: ObservableObject {
     }
 
     func addPicture(_ image: UIImage, onPage index: Int? = nil, at point: CGPoint? = nil) async throws {
+        guard !document.isReadOnly else {
+            owlEditNotice = OwlUserReadOnly.reason(title: document.title)
+            return
+        }
         let picture = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(image) }.value
         let file = try await document.package.writeAsset(picture.data, ext: picture.ext)
         let index = index ?? currentPage
@@ -820,6 +888,10 @@ final class EditorSession: ObservableObject {
         let fit = min(page.width * 0.55 / picture.size.width, page.height * 0.4 / picture.size.height)
         addItem(.image(file: file), size: CGSize(width: (picture.size.width * fit).rounded(), height: (picture.size.height * fit).rounded()),
                 onPage: index, at: point)
+        // F: a confirmed picture joins the recording timeline at once.
+        if let selection, document.pages.indices.contains(index) {
+            recorder.stamp(itemIDs: [selection.itemID], pageID: document.pages[index].id)
+        }
     }
 
     /// A local video placed on the page like a picture: `poster` is its thumbnail, and the item carries the
@@ -942,6 +1014,10 @@ final class EditorSession: ObservableObject {
 
     /// Stores each picture in the notebook and makes it a page of its own at `position`, as one undo step.
     func addPicturePages(_ images: [UIImage], at position: Int) async throws {
+        guard !document.isReadOnly else {
+            owlEditNotice = OwlUserReadOnly.reason(title: document.title)
+            return
+        }
         var pages: [NotebookPage] = []
         for image in images {
             let picture = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(image, longSide: 2400) }.value
@@ -954,6 +1030,10 @@ final class EditorSession: ObservableObject {
 
     /// Places one of the user's own stickers. The notebook keeps its own copy, and one copy serves every placement.
     func addSticker(_ sticker: CustomSticker) async throws {
+        guard !document.isReadOnly else {
+            owlEditNotice = OwlUserReadOnly.reason(title: document.title)
+            return
+        }
         guard document.pages.indices.contains(currentPage) else { return }
         let placed = document.pages.lazy.filter(\.hasItems).flatMap(\.items).first { $0.source == sticker.id && $0.assetFile != nil }
         var file = placed?.assetFile, shape = placed?.cropped(to: nil).size
@@ -1031,6 +1111,7 @@ final class EditorSession: ObservableObject {
         document.updateItems(onPage: target.pageID, actionName: String(localized: "Take Photo")) { $0.append(item) }
         attached = document.pages.first { $0.id == target.pageID }?.items.contains { $0.id == item.id } == true
         guard attached else { throw CameraInsertionError.noAttachment }
+        recorder.stamp(itemIDs: [item.id], pageID: target.pageID)
         return CameraReceipt(pageID: target.pageID, itemID: item.id, frame: frame)
     }
 

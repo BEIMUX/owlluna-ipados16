@@ -17,6 +17,9 @@ struct EditorScreen: View {
     @Environment(\.editorPane) private var pane
     @LegacyOptionalObject(\.legacyEditorWindow) private var window
     @State private var document: NotebookDocument?
+    /// The shown editor's session, for the wiring host (long-press menu,
+    /// clip paste, text-note requests) that lives over the editor.
+    @State private var shownSession: EditorSession?
     @State private var failure: String?
     @State private var isClosing = false
     @State private var unsavedReason: String?
@@ -42,6 +45,7 @@ struct EditorScreen: View {
                 let covered = isCovered(document), place = placeToOpenAt(in: document)
                 EditorView(document: document, initialPageID: place == nil ? reopenAt ?? initialPageID : nil, initialPlace: place, isCovered: covered,
                            shown: { session in
+                               shownSession = session
                                let ask = { [weak session] in session?.place }
                                placeOfEditor = ask
                                if pane != .secondary { window?.placeOfShown = (notebookID, ask) }
@@ -49,6 +53,9 @@ struct EditorScreen: View {
                     .id(ObjectIdentifier(document))
                     .disabled(covered)
                     .accessibilityHidden(covered)
+                if let shownSession, !covered {
+                    OwlEditorWiringHost(session: shownSession)
+                }
                 if covered {
                     LockedNotebookView(title: document.title, closeTitle: pane == .secondary ? "Close" : "Back to Library", unlock: { unlock(document) }) {
                         if pane != .secondary { window?.closing = .library }

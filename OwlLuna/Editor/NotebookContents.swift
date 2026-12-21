@@ -9,6 +9,7 @@ struct NotebookContents: View {
     let open: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var adding = false
+    @State private var headingTick = 0
     @State private var renaming: OwlOutlineEntry?
     @State private var draftTitle = ""
 
@@ -31,6 +32,51 @@ struct NotebookContents: View {
                         }
                     } header: {
                         Text("Contents")
+                    }
+                }
+                if !headingRows.isEmpty {
+                    LegacyPanelSection {
+                        ForEach(headingRows, id: \.heading.id) { row in
+                            Button {
+                                OwlHeadingIndex.pushBack(row.heading.id)
+                                headingTick += 1
+                                open(row.page)
+                                session.canvas?.select(ItemSelection(
+                                    pageID: document.pages[row.page].id, itemID: row.heading.itemID))
+                            } label: {
+                                HStack(alignment: .lastTextBaseline, spacing: Space.x2) {
+                                    Text(row.heading.title)
+                                        .font(row.page == session.currentPage ? .body.weight(.semibold) : .body)
+                                        .foregroundStyle(Color.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .layoutPriority(1)
+                                    Spacer(minLength: Space.x2)
+                                    Text("\(row.page + 1)")
+                                        .font(.body.monospacedDigit())
+                                        .foregroundStyle(Color.textSecondary)
+                                }
+                                .padding(.leading, CGFloat(max(row.heading.level - 1, 0)) * 16)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("navigator.heading.\(row.heading.id)")
+                        }
+                        if headingBackAvailable {
+                            Button {
+                                if let id = OwlHeadingIndex.popBack(),
+                                   let row = headingRows.first(where: { $0.heading.id == id }) {
+                                    open(row.page)
+                                }
+                                headingTick += 1
+                            } label: {
+                                Label("返回上一标题", systemImage: "arrow.uturn.backward")
+                                    .foregroundStyle(Color.ink)
+                            }
+                            .accessibilityIdentifier("navigator.heading.back")
+                        }
+                    } header: {
+                        Text("标题目录")
                     }
                 }
                 LegacyPanelSection {
@@ -74,6 +120,20 @@ struct NotebookContents: View {
             Button("Save", action: saveRename)
                 .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
         }
+    }
+
+    /// D06 目录跳转： heading paragraphs across the notebook, in page
+    /// order, each pointing at its page and text box.
+    private var headingRows: [(page: Int, heading: OwlHeading)] {
+        _ = headingTick
+        return document.pages.enumerated().flatMap { index, page in
+            OwlHeadingIndex.headings(in: page.items).map { (page: index, heading: $0) }
+        }
+    }
+
+    private var headingBackAvailable: Bool {
+        _ = headingTick
+        return !(UserDefaults.standard.stringArray(forKey: "owlHeadingBackStack") ?? []).isEmpty
     }
 
     private var currentPageTitle: String {

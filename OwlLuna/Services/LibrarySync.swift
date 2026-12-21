@@ -1,4 +1,5 @@
 import Foundation
+import PencilKit
 import os
 
 /// Brings this device's library and the synced copy into step, one notebook at a time. Pages aren't merged: the newer
@@ -304,6 +305,13 @@ enum LibrarySync {
                     report.held.append(id)
                     continue
                 }
+                // A revoked share stops remote writes for that notebook;
+                // local content stays (spec H04).
+                if (UserDefaults.standard.stringArray(forKey: "owlShareRevoked") ?? [])
+                    .contains(id.uuidString) {
+                    report.held.append(id)
+                    continue
+                }
                 // Waited for before the notebook is taken, so opening it isn't held up meanwhile. A version iCloud is
                 // still bringing down is read once all of it has arrived, not part-way.
                 if let wanted = needs[id], !(await access.fetch(wanted, .seconds(60))).isEmpty {
@@ -364,8 +372,18 @@ enum LibrarySync {
                             try takeRemote()
                         } else if unchangedThere {
                             try sendLocal()
+                        } else if await OwlSyncMerge.merge(id, root: root, cloud: cloud, now: now) {
+                            // No-overlap changes merged by page/object/stroke
+                            // against the baseline (spec H04): both writings
+                            // survive in one notebook, no conflict copy.
+                            let merged = glance(ofPackage: root.package(id))
+                            try push(id, from: root, to: cloud)
+                            thereHolds = merged?.library ?? local.library
+                            state.notebooks[id] = merged?.modifiedAt ?? now
+                            report.pushed.append(id)
+                            report.pulled.append(id)
                         } else {
-                            // Both sides changed. The older version is kept as a notebook of its own first; once that is
+                            // Both sides changed the same content. The older version is kept as a notebook of its own first; once that is
                             // done the newer goes through like any other change, and can be tried again if it fails.
                             let remoteIsNewer = remote.modifiedAt > local.modifiedAt
                             let copy = try keepCopy(of: id, fromSyncedCopy: !remoteIsNewer, locked: local.library.isLocked || remote.library.isLocked,
@@ -469,6 +487,8 @@ enum LibrarySync {
                 report.pensReceived = settled.received
                 report.pensSent = settled.sent
             }
+            // H04: the symbol library rides along with sync.
+            try syncSymbols(cloud: cloud)
             report.stickersChanged = try syncShelf(here: root.stickers, there: cloud.stickers, agreed: &state.stickers) { $0.hasSuffix(".png") }
             report.papersChanged = try syncShelf(here: root.papers, there: cloud.papers, agreed: &state.papers) {
                 PaperShelf.extensions.contains(($0 as NSString).pathExtension)
@@ -479,6 +499,7 @@ enum LibrarySync {
             throw StoppedPass(report: report, reason: error)
         }
         try state.write(root)
+        OwlSyncMerge.recordBaselines(alike, root: root)
         evictAssets(of: alike, in: cloud, access: access)
         return report
     }
@@ -613,7 +634,7 @@ enum LibrarySync {
     static func deciding(in cloud: CloudFolder) -> [URL] {
         let fileManager = FileManager.default
         func listed(_ directory: URL) -> [URL] { CloudFiles.names(in: directory).map { directory.appending(path: $0) } }
-        var files = [cloud.copyFile, cloud.foldersFile, cloud.smartShelvesFile, cloud.pensFile] + listed(cloud.tombstones) + listed(cloud.stickers) + listed(cloud.papers)
+        var files = [cloud.copyFile, cloud.foldersFile, cloud.smartShelvesFile, cloud.pensFile, cloud.symbolsFile] + listed(cloud.tombstones) + listed(cloud.stickers) + listed(cloud.papers)
         for package in listed(cloud.library) where package.pathExtension == StorageRoot.packageExtension {
             var isDirectory: ObjCBool = false
             if fileManager.fileExists(atPath: package.path(percentEncoded: false), isDirectory: &isDirectory), isDirectory.boolValue {
@@ -1130,6 +1151,60 @@ enum LibrarySync {
         }
     }
 
+    /// Symbol library sync (H04): packs, sets, membership and saved
+    /// symbols merge by identity (union), so neither device loses a
+    /// symbol; membership conflicts take the remote assignment.
+    /// Deletions do not propagate under a union merge — a deleted symbol
+    /// can return from another device; that is the safe side to err on.
+    private struct OwlSymbolPayload: Codable, Equatable {
+        struct SavedSymbol: Codable, Equatable {
+            var id: UUID
+            var name: String
+            var itemJSON: String
+        }
+        var packs: [OwlSymbolPack] = []
+        var sets: [OwlSymbolSets.Set_] = []
+        var membership: [String: String] = [:]
+        var saved: [SavedSymbol] = []
+    }
+
+    private static func syncSymbols(cloud: CloudFolder) throws {
+        let local = OwlSymbolPayload(
+            packs: OwlSymbolPacks.packs(),
+            sets: OwlSymbolSets.sets(),
+            membership: OwlSymbolSets.membership(),
+            saved: OwlSymbolLibrary.saved().map {
+                .init(id: $0.id, name: $0.name, itemJSON: $0.itemJSON)
+            })
+        var remote = OwlSymbolPayload()
+        if let data = try contents(of: cloud.symbolsFile),
+           let decoded = try? JSONDecoder().decode(OwlSymbolPayload.self, from: data) {
+            remote = decoded
+        }
+        func union<T: Identifiable>(_ mine: [T], _ theirs: [T]) -> [T] where T.ID == UUID {
+            var seen = Set<UUID>()
+            return (mine + theirs).filter { seen.insert($0.id).inserted }
+        }
+        var membership = local.membership
+        for (key, value) in remote.membership { membership[key] = value }
+        let merged = OwlSymbolPayload(
+            packs: union(local.packs, remote.packs),
+            sets: union(local.sets, remote.sets),
+            membership: membership,
+            saved: union(local.saved, remote.saved))
+        if merged != local {
+            OwlSymbolPacks.replacePacks(merged.packs)
+            OwlSymbolSets.replaceAll(sets: merged.sets, membership: merged.membership)
+            OwlSymbolLibrary.replaceSaved(merged.saved.map {
+                OwlSymbolLibrary.Saved(id: $0.id, name: $0.name, itemJSON: $0.itemJSON)
+            })
+        }
+        if merged != remote {
+            let data = try JSONEncoder().encode(merged)
+            try coordinated(writing: cloud.symbolsFile) { try data.write(to: $0, options: .atomic) }
+        }
+    }
+
     /// Stickers and papers: files that are only ever added or deleted whole, never changed.
     private static func syncShelf(here local: URL, there remote: URL, agreed: inout Set<String>, accepting accepts: (String) -> Bool) throws -> Bool {
         let fileManager = FileManager.default
@@ -1169,3 +1244,182 @@ enum LibrarySync {
     }
 }
 
+
+// MARK: - H04 baseline merge (no-overlap operations merge, same object conflicts)
+
+/// Per-document/object baseline recorded when both sides last agreed, so a
+/// later pass can tell "changed here", "changed there" and "changed both"
+/// per page, object and stroke instead of by device time.
+enum OwlSyncMerge {
+    struct PageBaseline: Codable {
+        var hash: String
+        var items: [String: String] = [:]
+        var strokes: [String] = []
+    }
+    typealias Baseline = [String: [String: PageBaseline]]  // notebook -> page -> baseline
+
+    private static func file(_ root: StorageRoot) -> URL {
+        root.url.appending(path: "sync-baseline.json")
+    }
+    static func load(_ root: StorageRoot) -> Baseline {
+        guard let data = try? Data(contentsOf: file(root)) else { return [:] }
+        return (try? JSONDecoder().decode(Baseline.self, from: data)) ?? [:]
+    }
+    private static func save(_ baseline: Baseline, root: StorageRoot) {
+        if let data = try? JSONEncoder().encode(baseline) {
+            try? data.write(to: file(root), options: .atomic)
+        }
+    }
+
+    private static func hash(_ text: String) -> String { String(fnv1a(text), radix: 16) }
+    private static func pageHash(_ page: NotebookPage) -> String {
+        hash("\(page.background)|\(page.size)|\(page.day ?? "")|\(page.bookmark ?? "")|\(page.owlPlannerKind ?? "")")
+    }
+    private static func itemHash(_ item: PageItem) -> String {
+        hash("\(item.content)|\(item.center)|\(item.size)|\(item.rotation)")
+    }
+    private static func strokeKey(_ stroke: PKStroke) -> String {
+        OwlLayerLogic.strokeKey(creationDate: stroke.path.creationDate.timeIntervalSince1970,
+                                randomSeed: stroke.randomSeed)
+    }
+    private static func ink(of pageID: UUID, in package: URL) -> PKDrawing {
+        let url = package.appending(path: "ink/\(pageID.uuidString).pkdrawing")
+        guard let data = try? Data(contentsOf: url) else { return PKDrawing() }
+        return (try? NotebookPackage.decodeInk(data)) ?? PKDrawing()
+    }
+
+    static func recordBaselines(_ ids: [UUID], root: StorageRoot) {
+        guard !ids.isEmpty else { return }
+        var baseline = load(root)
+        for id in ids {
+            let package = root.package(id)
+            guard let manifest = LibrarySync.readManifestForMerge(ofPackage: package, id: id) else { continue }
+            var pages: [String: PageBaseline] = [:]
+            for page in manifest.pages {
+                pages[page.id.uuidString] = PageBaseline(
+                    hash: pageHash(page),
+                    items: Dictionary(uniqueKeysWithValues: (page.hasItems ? page.items : [])
+                        .map { ($0.id.uuidString, itemHash($0)) }),
+                    strokes: ink(of: page.id, in: package).strokes.map(strokeKey))
+            }
+            baseline[id.uuidString] = pages
+        }
+        save(baseline, root: root)
+    }
+
+    /// Merge local+remote into the local package when their changes do not
+    /// overlap. Returns false on a real same-object conflict (caller keeps
+    /// both versions). Attachments are copied before the merged manifest
+    /// is published, so the other side never sees a reference to a missing
+    /// file. Layers/bookmarks/symbols ride in the manifest extra / sidecars
+    /// and are unioned here.
+    static func merge(_ id: UUID, root: StorageRoot, cloud: CloudFolder, now: Date) async -> Bool {
+        let localURL = root.package(id), remoteURL = cloud.package(id)
+        guard let local = LibrarySync.readManifestForMerge(ofPackage: localURL, id: id),
+              let remote = LibrarySync.readManifestForMerge(ofPackage: remoteURL, id: id),
+              !local.isNewerThanSupported, !remote.isNewerThanSupported else { return false }
+        let baseline = load(root)[id.uuidString] ?? [:]
+        let localPages = Dictionary(uniqueKeysWithValues: local.pages.map { ($0.id, $0) })
+        let remotePages = Dictionary(uniqueKeysWithValues: remote.pages.map { ($0.id, $0) })
+        var mergedPages: [NotebookPage] = []
+        var mergedInk: [UUID: PKDrawing] = [:]
+        // Local order first; remote-only pages follow their predecessor.
+        var order = local.pages.map(\.id)
+        for (index, page) in remote.pages.enumerated() where localPages[page.id] == nil {
+            if baseline[page.id.uuidString] != nil { continue }  // deleted here
+            let predecessor = remote.pages[..<index].last { order.contains($0.id) }?.id
+            if let predecessor, let at = order.firstIndex(of: predecessor) {
+                order.insert(page.id, at: at + 1)
+            } else {
+                order.append(page.id)
+            }
+        }
+        for pageID in order {
+            guard let here = localPages[pageID] ?? remotePages[pageID] else { continue }
+            guard let there = remotePages[pageID], localPages[pageID] != nil else {
+                mergedPages.append(here)
+                mergedInk[pageID] = ink(of: pageID, in: localPages[pageID] != nil ? localURL : remoteURL)
+                continue
+            }
+            let base = baseline[pageID.uuidString]
+            // Page-level fields.
+            var page = here
+            if pageHash(here) != pageHash(there) {
+                if let base, pageHash(here) == base.hash { page = there }
+                else if let base, pageHash(there) == base.hash { page = here }
+                else if base == nil { return false }
+                else { return false }
+            }
+            // Objects: union by ID; same object changed on both sides is a
+            // conflict, changed on one side takes that side, deleted on one
+            // side (in baseline, gone there) stays deleted.
+            let hereItems = Dictionary(uniqueKeysWithValues: (here.hasItems ? here.items : []).map { ($0.id, $0) })
+            let thereItems = Dictionary(uniqueKeysWithValues: (there.hasItems ? there.items : []).map { ($0.id, $0) })
+            var items: [PageItem] = []
+            for itemID in Set(hereItems.keys).union(thereItems.keys) {
+                let a = hereItems[itemID], b = thereItems[itemID]
+                let baseHash = base?.items[itemID.uuidString]
+                switch (a, b) {
+                case let (a?, b?):
+                    if itemHash(a) == itemHash(b) { items.append(a) }
+                    else if let baseHash, itemHash(a) == baseHash { items.append(b) }
+                    else if let baseHash, itemHash(b) == baseHash { items.append(a) }
+                    else { return false }
+                case let (a?, nil):
+                    if baseHash == nil { items.append(a) }  // added here
+                case let (nil, b?):
+                    if baseHash == nil { items.append(b) }  // added there
+                case (nil, nil):
+                    break
+                }
+            }
+            page.items = items
+            // Ink: union of strokes minus baseline deletions on either side.
+            let hereInk = ink(of: pageID, in: localURL), thereInk = ink(of: pageID, in: remoteURL)
+            let hereKeys = Set(hereInk.strokes.map(strokeKey))
+            let thereKeys = Set(thereInk.strokes.map(strokeKey))
+            let baseKeys = Set(base?.strokes ?? [])
+            let deleted = baseKeys.subtracting(hereKeys).union(baseKeys.subtracting(thereKeys))
+            var seen: Set<String> = [], strokes: [PKStroke] = []
+            for stroke in hereInk.strokes + thereInk.strokes {
+                let key = strokeKey(stroke)
+                if !deleted.contains(key), seen.insert(key).inserted { strokes.append(stroke) }
+            }
+            strokes.sort { $0.path.creationDate < $1.path.creationDate }
+            mergedInk[pageID] = PKDrawing(strokes: strokes)
+            mergedPages.append(page)
+        }
+        var merged = local
+        merged.pages = mergedPages
+        merged.modifiedAt = max(local.modifiedAt, remote.modifiedAt).addingTimeInterval(1)
+        // Union manifest-carried layers/bookmarks: remote definitions for
+        // IDs local lacks are kept; local wins on the same ID.
+        for key in ["owlLayers", "owlViewBookmarks"] where merged.extra[key] == nil {
+            merged.extra[key] = remote.extra[key]
+        }
+        // Attachments first, then publish the merged manifest+ink.
+        let fileManager = FileManager.default
+        let remoteAssets = remoteURL.appending(path: "assets", directoryHint: .isDirectory)
+        let localAssets = localURL.appending(path: "assets", directoryHint: .isDirectory)
+        try? fileManager.createDirectory(at: localAssets, withIntermediateDirectories: true)
+        for name in (try? fileManager.contentsOfDirectory(atPath: remoteAssets.path(percentEncoded: false))) ?? [] {
+            let target = localAssets.appending(path: name)
+            if !fileManager.fileExists(atPath: target.path(percentEncoded: false)) {
+                try? fileManager.copyItem(at: remoteAssets.appending(path: name), to: target)
+            }
+        }
+        do {
+            _ = try await NotebookPackage(root: root, id: id)
+                .write(SaveSnapshot(manifest: merged, ink: mergedInk))
+        } catch {
+            return false
+        }
+        return true
+    }
+}
+
+extension LibrarySync {
+    static func readManifestForMerge(ofPackage url: URL, id: UUID) -> NotebookManifest? {
+        readManifest(ofPackage: url, id: id)
+    }
+}

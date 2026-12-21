@@ -105,6 +105,10 @@ struct TypeStrip: View {
 
     private var itemWidth: CGFloat { compact ? 26 : 30 }
     @State private var gate = TrayHoldGate()
+    @State private var moreShown = false
+    @State private var formulaShown = false
+    @State private var snapshot: (box: TextBox, rich: OwlRichText?)?
+    @State private var bindAskShown = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     static let height: CGFloat = 90
@@ -122,6 +126,29 @@ struct TypeStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Text Style"))
         .accessibilityIdentifier("editor.type.strip")
+        .onAppear {
+            // 取消快照 (D05): as editing began.
+            if snapshot == nil {
+                snapshot = (box, session.selectedItem?.owlRich)
+            }
+            checkCellBinding()
+        }
+        .onDisappear {
+            // 切本草稿 (D05): keep the draft for return.
+            if let item = session.selectedItem {
+                OwlTextDraftStore.save(
+                    .init(string: box.string,
+                          richJSON: item.owlRich?.encoded(),
+                          cursorLocation: box.string.count, cursorLength: 0),
+                    notebook: session.document.id, item: item.id)
+            }
+        }
+        .alert("绑到这个单元格？", isPresented: $bindAskShown) {
+            Button("不绑", role: .cancel) {}
+            Button("绑定") { bindToCell() }
+        } message: {
+            Text("这个文字框压在表格单元格上。绑定后它会随单元格走。")
+        }
     }
 
     /// Row one: every function, each item small, all directly visible.
@@ -162,13 +189,33 @@ struct TypeStrip: View {
             alignment
             divider
             lists
-            Button("Done") { if !gate.tapSuppressed { session.canvas?.finishText() } }
-                .buttonStyle(.owlLuna(.primary, compact: true))
-                .trayHold(gate: gate) {}
-                .font(.subheadline.weight(.semibold))
-                .fixedSize()
-                .frame(minWidth: compact ? 48 : 52, minHeight: 38)
-                .accessibilityIdentifier("editor.type.done")
+            Button { moreShown = true } label: {
+                Label("更多格式", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    .frame(minWidth: itemWidth, minHeight: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.textSecondary)
+            .accessibilityIdentifier("editor.type.more")
+            .popover(isPresented: $moreShown, arrowEdge: .bottom) {
+                OwlTextMoreFormats(session: session, box: box,
+                                   snapshot: snapshot,
+                                   openFormula: { moreShown = false; formulaShown = true })
+                    .presentationCompactAdaptation(.popover)
+            }
+            .popover(isPresented: $formulaShown, arrowEdge: .bottom) {
+                OwlFormulaEditor(existing: existingFormula, finish: { formula in
+                    // D07: at the caret, replacing the selection; only a
+                    // box not being edited falls back to appending.
+                    if session.canvas?.insertTextAtCursor(formula) != true {
+                        session.updateText { $0.string += formula }
+                    }
+                    formulaShown = false
+                }, cancel: { formulaShown = false })
+                .presentationCompactAdaptation(.popover)
+            }
+            // D05: the one Done lives in the top bar (OwlTextTopDone);
+            // the strip carries none, so there is never a second one.
         }
         .frame(height: 40)
     }
@@ -314,5 +361,255 @@ private struct FaceName: View {
         sample.face = face
         sample.fontSize = size
         return Text(short ? "Aa" : face.displayName).font(Font(sample.font())).underline(box.isUnderlined)
+    }
+}
+
+
+extension TypeStrip {
+    /// The formula already in the box, for reopening slot by slot.
+    var existingFormula: String? {
+        MathRun.find(in: box.string as NSString)
+            .first { !$0.isEscape }?.source
+    }
+
+    /// 绑单元格询问 (D06): a text box overlapping a table cell asks
+    /// before binding; it never binds silently.
+    func checkCellBinding() {
+        guard let item = session.selectedItem, item.text != nil,
+              item.raw["owlBoundCell"] == nil,
+              let page = session.document.pages.indices.contains(session.currentPage)
+                ? session.document.pages[session.currentPage] : nil else { return }
+        let boxRect = CGRect(x: item.center.x - item.size.width / 2,
+                             y: item.center.y - item.size.height / 2,
+                             width: item.size.width, height: item.size.height)
+        let overTable = page.items.contains { other in
+            if case .table = other.content {
+                let otherRect = CGRect(x: other.center.x - other.size.width / 2,
+                                       y: other.center.y - other.size.height / 2,
+                                       width: other.size.width, height: other.size.height)
+                return boxRect.intersects(otherRect)
+            }
+            return false
+        }
+        if overTable { bindAskShown = true }
+    }
+
+    func bindToCell() {
+        guard var item = session.selectedItem else { return }
+        item.raw["owlBoundCell"] = .string(item.id.uuidString)
+        session.owlReplaceItem(item)
+    }
+}
+
+/// 顶栏唯一完成键 (D05): the one Done for text editing, for the top bar.
+/// Wiring: EditorView shows this while text editing and the strip's own
+/// Done is then removed, leaving exactly one.
+struct OwlTextTopDone: View {
+    @ObservedObject var session: EditorSession
+    var body: some View {
+        Button("完成") { session.canvas?.finishText() }
+            .font(.subheadline.weight(.semibold))
+            .frame(minWidth: 52, minHeight: 38)
+            .accessibilityIdentifier("editor.type.topDone")
+    }
+}
+
+/// 更多格式 (D05/D06): 删除线/标题级别/缩进/行距/绕排/公式/取消，
+/// anchored under the strip's 更多 key. Mixed values read 多种.
+struct OwlTextMoreFormats: View {
+    @ObservedObject var session: EditorSession
+    let box: TextBox
+    var snapshot: (box: TextBox, rich: OwlRichText?)?
+    var openFormula: () -> Void
+    @State private var notice: String?
+
+    private var item: PageItem? { session.selectedItem }
+    private var rich: OwlRichText { item?.owlRich ?? OwlRichText() }
+    private var fullRange: NSRange { NSRange(location: 0, length: (box.string as NSString).length) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                toggle("删除线", symbol: "strikethrough", on: strikeOn) {
+                    applyRun { $0.strike = !(strikeOn ?? false) }
+                }
+                if rich.isMixed(in: fullRange, \.strike) {
+                    Text("多种").font(.caption).foregroundStyle(Color.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Button { openFormula() } label: {
+                    Label("插入公式", systemImage: "function")
+                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .background(Color.well, in: RoundedRectangle.plate)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.type.formula")
+            }
+            headingRow
+            HStack(spacing: Space.x2) {
+                stepper("缩进", value: indent, range: 0...6) { setParagraph { $0.indent = $1 } }
+                stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) {
+                    setParagraph { $0.lineSpacing = Double($1) / 10 }
+                }
+            }
+            Toggle("绕排（避开图片/图形）", isOn: Binding(
+                get: { rich.wrapEnabled },
+                set: { on in
+                    mutateRich { $0.wrapEnabled = on }
+                    if on { checkOverflow() }
+                }))
+                .font(.subheadline).foregroundStyle(Color.ink)
+                .accessibilityIdentifier("editor.type.wrap")
+            if let notice {
+                Text(notice).font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: Space.x2) {
+                Button("取消本次编辑", role: .destructive) { cancelEditing() }
+                    .frame(minHeight: 36)
+                    .accessibilityIdentifier("editor.type.cancel")
+                Spacer(minLength: 0)
+                Button("转个人手写训练") {
+                    let count = OwlHandwritingTraining.train(from: box.string)
+                    notice = "已加入 \(count) 条训练样本（只存在本机）。"
+                }
+                .frame(minHeight: 36)
+                Button("清空训练", role: .destructive) {
+                    OwlHandwritingTraining.clear()
+                    notice = "个人手写训练样本已清空。"
+                }
+                .frame(minHeight: 36)
+            }
+            .font(.subheadline)
+        }
+        .padding(Space.x3)
+        .frame(width: 360)
+        .background(Color.board)
+    }
+
+    private var strikeOn: Bool? {
+        let values = rich.values(in: fullRange, \.strike)
+        return values.count == 1 ? values[0] : nil
+    }
+    private var heading: Int { rich.paragraphs.first?.heading ?? 0 }
+    private var indent: Int { rich.paragraphs.first?.indent ?? 0 }
+    private var lineSpacing: Double { rich.paragraphs.first?.lineSpacing ?? 1.0 }
+
+    private var headingRow: some View {
+        HStack(spacing: Space.x2) {
+            Text("标题级别").font(.subheadline).foregroundStyle(Color.ink)
+            ForEach(0...3, id: \.self) { level in
+                Button(level == 0 ? "正文" : "H\(level)") {
+                    setParagraph { $0.heading = level }
+                }
+                .font(.subheadline.weight(heading == level ? .semibold : .regular))
+                .frame(minWidth: 44, minHeight: 36)
+                .background(heading == level ? Color.well : Color.clear, in: RoundedRectangle.plate)
+                .overlay {
+                    if heading == level {
+                        RoundedRectangle.plate.strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    }
+                }
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.ink)
+                .accessibilityIdentifier("editor.type.heading.\(level)")
+                .accessibilityAddTraits(heading == level ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func toggle(_ title: String, symbol: String, on: Bool?,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                .background(on == true ? Color.well : Color.clear, in: RoundedRectangle.plate)
+                .overlay {
+                    if on == true {
+                        RoundedRectangle.plate.strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
+        .font(.subheadline)
+        .accessibilityIdentifier("editor.type.strike")
+    }
+
+    private func stepper(_ title: String, value: Int, range: ClosedRange<Int>,
+                         set: @escaping (Int, Int) -> Void) -> some View {
+        HStack(spacing: Space.x1) {
+            Text(title).font(.subheadline).foregroundStyle(Color.ink)
+            Button { set(value, max(range.lowerBound, value - 1)) } label: {
+                Image(systemName: "minus").frame(width: 32, height: 36).contentShape(Rectangle())
+            }
+            Text("\(value)").font(.subheadline.monospacedDigit()).frame(minWidth: 24)
+            Button { set(value, min(range.upperBound, value + 1)) } label: {
+                Image(systemName: "plus").frame(width: 32, height: 36).contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
+    }
+
+    // MARK: Mutations
+
+    private func mutateRich(_ change: (inout OwlRichText) -> Void) {
+        guard var item else { return }
+        var next = rich
+        change(&next)
+        item.owlRich = next
+        session.owlReplaceItem(item)
+    }
+
+    /// 选区样式： with no live selection from the editor, the whole box
+    /// is the range; PageStack can narrow it by reporting the range.
+    private func applyRun(_ change: (inout OwlRichText.Run) -> Void) {
+        mutateRich { $0.apply(change, to: fullRange) }
+    }
+
+    private func setParagraph(_ change: (inout OwlRichText.Paragraph) -> Void) {
+        mutateRich { rich in
+            for line in box.string.components(separatedBy: "\n").indices {
+                var paragraph = rich.paragraph(forLine: line)
+                change(&paragraph)
+                if let index = rich.paragraphs.firstIndex(where: { $0.line == line }) {
+                    rich.paragraphs[index] = paragraph
+                }
+            }
+        }
+    }
+
+    /// 绕排溢出提示 (D06): reflow round the page's objects; if words no
+    /// longer fit, say so and offer the way out in the notice.
+    private func checkOverflow() {
+        guard let item,
+              let page = session.document.pages.indices.contains(session.currentPage)
+                ? session.document.pages[session.currentPage] : nil else { return }
+        let exclusions = OwlTextWrap.exclusions(for: item, among: page.items)
+        let attributed = NSAttributedString(string: box.string,
+                                            attributes: [.font: box.font()])
+        let result = OwlTextWrap.layout(attributed: attributed, size: item.size,
+                                        exclusions: exclusions, gap: CGFloat(rich.wrapGap))
+        notice = result.overflow
+            ? "文字被遮挡/溢出：扩大文字框，或关闭绕排。"
+            : "已绕开 \(exclusions.count) 个对象重排。"
+    }
+
+    /// 取消快照 (D05): restore the box and rich as editing began, and
+    /// tell the page stack to discard the live editor text.
+    private func cancelEditing() {
+        if let snapshot {
+            session.updateText { $0 = snapshot.box }
+            if var item {
+                item.owlRich = snapshot.rich
+                session.owlReplaceItem(item)
+            }
+        }
+        NotificationCenter.default.post(name: OwlTextEditingCancel.note, object: nil)
+        session.canvas?.finishText()
     }
 }

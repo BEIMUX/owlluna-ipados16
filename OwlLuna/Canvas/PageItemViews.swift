@@ -17,6 +17,11 @@ final class PageItemView: UIView {
     private var linkResolved = true
     private var isLifted = false
     var onActivate: ((UUID) -> Void)?
+    /// D06 绕排： exclusion rects in the box's own points, kept current by
+    /// the slot sync and by live drags; changing them redraws the text.
+    var wrapExclusions: [CGRect] = [] {
+        didSet { if wrapExclusions != oldValue { art?.setNeedsDisplay() } }
+    }
     /// Ticks a line of a checklist, or takes its tick off, for VoiceOver. False when the page can't be changed now.
     var onTick: ((UUID, Int) -> Bool)?
     /// Moving, turning and layering the item while it is selected, for VoiceOver.
@@ -235,10 +240,11 @@ final class PageItemView: UIView {
         switch item.content {
         case .sticker:
             item.sticker?.draw(in: ctx, rect: rect)
-        case .text(let box):
+        case .text:
             let scale = rect.width / max(item.size.width, 1)
             ctx.scaleBy(x: scale, y: scale)
-            box.draw(in: ctx, rect: CGRect(origin: .zero, size: item.size), onDark: onDark)
+            item.owlDrawText(in: ctx, rect: CGRect(origin: .zero, size: item.size),
+                             onDark: onDark, exclusions: wrapExclusions)
         case .link(let link) where item.isPDFLink:
             PageLinkArt.drawWash(kind: link.kind, resolved: linkResolved, in: ctx, rect: rect)
         case .link(let link):

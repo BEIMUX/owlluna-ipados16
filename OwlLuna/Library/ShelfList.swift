@@ -333,6 +333,7 @@ extension LibrarySortOrder {
         case .modified: String(localized: "Edited")
         case .created: String(localized: "Created")
         case .title: String(localized: "Title")
+        case .size: "大小"
         }
     }
 }

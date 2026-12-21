@@ -1,4 +1,5 @@
 import SwiftUI
+import EventKit
 
 extension PageItem {
     /// The event this page object stands for (its chip, or the object it
@@ -62,6 +63,12 @@ struct OwlEventsPanel: View {
     @State private var status: String?
     @State private var brokenSystemIDs: Set<UUID> = []
     @State private var saving = false
+    // G04 Agenda wiring: repeat/calendar/list extras, edit scope,
+    // folded-overlap expansion, permission state.
+    @State private var extras = OwlEventExtras()
+    @State private var scope: OwlRepeat.Scope = .thisOnly
+    @State private var foldedExpanded = false
+    @State private var permissionNote: String?
 
     private var notebook: UUID { session.document.id }
     private var dayEvents: [OwlLocalEvent] {
@@ -128,31 +135,30 @@ struct OwlEventsPanel: View {
         }
     }
 
-    /// The day laid out by the clock: position is linear in time, and
-    /// overlapping events stand in side-by-side columns, each tappable.
+    /// The day laid out by the clock (G04): all-day pinned on top,
+    /// overlaps in columns, excess folded into “另有 N 项”.
     @ViewBuilder
     private var timeline: some View {
-        let timed = dayEvents.filter { !$0.isAllDay }
-        let allDay = dayEvents.filter(\.isAllDay)
+        let layout = OwlAgendaLayout.layout(events: events, day: day, maxColumns: 3)
+        let byID = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         VStack(alignment: .leading, spacing: Space.x2) {
             Text("\(day.formatted(date: .abbreviated, time: .omitted)) 时间轴")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-            if !allDay.isEmpty {
+            if !layout.allDay.isEmpty {
                 HStack(spacing: Space.x2) {
                     Text("全天").font(.caption).foregroundStyle(Color.textSecondary)
-                    ForEach(allDay) { event in
+                    ForEach(layout.allDay) { event in
                         Button(event.title) { beginEdit(event) }
                             .buttonStyle(.owlLuna(.secondary, compact: true))
                     }
                 }
             }
-            if timed.isEmpty {
+            if layout.lanes.isEmpty && layout.folded.isEmpty {
                 Text("这一天没有带时间的事件。").font(.footnote).foregroundStyle(Color.textSecondary)
-            } else {
+            } else if !layout.lanes.isEmpty {
+                let timed = layout.lanes.compactMap { byID[$0.eventID] }
+                let range = Self.hourRange(for: timed)
                 GeometryReader { geometry in
-                    let layout = Self.columns(for: timed)
-                    let range = Self.hourRange(for: timed)
-                    let height = CGFloat(range.count) * 44
                     ZStack(alignment: .topLeading) {
                         ForEach(range, id: \.self) { hour in
                             HStack(spacing: Space.x2) {
@@ -163,34 +169,49 @@ struct OwlEventsPanel: View {
                             }
                             .offset(y: CGFloat(hour - (range.first ?? 0)) * 44)
                         }
-                        ForEach(timed) { event in
-                            let column = layout[event.id] ?? (0, 1)
-                            let laneWidth = (geometry.size.width - 50) / CGFloat(column.1)
-                            let top = Self.minutes(of: event.start) - CGFloat(range.first ?? 0) * 60
-                            let length = max(CGFloat(event.end.timeIntervalSince(event.start)) / 60, 30)
-                            Button {
-                                beginEdit(event)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(event.title).font(.caption.weight(.semibold)).lineLimit(1)
-                                    Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
-                                        .font(.caption2.monospacedDigit()).lineLimit(1)
+                        ForEach(layout.lanes, id: \.eventID) { lane in
+                            if let event = byID[lane.eventID] {
+                                let laneWidth = (geometry.size.width - 50) / CGFloat(max(lane.columns, 1))
+                                let top = lane.topMinutes - Double(range.first ?? 0) * 60
+                                let length = max(lane.lengthMinutes, 30)
+                                Button {
+                                    beginEdit(event)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(event.title).font(.caption.weight(.semibold)).lineLimit(1)
+                                        Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
+                                            .font(.caption2.monospacedDigit()).lineLimit(1)
+                                    }
+                                    .foregroundStyle(Color.ink)
+                                    .padding(.horizontal, 6).padding(.vertical, 3)
+                                    .frame(width: laneWidth - 4, height: CGFloat(length) / 60 * 44 - 2, alignment: .topLeading)
+                                    .background(Color.accentColor.opacity(event.isCompleted ? 0.12 : 0.28),
+                                                in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.6)) }
                                 }
-                                .foregroundStyle(Color.ink)
-                                .padding(.horizontal, 6).padding(.vertical, 3)
-                                .frame(width: laneWidth - 4, height: length / 60 * 44 - 2, alignment: .topLeading)
-                                .background(Color.accentColor.opacity(event.isCompleted ? 0.12 : 0.28),
-                                            in: RoundedRectangle(cornerRadius: 6))
-                                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.6)) }
+                                .buttonStyle(.plain)
+                                .offset(x: 50 + CGFloat(lane.column) * laneWidth, y: CGFloat(top) / 60 * 44)
+                                .accessibilityIdentifier("editor.events.timeline.\(event.id.uuidString)")
                             }
-                            .buttonStyle(.plain)
-                            .offset(x: 50 + CGFloat(column.0) * laneWidth, y: top / 60 * 44)
-                            .accessibilityIdentifier("editor.events.timeline.\(event.id.uuidString)")
                         }
                     }
-                    .frame(height: height, alignment: .topLeading)
+                    .frame(height: CGFloat(range.count) * 44, alignment: .topLeading)
                 }
                 .frame(height: CGFloat(Self.hourRange(for: timed).count) * 44)
+            }
+            if let foldedTitle = OwlAgendaLayout.foldedTitle(layout.folded) {
+                Button(foldedExpanded ? "收起重叠项" : foldedTitle + "（重叠已折叠，点开看）") {
+                    foldedExpanded.toggle()
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+                if foldedExpanded {
+                    ForEach(layout.folded) { event in
+                        Button("\(event.start.formatted(date: .omitted, time: .shortened)) \(event.title)") {
+                            beginEdit(event)
+                        }
+                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                    }
+                }
             }
         }
     }
@@ -267,7 +288,15 @@ struct OwlEventsPanel: View {
             : "\(event.start.formatted(date: .abbreviated, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))"
         let reminder = event.reminderMinutes.map { $0 == 0 ? "准时提醒" : "提前 \($0) 分钟提醒" } ?? "不提醒"
         let mirror = event.systemID == nil ? "仅本机" : "已同步系统\(event.kind == .event ? "日历" : "提醒事项")"
-        return "\(when) · \(page) · \(reminder) · \(mirror)"
+        let saved = OwlEventExtrasStore.get(event.id)
+        let repeatText = saved.repeatRule == .none ? "" : " · \(saved.repeatRule.title)重复"
+        let placeID = event.kind == .event ? saved.calendarID : saved.listID
+        let place = placeID.flatMap { id in
+            (event.kind == .event ? OwlEventPermissions.calendars()
+                                  : OwlEventPermissions.reminderLists())
+                .first { $0.calendarIdentifier == id }?.title
+        }.map { " · \($0)" } ?? ""
+        return "\(when) · \(page) · \(reminder) · \(mirror)\(repeatText)\(place)"
     }
 
     // MARK: Form
@@ -305,6 +334,53 @@ struct OwlEventsPanel: View {
             TextField("备注（同步到系统时会附上回链，不覆盖备注）", text: binding(\.note), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...4)
+            Picker("重复", selection: $extras.repeatRule) {
+                ForEach(OwlRepeat.allCases, id: \.rawValue) { rule in
+                    Text(rule.title).tag(rule)
+                }
+            }
+            .font(.subheadline)
+            if draft.kind == .event {
+                Picker("写入日历", selection: $extras.calendarID) {
+                    Text("默认日历").tag(String?.none)
+                    ForEach(OwlEventPermissions.calendars(), id: \.calendarIdentifier) { calendar in
+                        Text(calendar.title).tag(String?.some(calendar.calendarIdentifier))
+                    }
+                }
+                .font(.subheadline)
+            } else {
+                Picker("写入清单", selection: $extras.listID) {
+                    Text("默认清单").tag(String?.none)
+                    ForEach(OwlEventPermissions.reminderLists(), id: \.calendarIdentifier) { list in
+                        Text(list.title).tag(String?.some(list.calendarIdentifier))
+                    }
+                }
+                .font(.subheadline)
+            }
+            if !isNew && extras.repeatRule != .none {
+                Picker("修改范围", selection: $scope) {
+                    ForEach(OwlRepeat.Scope.allCases, id: \.rawValue) { value in
+                        Text(value.title).tag(value)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            HStack(spacing: Space.x2) {
+                Text(permissionText(for: draft.kind))
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                Button("重新检查权限") {
+                    Task { @MainActor in
+                        let allowed = await OwlEventPermissions.recheck(for: draft.kind)
+                        permissionNote = allowed
+                            ? "权限已允许，保存时会写入系统。"
+                            : "仍未允许；本地事件与手工日期照常可用，去系统设置里打开后再回来重新检查。"
+                    }
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+            }
+            if let permissionNote {
+                Text(permissionNote).font(.footnote).foregroundStyle(Color.textSecondary)
+            }
             Toggle("同时写入系统\(draft.kind == .event ? "日历" : "提醒事项")",
                    isOn: Binding(get: { mirrorToSystem }, set: { mirrorToSystem = $0 }))
                 .font(.subheadline)
@@ -328,6 +404,14 @@ struct OwlEventsPanel: View {
     }
 
     @State private var mirrorToSystem = true
+
+    private func permissionText(for kind: OwlLocalEvent.Kind) -> String {
+        switch OwlEventPermissions.state(for: kind) {
+        case .allowed: return "系统\(kind == .event ? "日历" : "提醒事项")权限：已允许"
+        case .refused: return "系统\(kind == .event ? "日历" : "提醒事项")权限：已拒绝（本地照常可用）"
+        case .notAsked: return "系统\(kind == .event ? "日历" : "提醒事项")权限：保存时询问"
+        }
+    }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<OwlLocalEvent, Value>) -> Binding<Value> {
         Binding(get: { editing?[keyPath: keyPath] ?? OwlLocalEvent(
@@ -365,6 +449,9 @@ struct OwlEventsPanel: View {
                                 start: start, end: start.addingTimeInterval(3600))
         isNew = true
         mirrorToSystem = true
+        extras = OwlEventExtras()
+        scope = .thisOnly
+        permissionNote = nil
         status = nil
     }
 
@@ -372,6 +459,9 @@ struct OwlEventsPanel: View {
         editing = event
         isNew = false
         mirrorToSystem = event.systemID != nil
+        extras = OwlEventExtrasStore.get(event.id)
+        scope = .thisOnly
+        permissionNote = nil
         status = nil
     }
 
@@ -385,6 +475,9 @@ struct OwlEventsPanel: View {
         saving = true
         let wasNew = isNew
         let mirror = mirrorToSystem
+        let savedExtras = extras
+        let savedScope = scope
+        OwlEventExtrasStore.set(savedExtras, for: draft.id)
         Task { @MainActor in
             var notes: [String] = []
             if wasNew && draft.itemID == nil {
@@ -399,7 +492,8 @@ struct OwlEventsPanel: View {
                 }
             }
             if mirror {
-                if let systemID = await OwlEventSync.mirror(draft) {
+                if let systemID = await OwlEventPermissions.mirror(draft, extras: savedExtras,
+                                                                   scope: savedScope) {
                     draft.systemID = systemID
                 } else {
                     notes.append("系统\(draft.kind == .event ? "日历" : "提醒事项")没写上（权限未开或写入失败），本地事件已保存。")
@@ -427,12 +521,15 @@ struct OwlEventsPanel: View {
         OwlEventStore.upsert(copy)
         events = OwlEventStore.all(notebook: notebook)
         Task { @MainActor in
-            if copy.systemID != nil { _ = await OwlEventSync.mirror(copy) }
+            if copy.systemID != nil {
+                _ = await OwlEventPermissions.mirror(copy, extras: OwlEventExtrasStore.get(copy.id))
+            }
             _ = await OwlEventSync.scheduleNotification(for: copy)
         }
     }
 
     private func delete(_ event: OwlLocalEvent) {
+        OwlEventExtrasStore.remove(event.id)
         OwlEventStore.remove(event.id, notebook: notebook)
         OwlEventSync.cancelNotification(for: event.id)
         // The chip goes; the system entry stays (spec G04).

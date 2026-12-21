@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct OwlLunaSettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -49,6 +50,10 @@ struct OwlLunaSettingsView: View {
     @State private var sharedBackup: SharedFile?
     @State private var choosingBackup = false
     @State private var backupMessage: String?
+    @State private var autoBackup = OwlAutoBackupConfig.load()
+    @State private var autoBackupStatus: String?
+    @State private var autoBackupVersions: [LibraryBackup.Version] = []
+    @State private var choosingAutoBackupFolder = false
 
     private enum BackupWork { case backingUp, restoring }
 
@@ -357,6 +362,14 @@ struct OwlLunaSettingsView: View {
                     }
                     .accessibilityIdentifier("settings.sync.account.refuse")
                 } else if sync.isEnabled {
+                    Toggle("暂停同步（本地照常保存）", isOn: Binding(
+                        get: { sync.isPaused }, set: { sync.isPaused = $0 }))
+                        .accessibilityIdentifier("settings.sync.pause")
+                        .settingsRow()
+                    Text(sync.isPaused
+                         ? "同步已暂停：本地修改照常保存，恢复后一起上传。符号库随同步一起走。"
+                         : "同步状态：\(sync.isSyncing ? "同步中" : "已开启")。符号库（符号包/分类/收藏）随 iCloud 同步。")
+                        .syncStatusRow("settings.sync.state")
                     SettingsActionRow(title: "Sync Now", systemImage: "arrow.triangle.2.circlepath", isBusy: sync.isSyncing) {
                         Task { await sync.syncNow() }
                     }
@@ -412,8 +425,102 @@ struct OwlLunaSettingsView: View {
                     .accessibilityIdentifier("settings.backup.progress")
                     .settingsRow()
             }
+            Divider().settingsRow()
+            Toggle("自动备份", isOn: $autoBackup.enabled)
+                .accessibilityIdentifier("settings.autoBackup.toggle")
+                .settingsRow()
+            if autoBackup.enabled {
+                Picker("自动备份格式", selection: $autoBackup.format) {
+                    Text("工程文件").tag("project")
+                    Text("PDF").tag("pdf")
+                }
+                .settingsRow()
+                Stepper("每 \(Int(autoBackup.frequencyHours)) 小时备份一次",
+                        value: $autoBackup.frequencyHours, in: 1...168, step: 1)
+                    .settingsRow()
+                Stepper("保留最近 \(autoBackup.keepVersions) 个版本",
+                        value: $autoBackup.keepVersions, in: 1...50)
+                    .settingsRow()
+                Toggle("允许蜂窝网络备份", isOn: $autoBackup.allowCellular)
+                    .settingsRow()
+                TextField("排除的标签（逗号分隔）", text: Binding(
+                    get: { autoBackup.excludedTags.joined(separator: ",") },
+                    set: { autoBackup.excludedTags = $0.split(separator: ",")
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty } }))
+                    .settingsRow()
+                Text("目标文件夹：\(autoBackup.targetFolder.isEmpty ? "应用内 Auto Backups" : autoBackup.targetFolder)")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .settingsRow()
+                SettingsActionRow(title: "选择目标文件夹…", systemImage: "folder") {
+                    choosingAutoBackupFolder = true
+                }
+                SettingsActionRow(title: "立即自动备份", systemImage: "externaldrive.badge.timemachine") {
+                    autoBackup.save()
+                    Task { @MainActor in
+                        autoBackupStatus = await store.runAutoBackupIfDue(force: true)
+                        refreshAutoBackupVersions()
+                    }
+                }
+                .accessibilityIdentifier("settings.autoBackup.runNow")
+                HStack(spacing: Space.x2) {
+                    Button("暂停队列") { Task { await OwlBackupQueue.shared.pause() } }
+                    Button("继续队列") { Task { await OwlBackupQueue.shared.resume() } }
+                    Button("重试失败") { Task { await OwlBackupQueue.shared.retryFailed() } }
+                    Button("清空队列") { Task { await OwlBackupQueue.shared.clearQueue() } }
+                }
+                .font(.subheadline)
+                .settingsRow()
+                if let last = LibraryStore.autoBackupLastRun {
+                    Text("上次自动备份：\(last.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                        .settingsRow()
+                }
+                if let autoBackupStatus {
+                    Text(autoBackupStatus).font(.footnote)
+                        .foregroundStyle(Color.textSecondary).settingsRow()
+                }
+                ForEach(autoBackupVersions) { version in
+                    HStack(spacing: Space.x2) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(version.url.lastPathComponent).font(.footnote).lineLimit(1)
+                            Text("\(version.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(version.bytes / 1024) KB\(version.verified ? " · 已验证" : "")")
+                                .font(.caption).foregroundStyle(Color.textSecondary)
+                        }
+                        Spacer()
+                        Button("恢复演练") {
+                            Task { @MainActor in
+                                let check = await LibraryBackup.drill(version.url)
+                                autoBackupStatus = check.summary
+                                refreshAutoBackupVersions()
+                            }
+                        }
+                        .font(.subheadline)
+                    }
+                    .settingsRow()
+                }
+            }
         }
         .disabled(backupWork != nil)
+        .onAppear {
+            autoBackup = OwlAutoBackupConfig.load()
+            autoBackupStatus = LibraryStore.autoBackupStatus
+            refreshAutoBackupVersions()
+        }
+        .legacyOnChange(of: autoBackup) { _, config in config.save() }
+        .fileImporter(isPresented: $choosingAutoBackupFolder,
+                      allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                autoBackup.targetFolder = url.path(percentEncoded: false)
+                autoBackup.save()
+                refreshAutoBackupVersions()
+            }
+        }
+    }
+
+    private func refreshAutoBackupVersions() {
+        let folder = LibraryStore.autoBackupFolder(config: autoBackup, root: store.root)
+        autoBackupVersions = LibraryBackup.versions(in: folder)
     }
 
     private var aboutSection: some View {

@@ -78,8 +78,10 @@ struct OwlShapePanel: View {
                                 Text("\(Int(spec.cornerRadius))").monospacedDigit().foregroundStyle(Color.textSecondary)
                             }
                         }
+                        patternSection(spec)
+                        windowSection(spec)
                         booleanSection
-                        Text("拖动形状移动，四角缩放，旋转柄转动；连接在它上面的线会贴着边跟随。区域倒色、图片平铺填充和逐点自定义形状还没做。")
+                        Text("拖动形状移动，四角缩放，旋转柄转动；连接在它上面的线会贴着边跟随。区域倒色与逐点自定义形状在编辑菜单 E02。")
                             .font(.footnote).foregroundStyle(Color.textSecondary)
                     } else {
                         Text("先选中页面上的一个形状。").font(.subheadline).foregroundStyle(Color.textSecondary)
@@ -129,6 +131,118 @@ struct OwlShapePanel: View {
         }
     }
 
+    private func patternSection(_ spec: OwlShapeSpec) -> some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("平铺填充").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            HStack(spacing: 4) {
+                ForEach([(nil, "无"), ("dots", "圆点"), ("lines", "斜线"),
+                         ("grid", "网格"), ("crosses", "十字")] as [(String?, String)],
+                        id: \.1) { option in
+                    Button(option.1) {
+                        session.updateSelectedShape { shape in
+                            shape.fillPattern = option.0
+                            if option.0 != nil, shape.fill == nil { shape.fill = shape.stroke }
+                        }
+                    }
+                    .font(.caption.weight(spec.fillPattern == option.0 ? .bold : .regular))
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .foregroundStyle(spec.fillPattern == option.0 ? Color.white : Color.ink)
+                    .background(spec.fillPattern == option.0 ? Color.accentColor : Color.paper,
+                                in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                    .buttonStyle(.plain)
+                }
+            }
+            if spec.fillPattern != nil {
+                HStack {
+                    Text("平铺间距").font(.subheadline).foregroundStyle(Color.ink)
+                    Slider(value: Binding(get: { Double(spec.tileScale) },
+                                          set: { value in session.updateSelectedShape { $0.tileScale = CGFloat(value) } }),
+                           in: 8...60, step: 1)
+                    Text("\(Int(spec.tileScale))").monospacedDigit().foregroundStyle(Color.textSecondary)
+                }
+                HStack(spacing: 4) {
+                    ForEach([("both", "横纵平铺"), ("h", "横向"), ("v", "纵向")], id: \.0) { option in
+                        Button(option.1) {
+                            session.updateSelectedShape { $0.tileAxis = option.0 }
+                        }
+                        .font(.caption.weight(spec.tileAxis == option.0 ? .bold : .regular))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .foregroundStyle(spec.tileAxis == option.0 ? Color.white : Color.ink)
+                        .background(spec.tileAxis == option.0 ? Color.accentColor : Color.paper,
+                                    in: RoundedRectangle.plate)
+                        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    @State private var throughText = ""
+
+    private func windowSection(_ spec: OwlShapeSpec) -> some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("裁切页签 / 穿透窗口").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            HStack(spacing: 4) {
+                ForEach([(nil, "无"), ("clipPrev", "前一页"), ("clipNext", "后一页"),
+                         ("through", "穿透")] as [(String?, String)], id: \.1) { option in
+                    Button(option.1) {
+                        if option.0 == "through" {
+                            // Default target: the next page; pick below to change.
+                            let pages = session.document.pages
+                            let next = pages.indices.contains(session.currentPage + 1)
+                                ? pages[session.currentPage + 1].id : pages.first?.id
+                            session.owlSetShapeWindow(kind: "through", pageID: next)
+                        } else {
+                            session.owlSetShapeWindow(kind: option.0, pageID: nil)
+                        }
+                    }
+                    .font(.caption.weight(spec.windowKind == option.0 ? .bold : .regular))
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .foregroundStyle(spec.windowKind == option.0 ? Color.white : Color.ink)
+                    .background(spec.windowKind == option.0 ? Color.accentColor : Color.paper,
+                                in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                    .buttonStyle(.plain)
+                }
+            }
+            if spec.windowKind == "through" {
+                Picker("目标页", selection: Binding(
+                    get: { spec.windowPageID },
+                    set: { pageID in session.owlSetShapeWindow(kind: "through", pageID: pageID) })) {
+                    ForEach(Array(session.document.pages.enumerated()), id: \.element.id) { index, page in
+                        Text("第 \(index + 1) 页").tag(UUID?.some(page.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.subheadline)
+                Toggle("穿透书写（写字落目标页）", isOn: Binding(
+                    get: { spec.throughWrite },
+                    set: { on in session.updateSelectedShape { $0.throughWrite = on } }))
+                    .font(.subheadline).foregroundStyle(Color.ink)
+                HStack(spacing: Space.x2) {
+                    TextField("在窗口里写…", text: $throughText)
+                        .textFieldStyle(.roundedBorder)
+                    Button("写入目标页") {
+                        session.owlThroughWrite(throughText)
+                        throughText = ""
+                    }
+                    .buttonStyle(.owlLuna(.primary, compact: true))
+                    .disabled(throughText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            if spec.windowKind != nil {
+                Button("刷新窗口预览") { session.owlRefreshShapeWindow() }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+                if spec.windowKind == "through", spec.windowPageID == nil {
+                    Text("目标已丢失：重新选目标页，或选「无」取消窗口。")
+                        .font(.footnote).foregroundStyle(Color.red)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private var booleanSection: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
@@ -156,8 +270,13 @@ struct OwlShapePanel: View {
                 if let target = booleanTarget,
                    let other = otherShapes.first(where: { $0.id == target }) {
                     let overlap = session.booleanIntersectionArea(with: target)
-                    Text("次序：下方形状减上方形状（差集）。两形重叠面积约 \(Int(overlap.rounded())) 平方页点。")
+                    let preview = session.booleanPreviewAreas(with: target)
+                    Text("次序：下方形状减上方形状（差集）。预览面积 并 \(preview?.union ?? 0) / 交 \(preview?.intersect ?? 0) / 差 \(preview?.subtract ?? 0) 平方页点。")
                         .font(.footnote).foregroundStyle(Color.textSecondary)
+                    Button("交换上下次序（差集反向）") {
+                        session.owlSwapShapeOrder(with: target)
+                    }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
                     HStack(spacing: Space.x2) {
                         ForEach(EditorSession.OwlBooleanOp.allCases, id: \.rawValue) { op in
                             Button(op.title) {
@@ -214,6 +333,8 @@ struct OwlConnectorPanel: View {
                             Text(String(format: "%.1f", spec.width)).monospacedDigit().foregroundStyle(Color.textSecondary)
                         }
                         labelSection(spec)
+                        waypointSection(spec)
+                        rebindSection(spec)
                         if spec.sourceID != nil || spec.targetID != nil {
                             Button("断开连接（线留在原地）", role: .destructive) {
                                 session.disconnectSelectedConnector()
@@ -280,6 +401,77 @@ struct OwlConnectorPanel: View {
                                       set: { value in session.updateSelectedConnector { $0.labelPosition = value } }),
                        in: 0...1, step: 0.05)
                 Text("\(Int(spec.labelPosition * 100))%").monospacedDigit().foregroundStyle(Color.textSecondary)
+            }
+            Toggle("标签沿线方向", isOn: Binding(get: { spec.labelAlong },
+                                                set: { on in session.updateSelectedConnector { $0.labelAlong = on } }))
+                .font(.subheadline).foregroundStyle(Color.ink)
+            HStack {
+                Text("标签偏移").font(.subheadline).foregroundStyle(Color.ink)
+                Slider(value: Binding(get: { Double(spec.labelOffset) },
+                                      set: { value in session.updateSelectedConnector { $0.labelOffset = CGFloat(value) } }),
+                       in: -80...80, step: 2)
+                Text("\(Int(spec.labelOffset))").monospacedDigit().foregroundStyle(Color.textSecondary)
+            }
+            Text("曲线标签按弧长定位；线太短时标签自动外置。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+    }
+
+    private func waypointSection(_ spec: OwlConnectorSpec) -> some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack {
+                Text("绕行点").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Spacer()
+                Button("加绕行点") { session.addConnectorWaypoint() }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+            }
+            ForEach(Array(spec.waypoints.enumerated()), id: \.offset) { index, point in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("点 \(index + 1) · 沿线 \(Int(point.x * 100))% · 偏移 \(Int(point.y))")
+                            .font(.caption).foregroundStyle(Color.textSecondary)
+                        Spacer()
+                        Button("删除", role: .destructive) {
+                            session.removeConnectorWaypoint(at: index)
+                        }
+                        .font(.caption)
+                    }
+                    Slider(value: Binding(get: { Double(point.x) },
+                                          set: { session.moveConnectorWaypoint(at: index, t: $0, offset: nil) }),
+                           in: 0.02...0.98, step: 0.02)
+                    Slider(value: Binding(get: { Double(point.y) },
+                                          set: { session.moveConnectorWaypoint(at: index, t: nil, offset: $0) }),
+                           in: -300...300, step: 5)
+                }
+            }
+        }
+    }
+
+    private func rebindSection(_ spec: OwlConnectorSpec) -> some View {
+        let candidates: [PageItem] = {
+            guard let selection = session.selection,
+                  let page = session.document.pages.first(where: { $0.id == selection.pageID })
+            else { return [] }
+            return page.items.filter { $0.connector == nil && $0.id != selection.itemID }
+        }()
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            Text("端点绑定").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            ForEach([true, false], id: \.self) { isStart in
+                HStack(spacing: Space.x2) {
+                    Text(isStart ? "起点" : "终点").font(.subheadline).foregroundStyle(Color.ink)
+                    Menu(isStart
+                         ? (spec.sourceBroken ? "已断链" : spec.sourceID == nil ? "自由端" : "已绑定")
+                         : (spec.targetBroken ? "已断链" : spec.targetID == nil ? "自由端" : "已绑定")) {
+                        Button("自由端") { session.rebindConnectorEnd(start: isStart, to: nil) }
+                        ForEach(candidates) { item in
+                            Button(item.shape?.kind.title ?? item.owlKindName) {
+                                session.rebindConnectorEnd(start: isStart, to: item.id)
+                            }
+                        }
+                    }
+                    .font(.subheadline)
+                    Spacer()
+                }
             }
         }
     }

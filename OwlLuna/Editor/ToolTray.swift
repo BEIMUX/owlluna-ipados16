@@ -39,6 +39,11 @@ struct ToolTray: View {
     @State private var trayFrame = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelTopInset) private var dockedFloor
+    /// Bumped when the fixed slots or the tray style change in the
+    /// customise panel, so the bar re-lays itself out at once (A03/A04).
+    @State private var layoutTick = 0
+    @AppStorage(OwlTrayStyle.storageKey) private var trayStyleRaw = OwlTrayStyle.single.rawValue
+    private var trayStyle: OwlTrayStyle { OwlTrayStyle(rawValue: trayStyleRaw) ?? .single }
 
     /// The arrow edge a card from this tray prefers: out of the docked
     /// row into the middle area, beside a side tray, above a foot tray.
@@ -95,7 +100,8 @@ struct ToolTray: View {
     }
 
     var body: some View {
-        Group {
+        let _ = layoutTick
+        return Group {
             if vertical {
                 if dockEdge != nil { dockedColumn } else { column }
             } else if inBand {
@@ -106,6 +112,7 @@ struct ToolTray: View {
         }
         .modifier(TrayDockGesture(gesture: dockGesture))
         .trayDragFreeze()
+        .onReceive(NotificationCenter.default.publisher(for: .owlFixedSlotsDidChange)) { _ in layoutTick += 1 }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { frame in
             if trayFrame != frame { trayFrame = frame }
         }
@@ -145,8 +152,8 @@ struct ToolTray: View {
                 .frame(maxHeight: rows * Self.slot)
                 .mask { edgeFade(true, axis: .vertical) }
             Rectangle().fill(Color.hairline).frame(width: 24, height: 1).padding(.vertical, Space.x1)
-            eraserButton
-            lassoButton
+            if !OwlFixedSlots.hidden.contains(.eraser) { eraserButton }
+            if !OwlFixedSlots.hidden.contains(.lasso) { lassoButton }
             if toolbox.extras.contains(.penCollections) { collectionButton }
         }
         .accessibilityElement(children: .contain)
@@ -164,8 +171,8 @@ struct ToolTray: View {
                 .frame(height: Self.button)
                 .mask { edgeFade(true) }
             rule
-            eraserButton
-            lassoButton
+            if !OwlFixedSlots.hidden.contains(.eraser) { eraserButton }
+            if !OwlFixedSlots.hidden.contains(.lasso) { lassoButton }
             if toolbox.extras.contains(.penCollections) { collectionButton }
         }
         .accessibilityElement(children: .contain)
@@ -184,13 +191,11 @@ struct ToolTray: View {
         return VStack(spacing: 0) {
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    penItems(pens)
+                    fixedPieces(pens: pens, axis: .vertical)
                     dockingSurface {
                         Rectangle().fill(Color.hairline).frame(width: 24, height: 1).padding(.vertical, Space.x2)
                             .frame(width: Self.button)
                     }
-                    eraserButton
-                    lassoButton
                     ForEach(extras) { extraButton($0) }
                 }
             }
@@ -244,17 +249,24 @@ struct ToolTray: View {
         let stripBelow = top || (dockedFloor > 0 && !trayFrame.isEmpty
             && trayFrame.minY - Space.x2 - Self.height < dockedFloor)
         ScrollView(.horizontal) {
-            HStack(spacing: 0) {
-                penItems(pens)
-                rule
-                eraserButton
-                lassoButton
-                rule
-                ForEach(extras) { extraButton($0) }
-                customiseButton
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    fixedPieces(pens: pens)
+                    rule
+                    if trayStyle == .fan {
+                        fanExtras(extras)
+                    } else {
+                        ForEach(extras) { extraButton($0) }
+                    }
+                    customiseButton
+                }
+                .padding(.horizontal, Self.inset)
+                .frame(height: Self.button)
+                if trayStyle == .double {
+                    Divider().overlay(Color.hairline)
+                    secondRow
+                }
             }
-            .padding(.horizontal, Self.inset)
-            .frame(height: Self.button)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .scrollIndicators(.hidden)
@@ -262,7 +274,7 @@ struct ToolTray: View {
             let x = geometry.contentOffset.x, end = geometry.contentSize.width - geometry.containerSize.width
             return (x > 1 ? Edge.Set.leading : []).union(x < end - 1 ? .trailing : [])
         } action: { _, edges in hidden = edges }
-        .frame(width: width, height: Self.height)
+        .frame(width: width, height: trayStyle == .double ? Self.height * 2 : Self.height)
         .mask { edgeFade(scrolls) }
         .overlay(alignment: .leading) { if scrolls, hidden.contains(.leading) { scrollHint("chevron.left") } }
         .overlay(alignment: .trailing) {
@@ -318,6 +330,22 @@ struct ToolTray: View {
             .accessibilityHidden(true)
     }
 
+
+    /// The fan form (A03): the shortcuts stand on a shallow arc over the
+    /// tray's line, spread from its middle, each still its own button.
+    private func fanExtras(_ extras: [ToolExtra]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(extras.enumerated()), id: \.element.id) { index, extra in
+                let middle = Double(extras.count - 1) / 2
+                let step = middle == 0 ? 0 : (Double(index) - middle) / middle
+                extraButton(extra)
+                    .offset(y: -CGFloat(14 * (1 - step * step)))
+                    .rotationEffect(.degrees(step * 10))
+            }
+        }
+        .accessibilityIdentifier("editor.tools.fan")
+    }
+
     private var shownTrayExtras: [ToolExtra] {
         // Layers lives fixed at the left of the function bar (spec E05), not as a
         // hideable tray shortcut.
@@ -340,6 +368,52 @@ struct ToolTray: View {
             Button("停靠到左侧") { dock("leading") }
             Button("停靠到右侧") { dock("trailing") }
         }
+    }
+
+    /// The fixed pieces in the order the reader arranged them, hidden
+    /// ones left out (A04). The pens are one piece; eraser and lasso
+    /// can stand wherever — or nowhere — the reader put them, and both
+    /// remain callable from the catalogue.
+    @ViewBuilder
+    private func fixedPieces(pens: [ToolPreset], axis: Axis = .horizontal) -> some View {
+        ForEach(OwlFixedSlots.shown) { command in
+            switch command {
+            case .pen: penItems(pens)
+            case .eraser: eraserButton
+            case .lasso: lassoButton
+            default: EmptyView()
+            }
+        }
+    }
+
+    /// The second row of the double-row tray (A03): it follows the tool
+    /// in hand — a pen gets its colour and collections, the eraser its
+    /// settings, the lasso its options — instead of repeating row one.
+    private var secondRow: some View {
+        HStack(spacing: 0) {
+            switch toolbox.choice {
+            case .pen:
+                extraButton(.penColor)
+                extraButton(.penCollections)
+                Text("当前工具：笔").font(.caption).foregroundStyle(Color.textSecondary)
+            case .eraser:
+                Button { if !gate.tapSuppressed { showEraser() } } label: {
+                    Label("橡皮设置", systemImage: "eraser")
+                }
+                .buttonStyle(TrayIconStyle())
+                Text("当前工具：橡皮").font(.caption).foregroundStyle(Color.textSecondary)
+            case .lasso:
+                Button { if !gate.tapSuppressed { showingLassoOptions = true } } label: {
+                    Label("套索设置", systemImage: "lasso")
+                }
+                .buttonStyle(TrayIconStyle())
+                Text("当前工具：套索").font(.caption).foregroundStyle(Color.textSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Self.inset)
+        .frame(height: Self.button)
+        .accessibilityIdentifier("editor.tools.secondRow")
     }
 
     // MARK: Pens
@@ -400,6 +474,7 @@ struct ToolTray: View {
             ToolSwatch(preset: pen, inUse: inHand, onDark: session.inkIsLight, turned: session.paperIsNight)
         }
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
+        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { editing = pen.id } })
         .trayHold(gate: gate) { change(pen) }
         .dockedPopover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } }), arrowEdge: popoverArrow) {
             OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
@@ -460,6 +535,7 @@ struct ToolTray: View {
             Label("Eraser", systemImage: "eraser")
         }
         .buttonStyle(TrayIconStyle(isOn: inHand))
+        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { editingEraser = true } })
         .trayHold(gate: gate, showEraser)
         .panel("Eraser", isPresented: $editingEraser) {
             ScrollView { EraserOptions(toolbox: toolbox) }
@@ -486,6 +562,7 @@ struct ToolTray: View {
             else { take(.lasso, named: String(localized: "Lasso")) }
         } label: { Label("Lasso", systemImage: "lasso") }
         .buttonStyle(TrayIconStyle(isOn: inHand))
+        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { showingLassoOptions = true } })
         .trayHold(gate: gate) {
             take(.lasso, named: String(localized: "Lasso"))
             showingLassoOptions = true
@@ -527,6 +604,7 @@ struct ToolTray: View {
         let extra = ToolExtra.penCollections
         return Button { if !gate.tapSuppressed { use(extra) } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: collectionsVisible))
+            .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { showingCollections = true } })
             .trayHold(gate: gate) { showingCollections = true }
             .dockedPopover(isPresented: $showingCollections, arrowEdge: popoverArrow) {
                 PenCollectionsPanel(session: session)
@@ -554,6 +632,7 @@ struct ToolTray: View {
     private func styledShortcut(_ extra: ToolExtra, on: Bool, action: @escaping () -> Void) -> some View {
         Button { if !gate.tapSuppressed { action() } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: on))
+            .owlToolKeyTaps(single: {}, double: {})
             .trayHold(gate: gate) {
                 // Hold still and let go: the tool's own function. Replacing a
                 // shortcut lives in the customise panel, entered on purpose.
@@ -638,6 +717,25 @@ struct ToolTray: View {
         }
     }
 
+
+    @ViewBuilder
+    private var customiseContent: some View {
+        if let slot = reassigning {
+            toolGrid(replacing: slot)
+        } else {
+            PanelChrome(fill: Color.board, done: { customising = false }) {
+                Text("Customise Tools")
+            } content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    ShortcutOptions(toolbox: toolbox, close: { customising = false })
+                        .frame(height: 460)
+                    Divider()
+                    replaceSection
+                }
+            }
+        }
+    }
+
     private var customiseButton: some View {
         Button { if !gate.tapSuppressed { customising = true } } label: {
             Label("Customise Tools", systemImage: "slider.horizontal.3")
@@ -647,24 +745,29 @@ struct ToolTray: View {
             // A native popover owns re-anchoring and dismissal when the dock reflows. The old full-screen
             // PanelPresenter could keep its Boolean true while waiting for a recycled geometry marker.
             // DockedPopover keeps that ownership and clamps the card below the docked rows.
-            .dockedPopover(isPresented: $customising, arrowEdge: popoverArrow) {
-                Group {
-                    if let slot = reassigning {
-                        toolGrid(replacing: slot)
-                    } else {
-                        PanelChrome(fill: Color.board, done: { customising = false }) {
-                            Text("Customise Tools")
-                        } content: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ShortcutOptions(toolbox: toolbox)
-                                    .frame(height: 460)
-                                Divider()
-                                replaceSection
-                            }
-                        }
+            // Compact widths get the draggable bottom panel (A06, at
+            // most 72% tall, title and 完成 fixed); wider panes keep
+            // the popover anchored beside this button, under the
+            // docked rows in the middle area.
+            .dockedPopover(isPresented: Binding(
+                get: { customising && !OwlWidthTier(width: room).usesBottomPanel },
+                set: { if !$0 { customising = false } }), arrowEdge: popoverArrow) {
+                customiseContent
+                    .frame(idealWidth: 440, maxWidth: 480, idealHeight: 620, maxHeight: 720)
+                    .presentationBackground(Color.board)
+            }
+            .sheet(isPresented: Binding(
+                get: { customising && OwlWidthTier(width: room).usesBottomPanel },
+                set: { if !$0 { customising = false } })) {
+                OwlCompactBottomPanel(title: "调整工具", done: { customising = false }) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ShortcutOptions(toolbox: toolbox, close: { customising = false })
+                        Divider()
+                        replaceSection
                     }
                 }
-                .frame(idealWidth: 440, maxWidth: 480, idealHeight: 620, maxHeight: 720)
+                .presentationDetents([.medium, .fraction(OwlWidthTier.compact.bottomPanelMaxFraction)])
+                .presentationDragIndicator(.visible)
                 .presentationBackground(Color.board)
             }
             .legacyOnChange(of: customising) { _, open in if !open { reassigning = nil } }

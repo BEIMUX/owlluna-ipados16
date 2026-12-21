@@ -11,6 +11,10 @@ struct PageHit: Identifiable, Hashable, Sendable {
     var tags: [String] = []
     /// Set when the page has the words only a letter or two off, as handwriting is often misread.
     var isNear = false
+    /// Which field matched (spec G01 来源字段）.
+    var source: FindSource = .typed
+    /// Locked notebook: listed, but no body snippet is shown.
+    var isLocked = false
     var id: String { "\(notebookID.uuidString)-\(page.id.uuidString)-\(recording?.id.uuidString ?? "")" }
 
     struct Recording: Hashable, Sendable {
@@ -66,10 +70,28 @@ enum PageSearch {
                     more += 1
                 }
             }
+            let locked = manifest.library.isLocked
             for (index, page) in pages.enumerated() {
                 if Task.isCancelled { return result }
+                // Title/tag fields match even before/without a body index.
+                let fieldText = [manifest.title, page.bookmark ?? "", Tags.line(page.tags)]
+                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                if search.matches(fieldText) {
+                    take(fieldText) { _ in
+                        PageHit(notebookID: id, page: page, index: index,
+                                snippet: locked ? "已锁定，不显示摘要" : fieldText,
+                                isNear: search.isNear,
+                                source: page.bookmark.map { search.matches($0) } == true ? .pageTitle : .tag,
+                                isLocked: locked)
+                    }
+                    continue
+                }
                 guard let text = await package.readText(page.id) else { continue }
-                take(text) { PageHit(notebookID: id, page: page, index: index, snippet: $0, isNear: search.isNear) }
+                take(text) {
+                    PageHit(notebookID: id, page: page, index: index,
+                            snippet: locked ? "已锁定，不显示摘要" : $0,
+                            isNear: search.isNear, source: .handwriting, isLocked: locked)
+                }
             }
             for recording in manifest.recordings where recording.transcriptFile != nil {
                 if Task.isCancelled { return result }
@@ -77,8 +99,10 @@ enum PageSearch {
                 guard pages.indices.contains(index),
                       let text = try? String(contentsOf: package.transcriptTextURL(recording.id), encoding: .utf8) else { continue }
                 take(text) {
-                    PageHit(notebookID: id, page: pages[index], index: index, snippet: $0, recording: PageHit.Recording(id: recording.id, name: recording.name),
-                            isNear: search.isNear)
+                    PageHit(notebookID: id, page: pages[index], index: index,
+                            snippet: manifest.library.isLocked ? "已锁定，不显示摘要" : $0,
+                            recording: PageHit.Recording(id: recording.id, name: recording.name),
+                            isNear: search.isNear, source: .recording, isLocked: manifest.library.isLocked)
                 }
             }
             if !hits.isEmpty { result.pages[id] = hits }
@@ -230,6 +254,7 @@ private struct PageHitCard: View {
                     } else {
                         Text(hit.place).metaStyle(.caption)
                     }
+                    Label(hit.source.title, systemImage: hit.source.symbol).metaStyle(.caption)
                     Text(PageSearch.highlighted(hit.snippet, query: query, near: hit.isNear))
                         .font(.subheadline)
                         .foregroundStyle(Color.ink)
@@ -251,5 +276,37 @@ private struct PageHitCard: View {
             image = await PageThumbnailer.thumbnail(package: NotebookPackage(root: store.root, id: hit.notebookID), page: hit.page, night: night,
                                                   even: evenHighlights)
         }
+    }
+}
+
+extension PageSearch {
+    /// Tag-only / tag+word library search (spec G01): pages carrying the
+    /// selected tags (all or any), optionally also holding the words.
+    static func tagHits(tags: [String], all: Bool, query: String,
+                        in ids: [UUID], root: StorageRoot, limit: Int = 60) async -> PageHits {
+        var result = PageHits()
+        guard !tags.isEmpty else { return result }
+        let search = SearchQuery(query)
+        var total = 0
+        for id in ids {
+            if Task.isCancelled || total >= limit { break }
+            let package = NotebookPackage(root: root, id: id)
+            guard let manifest = try? await package.readManifest().manifest else { continue }
+            let rule = TagRule(tags: tags, match: all ? .all : .any)
+            var hits: [PageHit] = []
+            for (index, page) in manifest.pages.enumerated()
+            where rule.lists(page: page.tags, in: manifest.library.tags) {
+                if !search.isEmpty {
+                    let text = await package.readText(page.id) ?? ""
+                    guard search.matches(SearchQuery.searchable(text)) else { continue }
+                }
+                hits.append(PageHit(notebookID: id, page: page, index: index,
+                                    snippet: manifest.library.isLocked ? "已锁定，不显示摘要" : Tags.line(page.tags),
+                                    tags: page.tags, source: .tag, isLocked: manifest.library.isLocked))
+                if hits.count + total >= limit { break }
+            }
+            if !hits.isEmpty { result.pages[id] = hits; total += hits.count }
+        }
+        return result
     }
 }

@@ -12,6 +12,29 @@ enum DocumentScan {
         return VNDocumentCameraViewController.isSupported
     }()
 
+    /// F01 扫描落当前页对象: each sheet becomes an image object on
+    /// the frozen page (70% of the visible paper, touch point or
+    /// centre), instead of only ever becoming a new page. Sheets
+    /// cascade so several scans stay individually grabbable.
+    @MainActor
+    static func insertOnPage(_ images: [UIImage],
+                             document: NotebookDocument, pageID: UUID,
+                             point: CGPoint?, visible: CGRect) async throws {
+        guard !images.isEmpty else { throw ImportError.empty }
+        var offset: CGFloat = 0
+        for image in images {
+            let centre = point.map {
+                CGPoint(x: $0.x + offset, y: $0.y + offset)
+            }
+            try await OwlMediaInsert.insertImage(
+                image, document: document, pageID: pageID,
+                point: centre, visible: visible,
+                source: ["kind": .string("scan")],
+                actionName: "扫描到当前页")
+            offset += 24
+        }
+    }
+
     /// A scan as a page's picture: at most 2,400 px on the long side, as JPEG.
     static func picture(_ image: UIImage) throws -> (data: Data, size: CGSize) {
         guard image.size.width > 0, image.size.height > 0 else { throw ImportError.unreadable }

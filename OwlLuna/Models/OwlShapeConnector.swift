@@ -34,6 +34,19 @@ struct OwlShapeSpec: Sendable, Hashable {
     /// Normalised outline contours for `.path` (boolean results). More than
     /// one contour is drawn even-odd, so a hole stays a hole.
     var contours: [[CGPoint]] = []
+    /// E02 tiled fill: a pattern repeated across the shape instead of a
+    /// flat colour. `tileAxis` is "both", "h" (repeat across) or "v".
+    var fillPattern: String?
+    var tileScale: CGFloat = 18
+    var tileAxis: String = "both"
+    /// E02 clip tab / through window: the shape shows another page inside
+    /// its outline. `windowKind` is nil, "clipPrev", "clipNext" or
+    /// "through"; the preview lines are a snapshot refreshed from the
+    /// target page, and `throughWrite` lets writing land on that page.
+    var windowKind: String?
+    var windowPageID: UUID?
+    var windowPreview: [String] = []
+    var throughWrite = false
 
     var isClosed: Bool { true }
 
@@ -198,11 +211,32 @@ struct OwlConnectorSpec: Sendable, Hashable {
     var label = ""
     /// Where along the line the label sits, 0 at the start, 1 at the end.
     var labelPosition: Double = 0.5
+    /// E01 routing points between the ends: x is the share along the
+    /// start->end axis, y the perpendicular offset in page points, so a
+    /// routed line keeps its shape when either object moves.
+    var waypoints: [CGPoint] = []
+    /// Label runs along the line's direction instead of staying horizontal.
+    var labelAlong = false
+    /// Label offset perpendicular to the line, page points.
+    var labelOffset: CGFloat = 0
     /// A bound object is gone; the end is frozen at its last place.
     var sourceBroken = false
     var targetBroken = false
 
     var isBroken: Bool { sourceBroken || targetBroken }
+
+    /// Page points the line passes through: ends plus routing points.
+    func routedPoints(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+        guard !waypoints.isEmpty else { return [start, end] }
+        let dx = end.x - start.x, dy = end.y - start.y
+        let length = max(hypot(dx, dy), 0.001)
+        let perp = CGPoint(x: -dy / length, y: dx / length)
+        let mids = waypoints.sorted { $0.x < $1.x }.map { point in
+            CGPoint(x: start.x + dx * point.x + perp.x * point.y,
+                    y: start.y + dy * point.x + perp.y * point.y)
+        }
+        return [start] + mids + [end]
+    }
 }
 
 extension PageItem {
@@ -251,9 +285,42 @@ enum OwlConnectorLayout {
     /// the end where it last stood and marks it broken. Other items pass
     /// through untouched, so this is safe to run on every commit.
     static func reconciled(_ items: [PageItem]) -> [PageItem] {
-        guard items.contains(where: { $0.connector != nil }) else { return items }
+        let needsWork = items.contains {
+            $0.connector != nil || $0.owlCellBinding != nil || $0.owlChart?.sourceTableID != nil
+        }
+        guard needsWork else { return items }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return items.map { item in
+            // E03: an object bound into a table cell follows the table
+            // (move, resize, separator drag) at its stored cell offset.
+            if let binding = item.owlCellBinding,
+               let tableItem = byID[binding.tableID], let table = tableItem.table,
+               binding.row < table.rows, binding.col < table.cols {
+                var copy = item
+                let cell = table.cellRect(row: binding.row, col: binding.col, in: tableItem.size)
+                let local = CGPoint(x: cell.midX + CGFloat(binding.dx) * cell.width,
+                                    y: cell.midY + CGFloat(binding.dy) * cell.height)
+                copy.center = local.applying(tableItem.placement)
+                return copy
+            }
+            // E03: a bound chart whose source cells changed (or vanished)
+            // is marked stale; it is never silently redrawn.
+            if var chart = item.owlChart, let sourceID = chart.sourceTableID {
+                let current: [Double]? = byID[sourceID]?.table.flatMap { table in
+                    var values: [Double] = []
+                    for id in chart.sourceCellIDs {
+                        guard let pos = table.position(ofCellID: id),
+                              let value = OwlNumberReading.parse(table.cell(row: pos.row, col: pos.col))
+                        else { return nil }
+                        values.append(value)
+                    }
+                    return values
+                }
+                var copy = item
+                copy.owlChartStale = current != chart.snapshot
+                if copy.owlChartStale != item.owlChartStale { return copy }
+                _ = chart
+            }
             guard var spec = item.connector else { return item }
             if let sourceID = spec.sourceID {
                 if let source = byID[sourceID], source.id != item.id {
@@ -273,10 +340,13 @@ enum OwlConnectorLayout {
             }
             var copy = item
             copy.content = .connector(spec)
-            let box = CGRect(x: min(spec.freeStart.x, spec.freeEnd.x) - pad,
-                             y: min(spec.freeStart.y, spec.freeEnd.y) - pad,
-                             width: abs(spec.freeEnd.x - spec.freeStart.x) + pad * 2,
-                             height: abs(spec.freeEnd.y - spec.freeStart.y) + pad * 2)
+            let routed = spec.routedPoints(from: spec.freeStart, to: spec.freeEnd)
+            let xs = routed.map(\.x), ys = routed.map(\.y)
+            let labelPad = pad + abs(spec.labelOffset)
+            let box = CGRect(x: (xs.min() ?? spec.freeStart.x) - labelPad,
+                             y: (ys.min() ?? spec.freeStart.y) - labelPad,
+                             width: ((xs.max() ?? spec.freeEnd.x) - (xs.min() ?? spec.freeStart.x)) + labelPad * 2,
+                             height: ((ys.max() ?? spec.freeEnd.y) - (ys.min() ?? spec.freeStart.y)) + labelPad * 2)
             copy.center = CGPoint(x: box.midX, y: box.midY)
             copy.size = box.size
             copy.rotation = 0

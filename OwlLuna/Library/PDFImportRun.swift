@@ -18,6 +18,9 @@ final class PDFImportRun: ObservableObject {
         var reason: String {
             if error is AddPagesError || error as? PackageError == .readOnly { return String(localized: "The notebook can't take it") }
             if let failure = error as? NotebookFile.Failure { return failure.reason }
+            if let formError = error as? OwlFormFieldsError {
+                return formError.errorDescription ?? String(localized: "没有表单字段")
+            }
             return switch error as? ImportError {
             case .locked: String(localized: "Skipped, it's locked")
             case .unreadable, .invalidPDF: String(localized: "Can't be read")

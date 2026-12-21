@@ -101,24 +101,47 @@ extension EditorSession {
         LegacyAccessibility.Announcement(String(localized: "子页面已插入，双击预览进入")).post()
     }
 
-    /// Drills into a sub-page from its preview, remembering the way back.
+    /// Drills into a sub-page from its preview, remembering the way back:
+    /// parent page, zoom/viewport, active tool and the entry object (E06).
     func enterSubpage(_ childID: UUID, from parentID: UUID) {
         guard let index = document.index(of: childID) else {
             LegacyAccessibility.Announcement(String(localized: "子页面已删除")).post()
             return
         }
+        let entryID = selection?.itemID
+        OwlSubStack.push(OwlSubReturn(parentPageID: parentID, place: canvas?.place(),
+                                      mode: mode, entryItemID: entryID,
+                                      childDocID: document.pages[index].owlSubDocID ?? childID),
+                         notebook: document.id)
         canvas?.select(nil)
         subpageTrail.append(parentID)
-        go(to: index)
+        // Preview follows the last-viewed child page when set to.
+        let siblings = owlSubDocPages(of: childID)
+        let target = siblings.first(where: { $0.id == childID }) ?? document.pages[index]
+        go(to: document.index(of: target.id) ?? index)
+        owlRefreshSubpagePreviews()
         let title = document.pages[index].owlSubTitle ?? ""
         LegacyAccessibility.Announcement(title.isEmpty ? String(localized: "已进入子页面")
                                                        : String(localized: "已进入子页面 \(title)")).post()
     }
 
-    /// Back up one level, to the page the preview sits on.
+    /// Back up one level, restoring viewport, tool and flashing the entry.
     func leaveSubpage() {
-        guard let parentID = subpageTrail.popLast() else { return }
-        if let index = document.index(of: parentID) { go(to: index) }
+        let entry = OwlSubStack.pop(notebook: document.id)
+        guard let parentID = entry?.parentPageID ?? subpageTrail.popLast() else { return }
+        if !subpageTrail.isEmpty { subpageTrail.removeLast() }
+        if let place = entry?.place {
+            canvas?.restore(place: place)
+            if let index = document.index(of: parentID) { pageDidChange(index) }
+        } else if let index = document.index(of: parentID) {
+            go(to: index)
+        }
+        if let mode = entry?.mode, mode != self.mode { enter(mode) }
+        if let entryID = entry?.entryItemID {
+            // Flash the entry we came through by selecting it.
+            canvas?.select(ItemSelection(pageID: parentID, itemID: entryID))
+        }
+        owlRefreshSubpagePreviews()
     }
 
     /// The page a return would go to, for the return bar's label.
@@ -174,6 +197,16 @@ extension EditorSession {
         guard var item = OwlSymbolLibrary.item(from: symbol), !document.isReadOnly,
               document.pages.indices.contains(currentPage) else { return }
         let page = document.pages[currentPage]
+        // Oversized symbols fit the visible page, keeping their ratio.
+        let visible = canvas?.visibleRect(ofPage: currentPage)
+            ?? CGRect(origin: .zero, size: page.size)
+        if item.size.width > visible.width * 0.9 || item.size.height > visible.height * 0.9 {
+            let scale = min(visible.width * 0.9 / max(item.size.width, 1),
+                            visible.height * 0.9 / max(item.size.height, 1))
+            item.size = CGSize(width: item.size.width * scale,
+                               height: item.size.height * scale)
+            owlEditNotice = "符号过大，已等比适应视口"
+        }
         item.center = canvas?.visibleCenter(ofPage: currentPage)
             ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
         tagCurrentLayer(&item)
@@ -411,21 +444,25 @@ struct OwlTablePanel: View {
 
     private var preview: some View {
         let table = currentTable
-        return VStack(spacing: 0) {
-            ForEach(0..<table.rows, id: \.self) { row in
-                HStack(spacing: 0) {
+        return GeometryReader { geo in
+            let width = geo.size.width
+            let height = CGFloat(table.rows) * 36
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<table.rows, id: \.self) { row in
                     ForEach(0..<table.cols, id: \.self) { col in
                         let covered = style.merges.contains {
                             row >= $0.row && row < $0.row + $0.rowSpan
                                 && col >= $0.col && col < $0.col + $0.colSpan
                                 && !(row == $0.row && col == $0.col)
                         }
+                        let rect = table.cellRect(row: row, col: col,
+                                                  in: CGSize(width: width, height: height))
                         Text(covered || !style.hasText ? "" : table.cell(row: row, col: col))
                             .font(.system(size: CGFloat(style.fontSize),
                                           weight: table.headerRow && row == 0 ? .semibold : .regular))
                             .foregroundStyle(Color.ink)
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 34,
+                            .frame(width: max(rect.width - 16, 1), height: rect.height,
                                    alignment: style.cellAlignment == "center" ? .center
                                        : style.cellAlignment == "trailing" ? .trailing : .leading)
                             .padding(.horizontal, Space.x2)
@@ -434,10 +471,38 @@ struct OwlTablePanel: View {
                                 Rectangle().strokeBorder(Color(hex: Self.rgb(style.lineHex)),
                                                          lineWidth: CGFloat(style.lineWidth))
                             }
+                            .offset(x: rect.minX, y: rect.minY)
+                    }
+                }
+                // Drag separators: handles on column/row edges (E03).
+                if draft != nil {
+                    ForEach(1..<table.cols, id: \.self) { col in
+                        Circle().fill(Color.accentColor)
+                            .frame(width: 16, height: 16)
+                            .offset(x: CGFloat(table.colEdges[col]) * width - 8, y: -8)
+                            .gesture(DragGesture().onChanged { value in
+                                var edited = currentTable
+                                edited.dragColSeparator(col, to: Double(value.location.x / width))
+                                draft = edited
+                            })
+                            .accessibilityLabel(Text("拖动第 \(col) 条列分隔线"))
+                    }
+                    ForEach(1..<table.rows, id: \.self) { row in
+                        Circle().fill(Color.accentColor)
+                            .frame(width: 16, height: 16)
+                            .offset(x: -8, y: CGFloat(table.rowEdges[row]) * height - 8)
+                            .gesture(DragGesture().onChanged { value in
+                                var edited = currentTable
+                                edited.dragRowSeparator(row, to: Double(value.location.y / height))
+                                draft = edited
+                            })
+                            .accessibilityLabel(Text("拖动第 \(row) 条行分隔线"))
                     }
                 }
             }
+            .frame(width: width, height: height, alignment: .topLeading)
         }
+        .frame(height: CGFloat(table.rows) * 36)
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(style.cornerRadius)))
         .overlay {
             RoundedRectangle(cornerRadius: CGFloat(style.cornerRadius))
@@ -445,7 +510,6 @@ struct OwlTablePanel: View {
                               lineWidth: CGFloat(style.lineWidth))
         }
         .shadow(color: style.shadow ? .black.opacity(0.25) : .clear, radius: 6, y: 3)
-        .accessibilityHidden(true)
     }
 
     private func cellColour(row: Int, header: Bool) -> Color {
@@ -501,15 +565,66 @@ struct OwlTablePanel: View {
         .font(.subheadline)
     }
 
+    @State private var deleteRowIndex = 0
+    @State private var deleteColIndex = 0
+    @State private var confirmDeleteRow = false
+    @State private var confirmDeleteCol = false
+
     private var rowColumnControls: some View {
-        HStack(spacing: Space.x2) {
-            Button("加一行") { draft?.insertRow(at: currentTable.rows); rows = currentTable.rows }
-            Button("删末行") { draft?.deleteRow(at: currentTable.rows - 1); rows = currentTable.rows }
-            Button("加一列") { draft?.insertColumn(at: currentTable.cols); cols = currentTable.cols }
-            Button("删末列") { draft?.deleteColumn(at: currentTable.cols - 1); cols = currentTable.cols }
+        let table = currentTable
+        let rowImpact = table.deletionImpact(row: min(deleteRowIndex, table.rows - 1))
+        let colImpact = table.deletionImpact(col: min(deleteColIndex, table.cols - 1))
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                Button("加一行") { draft?.insertRow(at: currentTable.rows); rows = currentTable.rows }
+                Button("加一列") { draft?.insertColumn(at: currentTable.cols); cols = currentTable.cols }
+                Button("行列均分") {
+                    draft?.owlRowWeights = []
+                    draft?.owlColWeights = []
+                }
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .font(.caption)
+            Text("拖预览边缘的圆点改单行高/列宽，页面与导出同样呈现。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+            HStack(spacing: Space.x3) {
+                Stepper("删第 \(deleteRowIndex + 1) 行", value: $deleteRowIndex,
+                        in: 0...max(table.rows - 1, 0))
+                Stepper("删第 \(deleteColIndex + 1) 列", value: $deleteColIndex,
+                        in: 0...max(table.cols - 1, 0))
+            }
+            .font(.caption)
+            if !rowImpact.isEmpty {
+                Text("删第 \(deleteRowIndex + 1) 行会带走 \(rowImpact.count) 个有内容单元格：\(rowImpact.prefix(4).joined(separator: "、"))")
+                    .font(.footnote).foregroundStyle(Color.red)
+            }
+            if !colImpact.isEmpty {
+                Text("删第 \(deleteColIndex + 1) 列会带走 \(colImpact.count) 个有内容单元格：\(colImpact.prefix(4).joined(separator: "、"))")
+                    .font(.footnote).foregroundStyle(Color.red)
+            }
+            HStack(spacing: Space.x2) {
+                Button(confirmDeleteRow ? "确认删行" : "删行…", role: .destructive) {
+                    if rowImpact.isEmpty || confirmDeleteRow {
+                        draft?.deleteRow(at: min(deleteRowIndex, currentTable.rows - 1))
+                        rows = currentTable.rows
+                        confirmDeleteRow = false
+                    } else {
+                        confirmDeleteRow = true
+                    }
+                }
+                Button(confirmDeleteCol ? "确认删列" : "删列…", role: .destructive) {
+                    if colImpact.isEmpty || confirmDeleteCol {
+                        draft?.deleteColumn(at: min(deleteColIndex, currentTable.cols - 1))
+                        cols = currentTable.cols
+                        confirmDeleteCol = false
+                    } else {
+                        confirmDeleteCol = true
+                    }
+                }
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .font(.caption)
         }
-        .buttonStyle(.owlLuna(.secondary, compact: true))
-        .font(.caption)
     }
 
     private let colourChoices: [(name: String, hex: String)] = [
@@ -784,6 +899,8 @@ struct OwlSymbolPanel: View {
     @State private var renamingSymbol: OwlSymbolLibrary.Saved?
     @State private var symbolNameDraft = ""
     @State private var loaded = false
+    @State private var packs: [OwlSymbolPack] = []
+    @State private var continuousPlace = false
 
     private func finish() {
         if let close { close() } else { dismiss() }
@@ -813,6 +930,7 @@ struct OwlSymbolPanel: View {
                         if session.selection != nil || !session.owlMultiIDs.isEmpty {
                             saveSection
                         }
+                        packStrip
                         ForEach(sets) { set in
                             savedStrip(name: set.name, setID: set.id, set: set)
                         }
@@ -872,10 +990,64 @@ struct OwlSymbolPanel: View {
     }
 
     private func load() {
+        packs = OwlSymbolPacks.packs()
         guard !loaded else { return }
         loaded = true
         saved = OwlSymbolLibrary.saved()
         sets = OwlSymbolSets.sets()
+    }
+
+    /// Multi-object symbols (E04): structure, connectors, assets and ink
+    /// kept; tap places a grouped copy, continuous mode keeps placing.
+    private var packStrip: some View {
+        let shown = search.isEmpty ? packs
+            : packs.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                Text("多对象符号").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Text("\(shown.count) 个").font(.caption).foregroundStyle(Color.textSecondary)
+                Spacer()
+                Toggle("持续放置", isOn: $continuousPlace)
+                    .font(.caption).foregroundStyle(Color.ink)
+                    .fixedSize()
+            }
+            if shown.isEmpty {
+                Text("选中多个对象（或套索笔迹）后在编辑菜单 E04 存入，连线与资源一起保留。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+            ForEach(shown) { pack in
+                HStack(spacing: Space.x2) {
+                    Button {
+                        session.owlPlacePack(pack)
+                        if !continuousPlace { finish() }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(pack.name).font(.subheadline).foregroundStyle(Color.ink).lineLimit(1)
+                            Text("\(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")\(pack.externalLinks.isEmpty ? "" : " · 外链 \(pack.externalLinks.count)")")
+                                .font(.caption).foregroundStyle(Color.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("放置符号 \(pack.name)"))
+                    Button(role: .destructive) {
+                        OwlSymbolPacks.removePack(pack.id)
+                        packs = OwlSymbolPacks.packs()
+                    } label: { Image(systemName: "trash") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("删除符号 \(pack.name)"))
+                }
+                .padding(.horizontal, Space.x2)
+                .frame(minHeight: 44)
+                .background(Color.paper, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+            }
+            if continuousPlace {
+                Text("持续放置中：每次点按都在当前页新建一份，点「完成」退出。")
+                    .font(.footnote).foregroundStyle(Color.accentColor)
+            }
+        }
     }
 
     private var headerRow: some View {

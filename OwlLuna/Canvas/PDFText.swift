@@ -343,3 +343,193 @@ actor PDFTextReader {
     }
 }
 
+
+// MARK: - G02 PDF annotations, selection actions, insert-gap
+
+import AVFoundation
+
+/// A mark the reader made on a PDF page's text (spec G02): stored in page
+/// coordinates with the excerpt and comment, never by editing the source
+/// PDF. Export writes it back as a real PDF annotation (see PDFMarks).
+struct OwlPDFNote: Codable, Identifiable, Equatable, Sendable {
+    enum Kind: String, Codable, CaseIterable {
+        case highlight, underline, strikethrough, comment
+        var title: String {
+            switch self {
+            case .highlight: "高亮"
+            case .underline: "下划线"
+            case .strikethrough: "删除线"
+            case .comment: "评论批注"
+            }
+        }
+    }
+    var id = UUID()
+    var kind: Kind
+    /// Line rectangles in page points (multi-line keeps one per line).
+    var lines: [CGRect] = []
+    var excerpt = ""
+    var comment = ""
+    /// Colour as 0xRRGGBB, following the current pen/highlighter.
+    var tint: UInt32 = 0xFFD60A
+    var createdAt = Date.now
+}
+
+extension NotebookPage {
+    /// Reader-made PDF marks on this page, carried in the manifest so they
+    /// sync and back up with the notebook.
+    var owlPDFNotes: [OwlPDFNote] {
+        get {
+            guard let raw = extra["owlPDFNotes"], let data = try? raw.serialized(pretty: false) else { return [] }
+            return (try? JSONDecoder().decode([OwlPDFNote].self, from: data)) ?? []
+        }
+        set {
+            if newValue.isEmpty { extra["owlPDFNotes"] = nil }
+            else if let data = try? JSONEncoder().encode(newValue) {
+                extra["owlPDFNotes"] = try? JSONValue.parse(data)
+            }
+        }
+    }
+}
+
+/// What can be done with selected PDF words (spec G02 选字菜单）.
+enum OwlTextActions {
+    /// Copy, or say plainly why not: a restricted/empty selection never
+    /// fakes a successful empty clipboard.
+    static func copy(_ selection: TextSelection?, copyRestricted: Bool = false) -> String {
+        if copyRestricted { return "这份 PDF 限制复制，选中的文字没有复制。" }
+        guard let text = selection?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return "没有选中文字，不能复制。"
+        }
+        UIPasteboard.general.string = text
+        return "已复制 \(text.count) 个字。"
+    }
+
+    /// Dictionary lookup for the first word (system dictionary).
+    static func lookup(_ selection: TextSelection?) -> UIViewController? {
+        guard let word = selection?.text.split(whereSeparator: \.isWhitespace).first else { return nil }
+        guard UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: String(word)) else { return nil }
+        return UIReferenceLibraryViewController(term: String(word))
+    }
+
+    private static let speaker = AVSpeechSynthesizer()
+    static func speak(_ selection: TextSelection?) {
+        guard let text = selection?.text, !text.isEmpty else { return }
+        speaker.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: text.unicodeScalars.contains { $0.value > 0x2E7F } ? "zh-CN" : "en-US")
+        speaker.speak(utterance)
+    }
+    static func stopSpeaking() { speaker.stopSpeaking(at: .immediate) }
+
+    /// Make a link object over the selection (to a page or the web).
+    static func linkItem(_ selection: TextSelection, to link: PageLink) -> PageItem? {
+        guard let box = selection.lines.reduce(nil, { (acc: CGRect?, r) in acc.map { $0.union(r) } ?? r }) else { return nil }
+        var item = PageItem(content: .link(link), center: CGPoint(x: box.midX, y: box.midY), size: box.size)
+        item.isPDFLink = true
+        return item
+    }
+
+    /// A mark (highlight/underline/strikethrough/comment) from a selection.
+    static func note(_ kind: OwlPDFNote.Kind, from selection: TextSelection,
+                     comment: String = "", tint: UInt32 = 0xFFD60A) -> OwlPDFNote {
+        OwlPDFNote(kind: kind, lines: selection.lines, excerpt: selection.text, comment: comment, tint: tint)
+    }
+
+    /// Where a note's source line is, to jump back to it.
+    static func sourceRect(of note: OwlPDFNote) -> CGRect? {
+        note.lines.reduce(nil) { (acc: CGRect?, r) in acc.map { $0.union(r) } ?? r }
+    }
+}
+
+/// Insert-gap （插入空隙， spec G02): drag a boundary between lines; writable
+/// objects and ink below it move together. Locked/master/PDF-link/annotation
+/// -bound content never moves; crossing objects are reported for highlight
+/// and kept; compressing stops at collision unless overlap is chosen;
+/// moving past the paper edge is reported, not silently clipped. One undo.
+enum OwlInsertGap {
+    struct Plan: Equatable {
+        var requested: CGFloat
+        var applied: CGFloat
+        var crossingItemIDs: [UUID] = []
+        var movedItemIDs: [UUID] = []
+        var movedStrokes = 0
+        var stoppedAtCollision = false
+        var beyondPaper = false
+        var message: String {
+            var parts: [String] = []
+            if stoppedAtCollision { parts.append("上方有内容，压缩已停在碰撞处；明确选择重叠才继续。") }
+            if beyondPaper { parts.append("已越过纸边：可扩大纸张，或保留在纸外。") }
+            if !crossingItemIDs.isEmpty { parts.append("有 \(crossingItemIDs.count) 个对象穿过分界线，已保持不动并高亮提示。") }
+            return parts.joined(separator: " ")
+        }
+    }
+
+    static func isMovable(_ item: PageItem, notebook: UUID) -> Bool {
+        !item.owlLocked && !item.isPDFLink && !OwlLayers.isMaster(item, notebook: notebook)
+            && !OwlLayers.isProtected(item, notebook: notebook)
+            && item.raw["owlPDFNoteID"] == nil
+    }
+
+    /// Compute (without applying) what a drag of `delta` from `boundaryY`
+    /// would do, so the UI can preview/highlight crossing objects live.
+    static func plan(page: NotebookPage, ink: PKDrawing, boundaryY: CGFloat,
+                     delta: CGFloat, notebook: UUID, allowOverlap: Bool = false) -> Plan {
+        var plan = Plan(requested: delta, applied: delta)
+        let items = page.hasItems ? page.items : []
+        for item in items {
+            let box = item.boundingBox
+            if box.minY < boundaryY && box.maxY > boundaryY { plan.crossingItemIDs.append(item.id) }
+            else if box.minY >= boundaryY && isMovable(item, notebook: notebook) { plan.movedItemIDs.append(item.id) }
+        }
+        plan.movedStrokes = ink.strokes.count { $0.renderBounds.minY >= boundaryY }
+        if delta < 0 && !allowOverlap {
+            // Compress: stop when the topmost moved content would hit the
+            // lowest unmoved content above the boundary (or the boundary).
+            let movedTop = min(items.filter { plan.movedItemIDs.contains($0.id) }.map(\.boundingBox.minY).min() ?? .greatestFiniteMagnitude,
+                               ink.strokes.filter { $0.renderBounds.minY >= boundaryY }.map(\.renderBounds.minY).min() ?? .greatestFiniteMagnitude)
+            let aboveBottom = max(items.filter { !plan.movedItemIDs.contains($0.id) && $0.boundingBox.maxY <= boundaryY }
+                                    .map(\.boundingBox.maxY).max() ?? boundaryY,
+                                  ink.strokes.filter { $0.renderBounds.maxY <= boundaryY }
+                                    .map(\.renderBounds.maxY).max() ?? boundaryY)
+            if movedTop.isFinite {
+                let room = movedTop - aboveBottom
+                if -delta > room {
+                    plan.applied = -max(room, 0)
+                    plan.stoppedAtCollision = true
+                }
+            }
+        }
+        let lowest = max(items.filter { plan.movedItemIDs.contains($0.id) }.map(\.boundingBox.maxY).max() ?? 0,
+                         ink.strokes.filter { $0.renderBounds.minY >= boundaryY }.map(\.renderBounds.maxY).max() ?? 0)
+        plan.beyondPaper = lowest + plan.applied > page.size.height
+        return plan
+    }
+
+    /// Apply as one undo step. The PDF background and its highlights/notes
+    /// (bound to the original text) do not move.
+    @MainActor
+    @discardableResult
+    static func apply(document: NotebookDocument, pageID: UUID, boundaryY: CGFloat,
+                      delta: CGFloat, allowOverlap: Bool = false) async -> Plan? {
+        guard let index = document.index(of: pageID), !document.isReadOnly else { return nil }
+        let page = document.pages[index]
+        let ink = await document.ink(pageID)
+        let plan = plan(page: page, ink: ink, boundaryY: boundaryY, delta: delta,
+                        notebook: document.id, allowOverlap: allowOverlap)
+        guard plan.applied != 0 else { return plan }
+        let move = CGAffineTransform(translationX: 0, y: plan.applied)
+        let strokes = ink.strokes.map { stroke -> PKStroke in
+            guard stroke.renderBounds.minY >= boundaryY else { return stroke }
+            return PKStroke(ink: stroke.ink, path: stroke.path,
+                            transform: stroke.transform.concatenating(move),
+                            mask: stroke.mask, randomSeed: stroke.randomSeed)
+        }
+        var items = page.hasItems ? page.items : []
+        for i in items.indices where plan.movedItemIDs.contains(items[i].id) {
+            items[i].center.y += plan.applied
+        }
+        _ = document.updateLasso(ink: [pageID: PKDrawing(strokes: strokes)],
+                                 items: [pageID: items], actionName: "插入空隙")
+        return plan
+    }
+}

@@ -1,10 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RecordingList: View {
     @ObservedObject var recorder: NotebookRecorder
     /// Replays a recording with its ink, from a moment in it.
     var replay: ((RecordingEntry, TimeInterval) -> Void)?
+    /// F04 再次插入到当前页 (editor supplies the page/point).
+    var insertIcon: ((RecordingEntry) -> Void)?
     var anchored = false
+    @State private var reconnecting: RecordingEntry?
     @State private var path: [UUID] = []
     @State private var renaming: RecordingEntry?
     @State private var name = ""
@@ -20,6 +24,43 @@ struct RecordingList: View {
     var body: some View {
         NavigationStack(path: $path) {
             Ledger {
+              if recorder.isRecording {
+                LegacyPanelSection {
+                    HStack(spacing: Space.x3) {
+                        Image(systemName: "record.circle.fill")
+                            .foregroundStyle(.red)
+                        Text(recorder.interruptionSealed
+                             ? "录音已封存" : recorder.recordingPaused
+                                ? "录音已暂停" : "正在录音")
+                            .font(.body.weight(.medium))
+                        Text(PlaybackScrubber.clock(recorder.elapsed))
+                            .monospacedDigit()
+                        Spacer()
+                        if recorder.interruptionSealed {
+                            Button("继续录音") { recorder.resumeRecording() }
+                            Button("完成") { recorder.stopRecording() }
+                        } else {
+                            Button(recorder.recordingPaused ? "继续" : "暂停") {
+                                recorder.recordingPaused
+                                    ? recorder.resumeRecording()
+                                    : recorder.pauseRecording()
+                            }
+                            Button("标记") { recorder.addRecordingMark() }
+                            Button("停止") { recorder.stopRecording() }
+                        }
+                    }
+                    if let message = recorder.sealedMessage {
+                        Text(message).font(.caption)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    if !recorder.recordingMarks.isEmpty {
+                        Text("标记：" + recorder.recordingMarks.map {
+                            PlaybackScrubber.clock(Double($0) / 1_000)
+                        }.joined(separator: "、"))
+                        .font(.caption).foregroundStyle(Color.textSecondary)
+                    }
+                }
+              }
               LegacyPanelSection {
                 ForEach(Array(recorder.recordings.enumerated()), id: \.element.id) { index, recording in
                     RecordingRow(recorder: recorder, recording: recording, number: index + 1, replay: replay,
@@ -29,7 +70,11 @@ struct RecordingList: View {
                                      renaming = recording
                                  },
                                  share: { share($0, of: recording) },
-                                 delete: { deleting = recording })
+                                 delete: { deleting = recording },
+                                 insertIcon: insertIcon.map { insert in
+                                     { insert(recording) }
+                                 },
+                                 reconnect: { reconnecting = recording })
                     .ledgerSwipe {
                         if !recorder.isReadOnly {
                             Button(role: .destructive) { deleting = recording } label: { Label("Delete", systemImage: "trash") }
@@ -70,9 +115,18 @@ struct RecordingList: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let renaming { recorder.rename(renaming, to: name) } }
         }
-        .notice("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(isPresent: $deleting), message: Text("You can undo this.")) {
+        .notice("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(isPresent: $deleting), message: Text(deleteMessage)) {
             Button("Cancel", role: .cancel) {}
             Button("Delete Recording", role: .destructive) { if let deleting { recorder.delete(deleting) } }
+        }
+        .fileImporter(isPresented: Binding(
+            get: { reconnecting != nil },
+            set: { if !$0 { reconnecting = nil } }),
+            allowedContentTypes: [.audio]) { result in
+            if case .success(let url) = result, let target = reconnecting {
+                Task { await recorder.reconnect(target, from: url) }
+            }
+            reconnecting = nil
         }
         .sheet(item: $sharing) { files in
             ShareSheet(items: files.urls)
@@ -80,6 +134,15 @@ struct RecordingList: View {
                 .appModels()
                 .onDisappear { ExportFolder.discard(files.urls) }
         }
+    }
+
+    /// F04 删声音前列出引用: icons/anchors keep pointing at the id
+    /// and will show as missing-source, reconnectable by re-adding.
+    private var deleteMessage: String {
+        guard let deleting else { return "You can undo this." }
+        let count = recorder.referenceCount(of: deleting.id)
+        if count == 0 { return "You can undo this." }
+        return "页面上还有 \(count) 处引用（录音图标/时间关联）。删除后它们会显示缺源，可重新连接或撤销恢复。You can undo this."
     }
 
     private func share(_ part: NotebookRecorder.Part, of recording: RecordingEntry) {
@@ -104,6 +167,8 @@ private struct RecordingRow: View {
     let rename: () -> Void
     let share: (NotebookRecorder.Part) -> Void
     let delete: () -> Void
+    var insertIcon: (() -> Void)?
+    var reconnect: (() -> Void)?
 
     var body: some View {
         let playing = recorder.playingID == recording.id
@@ -163,6 +228,27 @@ private struct RecordingRow: View {
 
     private var options: some View {
         OwlLunaMenu(Text(recording.name)) {
+            if let insertIcon, !recorder.isReadOnly {
+                Button(action: insertIcon) {
+                    Label("再次插入到当前页", systemImage: "plus.circle")
+                }
+            }
+            if recorder.isMissing(recording), let reconnect {
+                Button(action: reconnect) {
+                    Label("录音文件缺失，重新连接…", systemImage: "link.badge.plus")
+                }
+            }
+            if !recording.marksMs.isEmpty {
+                Menu {
+                    ForEach(recording.marksMs, id: \.self) { ms in
+                        Button(PlaybackScrubber.clock(Double(ms) / 1_000)) {
+                            recorder.play(recording, atMilliseconds: ms)
+                        }
+                    }
+                } label: {
+                    Label("标记（\(recording.marksMs.count)）", systemImage: "bookmark")
+                }
+            }
             Button(action: rename) { Label("Rename…", systemImage: "pencil") }
                 .disabled(recorder.isReadOnly)
                 .accessibilityIdentifier("recording.rename")

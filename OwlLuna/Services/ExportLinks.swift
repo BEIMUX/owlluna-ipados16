@@ -192,3 +192,72 @@ struct ExportLinks {
         return clipped.isNull || clipped.isEmpty || ![clipped.minX, clipped.minY, clipped.width, clipped.height].allSatisfy(\.isFinite) ? nil : clipped
     }
 }
+
+// MARK: - H02 hotspot transform, target viewport, original PDF links
+
+import PDFKit
+
+extension ExportLinks {
+    /// Hotspot in PDF coordinates for an export crop frame (spec H02 坐标）:
+    /// unrotated, paper (cx,cy,w,h) hotspot (x,y,a,b) ->
+    /// (x-cx, h-(y-cy)-b, a, b). With rotation/scale the four corners are
+    /// projected and the bounding box intersected with the output bounds.
+    /// Paper-outside hotspots survive when the crop includes them
+    /// (area=.everything), instead of being clipped to the paper.
+    static func pdfRect(_ hotspot: CGRect, crop: CGRect, rotationDegrees: Int = 0,
+                        scale: CGFloat = 1) -> CGRect? {
+        guard crop.width > 0, crop.height > 0, scale > 0 else { return nil }
+        let local = CGRect(x: (hotspot.minX - crop.minX) * scale,
+                           y: (hotspot.minY - crop.minY) * scale,
+                           width: hotspot.width * scale, height: hotspot.height * scale)
+        let outW = crop.width * scale, outH = crop.height * scale
+        let corners = [CGPoint(x: local.minX, y: local.minY), CGPoint(x: local.maxX, y: local.minY),
+                       CGPoint(x: local.minX, y: local.maxY), CGPoint(x: local.maxX, y: local.maxY)]
+        let rotated: [CGPoint]
+        switch ((rotationDegrees % 360) + 360) % 360 {
+        case 90: rotated = corners.map { CGPoint(x: $0.y, y: $0.x) }
+        case 180: rotated = corners.map { CGPoint(x: outW - $0.x, y: outH - $0.y) }
+        case 270: rotated = corners.map { CGPoint(x: outH - $0.y, y: outW - $0.x) }
+        default: rotated = corners
+        }
+        let xs = rotated.map(\.x), ys = rotated.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max()
+        else { return nil }
+        // Flip to PDF bottom-left origin.
+        let flipped = CGRect(x: minX, y: outH - maxY, width: maxX - minX, height: maxY - minY)
+        let bounds = CGRect(x: 0, y: 0, width: rotationDegrees % 180 == 0 ? outW : outH,
+                            height: rotationDegrees % 180 == 0 ? outH : outW)
+        let clipped = flipped.intersection(bounds)
+        return clipped.isNull || clipped.isEmpty ? nil : clipped
+    }
+
+    /// Destination point for a target viewport (spec H02 目标视野同样变换）:
+    /// the viewport's top-left in PDF coordinates, so readers that honour
+    /// it land on the saved view; page target stays correct regardless.
+    static func pdfDestinationPoint(viewport: CGRect?, targetPageSize: CGSize) -> CGPoint {
+        guard let viewport else { return CGPoint(x: 0, y: targetPageSize.height) }
+        return CGPoint(x: min(max(viewport.minX, 0), targetPageSize.width),
+                       y: min(max(targetPageSize.height - viewport.minY, 0), targetPageSize.height))
+    }
+
+    /// Every link annotation on an original PDF page, including hidden and
+    /// named-destination ones the importer may not have turned into items,
+    /// so export can preserve them all (spec H02 原 PDF 链接全保留）.
+    static func originalLinks(on page: PDFPage) -> [(bounds: CGRect, url: URL?, targetIndex: Int?)] {
+        page.annotations.compactMap { annotation in
+            guard annotation.type == "Link" else { return nil }
+            let url = (annotation.action as? PDFActionURL)?.url
+                ?? (annotation.action as? PDFActionRemoteGoTo)?.url
+            let target = (annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination)?.page
+            let index = target.flatMap { page.document?.index(for: $0) }
+            return (annotation.bounds, url, index)
+        }
+    }
+
+    /// Rect without paper clipping, for area=.everything exports.
+    static func rectOutsidePaper(_ item: PageItem, link: PageLink, title: String) -> CGRect? {
+        let box = item.boundingBox
+        return [box.minX, box.minY, box.width, box.height].allSatisfy(\.isFinite)
+            && box.width > 0 && box.height > 0 ? box : nil
+    }
+}

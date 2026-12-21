@@ -38,6 +38,9 @@ final class PageCanvasView: PKCanvasView {
     private let fineTrail = FineInkTrail()
     var pressureEraserBegan: (() -> Void)?
     var pressureEraserFinished: (([PressureEraser.Contact]) -> Bool)?
+    /// A touch landed on this canvas, in its bounds points (C07: the zoom
+    /// window advances when the next stroke starts in its band).
+    var onTouchDown: ((CGPoint) -> Void)?
     private var pressureWidth: CGFloat?
     private var pressureHighlightsOnly = false
     private var pressurePreviews: [OwlPressurePreview] = []
@@ -132,6 +135,7 @@ final class PageCanvasView: PKCanvasView {
         addGestureRecognizer(holdGuard)
         fineTrail.onTouch = { [weak self] touch, phase, event in
             guard let self else { return }
+            if phase == .began { owner.onTouchDown?(touch.location(in: self)) }
             owner.fineTouch(touch, phase: phase, event: event, on: self)
         }
         addGestureRecognizer(fineTrail)
@@ -1290,6 +1294,8 @@ final class PageSlotView: UIView {
         for item in items {
             let view = itemViews[item.id] ?? PageItemView(item: item, assets: assets)
             view.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID)
+            view.wrapExclusions = item.text != nil && item.owlRich?.wrapEnabled == true
+                ? OwlTextWrap.exclusions(for: item, among: items) : []
             view.onActivate = onActivate
             view.layout(scale: scale)
             itemViews[item.id] = view

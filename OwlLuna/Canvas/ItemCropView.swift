@@ -16,6 +16,9 @@ final class ItemCropView: UIView, UIGestureRecognizerDelegate {
     }
     /// Reports the crop, in the picture's unit square, as each drag ends.
     var onChange: ((CGRect) -> Void)?
+    /// F02 保存并继续: emit this slice as a new object and keep
+    /// cropping the same original for the next one.
+    var onSaveAndContinue: ((CGRect) -> Void)?
     /// A part of the picture, in its unit square, that no edge is let past. Nil for a picture on a page.
     var holds: CGRect?
 
@@ -79,6 +82,49 @@ final class ItemCropView: UIView, UIGestureRecognizerDelegate {
         crop = PageItem.wholePicture
         showCrop()
         onChange?(crop)
+    }
+
+    /// F02 裁框数值: the crop in source pixels, for numeric entry
+    /// and the pixel-size readout beside the crop.
+    func cropPixels(imagePixelSize: CGSize) -> CGRect {
+        CGRect(x: crop.minX * imagePixelSize.width,
+               y: crop.minY * imagePixelSize.height,
+               width: crop.width * imagePixelSize.width,
+               height: crop.height * imagePixelSize.height)
+    }
+
+    /// Set the crop from numeric pixel values (x, y, width, height
+    /// in source pixels), clamped inside the picture.
+    func setCropPixels(_ pixels: CGRect, imagePixelSize: CGSize) {
+        guard imagePixelSize.width > 0, imagePixelSize.height > 0 else { return }
+        let unit = CGRect(
+            x: pixels.minX / imagePixelSize.width,
+            y: pixels.minY / imagePixelSize.height,
+            width: pixels.width / imagePixelSize.width,
+            height: pixels.height / imagePixelSize.height)
+        show(unit.intersection(PageItem.wholePicture))
+    }
+
+    /// F02 连续裁切: the slice as its own object — same source
+    /// file, non-destructive crop, placed beside the original.
+    /// Each slice is inserted by the caller as its own undo step,
+    /// so undoing once leaves the earlier slices and the original.
+    func sliceItem(offset: CGPoint = CGPoint(x: 28, y: 28)) -> PageItem {
+        var slice = item
+        slice.id = UUID()
+        slice.crop = crop
+        slice.center = CGPoint(x: item.center.x + offset.x,
+                               y: item.center.y + offset.y)
+        // The slice keeps the cropped proportions at the original's
+        // on-page scale.
+        let whole = item.cropped(to: nil).size
+        slice.size = CGSize(width: max(whole.width * crop.width, 24),
+                            height: max(whole.height * crop.height, 24))
+        return slice
+    }
+
+    func saveAndContinue() {
+        onSaveAndContinue?(crop)
     }
 
     /// Puts the crop where it is told to be.

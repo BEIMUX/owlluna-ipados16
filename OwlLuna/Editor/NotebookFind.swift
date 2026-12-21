@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import UIKit
 import PDFKit
 import Vision
@@ -7,7 +8,7 @@ import PencilKit
 /// Where a match was found, named in the results list (spec G01: every
 /// result says which field it came from).
 enum FindSource: String, Hashable, Sendable, CaseIterable {
-    case typed, pdf, pictureOCR, handwriting, tag
+    case typed, pdf, pictureOCR, handwriting, tag, pageTitle, documentName, comment, recording
     var title: String {
         switch self {
         case .typed: "正文"
@@ -15,6 +16,10 @@ enum FindSource: String, Hashable, Sendable, CaseIterable {
         case .pictureOCR: "图片识别"
         case .handwriting: "手写识别"
         case .tag: "标签"
+        case .pageTitle: "页标题"
+        case .documentName: "文档名"
+        case .comment: "批注"
+        case .recording: "录音转写"
         }
     }
     var symbol: String {
@@ -24,6 +29,10 @@ enum FindSource: String, Hashable, Sendable, CaseIterable {
         case .pictureOCR: "photo"
         case .handwriting: "pencil.and.scribble"
         case .tag: "tag"
+        case .pageTitle: "textformat"
+        case .documentName: "book.closed"
+        case .comment: "text.bubble"
+        case .recording: "waveform"
         }
     }
 }
@@ -185,12 +194,20 @@ enum NotebookFind {
     }
 
     /// Read quickly, a dense page of print takes a fourteenth of the time, with about nine words in ten as a careful reading has them.
-    static func read(_ image: UIImage, quickly: Bool = false) -> [RecognizedLine]? {
+    static func read(_ image: UIImage, quickly: Bool = false, language: String? = nil) -> [RecognizedLine]? {
         guard let cgImage = image.cgImage else { return nil }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = quickly ? .fast : .accurate
         request.usesLanguageCorrection = !quickly
-        request.automaticallyDetectsLanguage = true
+        // G01: a chosen language asks the on-device recogniser for that
+        // language; nil keeps automatic detection.
+        if let language, !language.isEmpty,
+           (try? request.supportedRecognitionLanguages())?.contains(language) == true {
+            request.recognitionLanguages = [language]
+            request.automaticallyDetectsLanguage = false
+        } else {
+            request.automaticallyDetectsLanguage = true
+        }
         do { try VNImageRequestHandler(cgImage: cgImage).perform([request]) } catch { return nil }
         return request.results?.compactMap { $0.topCandidates(1).first.map(RecognizedLine.init) } ?? []
     }
@@ -351,6 +368,13 @@ final class NotebookFinder: ObservableObject {
     /// Pages read so far in this search, for the progress line.
     @Published private(set) var searchedPages = 0
     @Published private(set) var totalPages = 0
+    /// Pages still being indexed/read in this search (G01 索引进度):
+    /// existing results stay visible while this counts down.
+    var pendingPages: Int { max(totalPages - searchedPages, 0) }
+    var indexProgressText: String {
+        isSearching ? "索引中：已查 \(searchedPages)/\(totalPages) 页，待处理 \(pendingPages) 页"
+                    : "已查 \(searchedPages)/\(totalPages) 页"
+    }
     private let document: NotebookDocument
     private let reader = FindReader()
     private var task: Task<Void, Never>?
@@ -510,11 +534,33 @@ final class NotebookFinder: ObservableObject {
             let rect = CGRect(x: 24, y: 24, width: min(page.size.width - 48, 320), height: 44)
             return [.init(rect: rect, source: .tag, snippet: Tags.line(page.tags))]
         }
+        // Field index (G01): document name, page title/bookmark, tags and
+        // presenter notes are searched as their own fields, so a hit says
+        // where it came from instead of pretending to be body text.
+        var fields = FindRects()
+        let head = CGRect(x: 24, y: 24, width: min(page.size.width - 48, 320), height: 44)
+        func field(_ text: String, _ source: FindSource) {
+            let clean = SearchQuery.collapsed(text)
+            guard !clean.isEmpty else { return }
+            fields.texts.append(clean)
+            if NotebookFind.contains(clean, anyOf: search) {
+                fields.entries.append(.init(rect: head, source: source, snippet: clean))
+            }
+        }
+        field(document.title, .documentName)
+        field(page.bookmark ?? "", .pageTitle)
+        field(Tags.line(page.tags), .tag)
+        field(page.notes, .comment)
         let package = document.package, unsaved = document.hasUnsavedInk(page.id)
         // What the page was last read as, while that is still what is on it, says whether it is worth reading again.
         if !unsaved, let text = await package.readText(page.id), text.hasPrefix(HandwritingIndexer.header(for: page)),
-           !search.matches(SearchQuery.searchable(text)) { return [] }
-        var found = NotebookFind.typed(search, on: page)
+           !search.matches(SearchQuery.searchable(text)) {
+            // The body index says no, but a field (title/tag/name) may still
+            // hold every term on its own.
+            return fields.holds(search) ? fields.entries : []
+        }
+        var found = fields
+        found += NotebookFind.typed(search, on: page)
         switch page.background {
         case .pdf(let file, let index) where page.hasPDFText:
             found += await reader.pdfRects(for: search, file: package.assetURL(file), index: index, pageSize: page.size)
@@ -544,5 +590,432 @@ final class NotebookFinder: ObservableObject {
         current = matches[index]
         onChange?()
         LegacyAccessibility.Announcement(String(localized: "Match \(index + 1) of \(matches.count), page \(matches[index].page + 1)")).post()
+    }
+}
+
+// MARK: - G01 recognition: language, low-confidence confirmation, glyph training
+
+/// One recognised line with its alternatives. Lines under the confidence
+/// floor are never silently turned into text: the reader confirms or picks
+/// a candidate first (spec G01).
+struct OwlRecognisedLine: Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var text: String
+    var confidence: Float
+    var candidates: [String] = []
+    var confirmed = false
+    static let floor: Float = 0.55
+    var needsConfirmation: Bool { confidence < Self.floor && !confirmed }
+}
+
+/// Personal glyph training （字样训练）: corrections the reader taught, kept
+/// apart from any original. Applied to every later recognition and to the
+/// handwriting index, so a taught word stops being misread everywhere.
+enum OwlGlyphTraining {
+    private static let key = "owlGlyphTraining"
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+    static func teach(wrong: String, right: String, defaults: UserDefaults = .standard) {
+        let wrong = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = right.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wrong.isEmpty, !right.isEmpty, wrong != right else { return }
+        var map = all(defaults: defaults); map[wrong] = right
+        defaults.set(map, forKey: key)
+    }
+    static func forget(_ wrong: String, defaults: UserDefaults = .standard) {
+        var map = all(defaults: defaults); map[wrong] = nil
+        defaults.set(map, forKey: key)
+    }
+    static func apply(to text: String, defaults: UserDefaults = .standard) -> String {
+        var out = text
+        for (wrong, right) in all(defaults: defaults).sorted(by: { $0.key.count > $1.key.count }) {
+            out = out.replacingOccurrences(of: wrong, with: right)
+        }
+        return out
+    }
+}
+
+enum OwlRecognition {
+    /// Languages offered for a chosen-language recognition; "" is automatic.
+    static let languages: [(code: String, title: String)] = [
+        ("", "自动"), ("zh-Hans", "简体中文"), ("zh-Hant", "繁体中文"),
+        ("en-US", "English"), ("ja-JP", "日本語"), ("ko-KR", "한국어"),
+    ]
+    static var chosenLanguage: String {
+        get { UserDefaults.standard.string(forKey: "owlRecognitionLanguage") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "owlRecognitionLanguage") }
+    }
+
+    /// Recognise an image in the chosen language, keeping candidates and
+    /// confidence per line. Nil when the model is unavailable: the original
+    /// stays and the caller offers a later retry.
+    static func recognise(_ image: UIImage, language: String) async -> [OwlRecognisedLine]? {
+        guard let cgImage = image.cgImage else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                if !language.isEmpty,
+                   (try? request.supportedRecognitionLanguages())?.contains(language) == true {
+                    request.recognitionLanguages = [language]
+                    request.automaticallyDetectsLanguage = false
+                } else {
+                    request.automaticallyDetectsLanguage = true
+                }
+                do { try VNImageRequestHandler(cgImage: cgImage).perform([request]) }
+                catch { continuation.resume(returning: nil); return }
+                let lines = (request.results ?? []).compactMap { observation -> OwlRecognisedLine? in
+                    let candidates = observation.topCandidates(3)
+                    guard let best = candidates.first else { return nil }
+                    return OwlRecognisedLine(
+                        text: OwlGlyphTraining.apply(to: best.string),
+                        confidence: best.confidence,
+                        candidates: candidates.map { OwlGlyphTraining.apply(to: $0.string) })
+                }
+                continuation.resume(returning: lines)
+            }
+        }
+    }
+
+    /// The confirmed text: unconfirmed low-confidence lines are left out
+    /// rather than guessed into the notebook.
+    static func confirmedText(_ lines: [OwlRecognisedLine]) -> String {
+        lines.filter { !$0.needsConfirmation }.map(\.text).joined(separator: "\n")
+    }
+}
+
+/// Pick a picture's language, confirm doubtful lines, then make a text copy
+/// (the original picture/ink is never replaced). Present with the image;
+/// `onMakeCopy` receives the confirmed text to place as a new text box.
+struct OwlRecognitionPanel: View {
+    let image: UIImage
+    var onMakeCopy: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var language = OwlRecognition.chosenLanguage
+    @State private var lines: [OwlRecognisedLine] = []
+    @State private var state = "点「识别文字」开始"
+    @State private var training: [String: String] = OwlGlyphTraining.all()
+    @State private var teachWrong = ""
+    @State private var teachRight = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            Text("识别文字").font(.headline).foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                Picker("语言", selection: $language) {
+                    ForEach(OwlRecognition.languages, id: \.code) { Text($0.title).tag($0.code) }
+                }.pickerStyle(.menu)
+                Button("识别文字") { run() }
+                    .buttonStyle(.owlLuna(.primary, compact: true))
+                    .accessibilityIdentifier("recognition.run")
+                Spacer()
+                Button("完成") { dismiss() }
+            }
+            Text(state).font(.footnote).foregroundStyle(Color.textSecondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x2) {
+                    ForEach($lines) { $line in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: Space.x2) {
+                                TextField("识别结果", text: $line.text)
+                                    .textFieldStyle(.roundedBorder)
+                                Text("\(Int(line.confidence * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(line.needsConfirmation ? Color.red : Color.textSecondary)
+                                if line.needsConfirmation {
+                                    Button("确认") { line.confirmed = true }
+                                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                                }
+                            }
+                            if line.needsConfirmation, line.candidates.count > 1 {
+                                HStack(spacing: Space.x2) {
+                                    Text("候选").font(.caption).foregroundStyle(Color.textSecondary)
+                                    ForEach(line.candidates, id: \.self) { candidate in
+                                        Button(candidate) { line.text = candidate; line.confirmed = true }
+                                            .buttonStyle(.owlLuna(.secondary, compact: true))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Text("个人字样训练").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                    Text("教它把常认错的词改对，之后识别和搜索索引都会用。原稿单独保留，不会被改。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                    HStack(spacing: Space.x2) {
+                        TextField("常认成", text: $teachWrong).textFieldStyle(.roundedBorder)
+                        Text("→").foregroundStyle(Color.textSecondary)
+                        TextField("应为", text: $teachRight).textFieldStyle(.roundedBorder)
+                        Button("记住") {
+                            OwlGlyphTraining.teach(wrong: teachWrong, right: teachRight)
+                            training = OwlGlyphTraining.all(); teachWrong = ""; teachRight = ""
+                        }.buttonStyle(.owlLuna(.secondary, compact: true))
+                    }
+                    ForEach(training.keys.sorted(), id: \.self) { wrong in
+                        HStack {
+                            Text("\(wrong) → \(training[wrong] ?? "")").font(.footnote).foregroundStyle(Color.ink)
+                            Spacer()
+                            Button("删除") { OwlGlyphTraining.forget(wrong); training = OwlGlyphTraining.all() }
+                                .font(.footnote)
+                        }
+                    }
+                }
+            }
+            Button("转成文字副本（保留原图）") {
+                let text = OwlRecognition.confirmedText(lines)
+                guard !text.isEmpty else { state = "没有已确认的文字：低置信的行先确认或选候选。"; return }
+                onMakeCopy(text); dismiss()
+            }
+            .buttonStyle(.owlLuna(.primary, compact: true))
+            .accessibilityIdentifier("recognition.makeCopy")
+        }
+        .padding(Space.x4)
+        .frame(idealWidth: 520, idealHeight: 560)
+        .background(Color.board)
+    }
+
+    private func run() {
+        OwlRecognition.chosenLanguage = language
+        state = "识别中…"
+        Task { @MainActor in
+            if let found = await OwlRecognition.recognise(image, language: language) {
+                lines = found
+                let doubtful = found.filter(\.needsConfirmation).count
+                state = found.isEmpty ? "没有识别到文字，原图保留，可换语言重试。"
+                    : "共 \(found.count) 行\(doubtful > 0 ? "，其中 \(doubtful) 行把握不大，请确认" : "")。"
+            } else {
+                state = "识别模型现在不可用，原图保留，稍后可重试。"
+            }
+        }
+    }
+}
+
+// MARK: - G02 wiring: text-selection menu, insert-gap entry
+
+/// 选字标注请求 (G02). The edit menu posts this with `kindKey` one of
+/// highlight/underline/strikethrough/comment/link. Applying needs the
+/// selection's line rects, which live with the canvas: PageStack should
+/// observe this and apply with its current TextSelection (or post it back
+/// with `selectionKey`/`pageIDKey` filled, which the editor host applies).
+enum OwlTextNoteRequest {
+    static let note = Notification.Name("owlluna.textNote.request")
+    static let kindKey = "kind"
+    static let selectionKey = "selection"
+    static let pageIDKey = "pageID"
+    static let commentKey = "comment"
+}
+
+/// Boxes a TextSelection for notification userInfo.
+final class OwlTextSelectionBox: NSObject {
+    let selection: TextSelection
+    init(_ selection: TextSelection) { self.selection = selection }
+}
+
+/// 插入空隙手势入口 (G02): arm the drag-boundary gesture. PageStack owns
+/// the gesture; it should observe this, let the user drag a boundary on
+/// the shown page, then call OwlInsertGap.apply. Until then the numeric
+/// panel below is the working entry.
+enum OwlGapArmRequest {
+    static let note = Notification.Name("owlluna.insertGap.arm")
+}
+
+/// Applies a text note/link to a page (G02), shared by the host and any
+/// canvas-side presenter. Returns a user-facing result line.
+@MainActor
+enum OwlTextNoteApply {
+    @discardableResult
+    static func apply(kind: String, selection: TextSelection, pageID: UUID,
+                      session: EditorSession, comment: String = "") -> String {
+        guard !session.document.isReadOnly else {
+            return String(localized: "只读文档不能加标注")
+        }
+        guard let index = session.document.index(of: pageID) else {
+            return String(localized: "页面已不在文档里")
+        }
+        if kind == "link" {
+            guard let item = OwlTextActions.linkItem(selection, to: .page(pageID)) else {
+                return String(localized: "没有选中文字，不能加链接")
+            }
+            session.document.updateItems(onPage: pageID,
+                                         actionName: String(localized: "选字链接")) { $0.append(item) }
+            session.canvas?.refreshItemViews()
+            return String(localized: "已在选字上加链接，点它编辑目标")
+        }
+        guard let noteKind = OwlPDFNote.Kind(rawValue: kind) else {
+            return String(localized: "不认识的标注类型")
+        }
+        let note = OwlTextActions.note(noteKind, from: selection, comment: comment)
+        var page = session.document.pages[index]
+        page.owlPDFNotes.append(note)
+        session.document.replacePage(page)
+        session.canvas?.refreshItemViews()
+        return String(localized: "已加\(noteKind.title)标注，导出 PDF 时写回批注")
+    }
+}
+
+/// 选字菜单 (G02): drop-in for the editor's text bar. Copy/speak/lookup
+/// act here; marks post OwlTextNoteRequest with the selection boxed so
+/// the host applies them with real line rects.
+struct OwlTextSelectionMenu: View {
+    @ObservedObject var session: EditorSession
+    var selection: TextSelection?
+    var pageID: UUID?
+    @State private var notice: String?
+    @State private var lookup: OwlWordBox?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                menuButton("拷贝", "doc.on.doc") {
+                    notice = OwlTextActions.copy(selection)
+                }
+                menuButton("朗读", "speaker.wave.2") { OwlTextActions.speak(selection) }
+                menuButton("停止", "speaker.slash") { OwlTextActions.stopSpeaking() }
+                menuButton("查词", "character.book.closed") {
+                    if let text = selection?.text, !text.isEmpty {
+                        lookup = OwlWordBox(word: text)
+                    }
+                }
+                menuButton("高亮", "highlighter") { post("highlight") }
+                menuButton("下划线", "underline") { post("underline") }
+                menuButton("删除线", "strikethrough") { post("strikethrough") }
+                menuButton("评论", "text.bubble") { post("comment") }
+                menuButton("链接", "link") { post("link") }
+            }
+            if let notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .sheet(item: $lookup) { box in
+            if let controller = OwlTextActions.lookup(TextSelection(text: box.word, lines: [])) {
+                OwlControllerBox(controller: controller)
+            } else {
+                Text("词典里没有这个词").padding()
+            }
+        }
+    }
+
+    private func menuButton(_ title: String, _ symbol: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                Text(title).font(.caption2)
+            }
+            .frame(minWidth: 52, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(selection == nil || (selection?.text.isEmpty ?? true))
+    }
+
+    private func post(_ kind: String) {
+        var info: [String: Any] = [OwlTextNoteRequest.kindKey: kind]
+        if let selection { info[OwlTextNoteRequest.selectionKey] = OwlTextSelectionBox(selection) }
+        if let pageID { info[OwlTextNoteRequest.pageIDKey] = pageID }
+        NotificationCenter.default.post(name: OwlTextNoteRequest.note, object: nil, userInfo: info)
+    }
+}
+
+/// 插入空隙面板 (G02): numeric boundary + delta with a live plan preview;
+/// the drag gesture is armed through OwlGapArmRequest for PageStack.
+struct OwlInsertGapPanel: View {
+    @ObservedObject var session: EditorSession
+    var close: () -> Void
+    @State private var boundaryY: Double = 0
+    @State private var delta: Double = 80
+    @State private var allowOverlap = false
+    @State private var ink = PKDrawing()
+    @State private var loaded = false
+    @State private var message: String?
+
+    private var page: NotebookPage? { session.shownPage }
+
+    private var plan: OwlInsertGap.Plan? {
+        guard let page, loaded else { return nil }
+        return OwlInsertGap.plan(page: page, ink: ink, boundaryY: boundaryY,
+                                 delta: delta, notebook: session.document.id,
+                                 allowOverlap: allowOverlap)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            HStack {
+                Text("插入空隙").font(.headline)
+                Spacer()
+                Button("完成", action: close)
+            }
+            if let page {
+                Text("分界线以下的对象与墨迹整体移动；PDF 背景和绑在原文上的批注不动。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Space.x1) {
+                    Text("分界线位置 \(Int(boundaryY)) / \(Int(page.size.height))")
+                        .font(.subheadline)
+                    Slider(value: $boundaryY, in: 0...max(page.size.height, 1))
+                }
+                Stepper("移动距离 \(Int(delta)) 点（负数压缩）",
+                        value: $delta, in: -400...600, step: 10)
+                Toggle("压缩时允许重叠", isOn: $allowOverlap)
+                if let plan {
+                    Text("将移动 \(plan.movedItemIDs.count) 个对象、\(plan.movedStrokes) 笔墨迹"
+                         + (plan.applied != plan.requested
+                            ? "，实际移动 \(Int(plan.applied)) 点" : ""))
+                        .font(.footnote)
+                    if !plan.message.isEmpty {
+                        Text(plan.message).font(.footnote).foregroundStyle(.orange)
+                    }
+                }
+                if let message {
+                    Text(message).font(.footnote.weight(.semibold))
+                }
+                HStack(spacing: Space.x2) {
+                    Button("应用空隙") { apply() }
+                        .buttonStyle(.owlLuna(.primary))
+                        .disabled(session.document.isReadOnly || delta == 0)
+                    Button("在页面上拖分界线") {
+                        NotificationCenter.default.post(name: OwlGapArmRequest.note, object: nil)
+                        message = String(localized: "已请求页面画布进入拖分界线；若画布未接手，用上面的数值应用")
+                    }
+                    .buttonStyle(.owlLuna(.secondary))
+                }
+                if session.document.isReadOnly {
+                    Text("只读文档不能插入空隙。").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("当前没有打开的页面。")
+            }
+        }
+        .padding(Space.x3)
+        .frame(idealWidth: 480, maxWidth: 520)
+        .task {
+            guard let page else { return }
+            if boundaryY == 0 {
+                let targets = session.owlTargets()?.items ?? []
+                boundaryY = targets.map(\.owlBounds.maxY).max() ?? page.size.height / 2
+            }
+            ink = await session.document.ink(page.id)
+            loaded = true
+        }
+    }
+
+    private func apply() {
+        guard let page else { return }
+        Task { @MainActor in
+            guard let plan = await OwlInsertGap.apply(document: session.document,
+                                                      pageID: page.id,
+                                                      boundaryY: boundaryY,
+                                                      delta: delta,
+                                                      allowOverlap: allowOverlap) else {
+                message = String(localized: "没能插入空隙（只读或页面已变化）")
+                return
+            }
+            session.canvas?.refreshItemViews()
+            message = plan.message.isEmpty
+                ? String(localized: "已移动 \(Int(plan.applied)) 点，一步可撤销")
+                : plan.message
+            ink = await session.document.ink(page.id)
+        }
     }
 }

@@ -237,3 +237,82 @@ struct PencilToolMemory<Tool: Equatable> {
         isEraser ? beforeEraser ?? previous : eraser
     }
 }
+
+
+/// C08 decisions the page stack asks before acting on a held loop or a
+/// scribble. Pure functions, so the rule is testable without a canvas.
+enum OwlLoopDecision {
+    /// A held closed loop: if selectable objects sit inside it, it
+    /// selects （圈选优先）; the same outline over empty paper is a shape
+    /// to recognise （空区识形）. The old rule guessed from corner count;
+    /// this one looks at what is actually inside.
+    enum Outcome: Equatable { case select, recogniseShape, keep }
+    static func decide(selectableInside: Int, recognised: SnappedShape?) -> Outcome {
+        if selectableInside > 0 { return .select }
+        if recognised != nil { return .recogniseShape }
+        return .keep
+    }
+
+    /// How many of `boxes` (selectable objects / ink bounds) lie inside
+    /// the loop outline, centre-in-polygon.
+    static func selectableCount(inside outline: [CGPoint], boxes: [CGRect]) -> Int {
+        boxes.filter { box in
+            OwlPolygon.contains(CGPoint(x: box.midX, y: box.midY), in: outline)
+        }.count
+    }
+}
+
+enum OwlPolygon {
+    static func contains(_ point: CGPoint, in polygon: [CGPoint]) -> Bool {
+        guard polygon.count >= 3 else { return false }
+        var inside = false
+        var previous = polygon[polygon.count - 1]
+        for current in polygon {
+            if (current.y > point.y) != (previous.y > point.y) {
+                let crossX = current.x + (point.y - current.y)
+                    / (previous.y - current.y) * (previous.x - current.x)
+                if point.x < crossX { inside.toggle() }
+            }
+            previous = current
+        }
+        return inside
+    }
+}
+
+/// 划删 (C08): off by default; at least three horizontal passes before
+/// anything is deleted — two passes delete nothing, and the third asks
+/// (the caller shows the prompt; `promptNote` carries it).
+enum OwlScribbleRule {
+    static let minimumPasses = 3
+    static let promptNote = Notification.Name("owlluna.scribble.prompt")
+
+    /// Horizontal passes in the path: direction reversals along the
+    /// principal axis, counted as full back-and-forth sweeps.
+    static func horizontalPasses(_ points: [CGPoint]) -> Int {
+        let turns = ScribbleRecognizer.reversals(points)
+        return turns / 2 + (turns % 2 == 0 ? 0 : 1)
+    }
+
+    enum Outcome: Equatable { case keep, promptThenErase }
+    static func decide(points: [CGPoint], enabled: Bool) -> Outcome {
+        guard enabled, ScribbleRecognizer.isZigzag(points),
+              horizontalPasses(points) >= minimumPasses else { return .keep }
+        return .promptThenErase
+    }
+}
+
+/// 笔触链接 (C08): off by default. When on, a stroke that ends on a
+/// link's box follows it; the hit test is here, following the link is
+/// the page stack's (it owns navigation).
+enum OwlStrokeLink {
+    static let key = "owlStrokeLinkEnabled"
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    /// The link box a stroke end lands on, if links are on.
+    static func hit(end: CGPoint, linkBoxes: [(id: UUID, box: CGRect)]) -> UUID? {
+        guard isEnabled else { return nil }
+        return linkBoxes.first { $0.box.insetBy(dx: -6, dy: -6).contains(end) }?.id
+    }
+}

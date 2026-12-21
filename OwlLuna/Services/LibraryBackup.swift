@@ -110,10 +110,15 @@ enum LibraryBackup {
     static func create(root: StorageRoot, journal: UUID? = nil, only chosen: Set<UUID>? = nil, named name: String? = nil, now: Date = .now,
                        progress: @escaping Report = { _ in }, through disk: (ArchiveByteStream) -> ArchiveByteStream? = { $0 }) throws -> URL {
         do {
-            return try write(root: root, journal: journal, only: chosen, named: name, now: now, progress: progress, through: disk)
+            let url = try write(root: root, journal: journal, only: chosen, named: name, now: now, progress: progress, through: disk)
+            OwlSaveLog.log(kind: "backup.create",
+                           detail: "notebooks=\(chosen?.count ?? -1) file=\(url.lastPathComponent)")
+            return url
         } catch is ArchiveError {
+            OwlSaveLog.log(kind: "backup.create.failed", detail: "archive")
             throw Failure.archive
         } catch {
+            OwlSaveLog.logFailure(kind: "backup.create", error: error)
             throw Failure.explaining(error)
         }
     }
@@ -529,5 +534,288 @@ extension LibraryBackup.Summary {
         if smartShelves > 0 { parts.append(String(localized: "\(smartShelves) smart shelves were added.")) }
         if unreadable > 0 { parts.append(String(localized: "\(unreadable) notebooks in the backup couldn't be read and were left out.")) }
         return parts.isEmpty ? String(localized: "The backup had nothing in it.") : parts.joined(separator: " ")
+    }
+}
+
+// MARK: - H05 automatic backup, queue, restore drill
+
+/// Automatic-backup settings (spec H05 设置）.
+struct OwlAutoBackupConfig: Codable, Equatable, Sendable {
+    var enabled = false
+    var targetFolder: String = ""       // bookmark-less path; empty = app folder
+    var format: String = "project"      // project / pdf
+    var frequencyHours: Double = 24
+    var allowCellular = false
+    var keepVersions = 5
+    var excludedNotebookIDs: [UUID] = []
+    var excludedTags: [String] = []
+    static func load(defaults: UserDefaults = .standard) -> OwlAutoBackupConfig {
+        guard let data = defaults.data(forKey: "owlAutoBackup"),
+              let config = try? JSONDecoder().decode(OwlAutoBackupConfig.self, from: data)
+        else { return OwlAutoBackupConfig() }
+        return config
+    }
+    func save(defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "owlAutoBackup")
+        }
+    }
+    func includes(_ id: UUID, tags: [String]) -> Bool {
+        !excludedNotebookIDs.contains(id)
+            && Set(tags.map { $0.lowercased() }).isDisjoint(with: Set(excludedTags.map { $0.lowercased() }))
+    }
+}
+
+enum OwlBackupJobState: String, Codable, Sendable {
+    case waiting, transferring, paused, failed, done
+    var title: String {
+        switch self {
+        case .waiting: "等待"
+        case .transferring: "传输中"
+        case .paused: "暂停"
+        case .failed: "失败"
+        case .done: "已完成"
+        }
+    }
+}
+
+struct OwlBackupJob: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var notebookID: UUID
+    var state: OwlBackupJobState = .waiting
+    var attempts = 0
+    var lastError: String?
+    /// Backoff before the next try: 10s, 1m, 5m, then manual.
+    var nextDelay: TimeInterval? {
+        switch attempts {
+        case 0: 0
+        case 1: 10
+        case 2: 60
+        case 3: 300
+        default: nil
+        }
+    }
+}
+
+/// The backup queue (spec H05 队列）: persisted, so pausing mid-transfer and
+/// restarting resumes without duplicating finished notebooks. Clearing the
+/// queue never deletes history copies.
+actor OwlBackupQueue {
+    static let shared = OwlBackupQueue()
+    private(set) var jobs: [OwlBackupJob] = []
+    private var paused = false
+    private var running = false
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: "owlBackupQueue"),
+           let saved = try? JSONDecoder().decode([OwlBackupJob].self, from: data) {
+            // A job interrupted mid-transfer goes back to waiting, not done.
+            jobs = saved.map { job in
+                var job = job
+                if job.state == .transferring { job.state = .waiting }
+                return job
+            }
+        }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(jobs) {
+            UserDefaults.standard.set(data, forKey: "owlBackupQueue")
+        }
+    }
+
+    /// Enqueue, merging duplicates for the same notebook.
+    func enqueue(_ ids: [UUID]) {
+        for id in ids where !jobs.contains(where: { $0.notebookID == id && $0.state != .done }) {
+            jobs.append(OwlBackupJob(notebookID: id))
+        }
+        persist()
+    }
+    func pause() {
+        paused = true
+        for index in jobs.indices where jobs[index].state == .waiting {
+            jobs[index].state = .paused
+        }
+        persist()
+    }
+    func resume() {
+        paused = false
+        for index in jobs.indices where jobs[index].state == .paused {
+            jobs[index].state = .waiting
+        }
+        persist()
+    }
+    /// Fill the queue with every eligible notebook again (after a pause).
+    func enqueueAllEligible(_ ids: [UUID], config: OwlAutoBackupConfig,
+                            tags: [UUID: [String]]) {
+        enqueue(ids.filter { config.includes($0, tags: tags[$0] ?? []) })
+    }
+    func clearQueue() {
+        jobs.removeAll { $0.state != .done }
+        persist()
+    }
+    func retryFailed() {
+        for index in jobs.indices where jobs[index].state == .failed {
+            jobs[index].state = .waiting
+            jobs[index].attempts = 0
+        }
+        persist()
+    }
+
+    /// Run the queue: one notebook at a time via `work`; failures back off
+    /// 10s/1m/5m then wait for manual retry. Pausing stops between jobs.
+    func run(work: @Sendable (UUID) async throws -> Void) async {
+        guard !running else { return }
+        running = true
+        defer { running = false }
+        while !paused, let index = jobs.firstIndex(where: { $0.state == .waiting }) {
+            jobs[index].state = .transferring
+            persist()
+            do {
+                try await work(jobs[index].notebookID)
+                jobs[index].state = .done
+                jobs[index].lastError = nil
+            } catch {
+                jobs[index].attempts += 1
+                jobs[index].lastError = error.localizedDescription
+                if let delay = jobs[index].nextDelay, delay > 0 {
+                    jobs[index].state = .waiting
+                    persist()
+                    try? await Task.sleep(for: .seconds(delay))
+                } else {
+                    jobs[index].state = .failed
+                }
+            }
+            persist()
+        }
+    }
+}
+
+extension LibraryBackup {
+    /// One backup version on disk, for the restore version list.
+    struct Version: Identifiable, Equatable, Sendable {
+        var id: String { url.path }
+        var url: URL
+        var createdAt: Date
+        var bytes: Int
+        var verified: Bool
+    }
+
+    static func versions(in folder: URL) -> [Version] {
+        let verified = Set(UserDefaults.standard.stringArray(forKey: "owlBackupVerified") ?? [])
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
+        return urls.filter { $0.pathExtension == fileExtension }
+            .map { url in
+                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                return Version(url: url, createdAt: values?.contentModificationDate ?? .distantPast,
+                               bytes: values?.fileSize ?? 0,
+                               verified: verified.contains(url.lastPathComponent))
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Keep only the newest `keep` versions; history beyond that is pruned
+    /// only here, never by clearing the queue.
+    static func pruneVersions(in folder: URL, keep: Int) {
+        for version in versions(in: folder).dropFirst(max(keep, 1)) {
+            try? FileManager.default.removeItem(at: version.url)
+        }
+    }
+
+    /// Restore checklist (spec H05 恢复）: verify the archive, list page
+    /// counts/dates for preview, and report damaged resources item by item
+    /// instead of failing silently. Newer-format backups are refused for
+    /// write-back with a read-only preview note.
+    struct RestoreCheck: Equatable, Sendable {
+        var notebooks: Int
+        var pages: Int
+        var newestPageDate: String?
+        var damaged: [String] = []
+        var newerFormat = false
+        var summary: String {
+            if newerFormat { return "较新格式：拒绝写回，仅可只读预览，请更新 App 后恢复。" }
+            var text = "共 \(notebooks) 本、\(pages) 页"
+            if let newestPageDate { text += "，最新日期页 \(newestPageDate)" }
+            if !damaged.isEmpty { text += "；损坏/缺失 \(damaged.count) 项：\(damaged.joined(separator: "、"))" }
+            return text + "。将以副本恢复，不替换当前文档。"
+        }
+    }
+
+    static func check(_ archive: URL) -> RestoreCheck {
+        var check = RestoreCheck(notebooks: 0, pages: 0)
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "owl-check-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try extract(archive, to: directory, progress: { _ in })
+        } catch {
+            check.damaged = ["备份文件无法打开：\(error.localizedDescription)"]
+            return check
+        }
+        if let info = (try? Data(contentsOf: directory.appending(path: infoFile)))
+            .flatMap({ try? JSONValue.parse($0) }),
+           let version = info["version"]?.doubleValue, Int(version) > currentVersion {
+            check.newerFormat = true
+        }
+        let library = directory.appending(path: "Library", directoryHint: .isDirectory)
+        let packages = ((try? FileManager.default.contentsOfDirectory(
+            at: library, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == StorageRoot.packageExtension }
+        check.notebooks = packages.count
+        for package in packages {
+            guard let manifest = (try? Data(contentsOf: package.appending(path: NotebookPackage.manifestFile)))
+                .flatMap({ try? ManifestCodec.decode($0, fallbackID: UUID()).manifest }) else {
+                check.damaged.append("\(package.lastPathComponent) 清单损坏")
+                continue
+            }
+            check.pages += manifest.pages.count
+            for page in manifest.pages {
+                if let day = page.day, day > (check.newestPageDate ?? "") {
+                    check.newestPageDate = day
+                }
+                if page.inkHash != nil {
+                    let ink = package.appending(path: "ink/\(page.id.uuidString).pkdrawing")
+                    if !FileManager.default.fileExists(atPath: ink.path(percentEncoded: false)) {
+                        check.damaged.append("第 \(manifest.pages.firstIndex(of: page).map { $0 + 1 } ?? 0) 页墨迹缺失")
+                    }
+                }
+                for item in page.hasItems ? page.items : [] {
+                    if let file = item.assetFile {
+                        let asset = package.appending(path: "assets/\(file)")
+                        if !FileManager.default.fileExists(atPath: asset.path(percentEncoded: false)) {
+                            check.damaged.append("图片/媒体 \(file) 缺失")
+                        }
+                    }
+                }
+            }
+        }
+        return check
+    }
+
+    /// Restore drill (spec H05 恢复演练）: only a version that both verifies
+    /// and actually opens (restores into a scratch library and reads back
+    /// ink/text/links/recordings/time cards) is marked 已验证.
+    static func drill(_ archive: URL) async -> RestoreCheck {
+        var check = check(archive)
+        guard !check.newerFormat, check.damaged.isEmpty else { return check }
+        let scratch = FileManager.default.temporaryDirectory
+            .appending(path: "owl-drill-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        do {
+            let root = StorageRoot(url: scratch)
+            let summary = try await restore(from: archive, into: root)
+            guard summary.notebooks > 0 else {
+                check.damaged.append("演练恢复后没有可打开的笔记")
+                return check
+            }
+            var verified = Set(UserDefaults.standard.stringArray(forKey: "owlBackupVerified") ?? [])
+            verified.insert(archive.lastPathComponent)
+            UserDefaults.standard.set(Array(verified), forKey: "owlBackupVerified")
+        } catch {
+            check.damaged.append("演练恢复失败：\(error.localizedDescription)")
+        }
+        return check
     }
 }

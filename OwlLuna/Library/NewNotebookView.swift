@@ -14,6 +14,7 @@ struct NewNotebookView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("newNotebookCoverStyle") private var style: CoverStyle = .cloth
     @State private var template: PaperTemplate
+    @State private var templateTick = 0
     @State private var paper: CustomPaper?
     @State private var paperColor: PaperColor
     @State private var pageSize: PageSize
@@ -25,6 +26,7 @@ struct NewNotebookView: View {
     @State private var inkPair = 0
     @State private var seed: UInt32
     @State private var creating = false
+    @State private var showingPlannerWizard = false
     @State private var errorMessage: String?
     @FocusState private var titleFocused: Bool
 
@@ -97,6 +99,11 @@ struct NewNotebookView: View {
                 .boardBackground()
             }
             .notice("Something went wrong", message: $errorMessage)
+            .sheet(isPresented: $showingPlannerWizard) {
+                OwlPlannerWizard { config in
+                    Task { await createPlanner(config) }
+                }
+            }
             .task {
                 if let id = UserDefaults.standard.string(forKey: SettingsKey.defaultPaper) {
                     let root = store.root
@@ -155,6 +162,16 @@ struct NewNotebookView: View {
 
             label("Start from")
             StarterRow(notebookID: id, selection: starter, pick: apply)
+            notebookTemplates
+            Button {
+                showingPlannerWizard = true
+            } label: {
+                Label("新建手账（年/月/周/日页向导）…", systemImage: "calendar")
+                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .disabled(creating)
+            .accessibilityIdentifier("newNotebook.plannerWizard")
 
             label("Cover")
             CoverStyleOptions(style: $style, cloth: $cloth, inkPair: $inkPair)
@@ -199,6 +216,65 @@ struct NewNotebookView: View {
         }
     }
 
+
+    /// Saved notebook templates (B02): creating from one freezes its
+    /// version into the new notebook; 快速创建 is a copy of the last
+    /// confirmed template, no sheet-walking.
+    @ViewBuilder
+    private var notebookTemplates: some View {
+        let _ = templateTick
+        let templates = OwlNotebookTemplates.all
+        if !templates.isEmpty {
+            label("笔记本模板")
+            if let last = OwlNotebookTemplates.lastUsed {
+                Button {
+                    Task { await createFrom(last) }
+                } label: {
+                    Label("快速创建：上次模板「\(last.name)」v\(last.version)", systemImage: "bolt")
+                        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                }
+                .buttonStyle(.owlLuna(.primary, compact: true))
+                .disabled(creating)
+                .accessibilityIdentifier("newNotebook.quickTemplate")
+            }
+            ForEach(templates) { template in
+                HStack(spacing: Space.x2) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(template.name).foregroundStyle(Color.ink)
+                        Text("v\(template.version) · \(template.layerNames.count) 个默认层\(template.dateRule == "journal" ? " · 手账日期" : "")")
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
+                    }
+                    Spacer()
+                    Button("用它建本") { Task { await createFrom(template) } }
+                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                        .disabled(creating)
+                    Button(role: .destructive) {
+                        OwlNotebookTemplates.remove(template.id)
+                        templateTick += 1
+                    } label: { Label("删除模板", systemImage: "trash") }
+                        .labelStyle(.iconOnly)
+                }
+                .frame(minHeight: 40)
+            }
+            Text("模板含样纸、默认层、封面与日期规则；建本时冻结版本，之后改模板不回改旧本。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }
+    }
+
+    private func createFrom(_ template: OwlNotebookTemplate) async {
+        guard !creating else { return }
+        creating = true
+        defer { creating = false }
+        do {
+            let created = try await OwlNotebookTemplates.create(
+                from: template, title: displayTitle, folder: folder, in: store)
+            dismiss()
+            onCreated(created)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func label(_ text: LocalizedStringKey) -> some View {
         Text(text).metaStyle(.footnote).accessibilityAddTraits(.isHeader)
     }
@@ -225,6 +301,22 @@ struct NewNotebookView: View {
         cloth = next.cloth
         seed = next.seed
         inkPair = RisoInk.pairIndex(of: next.inks) ?? inkPair
+    }
+
+    private func createPlanner(_ config: OwlPlannerConfig) async {
+        guard !creating else { return }
+        creating = true
+        defer { creating = false }
+        do {
+            let created = try await store.createPlanner(
+                config: config, title: displayTitle, cover: spec,
+                defaults: PageDefaults(template: template, paperColor: paperColor, pageSize: pageSize),
+                folder: folder)
+            dismiss()
+            onCreated(created)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func create() async {

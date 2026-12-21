@@ -66,9 +66,16 @@ struct InkBox: Equatable {
     func change(dragging handle: InkHandle, from start: CGPoint, to point: CGPoint, most: CGFloat) -> CGAffineTransform {
         if handle == .knob {
             let from = atan2(start.y - center.y, start.x - center.x), to = atan2(point.y - center.y, point.x - center.x)
-            return Self.turning(by: ItemSelectionView.snapped(turn + to - from) - turn, about: center)
+            // 旋转吸附开关 (D02): free rotation when it is off.
+            let target = OwlSelectionSettings.rotationSnaps
+                ? ItemSelectionView.snapped(turn + to - from) : turn + to - from
+            return Self.turning(by: target - turn, about: center)
         }
-        let held = self.point(CGPoint(x: 1 - handle.unit.x, y: 1 - handle.unit.y))
+        // 中心缩放 vs 对角锚定 (D02): corner handles hold the centre or
+        // the far corner, per the switch. Side bars always hold the far side.
+        let held = handle.isCorner && OwlSelectionSettings.anchor == .centre
+            ? center
+            : self.point(CGPoint(x: 1 - handle.unit.x, y: 1 - handle.unit.y))
         let reach = CGVector(dx: start.x - held.x, dy: start.y - held.y), now = CGVector(dx: point.x - held.x, dy: point.y - held.y)
         if handle.isCorner {
             let length = reach.dx * reach.dx + reach.dy * reach.dy

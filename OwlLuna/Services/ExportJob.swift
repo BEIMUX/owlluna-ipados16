@@ -24,6 +24,19 @@ final class ExportJob: Identifiable, ObservableObject {
     @Published var range: ClosedRange<Int> {
         didSet { scheduleOutsideLinkCount() }
     }
+    /// Non-contiguous page selection (spec H01 选 2、4 页）; empty means the
+    /// continuous range above is used.
+    @Published var selectedIndices: Set<Int> = [] {
+        didSet { scheduleOutsideLinkCount() }
+    }
+    /// Scope beyond pages: current viewport / selection rectangle, in page
+    /// points of `currentPage`. Nil exports whole pages.
+    @Published var scopeRect: CGRect?
+    @Published var extra = OwlExportOptions()
+    /// Frozen revision stamp taken when generation starts (spec H01 执行）:
+    /// writing during export never enters this file; the next export's
+    /// stamp differs.
+    private(set) var frozenRevision: String = ""
     /// Links on the pages being exported that point at a page outside the
     /// export. They degrade to no jump (never a wrong page, never a failed
     /// file); the sheet warns with this count before and after generating.
@@ -137,7 +150,37 @@ final class ExportJob: Identifiable, ObservableObject {
         if !choosing { run() }
     }
 
+    var htmlEstimate: NotebookHTML.Estimate? {
+        format == .html && inputs.count == 1 ? NotebookHTML.estimate(inputs[0]) : nil
+    }
+
     var isSeveral: Bool { max(inputs.count, notebookCount) + skipped > 1 }
+
+    /// Export preview (spec H01 范围）: output pages in order, objects
+    /// outside the paper, hidden layers excluded, affected links.
+    var preview: OwlExportPreview {
+        guard inputs.count == 1 else {
+            return OwlExportPreview(outputPages: inputs.reduce(0) { $0 + $1.pages.count },
+                                    outsideObjects: 0, hiddenLayers: 0, affectedLinks: outsideLinkCount,
+                                    order: [])
+        }
+        let narrowed = state == .choosing && choosesPages
+            ? (selectedIndices.isEmpty ? inputs[0].narrowed(to: range)
+                                       : inputs[0].narrowed(toIndices: selectedIndices.sorted()))
+            : inputs[0]
+        // Preview counts what will actually be written, expansion included.
+        let input = extra.applied(to: narrowed)
+        let numbers = input.numbers
+        var outside = 0
+        for page in input.pages where page.hasItems {
+            let frame = CGRect(origin: .zero, size: page.size)
+            outside += page.items.count { !$0.boundingBox.intersects(frame) }
+        }
+        let hidden = OwlLayers.layers(notebook: input.package.id).count { !$0.visible }
+        return OwlExportPreview(outputPages: input.pages.count, outsideObjects: outside,
+                                hiddenLayers: hidden, affectedLinks: outsideLinkCount,
+                                order: input.pages.map { numbers[$0.id] ?? 0 })
+    }
 
     /// The notebook's pages, when one notebook is being exported.
     var pages: [NotebookPage] { inputs.count == 1 ? inputs[0].allPages : [] }
@@ -147,7 +190,14 @@ final class ExportJob: Identifiable, ObservableObject {
     /// Goes ahead with what was chosen.
     func start() {
         guard state == .choosing else { return }
-        if choosesPages { inputs = [inputs[0].narrowed(to: range)] }
+        if choosesPages {
+            inputs = [selectedIndices.isEmpty ? inputs[0].narrowed(to: range)
+                                              : inputs[0].narrowed(toIndices: selectedIndices.sorted())]
+        }
+        var applied = extra
+        applied.scopeRect = scopeRect
+        inputs = inputs.map { applied.applied(to: $0) }
+        frozenRevision = OwlExportOptions.revision(of: inputs)
         options.evenHighlights = EvenHighlights.isOn
         state = .running
         refreshOutsideLinkCount()
@@ -172,8 +222,10 @@ final class ExportJob: Identifiable, ObservableObject {
         }
         // While choosing, the prospective range; afterwards, what is actually
         // being written (which may be a subset chosen before this job existed).
-        let input = state == .choosing && choosesPages ? inputs[0].narrowed(to: range) : inputs[0]
-        outsideLinkCount = ExportLinks(input).outsideLinkCount
+        let narrowed = state == .choosing && choosesPages
+            ? (selectedIndices.isEmpty ? inputs[0].narrowed(to: range) : inputs[0].narrowed(toIndices: selectedIndices.sorted()))
+            : inputs[0]
+        outsideLinkCount = ExportLinks(extra.applied(to: narrowed)).outsideLinkCount
     }
 
     private func run() {
@@ -182,6 +234,7 @@ final class ExportJob: Identifiable, ObservableObject {
         if recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
         task = Task { [weak self] in
             var inputs = prepared
+            let extra = self?.extra ?? OwlExportOptions()
             if let refresh, let fresh = await refresh() { inputs = [narrows ? fresh.narrowed(to: range) : fresh] }
             let chosen = inputs
             let report: @Sendable (Int, Double) async -> Void = { index, value in
@@ -195,7 +248,13 @@ final class ExportJob: Identifiable, ObservableObject {
                         switch format {
                         case .pdf: urls.append(try await NotebookExporter.export(input, options: options, progress: progress))
                         case .html: urls.append(try await NotebookHTML.export(input, options: options, progress: progress))
-                        case .images: urls += try await NotebookExporter.exportImages(input, options: options, progress: progress)
+                        case .images:
+                            if extra.imageFormat == .jpeg || extra.imagesToFolder {
+                                urls += try await OwlImageExport.export(input, options: options,
+                                                                       extra: extra, progress: progress)
+                            } else {
+                                urls += try await NotebookExporter.exportImages(input, options: options, progress: progress)
+                            }
                         case .svg: urls += try await NotebookExporter.exportSVG(input, options: options, progress: progress)
                         case .timelapse: urls.append(try await InkTimelapse.export(input, evenHighlights: options.evenHighlights, progress: progress))
                         case .text: urls.append(try await NotebookExporter.exportText(input, markdown: options.markdown, progress: progress))
@@ -215,7 +274,9 @@ final class ExportJob: Identifiable, ObservableObject {
             } catch is CancellationError {
                 self?.state = .cancelled
             } catch {
-                self?.state = .failed(error.localizedDescription)
+                OwlSaveLog.logFailure(kind: "export", error: error)
+                self?.state = .failed(OwlMediaFailureCopy.message(
+                    for: error, fallback: String(localized: "导出失败")))
             }
         }
     }
@@ -231,7 +292,11 @@ final class ExportJob: Identifiable, ObservableObject {
                 }
                 if let self, state == .running { state = .finished([url]) } else { ExportFolder.discard([url]) }
             } catch {
-                if self?.state == .running { self?.state = .failed(error.localizedDescription) }
+                OwlSaveLog.logFailure(kind: "exportFile", error: error)
+                if self?.state == .running {
+                    self?.state = .failed(OwlMediaFailureCopy.message(
+                        for: error, fallback: String(localized: "导出失败")))
+                }
             }
         }
     }
@@ -259,7 +324,9 @@ final class ExportJob: Identifiable, ObservableObject {
             } catch is CancellationError {
                 self?.bundle = nil
             } catch {
-                self?.bundle = .failed(error.localizedDescription)
+                OwlSaveLog.logFailure(kind: "exportBundle", error: error)
+                self?.bundle = .failed(OwlMediaFailureCopy.message(
+                    for: error, fallback: String(localized: "打包录音失败")))
                 self?.bundling = nil
             }
         }
@@ -276,5 +343,211 @@ final class ExportJob: Identifiable, ObservableObject {
         if state == .running || state == .choosing { cancel() }
         bundling?.cancel()
         if case .finished(let urls) = state { ExportFolder.discard(urls) }
+    }
+}
+
+// MARK: - H01 export options, preview, image export
+
+struct OwlExportPreview: Equatable, Sendable {
+    var outputPages: Int
+    var outsideObjects: Int
+    var hiddenLayers: Int
+    var affectedLinks: Int
+    /// Original page numbers in output order.
+    var order: [Int]
+    var summary: String {
+        "输出 \(outputPages) 页（原页 \(order.map(String.init).joined(separator: "、"))）· 纸外对象 \(outsideObjects) 个 · 隐藏图层 \(hiddenLayers) 个（已排除）· 受影响链接 \(affectedLinks) 条"
+    }
+}
+
+/// Include/exclude switches and privacy categories (spec H01 选项）.
+/// Applied to the frozen input before generation, so every format agrees.
+struct OwlExportOptions: Equatable, Sendable {
+    var includeMaster = true
+    var includeBookmarks = true
+    var includeComments = true
+    var includeAgenda = true
+    var includeSubpages = true
+    /// E06 展开子文档： sub-document pages a chosen parent points at are
+    /// pulled into the export right after the parent (recursively), with
+    /// an entry link on the parent and a return link on the first child,
+    /// so a parent-only selection still exports a reachable whole.
+    /// `includeSubpages == false` wins over this.
+    var expandSubdocuments = true
+    var includeLinks = true
+    /// Privacy categories that can each be cancelled before sharing.
+    var includeLocation = true
+    var includePrivateCalendar = true
+    var includeMedia = true
+    enum ImageFormat: String, Sendable { case png, jpeg }
+    var imageFormat: ImageFormat = .png
+    var jpegQuality: Double = 0.85
+    var imagesToFolder = false
+    /// Presentation film (timeline) instead of ink timelapse.
+    var presentationFilm = false
+    /// Viewport/selection scope in page points; items wholly outside are
+    /// left out of this export.
+    var scopeRect: CGRect?
+
+    func applied(to input: NotebookExporter.Input) -> NotebookExporter.Input {
+        var input = input
+        if !includeSubpages {
+            input.pages = input.pages.filter { $0.owlParentID == nil }
+        } else if expandSubdocuments {
+            input.pages = Self.expandingSubdocuments(in: input)
+        }
+        input.pages = input.pages.map { original in
+            var page = original
+            if !includeBookmarks { page.bookmark = nil }
+            if !includeComments { page.owlPDFNotes = [] }
+            if page.hasItems {
+                page.items = page.items.compactMap { item in
+                    var item = item
+                    if !includeLinks {
+                        if item.link != nil { return nil }
+                        item.attachedLink = nil
+                    }
+                    if !includeMaster, OwlLayers.isMaster(item, notebook: input.package.id) { return nil }
+                    if !includeComments, item.raw["owlCommentFor"] != nil { return nil }
+                    if (!includeAgenda || !includePrivateCalendar), item.isPrintedAgenda { return nil }
+                    if !includeLocation, item.raw["owlLocation"] != nil { return nil }
+                    if !includeMedia, item.assetFile != nil { return nil }
+                    if let scopeRect, !item.boundingBox.intersects(scopeRect) { return nil }
+                    return item
+                }
+            }
+            return page
+        }
+        if !includeMedia { input.recordings = []; input.videos = nil }
+        if !includeAgenda || !includePrivateCalendar { input.recordings = input.recordings }
+        return input
+    }
+
+    /// E06 expansion: same page identities (ink lookup and existing
+    /// links keep working), descendants inserted after their parent.
+    private static func expandingSubdocuments(in input: NotebookExporter.Input) -> [NotebookPage] {
+        let all = input.allPages
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var included = Set(input.pages.map(\.id))
+        var result: [NotebookPage] = []
+        func children(of parent: NotebookPage) -> [NotebookPage] {
+            // Sub-document pages this parent points at, plus pages whose
+            // parent pointer names it, in notebook order.
+            var ids: [UUID] = []
+            if parent.hasItems {
+                for item in parent.items {
+                    if let child = item.subpageID, !ids.contains(child) { ids.append(child) }
+                }
+            }
+            var pages: [NotebookPage] = []
+            for id in ids {
+                guard let child = byID[id] else { continue }
+                if let docID = child.owlSubDocID {
+                    pages += all.filter { $0.owlSubDocID == docID }
+                } else {
+                    pages.append(child)
+                }
+            }
+            pages += all.filter { $0.owlParentID == parent.id }
+            var seen = Set<UUID>()
+            return pages.filter { seen.insert($0.id).inserted }
+        }
+        func append(_ page: NotebookPage, returnTo parent: NotebookPage?) {
+            var page = page
+            if let parent, !page.items.contains(where: {
+                $0.link?.target == parent.id && $0.link?.label == "返回父页"
+            }) {
+                page.items.append(PageItem(
+                    content: .link(PageLink(target: parent.id, label: "返回父页")),
+                    center: CGPoint(x: 120, y: 60), size: CGSize(width: 160, height: 36)))
+            }
+            result.append(page)
+            let kids = children(of: page).filter { !included.contains($0.id) }
+            if let first = kids.first {
+                // Entry link on the parent to the first expanded page,
+                // unless the sub-page preview already hotspots there.
+                let hasEntry = result[result.count - 1].items.contains {
+                    $0.subpageID == first.id
+                        || ($0.link?.target == first.id && $0.link?.label == "展开版入口")
+                }
+                if !hasEntry {
+                    result[result.count - 1].items.append(PageItem(
+                        content: .link(PageLink(target: first.id, label: "展开版入口")),
+                        center: CGPoint(x: page.size.width / 2, y: 80),
+                        size: CGSize(width: 180, height: 36)))
+                }
+            }
+            for kid in kids {
+                guard included.insert(kid.id).inserted else { continue }
+                append(kid, returnTo: page)
+            }
+        }
+        for page in input.pages { append(page, returnTo: nil) }
+        return result
+    }
+
+    static func revision(of inputs: [NotebookExporter.Input]) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for input in inputs {
+            for page in input.pages {
+                for byte in "\(page.id)|\(page.inkHash ?? "")|\(page.items.count)|\(page.bookmark ?? "")".utf8 {
+                    hash = (hash ^ UInt64(byte)) &* 0x0100_0000_01b3
+                }
+            }
+        }
+        return String(hash, radix: 16)
+    }
+}
+
+extension NotebookExporter.Input {
+    /// Narrow to non-contiguous page indices, keeping notebook order.
+    func narrowed(toIndices indices: [Int]) -> Self {
+        let all = allPages
+        var copy = self
+        copy.pages = indices.filter { all.indices.contains($0) }.map { all[$0] }
+        copy.notebook = all
+        copy.inMemoryInk = inMemoryInk.filter { id, _ in copy.pages.contains { $0.id == id } }
+        return copy
+    }
+}
+
+/// JPEG (with quality) and folder-of-images export (spec H01 格式）.
+enum OwlImageExport {
+    static func export(_ input: NotebookExporter.Input, options: NotebookExporter.Options,
+                       extra: OwlExportOptions,
+                       progress: @escaping @Sendable (Double) async -> Void) async throws -> [URL] {
+        try await ExportFolder.make(.export) { directory in
+            let assets = input.package.assetsDirectory, links = LinkTitles(pages: input.allPages)
+            let folder = extra.imagesToFolder
+                ? directory.appending(path: NotebookExporter.fileName(input.title, extension: "").trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+                                      directoryHint: .isDirectory)
+                : directory
+            if extra.imagesToFolder {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            var urls: [URL] = []
+            for (index, page) in input.pages.enumerated() {
+                try Task.checkCancellation()
+                let ext = extra.imageFormat == .jpeg ? "jpg" : "png"
+                let url = folder.appending(path: NotebookExporter.fileName(
+                    input.title, number: NotebookExporter.pageNumber(index, of: input.pages.count), extension: ext))
+                let (exported, ink) = input.exportContent(for: page)
+                let image = autoreleasepool {
+                    let whole = Whiteboard.whole(exported, ink: ink)
+                    return PageRenderer.image(of: whole, ink: ink, assets: assets, width: whole.size.width,
+                                              scale: Whiteboard.scale(for: whole.size, wanted: 2),
+                                              links: links, paper: options.paper,
+                                              evenHighlights: options.evenHighlights)
+                }
+                let data = extra.imageFormat == .jpeg
+                    ? image.jpegData(compressionQuality: CGFloat(min(max(extra.jpegQuality, 0.1), 1)))
+                    : image.pngData()
+                guard let data else { throw ImportError.unreadable }
+                try data.write(to: url, options: .atomic)
+                urls.append(url)
+                await progress(Double(index + 1) / Double(max(input.pages.count, 1)))
+            }
+            return extra.imagesToFolder ? [folder] : urls
+        }
     }
 }

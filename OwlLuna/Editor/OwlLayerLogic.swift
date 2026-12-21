@@ -15,8 +15,10 @@ struct OwlLayer: Codable, Identifiable, Hashable {
     var isMaster = false
     /// Master layers only: pages this master does not show on (spec E05 exclusion).
     var excludedPageIDs: [UUID] = []
+    /// Master layers only: pages this master applies to; empty = every page.
+    var applicablePageIDs: [UUID] = []
 
-    enum CodingKeys: String, CodingKey { case id, name, visible, locked, opacity, isMaster, excludedPageIDs }
+    enum CodingKeys: String, CodingKey { case id, name, visible, locked, opacity, isMaster, excludedPageIDs, applicablePageIDs }
 
     init(id: UUID = UUID(), name: String, visible: Bool = true, locked: Bool = false, opacity: Double = 1,
          isMaster: Bool = false, excludedPageIDs: [UUID] = []) {
@@ -38,6 +40,13 @@ struct OwlLayer: Codable, Identifiable, Hashable {
         opacity = min(max(try values.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
         isMaster = try values.decodeIfPresent(Bool.self, forKey: .isMaster) ?? false
         excludedPageIDs = try values.decodeIfPresent([UUID].self, forKey: .excludedPageIDs) ?? []
+        applicablePageIDs = try values.decodeIfPresent([UUID].self, forKey: .applicablePageIDs) ?? []
+    }
+
+    /// Whether this master shows on a page (applicable range minus exclusions).
+    func showsOn(pageID: UUID) -> Bool {
+        (applicablePageIDs.isEmpty || applicablePageIDs.contains(pageID))
+            && !excludedPageIDs.contains(pageID)
     }
 }
 

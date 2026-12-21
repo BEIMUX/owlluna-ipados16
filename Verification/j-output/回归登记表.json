@@ -1,0 +1,1282 @@
+{
+  "baseline": "iPadOS 16.6",
+  "m0": {
+    "note": "M0 验证：目标机最小样例测笔延迟/PDF链接导出/含字幕取帧/外链加载/签名能力，保留测量录像与失败记录",
+    "records": []
+  },
+  "items": [
+    {
+      "id": "A01",
+      "title": "编辑器的五个区域",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "A02",
+      "title": "横屏主界面与显隐",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "A03",
+      "title": "单排、双排与停靠",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "A04",
+      "title": "设置面板与自定义工具格",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "A05",
+      "title": "工作区与设置优先级",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "A06",
+      "title": "窄屏、键盘与浮窗避让",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 A06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B01",
+      "title": "文档库、文件夹与批量操作",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B02",
+      "title": "空白本、纸张与模板",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B03",
+      "title": "导入 PDF 的七处分流",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B04",
+      "title": "文档属性、只读与定位",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B05",
+      "title": "页面栏、缩略图与大纲",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "B06",
+      "title": "纸外书写、连续阅读和分窗",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 B06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C01",
+      "title": "八种笔尖与原有手感",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C02",
+      "title": "精确线宽、不透明度与连点",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C03",
+      "title": "调色、吸管与色板",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C04",
+      "title": "笔集合、上一组和管理",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C05",
+      "title": "集合浮窗与管理并存",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C06",
+      "title": "压感橡皮与即时擦除",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C07",
+      "title": "放大书写窗与换行",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C07",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "C08",
+      "title": "尺规、识形与笔手势",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 C08",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D01",
+      "title": "套索、矩选与拖扫",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D02",
+      "title": "选区几何与拖动手柄",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D03",
+      "title": "长按菜单与剪贴板",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D04",
+      "title": "属性、排序、拆解与对齐",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D05",
+      "title": "文字框与唯一的完成键",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D06",
+      "title": "排版、绕排和文字浮窗",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "D07",
+      "title": "公式输入与结构导航",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 D07",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E01",
+      "title": "直线、箭头与连接关系",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E02",
+      "title": "形状、填充与布尔运算",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E03",
+      "title": "表格、数字与三类图表",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E04",
+      "title": "符号库、剪辑与重复使用",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E05",
+      "title": "图层、页独立层与母版",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E06",
+      "title": "嵌套子文档和返回栈",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E07",
+      "title": "链接、日期与穿透窗口",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E07",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "E08",
+      "title": "目录、页网格与关系网络",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 E08",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F01",
+      "title": "插入照片、视频和扫描件",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F02",
+      "title": "页面抓图与连续裁切",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F03",
+      "title": "透明、蒙版、透视与压缩",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F04",
+      "title": "录音栏、声音列表与回听",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F05",
+      "title": "画布内视频与浮动播放",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F06",
+      "title": "一键记录、截图和点笔记跳播",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F07",
+      "title": "本地取帧、字幕与定位精度",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F07",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F08",
+      "title": "B 站分集、起播与降级",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F08",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "F09",
+      "title": "YouTube 与普通网页课程",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 F09",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G01",
+      "title": "搜索、标签、手写与 OCR",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "title": "PDF 选字、批注与插入空隙",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "title": "数字手账与 PDF 日期映射",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G04",
+      "title": "事件、提醒与双向返回",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G05",
+      "title": "书签、视野和演示时间轴",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "G06",
+      "title": "外接屏、遮挡和影片通道",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 G06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "H01",
+      "title": "分享面板、格式与范围",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 H01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "H02",
+      "title": "外部 PDF 仍可点击跳页",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 H02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "H03",
+      "title": "单个 HTML 文件的离线能力",
+      "milestone": "M2 可回看",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 H03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "H04",
+      "title": "同步、冲突与共享副本",
+      "milestone": "M3 扩展",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 H04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "H05",
+      "title": "自动备份与恢复演练",
+      "milestone": "M1 可写",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 H05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J01",
+      "title": "开发范围和交付顺序",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J01",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J02",
+      "title": "视觉变量与响应式布局",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J02",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J03",
+      "title": "触摸分发与手势冲突表",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J03",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J04",
+      "title": "交互状态与撤销边界",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J04",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J05",
+      "title": "工程分层与接口边界",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J05",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J06",
+      "title": "对象模型与关系约束",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J06",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J07",
+      "title": "几何、渲染与性能预算",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J07",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J08",
+      "title": "保存、迁移与故障注入",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J08",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J09",
+      "title": "媒体能力判定与失败文案",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J09",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J10",
+      "title": "跨功能样本与验收记录",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J10",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J11",
+      "title": "首轮联调与长时间回归",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J11",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    },
+    {
+      "id": "J12",
+      "title": "待验证差异与收口清单",
+      "milestone": "工程验收",
+      "design_ref": "",
+      "behavior": "",
+      "constraint": "",
+      "regression_scenario": "验收记录用例 J12",
+      "records": [
+        {
+          "system": "",
+          "device": "",
+          "build": "",
+          "sample": "",
+          "result": "待测",
+          "evidence": ""
+        }
+      ]
+    }
+  ]
+}

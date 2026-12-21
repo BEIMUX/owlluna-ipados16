@@ -55,6 +55,24 @@ enum BackgroundRecording {
 @MainActor
 final class NotebookRecorder: NSObject, ObservableObject {
     @Published private(set) var isRecording = false
+    /// F04 录制暂停 (distinct from playback `isPaused`): effective
+    /// time stops accumulating while paused.
+    @Published private(set) var recordingPaused = false
+    /// F04 中断封存: an interruption sealed the recorded segment;
+    /// the mic stays off until the user taps 继续录音 or 完成.
+    @Published private(set) var interruptionSealed = false
+    @Published private(set) var sealedMessage: String?
+    /// F04 标记: effective milliseconds marked during this recording.
+    @Published private(set) var recordingMarks: [Int64] = []
+    /// Called before the mic opens so a playing course video pauses
+    /// instead of being recorded through the speaker (F04). The
+    /// editor wires this to the video player; a notification is
+    /// posted as well for any other listener.
+    var onRecordingWillStart: (() -> Void)?
+    private var pauseStartedAt: Date?
+    private var pauseIntervals: [(start: Date, end: Date)] = []
+    private var sealedSegments: [(file: String, duration: TimeInterval)] = []
+    private var segmentBaseDuration: TimeInterval = 0
     /// Whole seconds recorded, all the record button shows, so it is redrawn once a second.
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var playingID: UUID?
@@ -112,7 +130,9 @@ final class NotebookRecorder: NSObject, ObservableObject {
         guard raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began else { return }
         let reason = (notification.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
         let stop: RecordingStop = reason == .builtInMicMuted ? .coverClosed : .interrupted
-        Task { @MainActor in self.stopRecording(because: stop) }
+        // F04: seal what was recorded and ask, instead of ending the
+        // recording outright. Recovery never reopens the mic alone.
+        Task { @MainActor in self.sealInterruption(because: stop) }
     }
 
     var recordings: [RecordingEntry] { document.manifest.recordings }
@@ -154,7 +174,10 @@ final class NotebookRecorder: NSObject, ObservableObject {
     }
 
     func startRecording() {
-        guard !document.isReadOnly else { return }
+        guard !document.isReadOnly, !isRecording else { return }
+        onRecordingWillStart?()
+        NotificationCenter.default.post(
+            name: Notification.Name("OwlRecordingWillStart"), object: self)
         let request = UUID()
         startingRecording = request
         Task {
@@ -190,6 +213,14 @@ final class NotebookRecorder: NSObject, ObservableObject {
                 unfinished = entry
                 document.beginRecording(entry)
                 inkedPages = []
+                recordingPaused = false
+                interruptionSealed = false
+                sealedMessage = nil
+                recordingMarks = []
+                pauseIntervals = []
+                pauseStartedAt = nil
+                sealedSegments = []
+                segmentBaseDuration = 0
                 isRecording = true
                 elapsed = 0
                 startTimer()
@@ -215,25 +246,184 @@ final class NotebookRecorder: NSObject, ObservableObject {
         return (recorder, fallback)
     }
 
-    /// Stops and keeps what was recorded. A `reason` is for a stop the user didn't ask for, which the editor then tells them about.
-    func stopRecording(because reason: RecordingStop? = nil) {
-        startingRecording = nil
-        guard let recorder, var entry = unfinished else { return }
-        let duration = recorder.isRecording ? recorder.currentTime : elapsed
+    /// Effective recorded time: pauses never accumulate (F04).
+    var effectiveSeconds: TimeInterval {
+        segmentBaseDuration + (recorder?.currentTime ?? 0)
+    }
+    var effectiveMilliseconds: Int64 {
+        Int64(max(0, effectiveSeconds) * 1_000 + 0.5)
+    }
+    /// The stamp written onto ink/text/image created right now.
+    var currentStamp: (recordingID: UUID, milliseconds: Int64)? {
+        guard isRecording, let unfinished else { return nil }
+        return (unfinished.id, effectiveMilliseconds)
+    }
+
+    func pauseRecording() {
+        guard isRecording, !recordingPaused, let recorder else { return }
+        recorder.pause()
+        recordingPaused = true
+        pauseStartedAt = .now
+        elapsed = effectiveSeconds.rounded(.down)
+    }
+
+    func resumeRecording() {
+        guard isRecording, recordingPaused || interruptionSealed else { return }
+        if interruptionSealed {
+            // A sealed segment cannot be appended to; the next
+            // segment is a new file, merged on 完成.
+            do {
+                let (next, file) = try makeRecorder()
+                next.delegate = self
+                recorder = next
+                unfinished?.file = file
+                interruptionSealed = false
+                sealedMessage = nil
+                recordingPaused = false
+                if let pauseStartedAt {
+                    pauseIntervals.append((pauseStartedAt, .now))
+                    self.pauseStartedAt = nil
+                }
+                startTimer()
+            } catch {
+                errorMessage = String(localized: "Recording couldn't resume: \(error.localizedDescription)")
+            }
+            return
+        }
+        guard let recorder, recorder.record() else { return }
+        recordingPaused = false
+        if let pauseStartedAt {
+            pauseIntervals.append((pauseStartedAt, .now))
+            self.pauseStartedAt = nil
+        }
+    }
+
+    /// F04 标记 at the current effective moment.
+    @discardableResult
+    func addRecordingMark() -> Int64? {
+        guard isRecording else { return nil }
+        let ms = effectiveMilliseconds
+        recordingMarks.append(ms)
+        return ms
+    }
+
+    /// Seal the current segment after an interruption. The entry
+    /// stays unfinished, the mic is off, and the user chooses
+    /// 继续录音 (new segment) or 完成 (stopRecording).
+    func sealInterruption(because reason: RecordingStop) {
+        guard isRecording, let recorder, let entry = unfinished else {
+            stopRecording(because: reason)
+            return
+        }
+        let duration = recorder.isRecording || recordingPaused
+            ? recorder.currentTime : elapsed - segmentBaseDuration
         recorder.delegate = nil
         recorder.stop()
         self.recorder = nil
+        sealedSegments.append((entry.file, max(0, duration)))
+        segmentBaseDuration += max(0, duration)
+        elapsed = segmentBaseDuration.rounded(.down)
+        recordingPaused = true
+        interruptionSealed = true
+        pauseStartedAt = .now
+        sealedMessage = reason.message(at: segmentBaseDuration)
+            + " 已封存，可继续录音或完成。"
+        stopTimer()
+        saveStoppedRecording()
+    }
+
+    /// Stops and keeps what was recorded. A `reason` is for a stop the user didn't ask for, which the editor then tells them about.
+    func stopRecording(because reason: RecordingStop? = nil) {
+        startingRecording = nil
+        guard var entry = unfinished, recorder != nil || interruptionSealed
+        else { return }
+        var segments = sealedSegments
+        if let recorder {
+            let duration = recorder.currentTime
+            recorder.delegate = nil
+            recorder.stop()
+            segments.append((entry.file, max(0, duration)))
+        }
+        self.recorder = nil
         unfinished = nil
         isRecording = false
+        recordingPaused = false
+        interruptionSealed = false
+        sealedMessage = nil
         stopTimer()
         IdleTimer.shared.hold(false, by: self)
+        if let pauseStartedAt {
+            pauseIntervals.append((pauseStartedAt, .now))
+            self.pauseStartedAt = nil
+        }
+        let duration = segments.reduce(0) { $0 + $1.duration }
         entry.createdAt = .now
         entry.duration = duration
         entry.inkedPages = Array(inkedPages)
+        entry.marksMs = recordingMarks
+        entry.pauseIntervals = pauseIntervals
         if let reason { document.noteRecordingStopped(reason.message(at: duration)) }
-        document.finishRecording(entry)
-        saveStoppedRecording()
+        if segments.count > 1 {
+            // Interrupted recording: merge sealed segments into one
+            // file, then finish. The entry is only published whole.
+            let package = document.package
+            Task { [weak self] in
+                if let merged = await Self.mergeSegments(
+                    segments.map(\.file), in: package) {
+                    entry.file = merged
+                } else if let first = segments.first {
+                    entry.file = first.file
+                    entry.duration = first.duration
+                }
+                self?.document.finishRecording(entry)
+                self?.saveStoppedRecording()
+            }
+        } else {
+            if let only = segments.first { entry.file = only.file }
+            document.finishRecording(entry)
+            saveStoppedRecording()
+        }
+        sealedSegments = []
+        segmentBaseDuration = 0
+        recordingMarks = []
+        pauseIntervals = []
         AudioSessionOwner.shared.releaseRecording(by: self)
+    }
+
+    /// Concatenate sealed AAC/M4A segments into one M4A asset.
+    private static func mergeSegments(_ files: [String],
+                                      in package: NotebookPackage) async -> String? {
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(
+            withMediaType: .audio,
+            preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        var cursor = CMTime.zero
+        for file in files {
+            let asset = AVURLAsset(url: package.assetURL(file))
+            guard let source = try? await asset.loadTracks(
+                withMediaType: .audio).first,
+                  let range = try? await asset.load(.duration),
+                  range.seconds > 0 else { continue }
+            do {
+                try track.insertTimeRange(
+                    CMTimeRange(start: .zero, duration: range),
+                    of: source, at: cursor)
+                cursor = CMTimeAdd(cursor, range)
+            } catch { continue }
+        }
+        guard cursor.seconds > 0,
+              let exporter = AVAssetExportSession(
+                  asset: composition,
+                  presetName: AVAssetExportPresetAppleM4A) else { return nil }
+        let name = "\(UUID().uuidString).m4a"
+        exporter.outputURL = package.assetURL(name)
+        exporter.outputFileType = .m4a
+        await withCheckedContinuation { continuation in
+            exporter.exportAsynchronously {
+                continuation.resume()
+            }
+        }
+        return exporter.status == .completed ? name : nil
     }
 
     /// Letting go of the audio session lets iPadOS suspend an app in the background, so the recording is saved under a background task.
@@ -386,6 +576,130 @@ final class NotebookRecorder: NSObject, ObservableObject {
         report(player.duration)
     }
 
+    /// F04 对象定位播放: start (or seek) at an effective millisecond.
+    func play(_ recording: RecordingEntry, atMilliseconds ms: Int64) {
+        Task {
+            if playingID == recording.id {
+                seek(to: Double(ms) / 1_000)
+                if isPaused { resume() }
+                return
+            }
+            if await start(recording) {
+                seek(to: Double(ms) / 1_000)
+            }
+        }
+    }
+
+    /// Anchors written on an object while recording (F04 时间关联).
+    struct Anchor: Equatable {
+        var recordingID: UUID
+        var milliseconds: Int64
+    }
+
+    static func anchors(of item: PageItem) -> [Anchor] {
+        (item.raw["owlRecAnchors"]?.arrayValue ?? []).compactMap { value in
+            guard let object = value.objectValue,
+                  let id = object["recording"]?.stringValue
+                      .flatMap(UUID.init(uuidString:)),
+                  let ms = object["ms"]?.doubleValue else { return nil }
+            return Anchor(recordingID: id, milliseconds: Int64(ms))
+        }
+    }
+
+    /// Stamp the current recording moment onto objects being created
+    /// (text first input / image confirm / ink already dates itself).
+    func stamp(itemIDs: [UUID], pageID: UUID) {
+        guard let stamp = currentStamp, !itemIDs.isEmpty else { return }
+        document.updateItems(onPage: pageID, actionName: "关联录音时间") { items in
+            for i in items.indices where itemIDs.contains(items[i].id) {
+                var anchors = items[i].raw["owlRecAnchors"]?.arrayValue ?? []
+                anchors.append(.object([
+                    "recording": .string(stamp.recordingID.uuidString),
+                    "ms": .number(Double(stamp.milliseconds)),
+                ]))
+                items[i].raw["owlRecAnchors"] = .array(anchors)
+            }
+        }
+    }
+
+    /// 选对象 -> 声音 -> 定位播放. Multi-select uses the earliest
+    /// valid point; several recordings return their ids so the
+    /// caller can ask which source first.
+    @discardableResult
+    func locatePlay(items: [PageItem]) -> [UUID] {
+        let anchors = items.flatMap(Self.anchors(of:))
+            .filter { anchor in recordings.contains { $0.id == anchor.recordingID } }
+        let sources = Array(Set(anchors.map(\.recordingID)))
+        guard sources.count == 1,
+              let earliest = anchors.min(by: { $0.milliseconds < $1.milliseconds }),
+              let recording = recordings.first(where: { $0.id == earliest.recordingID })
+        else { return sources }
+        play(recording, atMilliseconds: earliest.milliseconds)
+        return sources
+    }
+
+    /// Every page object still pointing at this recording (icons and
+    /// time anchors), for the delete confirmation (F04).
+    func referenceCount(of recordingID: UUID) -> Int {
+        var count = 0
+        for page in document.pages {
+            for item in page.items {
+                if item.link?.owlRecordingID == recordingID { count += 1 }
+                count += Self.anchors(of: item)
+                    .filter { $0.recordingID == recordingID }.count
+            }
+        }
+        return count
+    }
+
+    func isMissing(_ recording: RecordingEntry) -> Bool {
+        !FileManager.default.fileExists(
+            atPath: document.package.assetURL(recording.file)
+                .path(percentEncoded: false))
+    }
+
+    /// 缺源重连: point the entry at a replacement audio file; time
+    /// anchors and icons keep working against the same id.
+    func reconnect(_ recording: RecordingEntry, from url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let file = try await document.package.importAsset(
+                from: url, ext: url.pathExtension.lowercased())
+            document.applyLibraryChange { manifest in
+                if let index = manifest.recordings.firstIndex(
+                    where: { $0.id == recording.id }) {
+                    manifest.recordings[index].file = file
+                }
+            }
+        } catch {
+            errorMessage = "没能重新连接录音文件：\(error.localizedDescription)"
+        }
+    }
+
+    /// F04 声音列表再次插入: a fresh icon on the given page (the
+    /// resource itself is untouched; deleting an icon only removes
+    /// the entry point).
+    func insertIcon(of recording: RecordingEntry, pageID: UUID,
+                    at point: CGPoint? = nil) {
+        guard !document.isReadOnly,
+              let page = document.pages.first(where: { $0.id == pageID })
+        else { return }
+        let total = max(0, Int(recording.duration.rounded()))
+        let label = String(format: "录音 %d:%02d", total / 60, total % 60)
+        let size = PageLinkArt.compactSize(for: label, recording: true)
+        let centre = point ?? CGPoint(x: page.sheetSize.width / 2,
+                                      y: page.sheetSize.height / 2)
+        var item = PageItem(
+            content: .link(.owlRecording(id: recording.id, label: label)),
+            center: centre, size: size)
+        item.raw["layer"] = .string(
+            OwlLayers.currentLayerID(notebook: document.id).uuidString)
+        document.updateItems(onPage: pageID, actionName: "插入录音图标") {
+            $0.append(item)
+        }
+    }
+
     /// Removes the entry as one undo step; the audio file is cleaned up with the package's other unreferenced assets.
     func delete(_ recording: RecordingEntry) {
         document.removeRecording(recording.id)
@@ -514,7 +828,9 @@ final class NotebookRecorder: NSObject, ObservableObject {
     }
 
     private func tick() {
-        if let recorder, recorder.isRecording { elapsed = recorder.currentTime.rounded(.down) }
+        if isRecording, !recordingPaused {
+            elapsed = effectiveSeconds.rounded(.down)
+        }
         if let player, player.isPlaying { report(player.currentTime) }
     }
 }

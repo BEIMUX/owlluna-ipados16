@@ -67,11 +67,18 @@ enum PressureEraser {
         return path
     }
 
-    static func erasing(_ contacts: [Contact], from drawing: PKDrawing, highlightsOnly: Bool) -> PKDrawing? {
+    /// `eligibleStroke` is the 仅当前层 gate (C06): when the eraser is
+    /// set to the current layer only, the caller (which knows the page
+    /// and notebook) passes a test that admits just that layer's strokes;
+    /// nil admits everything the other rules admit. The whole-stroke
+    /// PencilKit eraser has no such gate and is unaffected.
+    static func erasing(_ contacts: [Contact], from drawing: PKDrawing, highlightsOnly: Bool,
+                        eligibleStroke: ((PKStroke) -> Bool)? = nil) -> PKDrawing? {
         guard !contacts.isEmpty, !drawing.strokes.isEmpty else { return nil }
         let sweepBounds = contacts.reduce(CGRect.null) { $0.union($1.bounds) }
         let strokes = drawing.strokes
-        let eligible = strokes.filter { $0.renderBounds.intersects(sweepBounds) && (!highlightsOnly || $0.ink.inkType == .marker) }
+        let eligible = strokes.filter { $0.renderBounds.intersects(sweepBounds)
+            && (!highlightsOnly || $0.ink.inkType == .marker) && (eligibleStroke?($0) ?? true) }
         guard !eligible.isEmpty else { return nil }
         // A long path is broken into bounded local chunks. An individual
         // stroke only clips with nearby chunks rather than the entire gesture.
@@ -82,7 +89,8 @@ enum PressureEraser {
         var changed = false
         let remaining = strokes.compactMap { stroke -> PKStroke? in
             let box = stroke.renderBounds
-            guard box.intersects(sweepBounds), !highlightsOnly || stroke.ink.inkType == .marker else { return stroke }
+            guard box.intersects(sweepBounds), !highlightsOnly || stroke.ink.inkType == .marker,
+                  eligibleStroke?(stroke) ?? true else { return stroke }
             let candidate = CGMutablePath()
             for chunk in chunks where box.intersects(chunk.box) { candidate.addPath(chunk.path) }
             guard !candidate.isEmpty else { return stroke }
@@ -238,22 +246,31 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
     private var followed: UITouch?
     private var pageID: UUID?
     private var width: CGFloat = 0
+    private var lastSample: (point: CGPoint, time: TimeInterval)?
 
     init() {
         super.init(target: nil, action: nil)
-        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        // Pencil always; a finger only joins in speed mode (checked at
+        // touch-down), where it sizes the eraser by sweep speed (C06).
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue),
+                             NSNumber(value: UITouch.TouchType.direct.rawValue)]
         cancelsTouchesInView = true
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard followed == nil else { return }
-        guard let touch = touches.first, touch.type == .pencil, let base = currentWidth?(), base.isFinite, base > 0,
+        let eraser = Toolbox.shared.eraser
+        guard let touch = touches.first, let base = currentWidth?(), base.isFinite, base > 0,
               let id = (view as? PageCanvasView)?.owner.pageID,
-              touch.maximumPossibleForce.isFinite, touch.maximumPossibleForce > 1,
-              touch.force > 0 || touch.estimatedPropertiesExpectingUpdates.contains(.force) else {
+              touch.type == .pencil
+                ? (touch.maximumPossibleForce.isFinite && touch.maximumPossibleForce > 1
+                   && (touch.force > 0 || touch.estimatedPropertiesExpectingUpdates.contains(.force)
+                       || eraser.speedMode))
+                : eraser.speedMode else {
             state = .failed
             return
         }
+        lastSample = nil
         width = base
         pageID = id
         followed = touch
@@ -280,6 +297,12 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         onSweep?(sweep)
         onFinished?(sweep)
         state = .ended
+        // 抬笔回到上支笔 (C06): one rub, then the pen that was in hand
+        // before the eraser comes back. Only when asked for; picking the
+        // eraser again is one tap in the tray.
+        if Toolbox.shared.eraser.returnToPen {
+            DispatchQueue.main.async { Toolbox.shared.takePen() }
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
@@ -289,6 +312,7 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         contacts.removeAll(keepingCapacity: true)
         followed = nil
         pageID = nil
+        lastSample = nil
         onReset?()
     }
 
@@ -296,7 +320,22 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         guard let canvas = view as? PageCanvasView else { return }
         let shown = touch.preciseLocation(in: canvas)
         let scale = max(canvas.zoomScale, 0.01)
-        let applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce)
+        let applied: CGFloat
+        if Toolbox.shared.eraser.speedMode, touch.type != .pencil || touch.maximumPossibleForce <= 1 {
+            // Speed mode (C06): page points a second between samples.
+            let point = CGPoint(x: shown.x / scale, y: shown.y / scale)
+            var speed: CGFloat = 0
+            if let lastSample {
+                let dt = touch.timestamp - lastSample.time
+                if dt > 0.001 {
+                    speed = hypot(point.x - lastSample.point.x, point.y - lastSample.point.y) / CGFloat(dt)
+                }
+            }
+            lastSample = (point, touch.timestamp)
+            applied = OwlPressureProfile.width(base: width, speed: speed)
+        } else {
+            applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce)
+        }
         let last = contacts.last
         let radius = atLift && touch.force <= 0 ? last?.radius ?? applied / 2 : applied / 2
         let contact = PressureEraser.Contact(point: CGPoint(x: shown.x / scale, y: shown.y / scale), radius: radius)

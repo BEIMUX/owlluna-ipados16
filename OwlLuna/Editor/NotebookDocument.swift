@@ -31,7 +31,14 @@ final class NotebookDocument: ObservableObject {
     @Published private(set) var saveState: SaveState = .saved
     @Published private(set) var notices: [DocumentNotice] = []
     @Published private(set) var damagedPages: Set<UUID> = []
-    let isReadOnly: Bool
+    /// Saved by a newer version: this build must not write it at all.
+    let fileReadOnly: Bool
+    /// B04 只读全覆盖： file protection OR the reader's own read-only
+    /// switch. Every mutation guard in this document reads this, so
+    /// ink (finger drawing included), pages, items, drag-in landings
+    /// and undo restores are all refused at the document layer.
+    var isReadOnly: Bool { fileReadOnly || OwlUserReadOnly.isOn(id) }
+    var isUserReadOnly: Bool { !fileReadOnly && OwlUserReadOnly.isOn(id) }
     /// A sync swapped newer files in under it: it writes nothing more, and its editor opens the notebook again.
     @Published private(set) var isSetAside = false
 
@@ -123,7 +130,12 @@ final class NotebookDocument: ObservableObject {
         id = package.id
         self.package = package
         manifest = load.manifest
-        isReadOnly = load.isReadOnly
+        fileReadOnly = load.isReadOnly
+        // A notebook that arrives (sync/backup) carrying the read-only
+        // mark opens read-only here too.
+        if manifest.library.extra[OwlUserReadOnly.manifestKey]?.boolValue == true {
+            OwlUserReadOnly.set(true, for: id)
+        }
         indexedSignature = IndexSignature(load.manifest)
         undoManager.levelsOfUndo = UndoBudget.levels.upperBound
         if manifest.pages.isEmpty, !isReadOnly {
@@ -140,8 +152,10 @@ final class NotebookDocument: ObservableObject {
         if !manifest.opaquePages.isEmpty {
             notices.append(DocumentNotice(kind: .unreadablePages, message: String(localized: "\(manifest.opaquePages.count) pages were made by a newer version of OwlLuna and are hidden here. They're kept unchanged.")))
         }
-        if isReadOnly {
+        if fileReadOnly {
             notices.append(DocumentNotice(kind: .readOnly, message: String(localized: "This notebook was saved by a newer version of OwlLuna, so it opens read-only.")))
+        } else if isUserReadOnly {
+            notices.append(DocumentNotice(kind: .readOnly, message: OwlUserReadOnly.reason(title: manifest.title)))
         }
         for recording in load.adoptedRecordings {
             notices.append(DocumentNotice(kind: .recordingStopped, message: RecordingStop.quit.message(at: recording.duration)))
@@ -303,7 +317,7 @@ final class NotebookDocument: ObservableObject {
     }
 
     /// The stroke-end path: record the new drawing, register undo against the document, debounce a save.
-    func canvasDidChangeInk(_ pageID: UUID, to drawing: PKDrawing) {
+    func canvasDidChangeInk(_ pageID: UUID, to drawing: PKDrawing, onlyCurrentLayer: Bool = false) {
         guard !isReadOnly else { return }
         let before = inks[pageID]?.drawing
         // The canvas held a layer-faded display copy: protected (hidden/locked) strokes are
@@ -312,7 +326,8 @@ final class NotebookDocument: ObservableObject {
         var drawing = drawing
         if let before, let index = index(of: pageID) {
             let reconciled = OwlLayers.reconciled(before: before, incoming: drawing,
-                                                  page: manifest.pages[index], notebook: id)
+                                                  page: manifest.pages[index], notebook: id,
+                                                  onlyCurrentLayer: onlyCurrentLayer)
             drawing = reconciled.ink
             writeInkLayerMap(reconciled.map, pageID: pageID)
         }
@@ -386,6 +401,7 @@ final class NotebookDocument: ObservableObject {
     }
 
     private func applyInk(_ changes: [UUID: PKDrawing], actionName: String) {
+        guard !isReadOnly else { return }
         var before: [UUID: PKDrawing] = [:]
         for (pageID, drawing) in changes {
             before[pageID] = inks[pageID]?.drawing ?? PKDrawing()
@@ -423,6 +439,7 @@ final class NotebookDocument: ObservableObject {
     }
 
     private func applyLasso(_ next: LassoContent, restoring previous: LassoContent, actionName: String) {
+        guard !isReadOnly else { return }
         guard Set(next.ink.keys).union(next.items.keys).allSatisfy({ index(of: $0) != nil }) else { return }
         for (id, drawing) in next.ink { setInk(id, PKDrawing(strokes: drawing.strokes)) }
         if !next.items.isEmpty {
@@ -522,6 +539,7 @@ final class NotebookDocument: ObservableObject {
 
     /// Pages the order doesn't name stay, after the ones it does, as they were; names that aren't pages are skipped.
     private func applyOrder(_ order: [UUID], actionName: String) {
+        guard !isReadOnly else { return }
         let before = manifest.pages.map(\.id)
         let known = Dictionary(manifest.pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var named = Set<UUID>()
@@ -619,6 +637,7 @@ final class NotebookDocument: ObservableObject {
     }
 
     private func restoreParents(_ parents: [UUID: UUID?], actionName: String) {
+        guard !isReadOnly else { return }
         var before: [UUID: UUID?] = [:]
         for index in manifest.pages.indices {
             guard let parent = parents[manifest.pages[index].id] else { continue }
@@ -720,6 +739,11 @@ final class NotebookDocument: ObservableObject {
     /// paper's proportions: `size` sets its width and the height follows, so a PDF or picture
     /// background is never stretched. Whiteboards and imported PDF/photo pages are left alone.
     /// One undo step; the canvas relayouts from the new size (its slot key carries the size).
+    /// B02: changing the paper scales the content with it, at the equal
+    /// ratio the preview promised (`OwlResizePreview`): objects, type and
+    /// ink all move by the same factor from the paper's top-left, as one
+    /// undo step. Ink not yet in memory is loaded first, so no page is
+    /// left with old-coordinate strokes on new-size paper.
     func setPageSize(_ size: CGSize, forPage pageID: UUID) {
         guard let index = index(of: pageID), size.width >= 1, size.height >= 1 else { return }
         let page = manifest.pages[index]
@@ -727,7 +751,52 @@ final class NotebookDocument: ObservableObject {
         let target = page.notebookPaper == nil ? size
             : CGSize(width: size.width, height: (size.width * page.size.height / max(page.size.width, 1)).rounded())
         guard target != page.size else { return }
-        updatePage(pageID, actionName: String(localized: "页面设置")) { $0.size = target }
+        if loadedInk(pageID) == nil, page.inkHash != nil {
+            Task { [weak self] in
+                guard let self else { return }
+                _ = await self.ink(pageID)
+                self.applyPageSize(target, forPage: pageID)
+            }
+            return
+        }
+        applyPageSize(target, forPage: pageID)
+    }
+
+    private func applyPageSize(_ target: CGSize, forPage pageID: UUID) {
+        guard let index = index(of: pageID) else { return }
+        let page = manifest.pages[index]
+        guard target != page.size, page.size.width > 0, page.size.height > 0 else { return }
+        let scale = min(target.width / page.size.width, target.height / page.size.height)
+        undoManager.beginUndoGrouping()
+        updatePage(pageID, actionName: String(localized: "页面设置")) { page in
+            page.size = target
+            if scale != 1 {
+                page.items = page.items.map { item in
+                    var item = item
+                    item.center = CGPoint(x: item.center.x * scale, y: item.center.y * scale)
+                    item.size = CGSize(width: item.size.width * scale, height: item.size.height * scale)
+                    if case .text(var box) = item.content {
+                        box.fontSize = min(max(box.fontSize * scale, TextBox.fontSizes.lowerBound),
+                                           TextBox.fontSizes.upperBound)
+                        item.content = .text(box)
+                        item.minimumTextHeight = item.minimumTextHeight.map { $0 * scale }
+                    }
+                    return item
+                }
+            }
+        }
+        if scale != 1, let ink = loadedInk(pageID), !ink.strokes.isEmpty {
+            let change = CGAffineTransform(scaleX: scale, y: scale)
+            let scaled = PKDrawing(strokes: ink.strokes.map { stroke in
+                var stroke = stroke
+                stroke.transform = stroke.transform.concatenating(change)
+                return stroke
+            })
+            registerInkUndo(pageID, restoring: ink, then: scaled)
+            replaceInk(pageID, with: scaled)
+        }
+        undoManager.endUndoGrouping()
+        undoManager.setActionName(String(localized: "页面设置"))
     }
 
     // MARK: Layer content
@@ -823,6 +892,7 @@ final class NotebookDocument: ObservableObject {
 
     private func applyLayerDeletion(pages: [NotebookPage], ink changes: [UUID: PKDrawing],
                                     restoringPages: [NotebookPage], restoringInk: [UUID: PKDrawing]) {
+        guard !isReadOnly else { return }
         manifest.pages = pages
         for (pageID, drawing) in changes { replaceInk(pageID, with: drawing) }
         structureChanged()
@@ -836,6 +906,7 @@ final class NotebookDocument: ObservableObject {
 
     private func registerPagesRestore(_ before: [NotebookPage], actionName: String) {
         undoManager.registerUndo(withTarget: self) { document in
+            guard !document.isReadOnly else { return }
             let current = document.manifest.pages
             document.manifest.pages = before
             // Ink itself didn't change in a layer move: keep each page's current hash,
@@ -896,6 +967,7 @@ final class NotebookDocument: ObservableObject {
 
     private func registerItemsRestore(_ before: [UUID: [PageItem]], actionName: String) {
         undoManager.registerUndo(withTarget: self) { document in
+            guard !document.isReadOnly else { return }
             var current: [UUID: [PageItem]] = [:]
             for (pageID, items) in before {
                 guard let index = document.index(of: pageID) else { continue }
@@ -932,6 +1004,7 @@ final class NotebookDocument: ObservableObject {
     /// The ink's hash stays as the last save left it: the ink has undo steps of its own.
     private func registerPageRestore(_ page: NotebookPage, actionName: String) {
         undoManager.registerUndo(withTarget: self) { document in
+            guard !document.isReadOnly else { return }
             guard let index = document.index(of: page.id) else {
                 document.registerPageRestore(page, actionName: actionName)
                 return
@@ -962,14 +1035,14 @@ final class NotebookDocument: ObservableObject {
 
     /// Records the open in the manifest, so the library's Last Opened order survives the next index.
     func noteOpened() {
-        guard !isReadOnly else { return }
+        guard !fileReadOnly else { return }
         manifest.library.lastOpenedAt = .now
         manifestVersion += 1
         scheduleSave(after: .seconds(5), coalesce: true)
     }
 
     func noteCurrentPage(_ index: Int) {
-        guard !isReadOnly, manifest.library.currentPage != index else { return }
+        guard !fileReadOnly, manifest.library.currentPage != index else { return }
         manifest.library.currentPage = index
         manifest.library.lastOpenedAt = .now
         manifestVersion += 1
@@ -1020,7 +1093,7 @@ final class NotebookDocument: ObservableObject {
     }
 
     private func restoreRecording(_ recording: RecordingEntry, at index: Int) {
-        guard !manifest.recordings.contains(where: { $0.id == recording.id }) else { return }
+        guard !isReadOnly, !manifest.recordings.contains(where: { $0.id == recording.id }) else { return }
         manifest.recordings.insert(recording, at: min(index, manifest.recordings.count))
         structureChanged()
         recorder?.recordingRestored(recording)
@@ -1049,7 +1122,9 @@ final class NotebookDocument: ObservableObject {
     /// Favourite, lock, tag, trash and folder changes made from the library while this notebook is open. They are
     /// stamped, not dated: see `LibraryState.changedAt`.
     func updateLibraryState(_ change: (inout LibraryState) -> Void) {
-        guard !isReadOnly else { return }
+        // Filing (folder/tags/favourite/read-only mirror) is filtered by
+        // callers for user read-only; trash/restore stay allowed.
+        guard !fileReadOnly else { return }
         let before = manifest.library
         change(&manifest.library)
         manifest.library.stamp(changesSince: before, at: .now)
@@ -1061,7 +1136,7 @@ final class NotebookDocument: ObservableObject {
     /// A change the library would write to a closed notebook's manifest, made here instead: a tag renamed everywhere,
     /// or a change that found the notebook opening.
     func applyLibraryChange(_ change: (inout NotebookManifest) -> Void) {
-        guard !isReadOnly else { return }
+        guard !fileReadOnly else { return }
         var changed = manifest
         change(&changed)
         guard changed != manifest else { return }
@@ -1148,7 +1223,9 @@ final class NotebookDocument: ObservableObject {
     /// Debounced: each edit pushes the save back by `delay`, but never past `maxSaveLatency` after the first
     /// unsaved edit. With `coalesce`, an earlier pending save is never postponed.
     func scheduleSave(after delay: Duration? = nil, coalesce: Bool = false) {
-        guard !isReadOnly, !isSetAside else { return }
+        // Saving is not editing: edits made before read-only was switched
+        // on, the read-only mirror and reading position still land.
+        guard !fileReadOnly, !isSetAside else { return }
         if case .failed = saveState { return }
         #if DEBUG
         if SaveInterruption.holdsSaves { return }
@@ -1178,8 +1255,8 @@ final class NotebookDocument: ObservableObject {
             _ = await activeSave.value
             if !hasUnsavedChanges { return true }
         }
-        guard !isReadOnly, !isSetAside, hasUnsavedChanges else {
-            if !isReadOnly { saveState = .saved }
+        guard !fileReadOnly, !isSetAside, hasUnsavedChanges else {
+            if !fileReadOnly { saveState = .saved }
             return true
         }
         let task = Task { await performSave() }
@@ -1221,8 +1298,16 @@ final class NotebookDocument: ObservableObject {
         #if DEBUG
         SaveInterruption.saveStarting(inkPages: pending.snapshot.ink.count)
         #endif
+        // 保存旁路操作日志 (J): a durable note of the save attempt beside
+        // the package, trimmed once the snapshot lands. Best effort only —
+        // the log never blocks or fails the save itself.
+        let operationLog = OwlOperationLog(fileURL: package.url.appending(path: "owl-oplog.log"))
+        let logEntry = try? operationLog.append(
+            kind: "save",
+            payload: "manifest=\(pending.manifestVersion) pages=\(pending.snapshot.manifest.pages.count) ink=\(pending.snapshot.ink.count)")
         do {
             let receipt = try await package.write(pending.snapshot)
+            if let logEntry { try? operationLog.trim(throughSeq: logEntry.seq) }
             takeLaterFiling(receipt.manifest.library)
             for (pageID, version) in pending.versions {
                 inks[pageID]?.savedVersion = version

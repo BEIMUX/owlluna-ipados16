@@ -1,4 +1,5 @@
 import SwiftUI
+import PencilKit
 
 /// ZoomNotes-style bookmarks: saved views (page + point + zoom), not just pages.
 /// Saving keeps where the reader is now; tapping one goes back to exactly that view.
@@ -13,6 +14,11 @@ struct OwlViewBookmarksPanel: View {
     @State private var loops = false
     @State private var fitPageFirst = false
     @State private var showingTimeline = false
+    @State private var transitionSeconds: Double = OwlPresentationConfig.load().transition
+    @State private var autoPlay = OwlPresentationConfig.load().autoPlay
+    @State private var replayGroup = 0
+    @State private var replayGroups: [[Int]] = []
+    @State private var replayPageID: UUID?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -67,7 +73,19 @@ struct OwlViewBookmarksPanel: View {
         .frame(idealWidth: 366, maxWidth: 400, idealHeight: 460, maxHeight: 600)
         .background(Color.board)
         .foregroundStyle(Color.ink)
-        .onAppear { bookmarks = OwlViewBookmarks.all(notebook: session.document.id) }
+        .onAppear {
+            bookmarks = OwlViewBookmarks.all(notebook: session.document.id)
+            let config = OwlPresentationConfig.load()
+            holdSeconds = config.hold; loops = config.loops
+            fitPageFirst = config.fitPageFirst; transitionSeconds = config.transition
+            autoPlay = config.autoPlay
+            // 打开即播放 (spec G05): start at once when configured.
+            if config.autoPlay, !bookmarks.isEmpty, session.bookmarkPlayback == nil {
+                session.startBookmarkPlayback(bookmarks, holdSeconds: holdSeconds,
+                                              loops: loops, fitPageFirst: fitPageFirst)
+                dismiss()
+            }
+        }
         .alert("书签名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $draft)
             Button("取消", role: .cancel) { renaming = nil }
@@ -116,11 +134,17 @@ struct OwlViewBookmarksPanel: View {
                         .fixedSize()
                     Toggle("循环", isOn: $loops).font(.caption).fixedSize()
                     Toggle("先缩整页", isOn: $fitPageFirst).font(.caption).fixedSize()
+                    Stepper("转场 \(Int(transitionSeconds)) 秒", value: $transitionSeconds, in: 0...10, step: 1)
+                        .font(.caption).fixedSize()
+                    Toggle("打开即播", isOn: $autoPlay).font(.caption).fixedSize()
                     Button(showingTimeline ? "收起时间轴" : "时间轴") { showingTimeline.toggle() }
                         .font(.caption)
                         .accessibilityIdentifier("editor.bookmarks.timeline.toggle")
                     Spacer(minLength: 0)
                     Button {
+                        OwlPresentationConfig(hold: holdSeconds, transition: transitionSeconds,
+                                              loops: loops, autoPlay: autoPlay,
+                                              fitPageFirst: fitPageFirst).save()
                         session.startBookmarkPlayback(bookmarks, holdSeconds: holdSeconds,
                                                       loops: loops, fitPageFirst: fitPageFirst)
                         dismiss()
@@ -132,6 +156,25 @@ struct OwlViewBookmarksPanel: View {
                 }
                 .padding(.vertical, Space.x2)
             }
+            // Handwriting replay by group (spec G05): jump to a middle
+            // frame; the canvas swaps only the difference.
+            HStack(spacing: Space.x2) {
+                Button(replayGroups.isEmpty ? "手写回放（按组）" : "回放第 \(replayGroup + 1)/\(replayGroups.count) 组") {
+                    loadReplay()
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+                .accessibilityIdentifier("editor.bookmarks.replay")
+                if !replayGroups.isEmpty {
+                    Button("上一组") { stepReplay(-1) }.font(.caption)
+                    Button("下一组") { stepReplay(1) }.font(.caption)
+                    Button("结束回放") {
+                        session.canvas?.showReplay(nil, at: 0)
+                        replayGroups = []
+                    }.font(.caption)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, Space.x2)
             HStack(spacing: 0) {
                 Button(action: saveCurrent) {
                     Label("保存当前视图", systemImage: "bookmark.fill")
@@ -198,7 +241,10 @@ struct OwlViewBookmarksPanel: View {
             " · 图层 \(visibility.values.filter { $0 }.count)/\(visibility.count) 显示"
         } ?? ""
         let hold = bookmark.holdSeconds.map { " · 停留 \(Int($0)) 秒" } ?? ""
-        return "第 \(page + 1) 页 · 缩放 \(zoom)×\(layers)\(hold) · \(when)"
+        let extras = OwlBookmarkExtrasStore.get(bookmark.id)
+        let rotation = extras.rotationDegrees != 0 ? " · 旋转 \(Int(extras.rotationDegrees))°" : ""
+        let transition = extras.transitionSeconds.map { " · 转场 \(Int($0)) 秒" } ?? ""
+        return "第 \(page + 1) 页 · 缩放 \(zoom)×\(rotation)\(layers)\(hold)\(transition) · \(when)"
     }
 
     private func saveCurrent() {
@@ -224,6 +270,33 @@ struct OwlViewBookmarksPanel: View {
     private func remove(_ bookmark: OwlViewBookmark) {
         bookmarks.removeAll { $0.id == bookmark.id }
         persist()
+    }
+
+    private func loadReplay() {
+        guard let page = session.shownPage else { return }
+        Task { @MainActor in
+            let ink = await session.document.ink(page.id)
+            replayGroups = OwlHandwritingReplay.groups(in: ink)
+            replayPageID = page.id
+            replayGroup = 0
+            if replayGroups.isEmpty {
+                status = "这一页还没有可回放的手写。"
+            } else {
+                OwlHandwritingReplay.show(group: 0, groups: replayGroups,
+                                          pageID: page.id, ink: ink, canvas: session.canvas)
+                status = "手写回放共 \(replayGroups.count) 组，未写到的笔迹淡淡显示。"
+            }
+        }
+    }
+
+    private func stepReplay(_ delta: Int) {
+        guard let pageID = replayPageID, !replayGroups.isEmpty else { return }
+        replayGroup = min(max(replayGroup + delta, 0), replayGroups.count - 1)
+        Task { @MainActor in
+            let ink = await session.document.ink(pageID)
+            OwlHandwritingReplay.show(group: replayGroup, groups: replayGroups,
+                                      pageID: pageID, ink: ink, canvas: session.canvas)
+        }
     }
 
     private func persist() {
@@ -297,10 +370,17 @@ struct OwlViewBookmarksPanel: View {
                 Text("有色块重叠：播放时后一个会在前一个停留结束前开始，拖开或改停留秒数。")
                     .font(.caption).foregroundStyle(Color.red)
             }
+            Text("色段：深色为转场，浅色为停留。")
+                .font(.caption2).foregroundStyle(Color.textSecondary)
             ForEach(bookmarks) { bookmark in
                 HStack(spacing: Space.x2) {
                     Text(bookmark.name).font(.caption).lineLimit(1)
                     Spacer()
+                    Stepper("旋转 \(Int(OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees))°",
+                            value: Binding(get: { OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees },
+                                           set: { setExtras(bookmark, rotation: $0) }),
+                            in: 0...270, step: 90)
+                        .font(.caption).fixedSize()
                     Stepper("停留 \(Int(bookmark.holdSeconds ?? holdSeconds)) 秒",
                             value: Binding(get: { bookmark.holdSeconds ?? holdSeconds },
                                            set: { value in setHold(bookmark, seconds: value) }),
@@ -332,8 +412,15 @@ struct OwlViewBookmarksPanel: View {
         .foregroundStyle(Color.ink)
         .padding(.horizontal, 6)
         .frame(width: max(CGFloat(hold) * scale - 3, 44), height: 34, alignment: .leading)
-        .background((overlapping ? Color.red : Color.accentColor).opacity(0.3),
-                    in: RoundedRectangle(cornerRadius: 6))
+        .background {
+            // Transition segment (darker) then stay segment (lighter).
+            HStack(spacing: 0) {
+                Color.accentColor.opacity(overlapping ? 0.55 : 0.5)
+                    .frame(width: min(CGFloat(transitionSeconds) * scale, max(CGFloat(hold) * scale - 3, 44)))
+                (overlapping ? Color.red : Color.accentColor).opacity(0.22)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.6)) }
         .offset(x: CGFloat(start) * scale, y: 30)
         .gesture(
@@ -349,8 +436,25 @@ struct OwlViewBookmarksPanel: View {
 
     private func setHold(_ bookmark: OwlViewBookmark, seconds: Double) {
         guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        // A locked neighbour must not be squeezed/pushed by a longer hold.
+        if let start = bookmarks[index].timelineStart,
+           let next = bookmarks.dropFirst(index + 1).first(where: { $0.timelineLocked == true }),
+           let nextStart = next.timelineStart, start + seconds > nextStart {
+            status = "「\(next.name)」已锁定，停留不能挤占它的位置。"
+            return
+        }
         bookmarks[index].holdSeconds = seconds
         persist()
+    }
+
+    /// Per-bookmark override （单书签覆盖）: rotation + transition, separate
+    /// from rename and from updating the saved view.
+    private func setExtras(_ bookmark: OwlViewBookmark, rotation: Double? = nil, transition: Double?? = nil) {
+        var extras = OwlBookmarkExtrasStore.get(bookmark.id)
+        if let rotation { extras.rotationDegrees = rotation }
+        if let transition { extras.transitionSeconds = transition }
+        OwlBookmarkExtrasStore.set(extras, for: bookmark.id)
+        status = "「\(bookmark.name)」旋转 \(Int(extras.rotationDegrees))°\(extras.transitionSeconds.map { "，转场 \(Int($0)) 秒" } ?? "")。"
     }
 
     private func setTimelineStart(_ bookmark: OwlViewBookmark, seconds: Double) {
@@ -358,6 +462,16 @@ struct OwlViewBookmarksPanel: View {
         // First drag places every block, so unplaced ones keep their order.
         for offset in bookmarks.indices where bookmarks[offset].timelineStart == nil {
             bookmarks[offset].timelineStart = Double(offset) * holdSeconds
+        }
+        // Locked entries keep their place: a drag that would overlap one
+        // stops at its edge instead of pushing it.
+        let hold = bookmarks[index].holdSeconds ?? holdSeconds
+        for other in bookmarks where other.id != bookmark.id && other.timelineLocked == true {
+            if let otherStart = other.timelineStart,
+               seconds < otherStart + (other.holdSeconds ?? holdSeconds), seconds + hold > otherStart {
+                status = "「\(other.name)」已锁定，不能把它挤走。"
+                return
+            }
         }
         bookmarks[index].timelineStart = seconds
         bookmarks.sort { ($0.timelineStart ?? 0) < ($1.timelineStart ?? 0) }
@@ -390,5 +504,106 @@ private struct OwlBookmarkThumbnail: View {
         .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.hairline) }
         .task(id: "\(page.id)-\(page.inkHash ?? "")") { image = await document.thumbnail(for: page) }
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - G05 presentation config, bookmark extras, handwriting replay
+
+/// Global presentation settings (spec G05 播放配置）, persisted so 打开即播
+/// and the rest survive relaunch. A single bookmark may override hold,
+/// transition, rotation and layer visibility.
+struct OwlPresentationConfig: Codable, Equatable {
+    var hold: Double = 4
+    var transition: Double = 1
+    var loops = false
+    var autoPlay = false
+    var fitPageFirst = false
+    static func load(defaults: UserDefaults = .standard) -> OwlPresentationConfig {
+        guard let data = defaults.data(forKey: "owlPresentationConfig"),
+              let config = try? JSONDecoder().decode(OwlPresentationConfig.self, from: data)
+        else { return OwlPresentationConfig() }
+        return config
+    }
+    func save(defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "owlPresentationConfig")
+        }
+    }
+}
+
+struct OwlBookmarkExtras: Codable, Equatable {
+    var rotationDegrees: Double = 0
+    var transitionSeconds: Double?
+}
+
+enum OwlBookmarkExtrasStore {
+    private static let key = "owlBookmarkExtras"
+    static func get(_ id: UUID, defaults: UserDefaults = .standard) -> OwlBookmarkExtras {
+        guard let data = defaults.data(forKey: key),
+              let map = try? JSONDecoder().decode([String: OwlBookmarkExtras].self, from: data)
+        else { return OwlBookmarkExtras() }
+        return map[id.uuidString] ?? OwlBookmarkExtras()
+    }
+    static func set(_ extras: OwlBookmarkExtras, for id: UUID, defaults: UserDefaults = .standard) {
+        var map: [String: OwlBookmarkExtras] = [:]
+        if let data = defaults.data(forKey: key) {
+            map = (try? JSONDecoder().decode([String: OwlBookmarkExtras].self, from: data)) ?? [:]
+        }
+        map[id.uuidString] = extras
+        if let data = try? JSONEncoder().encode(map) { defaults.set(data, forKey: key) }
+    }
+}
+
+/// Handwriting replay by recorded time or by group (spec G05 手写回放）:
+/// strokes are grouped by writing bursts; jumping to a middle frame first
+/// computes the visible set at that moment, so finished strokes are never
+/// redrawn and untimed content stays as a static base.
+enum OwlHandwritingReplay {
+    /// Stroke indices grouped by bursts (gap > `gap` seconds starts a new
+    /// group), in writing order.
+    static func groups(in ink: PKDrawing, gap: TimeInterval = 2) -> [[Int]] {
+        let order = ink.strokes.indices.sorted {
+            ink.strokes[$0].path.creationDate < ink.strokes[$1].path.creationDate
+        }
+        var groups: [[Int]] = []
+        var last: Date?
+        for index in order {
+            let date = ink.strokes[index].path.creationDate
+            if let last, date.timeIntervalSince(last) <= gap, !groups.isEmpty {
+                groups[groups.count - 1].append(index)
+            } else {
+                groups.append([index])
+            }
+            last = date
+        }
+        return groups
+    }
+
+    /// Strokes visible after `group` groups have been redrawn.
+    static func visible(groups: [[Int]], through group: Int) -> Set<Int> {
+        Set(groups.prefix(max(group + 1, 0)).flatMap { $0 })
+    }
+
+    /// A timeline the existing canvas replay can show: a synthetic entry
+    /// spanning the ink's own recorded times.
+    static func timeline(pageID: UUID, ink: PKDrawing) -> ReplayTimeline? {
+        guard let first = ink.strokes.map(\.path.creationDate).min(),
+              let last = ink.strokes.map(\.path.creationDate).max() else { return nil }
+        var entry = RecordingEntry(id: UUID(), file: "", createdAt: last,
+                                   duration: max(last.timeIntervalSince(first), 0.1))
+        entry.startedAt = first
+        return ReplayTimeline(recording: entry, drawings: [pageID: ink])
+    }
+
+    /// Show the frame at a group boundary on the canvas (jump without
+    /// redrawing finished strokes: the canvas swaps only the difference).
+    @MainActor
+    static func show(group: Int, groups: [[Int]], pageID: UUID, ink: PKDrawing,
+                     canvas: EditorCanvasControlling?) {
+        guard let timeline = timeline(pageID: pageID, ink: ink) else { return }
+        let shown = visible(groups: groups, through: group)
+        let lastDate = shown.compactMap { ink.strokes.indices.contains($0) ? ink.strokes[$0].path.creationDate : nil }.max()
+        let firstDate = ink.strokes.map(\.path.creationDate).min() ?? .now
+        canvas?.showReplay(timeline, at: lastDate.map { $0.timeIntervalSince(firstDate) } ?? 0)
     }
 }

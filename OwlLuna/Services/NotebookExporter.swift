@@ -63,14 +63,23 @@ enum NotebookExporter {
     static func export(_ input: Input, options: Options = Options(), progress: @escaping @Sendable (Double) async -> Void) async throws -> URL {
         let interval = signposter.beginInterval("Export", "\(input.pages.count) pages")
         defer { signposter.endInterval("Export", interval) }
-        return try await ExportFolder.make(.export) { directory in
-            let url = directory.appending(path: fileName(input.title, extension: "pdf"))
-            try Task.checkCancellation()
-
-            try await renderPDF(input, to: url, options: options, progress: progress)
-            try Task.checkCancellation()
-            await progress(1)
+        do {
+            let url = try await ExportFolder.make(.export) { directory in
+                let url = directory.appending(path: fileName(input.title, extension: "pdf"))
+                try Task.checkCancellation()
+                try await renderPDF(input, to: url, options: options, progress: progress)
+                try Task.checkCancellation()
+                await progress(1)
+                return url
+            }
+            OwlSaveLog.log(kind: "export.pdf",
+                           detail: "pages=\(input.pages.count) title=\(input.title)")
             return url
+        } catch {
+            if !(error is CancellationError) {
+                OwlSaveLog.logFailure(kind: "export.pdf", error: error)
+            }
+            throw error
         }
     }
 
@@ -109,7 +118,12 @@ enum NotebookExporter {
         // UIGraphics writes the notebook's contents first. Web annotations are
         // streamed with it; internal ones are added as direct, real page actions
         // instead of a named destination readers may not resolve.
-        var jumps: [(source: Int, box: CGRect, target: UUID)] = []
+        var jumps: [(source: Int, box: CGRect, target: UUID, viewport: CGRect?)] = []
+        // H02: pages carrying PDF notes to write back, and pages standing
+        // on an original PDF whose own links must be preserved.
+        var notePages: [(index: Int, notes: [OwlPDFNote], size: CGSize)] = []
+        var originalPages: [(index: Int, file: String, sourceIndex: Int,
+                              size: CGSize, hotspots: [CGRect])] = []
         try PageRenderer.$pictureLimit.withValue(options.pictureLimit) {
             try renderer.writePDF(to: url) { context in
                 if let outline { CGPDFContextSetOutline(context.cgContext, outline as CFDictionary) }
@@ -125,16 +139,38 @@ enum NotebookExporter {
                         let page = Whiteboard.whole(exported, ink: ink)
                         let bounds = CGRect(origin: .zero, size: page.size)
                         context.beginPage(withBounds: bounds, pageInfo: [:])
-                        PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, links: links, paper: options.paper)
+                        // E05: background without objects, then objects and
+                        // ink interleaved layer by layer (bottom first), so
+                        // a lower layer's ink never covers an upper layer's
+                        // objects. Tape keeps its over-ink place at the end.
+                        PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, items: false, links: links, paper: options.paper)
+                        drawInterleaved(page: page, original: exported, ink: ink,
+                                        notebook: input.package.id, assets: assets,
+                                        links: links, options: options, in: context.cgContext)
+                        var hotspotBoxes: [CGRect] = []
                         if page.hasItems {
                             for item in page.items {
                                 // Link tabs, links attached to any object, and
                                 // sub-page entrances all keep a hotspot.
                                 guard let link = destinations.hotspotLink(for: item),
-                                      let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: links.title(for: link)) else { continue }
-                                let area = CGRect(x: box.minX, y: page.size.height - box.maxY, width: box.width, height: box.height)
+                                      let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: links.title(for: link)),
+                                      // H02: hotspot transform (crop/flip/clip)
+                                      // in one tested place.
+                                      let area = ExportLinks.pdfRect(box, crop: bounds) else { continue }
+                                hotspotBoxes.append(box)
                                 switch destinations.destination(link) {
-                                case .page(let target): jumps.append((index, area, target))
+                                case .page(let target):
+                                    // Target viewport (normalised region on
+                                    // the target page) rides along (H02).
+                                    let viewport = item.owlLinkRegion.flatMap { region -> CGRect? in
+                                        guard let targetPage = input.allPages.first(where: { $0.id == target })
+                                        else { return nil }
+                                        return CGRect(x: region.minX * targetPage.size.width,
+                                                      y: region.minY * targetPage.size.height,
+                                                      width: region.width * targetPage.size.width,
+                                                      height: region.height * targetPage.size.height)
+                                    }
+                                    jumps.append((index, area, target, viewport))
                                 case .web(let url): context.setURL(url, for: area)
                                 case .video(let source, let mark):
                                     if let url = ExportLinks.webVideo(source, mark: mark) { context.setURL(url, for: area) }
@@ -151,10 +187,12 @@ enum NotebookExporter {
                         if options.searchable {
                             PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil), in: context.cgContext)
                         }
-                        if !ink.strokes.isEmpty {
-                            InkVectors.draw(ink, from: page.inkRect, in: context.cgContext, size: page.size, style: inkStyle(for: page, options: options))
+                        if !exported.owlPDFNotes.isEmpty {
+                            notePages.append((index, exported.owlPDFNotes, page.size))
                         }
-                        PageRenderer.drawOverInk(page, assets: assets, in: context.cgContext, size: page.size)
+                        if case .pdf(let file, let sourceIndex) = exported.background {
+                            originalPages.append((index, file, sourceIndex, page.size, hotspotBoxes))
+                        }
                     }
                     let fraction = 0.90 * Double(index + 1) / count
                     Task { await progress(fraction) }
@@ -162,14 +200,15 @@ enum NotebookExporter {
             }
         }
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-        guard !jumps.isEmpty else { return }
+        // H02 post-pass runs when there is anything to add: internal
+        // jumps, written-back PDF notes, or original-PDF links.
+        guard !jumps.isEmpty || !notePages.isEmpty || !originalPages.isEmpty else { return }
         guard let pdf = PDFDocument(url: url), pdf.pageCount == input.pages.count else { throw ImportError.unreadable }
         let outputIndex = Dictionary(input.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Defence in depth: `destination` already refuses targets outside the
         // exported set, but a jump that somehow points outside it is dropped
         // here too, so one such link can never fail the whole file.
         let keptJumps = jumps.filter { outputIndex[$0.target] != nil && input.pages.indices.contains($0.source) }
-        guard !keptJumps.isEmpty else { return }
         for jump in keptJumps {
             guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
             guard let index = outputIndex[jump.target], let targetPage = pdf.page(at: index),
@@ -180,8 +219,68 @@ enum NotebookExporter {
             border.lineWidth = 0
             annotation.border = border
             annotation.color = .clear
-            annotation.action = PDFActionGoTo(destination: PDFDestination(page: targetPage, at: CGPoint(x: paper.minX, y: paper.maxY)))
+            // H02: land on the saved viewport when the link carries one.
+            let point = ExportLinks.pdfDestinationPoint(viewport: jump.viewport,
+                                                        targetPageSize: paper.size)
+            annotation.action = PDFActionGoTo(destination: PDFDestination(page: targetPage, at: point))
             sourcePage.addAnnotation(annotation)
+        }
+        // H02 批注写回： highlight/underline/strikethrough/comment notes
+        // become real PDF annotations with quad points and excerpt text.
+        for entry in notePages {
+            guard let outputPage = pdf.page(at: entry.index) else { continue }
+            PDFMarks.writeBack(entry.notes, onto: outputPage, pageSize: entry.size)
+        }
+        // H02 原 PDF 链接全保留： every link annotation on the source
+        // page (hidden/named ones included) is carried over, deduped
+        // against hotspots already drawn from imported link items.
+        var sourceDocuments: [String: PDFDocument] = [:]
+        for entry in originalPages {
+            guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+            guard let outputPage = pdf.page(at: entry.index) else { continue }
+            let source: PDFDocument?
+            if let cached = sourceDocuments[entry.file] {
+                source = cached
+            } else {
+                source = PDFDocument(url: assets.appending(path: entry.file))
+                if let source { sourceDocuments[entry.file] = source }
+            }
+            guard let source, let sourcePage = source.page(at: entry.sourceIndex) else { continue }
+            let toPage = NotebookFind.transform(of: sourcePage, to: entry.size)
+            for link in ExportLinks.originalLinks(on: sourcePage) {
+                let box = link.bounds.applying(toPage).standardized
+                guard box.width > 0, box.height > 0 else { continue }
+                let duplicate = entry.hotspots.contains {
+                    abs($0.minX - box.minX) < 2 && abs($0.minY - box.minY) < 2
+                        && abs($0.width - box.width) < 2 && abs($0.height - box.height) < 2
+                }
+                guard !duplicate,
+                      let area = ExportLinks.pdfRect(box, crop: CGRect(origin: .zero, size: entry.size))
+                else { continue }
+                let annotation = PDFAnnotation(bounds: area, forType: .link, withProperties: nil)
+                let border = PDFBorder()
+                border.lineWidth = 0
+                annotation.border = border
+                annotation.color = .clear
+                if let url = link.url {
+                    annotation.action = PDFActionURL(url: url)
+                } else if let targetIndex = link.targetIndex,
+                          let target = input.pages.enumerated().first(where: { _, candidate in
+                              if case .pdf(let file, let index) = candidate.background {
+                                  return file == entry.file && index == targetIndex
+                              }
+                              return false
+                          }),
+                          let targetPage = pdf.page(at: target.offset) {
+                    let point = ExportLinks.pdfDestinationPoint(
+                        viewport: nil, targetPageSize: targetPage.bounds(for: .mediaBox).size)
+                    annotation.action = PDFActionGoTo(
+                        destination: PDFDestination(page: targetPage, at: point))
+                } else {
+                    continue
+                }
+                outputPage.addAnnotation(annotation)
+            }
         }
         // Never overwrite an open source PDF in place; PDFKit may read lazily
         // while writing. The export folder is discarded if either step fails.
@@ -211,6 +310,56 @@ enum NotebookExporter {
         }
         try FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: linked, to: url)
+    }
+
+    /// Objects and ink interleaved by layer (E05 墨迹对象交错）, bottom
+    /// layer first: each layer's objects, then that layer's strokes.
+    /// Page-detached definitions order the page (E05 页面独立层）.
+    /// Study tape still goes over all ink, as it does on the page.
+    private static func drawInterleaved(page: NotebookPage, original: NotebookPage,
+                                        ink: PKDrawing, notebook: UUID, assets: URL,
+                                        links: LinkTitles, options: Options,
+                                        in ctx: CGContext) {
+        let layers = OwlLayers.layers(forPage: original, notebook: notebook)
+        let items = page.hasItems ? page.items : []
+        let map = OwlLayers.inkLayerMap(of: original)
+        func layerID(tagged: String?) -> UUID? {
+            OwlLayerLogic.resolve(tagged: tagged, in: layers)?.id
+        }
+        let onDark = options.paper && page.isDark(night: false)
+        var drawnItems = Set<UUID>()
+        var drawnStrokes = Set<Int>()
+        for layer in layers.reversed() {
+            let subset = items.filter { layerID(tagged: $0.raw["layer"]?.stringValue) == layer.id }
+            if !subset.isEmpty {
+                PageItemRenderer.draw(subset, pageSize: page.size, assets: assets, in: ctx,
+                                      size: page.size, onDark: onDark, links: links)
+                drawnItems.formUnion(subset.map(\.id))
+            }
+            let strokes = ink.strokes.enumerated().filter {
+                layerID(tagged: map[OwlLayers.strokeKey($0.element)]) == layer.id
+            }
+            if !strokes.isEmpty {
+                InkVectors.draw(PKDrawing(strokes: strokes.map(\.element)),
+                                from: page.inkRect, in: ctx, size: page.size,
+                                style: inkStyle(for: page, options: options))
+                drawnStrokes.formUnion(strokes.map(\.offset))
+            }
+        }
+        // Anything whose layer no longer resolves still goes out, on top
+        // of the interleaved stack rather than vanishing.
+        let restItems = items.filter { !drawnItems.contains($0.id) }
+        if !restItems.isEmpty {
+            PageItemRenderer.draw(restItems, pageSize: page.size, assets: assets, in: ctx,
+                                  size: page.size, onDark: onDark, links: links)
+        }
+        let restStrokes = ink.strokes.enumerated().filter { !drawnStrokes.contains($0.offset) }
+        if !restStrokes.isEmpty {
+            InkVectors.draw(PKDrawing(strokes: restStrokes.map(\.element)),
+                            from: page.inkRect, in: ctx, size: page.size,
+                            style: inkStyle(for: page, options: options))
+        }
+        PageRenderer.drawOverInk(page, assets: assets, in: ctx, size: page.size)
     }
 
     /// Ink is drawn as it is on its paper; without the paper, as on white.

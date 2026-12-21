@@ -15,6 +15,12 @@ enum OwlShapeArt {
             ctx.addPath(path)
             ctx.setFillColor(ToolPreset.uiColor(fill).withAlphaComponent(CGFloat(min(max(spec.fillOpacity, 0), 1))).cgColor)
             ctx.fillPath(using: .evenOdd)
+            if let pattern = spec.fillPattern {
+                drawPattern(pattern, spec: spec, path: path, size: local.size, in: ctx)
+            }
+        }
+        if spec.windowKind != nil {
+            drawWindow(spec, path: path, size: local.size, in: ctx)
         }
         if spec.strokeWidth > 0 {
             ctx.addPath(path)
@@ -52,8 +58,21 @@ enum OwlShapeArt {
         if spec.sourceBroken { brokenMark(in: ctx, at: start, size: head) }
         if spec.targetBroken { brokenMark(in: ctx, at: end, size: head) }
         if !spec.label.isEmpty {
-            drawLabel(spec.label, at: point(on: spec, from: start, to: end, t: CGFloat(min(max(spec.labelPosition, 0), 1))),
-                      scale: scale, color: ToolPreset.uiColor(spec.color), in: ctx)
+            let at = point(on: spec, from: start, to: end, t: CGFloat(min(max(spec.labelPosition, 0), 1)))
+            let near = point(on: spec, from: start, to: end,
+                             t: CGFloat(min(max(spec.labelPosition, 0), 1)) + 0.02)
+            let dx = near.x - at.x, dy = near.y - at.y
+            let length = max(hypot(dx, dy), 0.001)
+            let direction = CGPoint(x: dx / length, y: dy / length)
+            // A short line carries its label outside, clear of the ends.
+            let lineLength = hypot(end.x - start.x, end.y - start.y)
+            let offset = spec.labelOffset * scale
+                + (lineLength < 70 * scale ? 22 * scale : 0)
+            let labelPoint = CGPoint(x: at.x - direction.y * offset,
+                                     y: at.y + direction.x * offset)
+            drawLabel(spec.label, at: labelPoint, scale: scale,
+                      color: ToolPreset.uiColor(spec.color), in: ctx,
+                      angle: spec.labelAlong ? atan2(direction.y, direction.x) : 0)
         }
         ctx.restoreGState()
     }
@@ -61,6 +80,26 @@ enum OwlShapeArt {
     static func route(_ spec: OwlConnectorSpec, from start: CGPoint, to end: CGPoint) -> CGPath {
         let path = CGMutablePath()
         path.move(to: start)
+        if !spec.waypoints.isEmpty {
+            // Routed line: through the routing points, curved when the
+            // style is curve, straight segments otherwise.
+            let points = spec.routedPoints(from: start, to: end)
+            if spec.style == .curve, points.count > 2 {
+                for index in 1..<points.count {
+                    let from = points[index - 1], to = points[index]
+                    let mid = CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)
+                    if index == 1 {
+                        path.addLine(to: mid)
+                    } else {
+                        path.addQuadCurve(to: mid, control: from)
+                    }
+                    if index == points.count - 1 { path.addLine(to: to) }
+                }
+            } else {
+                for point in points.dropFirst() { path.addLine(to: point) }
+            }
+            return path
+        }
         switch spec.style {
         case .straight:
             path.addLine(to: end)
@@ -81,6 +120,9 @@ enum OwlShapeArt {
     /// A point along the route at fraction `t` (arc-length for a curve is
     /// approximated by sampling, so the label does not drift to an end).
     static func point(on spec: OwlConnectorSpec, from start: CGPoint, to end: CGPoint, t: CGFloat) -> CGPoint {
+        if !spec.waypoints.isEmpty {
+            return point(along: spec.routedPoints(from: start, to: end), t: t)
+        }
         switch spec.style {
         case .straight:
             return CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
@@ -160,18 +202,107 @@ enum OwlShapeArt {
         ctx.restoreGState()
     }
 
-    private static func drawLabel(_ label: String, at point: CGPoint, scale: CGFloat, color: UIColor, in ctx: CGContext) {
+    private static func drawLabel(_ label: String, at point: CGPoint, scale: CGFloat, color: UIColor,
+                                  in ctx: CGContext, angle: CGFloat = 0) {
         let font = UIFont.systemFont(ofSize: max(13 * scale, 9), weight: .semibold)
         let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: color])
         let size = text.size()
         let pill = CGRect(x: point.x - size.width / 2 - 6 * scale, y: point.y - size.height / 2 - 3 * scale,
                           width: size.width + 12 * scale, height: size.height + 6 * scale)
         ctx.saveGState()
+        if angle != 0 {
+            ctx.translateBy(x: point.x, y: point.y)
+            ctx.rotate(by: angle)
+            ctx.translateBy(x: -point.x, y: -point.y)
+        }
         ctx.setFillColor(UIColor.white.withAlphaComponent(0.88).cgColor)
         ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))
         ctx.fillPath()
         UIGraphicsPushContext(ctx)
         text.draw(at: CGPoint(x: pill.minX + 6 * scale, y: pill.minY + 3 * scale))
+        UIGraphicsPopContext()
+        ctx.restoreGState()
+    }
+
+    /// E02 tiled fill, clipped to the outline: dots, diagonal lines, grid
+    /// or crosses repeated at `tileScale`, across and/or down.
+    private static func drawPattern(_ pattern: String, spec: OwlShapeSpec,
+                                    path: CGPath, size: CGSize, in ctx: CGContext) {
+        let step = min(max(spec.tileScale, 6), 120)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip(using: .evenOdd)
+        ctx.setStrokeColor(ToolPreset.uiColor(spec.stroke).withAlphaComponent(0.55).cgColor)
+        ctx.setFillColor(ToolPreset.uiColor(spec.stroke).withAlphaComponent(0.55).cgColor)
+        ctx.setLineWidth(max(spec.strokeWidth * 0.7, 0.8))
+        let xs: [CGFloat] = spec.tileAxis == "v" ? [size.width / 2]
+            : Array(stride(from: step / 2, through: size.width, by: step))
+        let ys: [CGFloat] = spec.tileAxis == "h" ? [size.height / 2]
+            : Array(stride(from: step / 2, through: size.height, by: step))
+        switch pattern {
+        case "dots":
+            for x in xs { for y in ys {
+                ctx.fillEllipse(in: CGRect(x: x - 2, y: y - 2, width: 4, height: 4))
+            } }
+        case "lines":
+            ctx.beginPath()
+            for x in stride(from: -size.height, through: size.width, by: step) {
+                ctx.move(to: CGPoint(x: x, y: size.height))
+                ctx.addLine(to: CGPoint(x: x + size.height, y: 0))
+            }
+            ctx.strokePath()
+        case "grid":
+            ctx.beginPath()
+            for x in xs { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: size.height)) }
+            for y in ys { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: size.width, y: y)) }
+            ctx.strokePath()
+        default: // crosses
+            ctx.beginPath()
+            for x in xs { for y in ys {
+                ctx.move(to: CGPoint(x: x - 4, y: y)); ctx.addLine(to: CGPoint(x: x + 4, y: y))
+                ctx.move(to: CGPoint(x: x, y: y - 4)); ctx.addLine(to: CGPoint(x: x, y: y + 4))
+            } }
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    /// E02 clip tab / through window: the target page's snapshot lines
+    /// inside the outline, with a tab naming what it shows. A missing
+    /// target keeps the outline and says so (repair lives in the panel).
+    private static func drawWindow(_ spec: OwlShapeSpec, path: CGPath,
+                                   size: CGSize, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip(using: .evenOdd)
+        ctx.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        let title: String = switch spec.windowKind {
+        case "clipPrev": "裁切页签 · 前一页"
+        case "clipNext": "裁切页签 · 后一页"
+        default: spec.throughWrite ? "穿透窗口 · 可写" : "穿透窗口"
+        }
+        let lines = spec.windowPageID == nil && spec.windowKind == "through"
+            ? ["目标已丢失", "在形状面板里重新指定"] : spec.windowPreview
+        UIGraphicsPushContext(ctx)
+        let titleFont = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        NSAttributedString(string: title, attributes: [
+            .font: titleFont, .foregroundColor: UIColor.systemBlue,
+        ]).draw(at: CGPoint(x: 8, y: 6))
+        let bodyFont = UIFont.systemFont(ofSize: 12)
+        var y: CGFloat = 26
+        for line in lines.prefix(8) where y < size.height - 16 {
+            NSAttributedString(string: line, attributes: [
+                .font: bodyFont, .foregroundColor: UIColor.label,
+            ]).draw(with: CGRect(x: 8, y: y, width: max(size.width - 16, 1), height: 16),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            y += 17
+        }
+        if lines.isEmpty {
+            NSAttributedString(string: "（目标页暂无文字）", attributes: [
+                .font: bodyFont, .foregroundColor: UIColor.secondaryLabel,
+            ]).draw(at: CGPoint(x: 8, y: y))
+        }
         UIGraphicsPopContext()
         ctx.restoreGState()
     }

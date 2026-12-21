@@ -371,8 +371,12 @@ extension TextBox {
         guard !string.isEmpty else { return }
         let color = tint.color(onDark: onDark)
         let set = typeset(string, color: color, highlight: highlight?.color(onDark: onDark), scale: scale, markersOnly: markersOnly, width: rect.width)
+        // 富文本 (D05): per-range runs and paragraph settings registered
+        // for this box apply over the base typesetting.
+        let shown = OwlRichTextRegistry.rich(id: nil, text: string)
+            .map { Self.applying($0, to: set.text, baseFont: font(scale: scale)) } ?? set.text
         UIGraphicsPushContext(ctx)
-        set.text.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        shown.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         UIGraphicsPopContext()
         guard !set.checks.isEmpty || !set.formulas.isEmpty else { return }
         let layout = Layout(set.text, width: rect.width)
@@ -423,5 +427,118 @@ extension PageItem {
     /// From the item's own points, top left at the origin, to the page's, turned about its centre.
     var placement: CGAffineTransform {
         CGAffineTransform(translationX: center.x, y: center.y).rotated(by: rotation).translatedBy(x: -size.width / 2, y: -size.height / 2)
+    }
+}
+
+
+extension TextBox {
+    /// Applies rich runs/paragraphs over a typeset string (D05/D06):
+    /// bold/italic/underline/strike/tint/size per range; heading size,
+    /// indent and line spacing per paragraph line.
+    static func applying(_ rich: OwlRichText, to base: NSAttributedString,
+                         baseFont: UIFont) -> NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: base)
+        let full = NSRange(location: 0, length: text.length)
+        for run in rich.runs {
+            let range = NSIntersectionRange(NSRange(location: run.start, length: run.length), full)
+            guard range.length > 0 else { continue }
+            var traits: UIFontDescriptor.SymbolicTraits = []
+            if run.bold == true { traits.insert(.traitBold) }
+            if run.italic == true { traits.insert(.traitItalic) }
+            if !traits.isEmpty || run.sizeScale != nil {
+                let size = baseFont.pointSize * CGFloat(run.sizeScale ?? 1)
+                let descriptor = baseFont.fontDescriptor.withSymbolicTraits(traits)
+                text.addAttribute(.font, value: UIFont(descriptor: descriptor ?? baseFont.fontDescriptor,
+                                                       size: size), range: range)
+            }
+            if let underline = run.underline {
+                text.addAttribute(.underlineStyle,
+                                  value: underline ? NSUnderlineStyle.single.rawValue : 0, range: range)
+            }
+            if let strike = run.strike {
+                text.addAttribute(.strikethroughStyle,
+                                  value: strike ? NSUnderlineStyle.single.rawValue : 0, range: range)
+            }
+            if let tint = run.tint {
+                text.addAttribute(.foregroundColor, value: UIColor(
+                    red: CGFloat(tint >> 24 & 0xFF) / 255, green: CGFloat(tint >> 16 & 0xFF) / 255,
+                    blue: CGFloat(tint >> 8 & 0xFF) / 255, alpha: CGFloat(tint & 0xFF) / 255),
+                    range: range)
+            }
+        }
+        let ns = text.string as NSString
+        var lineStart = 0
+        for (index, line) in text.string.components(separatedBy: "\n").enumerated() {
+            defer { lineStart += (line as NSString).length + 1 }
+            guard let paragraph = rich.paragraphs.first(where: { $0.line == index }) else { continue }
+            let range = NSIntersectionRange(
+                NSRange(location: lineStart, length: (line as NSString).length), full)
+            guard range.length > 0 || line.isEmpty else { continue }
+            let style = NSMutableParagraphStyle()
+            style.firstLineHeadIndent = CGFloat(paragraph.indent) * 18
+            style.headIndent = CGFloat(paragraph.indent) * 18
+            style.lineSpacing = baseFont.lineHeight * CGFloat(max(paragraph.lineSpacing - 1, 0))
+            text.addAttribute(.paragraphStyle, value: style,
+                              range: range.length > 0 ? range
+                                  : NSRange(location: min(lineStart, max(full.length - 1, 0)), length: full.length > 0 ? 1 : 0))
+            if paragraph.heading > 0, range.length > 0 {
+                let scale: CGFloat = paragraph.heading == 1 ? 1.6 : paragraph.heading == 2 ? 1.35 : 1.15
+                let descriptor = baseFont.fontDescriptor.withSymbolicTraits(.traitBold)
+                text.addAttribute(.font, value: UIFont(descriptor: descriptor ?? baseFont.fontDescriptor,
+                                                       size: baseFont.pointSize * scale), range: range)
+            }
+            _ = ns
+        }
+        return text
+    }
+}
+
+extension TextBox {
+    /// D06 绕排绘制： the same typesetting and rich runs, laid out round
+    /// exclusion rects (in the box's own points) so text reflows round a
+    /// picture instead of under it. Checklist boxes and formula art keep
+    /// their unwrapped places only in the plain draw; wrapped text is
+    /// words first.
+    func drawWrapped(in ctx: CGContext, rect: CGRect, onDark: Bool,
+                     exclusions: [CGRect], gap: CGFloat) {
+        guard !string.isEmpty else { return }
+        let color = tint.color(onDark: onDark)
+        let set = typeset(string, color: color, highlight: highlight?.color(onDark: onDark),
+                          width: rect.width)
+        let shown = OwlRichTextRegistry.rich(id: nil, text: string)
+            .map { Self.applying($0, to: set.text, baseFont: font()) } ?? set.text
+        let storage = NSTextStorage(attributedString: shown)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: rect.size)
+        container.lineFragmentPadding = 0
+        container.exclusionPaths = exclusions.map {
+            UIBezierPath(rect: $0.insetBy(dx: -gap, dy: -gap / 2))
+        }
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        UIGraphicsPushContext(ctx)
+        manager.drawBackground(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs),
+                               at: rect.origin)
+        manager.drawGlyphs(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs),
+                           at: rect.origin)
+        UIGraphicsPopContext()
+    }
+}
+
+extension PageItem {
+    /// Draws this item's text with its rich settings registered first —
+    /// the renderer entry point that cannot go stale (D05 wiring). With
+    /// wrap on and exclusions given, it reflows round them (D06).
+    func owlDrawText(in ctx: CGContext, rect: CGRect, onDark: Bool, scale: CGFloat = 1,
+                     exclusions: [CGRect] = []) {
+        guard let text else { return }
+        OwlRichTextRegistry.register(id: nil, text: text.string, rich: owlRich)
+        if let rich = owlRich, rich.wrapEnabled, !exclusions.isEmpty, scale == 1 {
+            text.drawWrapped(in: ctx, rect: rect, onDark: onDark,
+                             exclusions: exclusions, gap: CGFloat(rich.wrapGap))
+        } else {
+            text.draw(in: ctx, rect: rect, onDark: onDark, scale: scale)
+        }
     }
 }

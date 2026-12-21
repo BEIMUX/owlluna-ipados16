@@ -11,10 +11,20 @@ struct ToolsCard: View {
 
     var body: some View {
         let changing = toolbox.penHelpersOn
+        // The seven-category catalogue (A04), resolved through the one
+        // CommandID registry: every command that rides a tray shortcut
+        // is callable here even after its slot was removed.
         OwlLunaMenu(Text("Tools")) {
-            ForEach(ToolExtra.helpers) { row($0) }
-            MenuBreak()
-            ForEach(ToolExtra.additions) { row($0) }
+            ForEach(OwlCatalogueCommandID.catalogue, id: \.0.id) { category, commands in
+                let extras = commands.compactMap(\.toolExtra).filter { $0 != .layers }
+                if !extras.isEmpty {
+                    LegacyPanelSection {
+                        ForEach(extras) { row($0) }
+                    } header: {
+                        Text(category.rawValue)
+                    }
+                }
+            }
         } label: {
             Label("Tools", systemImage: Self.symbol)
         }

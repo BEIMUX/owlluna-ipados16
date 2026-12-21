@@ -45,6 +45,11 @@ struct PaperDrawer: View {
     @State private var subHeight = ""
     @State private var subTitle = ""
     @State private var styleNotice: String?
+    @State private var sizeUnit: OwlPaperUnit = .points
+    @AppStorage("owlFlowHorizontal") private var flowHorizontal = false
+    @AppStorage("owlFlowSpread") private var flowSpread = false
+    @AppStorage("owlFlowCoverSingle") private var flowCoverSingle = true
+    @AppStorage("owlFlowPagingSnap") private var flowPagingSnap = true
     private let newPageSize: CGSize
 
     init(session: EditorSession, mode: Mode) {
@@ -242,6 +247,16 @@ struct PaperDrawer: View {
             }
             Text("当前：\(turnName)")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
+            // B06 阅读方式： horizontal continuous, spreads with the
+            // cover alone, and paging snap. Stored per reader; the
+            // canvas layout reads the same keys.
+            Toggle("横向连续", isOn: $flowHorizontal)
+            Toggle("对页（双页并排）", isOn: $flowSpread)
+            Toggle("封面单列", isOn: $flowCoverSingle)
+                .disabled(!flowSpread)
+            Toggle("分页吸附", isOn: $flowPagingSnap)
+            Text("对页时封面单独一列，其后两页一对；分页吸附让翻页停在整页上。回到纸面只重置视口，不动内容。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
         }
         .font(.subheadline)
     }
@@ -266,13 +281,34 @@ struct PaperDrawer: View {
         VStack(alignment: .leading, spacing: Space.x2) {
             Text("外型尺寸（自定义）").foregroundStyle(Color.ink)
             HStack(spacing: Space.x2) {
-                TextField("宽 pt", text: $customWidth)
+                ForEach(OwlPaperUnit.allCases) { unit in
+                    Button(unit.rawValue) {
+                        // Convert what's typed so the size itself doesn't jump.
+                        if let width = Double(customWidth) {
+                            customWidth = unit.text(points: sizeUnit.toPoints(width))
+                        }
+                        if let height = Double(customHeight) {
+                            customHeight = unit.text(points: sizeUnit.toPoints(height))
+                        }
+                        sizeUnit = unit
+                    }
+                    .buttonStyle(.owlLuna(sizeUnit == unit ? .primary : .secondary, compact: true))
+                    .accessibilityIdentifier("paper.unit.\(unit.rawValue)")
+                }
+                Spacer()
+                if let changing {
+                    Text("当前 \(OwlPaperUnit.millimetres.text(points: changing.size.width))×\(OwlPaperUnit.millimetres.text(points: changing.size.height)) mm")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+            }
+            HStack(spacing: Space.x2) {
+                TextField("宽", text: $customWidth)
                     .keyboardType(.decimalPad)
                     .padding(.horizontal, Space.x3).frame(minHeight: 42)
                     .background(Color.paper, in: RoundedRectangle.plate)
                     .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
                 Text("×").foregroundStyle(Color.textSecondary)
-                TextField("高 pt", text: $customHeight)
+                TextField("高", text: $customHeight)
                     .keyboardType(.decimalPad)
                     .padding(.horizontal, Space.x3).frame(minHeight: 42)
                     .background(Color.paper, in: RoundedRectangle.plate)
@@ -281,22 +317,42 @@ struct PaperDrawer: View {
                     .buttonStyle(.owlLuna(.secondary, compact: true))
                     .disabled(changing == nil)
             }
-            Text("预设尺寸在上面的「纸张大小」里（US Letter / A4 / A5 / Widescreen）；自定义宽高立即作用于当前页。")
+            Text("预设尺寸在上面的「纸张大小」里（US Letter / A4 / A5 / Widescreen / 屏幕）；mm、英寸、pt 按 72 pt/英寸换算（A4 = 210×297 mm ≈ 595.28×841.89 pt）。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
+            if let preview = resizePreview {
+                Text("改尺寸预览：\(preview.summary)方向切换只换宽高，不旋转内容。")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("paper.resizePreview")
+            }
         }
         .font(.subheadline)
     }
 
-    private func applyCustomSize() {
+    private var resizePreview: OwlResizePreview? {
         guard let changing, let width = Double(customWidth), let height = Double(customHeight),
-              width >= 100, height >= 100 else {
+              width > 0, height > 0 else { return nil }
+        let size = CGSize(width: sizeUnit.toPoints(width), height: sizeUnit.toPoints(height))
+        guard size != changing.size else { return nil }
+        return OwlResizePreview.preview(page: changing, newSize: size)
+    }
+
+    private func applyCustomSize() {
+        guard let changing, let rawWidth = Double(customWidth), let rawHeight = Double(customHeight) else {
             styleNotice = "宽高至少 100 pt。"
             return
         }
+        let width = sizeUnit.toPoints(rawWidth), height = sizeUnit.toPoints(rawHeight)
+        guard width >= 100, height >= 100 else {
+            styleNotice = "宽高至少 100 pt（约 35 mm）。"
+            return
+        }
+        let preview = OwlResizePreview.preview(page: changing,
+                                               newSize: CGSize(width: width, height: height))
         document.setPageSize(CGSize(width: width, height: height), forPage: changing.id)
         pageSize = nil
         landscape = width > height
-        styleNotice = "当前页尺寸已改为 \(Int(width)) × \(Int(height)) pt。"
+        styleNotice = "当前页尺寸已改为 \(Int(width)) × \(Int(height)) pt。\(preview.summary)"
     }
 
     private var textureRow: some View {

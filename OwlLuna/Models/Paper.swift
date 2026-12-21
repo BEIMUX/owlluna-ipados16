@@ -91,7 +91,7 @@ enum PaperColor: String, Codable, CaseIterable, Identifiable {
 }
 
 enum PageSize: String, Codable, CaseIterable, Identifiable {
-    case letter, a4, a5, widescreen
+    case letter, a4, a5, widescreen, screen
 
     var id: String { rawValue }
 
@@ -101,6 +101,7 @@ enum PageSize: String, Codable, CaseIterable, Identifiable {
         case .a4: String(localized: "A4")
         case .a5: String(localized: "A5")
         case .widescreen: String(localized: "Widescreen")
+        case .screen: "屏幕"
         }
     }
 
@@ -110,6 +111,8 @@ enum PageSize: String, Codable, CaseIterable, Identifiable {
         case .a4: CGSize(width: 595.28, height: 841.89)
         case .a5: CGSize(width: 419.53, height: 595.28)
         case .widescreen: CGSize(width: 960, height: 540)
+        // A 4:3 screen sheet at 72 pt/inch (B02 屏幕尺寸）.
+        case .screen: CGSize(width: 1024, height: 768)
         }
     }
 
@@ -187,4 +190,59 @@ struct OwlPageStyle: Equatable, Sendable {
 
 extension NotebookPage {
     var owlPageStyle: OwlPageStyle { OwlPageStyle(extra: extra) }
+}
+
+
+/// Page-size units (B02): millimetres, inches and points convert through
+/// 72 pt per inch, so A4 entered as 210×297 mm lands on 595.28×841.89 pt.
+enum OwlPaperUnit: String, CaseIterable, Identifiable {
+    case points = "pt", millimetres = "mm", inches = "英寸"
+    var id: String { rawValue }
+    var pointsPerUnit: Double {
+        switch self {
+        case .points: 1
+        case .millimetres: 72 / 25.4
+        case .inches: 72
+        }
+    }
+    func toPoints(_ value: Double) -> Double { value * pointsPerUnit }
+    func fromPoints(_ points: Double) -> Double { points / pointsPerUnit }
+    func text(points: Double) -> String {
+        let value = fromPoints(points)
+        return value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+    }
+}
+
+/// What a page-size change does to the content (B02): the equal-ratio
+/// fit, how many objects it moves, and how many end up outside the new
+/// paper — shown before the reader commits.
+struct OwlResizePreview: Equatable {
+    var scale: Double
+    var affectedObjects: Int
+    var outsideObjects: Int
+    var newSize: CGSize
+
+    static func preview(page: NotebookPage, newSize: CGSize) -> OwlResizePreview {
+        let old = page.size
+        guard old.width > 0, old.height > 0, newSize.width > 0, newSize.height > 0 else {
+            return OwlResizePreview(scale: 1, affectedObjects: 0, outsideObjects: 0, newSize: newSize)
+        }
+        let scale = min(newSize.width / old.width, newSize.height / old.height)
+        var outside = 0
+        for item in page.items {
+            let frame = CGRect(x: item.center.x * scale - item.size.width * scale / 2,
+                               y: item.center.y * scale - item.size.height * scale / 2,
+                               width: item.size.width * scale,
+                               height: item.size.height * scale)
+            if frame.minX < 0 || frame.minY < 0 || frame.maxX > newSize.width || frame.maxY > newSize.height {
+                outside += 1
+            }
+        }
+        return OwlResizePreview(scale: scale, affectedObjects: page.items.count,
+                                outsideObjects: outside, newSize: newSize)
+    }
+
+    var summary: String {
+        "等比缩放 \(Int((scale * 100).rounded()))%，影响 \(affectedObjects) 个对象，其中 \(outsideObjects) 个落在纸外（纸外内容保留，可找回）。"
+    }
 }

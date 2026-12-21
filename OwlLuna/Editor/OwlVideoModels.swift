@@ -47,11 +47,24 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
     var originalURL: String?
     /// Start offset carried by the pasted link (t= / start=), in seconds.
     var initialSeconds: Double?
+    /// F09 普通网页课程卡: an ordinary web page kept as a course card
+    /// (title + canonical address + hand-typed time + note). It is
+    /// stored as .direct so older builds keep it as a plain link, but
+    /// no automatic clock is ever claimed for it.
+    var isWebCard: Bool?
+    var webNote: String?
+    /// Hand-typed position for a web card, integer ms (F09 手工时间).
+    var manualMilliseconds: Int64?
+    /// F07 imported SRT/VTT kept as a notebook asset beside the video.
+    var captionFilename: String?
+    var captionName: String?
 
     init(id: UUID, title: String, location: Location,
          remoteTitle: String? = nil, customTitle: Bool? = nil, favorite: Bool? = nil,
          episodes: [OwlEpisodeInfo]? = nil, originalURL: String? = nil,
-         initialSeconds: Double? = nil) {
+         initialSeconds: Double? = nil, isWebCard: Bool? = nil,
+         webNote: String? = nil, manualMilliseconds: Int64? = nil,
+         captionFilename: String? = nil, captionName: String? = nil) {
         self.id = id
         self.title = title
         self.location = location
@@ -61,6 +74,11 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
         self.episodes = episodes
         self.originalURL = originalURL
         self.initialSeconds = initialSeconds
+        self.isWebCard = isWebCard
+        self.webNote = webNote
+        self.manualMilliseconds = manualMilliseconds
+        self.captionFilename = captionFilename
+        self.captionName = captionName
     }
 
     private static let localExtensions: Set<String> = ["mp4", "mov", "m4v"]
@@ -170,15 +188,23 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
             return .source(try youtubeSource(info: info, host: host, clean: clean, title: title))
         }
 
-        // No arbitrary webpage execution or storage of credential-bearing links.
         // Direct media URLs are limited to public, queryless HTTPS links.
-        guard info.query == nil, info.fragment == nil, let url = info.url,
-              remoteExtensions.contains(url.pathExtension.lowercased()) else {
-            throw OwlVideoInputError.unsupportedLink
+        if info.query == nil, info.fragment == nil, let url = info.url,
+           remoteExtensions.contains(url.pathExtension.lowercased()) {
+            return .source(Self(id: UUID(), title: shortTitle(title, otherwise: url.deletingPathExtension().lastPathComponent),
+                                location: .direct(url: url), customTitle: title != nil ? true : nil,
+                                originalURL: clean))
         }
-        return .source(Self(id: UUID(), title: shortTitle(title, otherwise: url.deletingPathExtension().lastPathComponent),
+        // F09: any other public HTTPS page becomes a 网页课程卡 instead
+        // of an error — title + canonical address are kept, the time is
+        // hand-typed, and no generic time parameter is assumed. The
+        // credential checks in validHTTPS above still apply.
+        guard let url = info.url else { throw OwlVideoInputError.unsupportedLink }
+        return .source(Self(id: UUID(),
+                            title: shortTitle(title, otherwise: host),
                             location: .direct(url: url), customTitle: title != nil ? true : nil,
-                            originalURL: clean))
+                            originalURL: clean, initialSeconds: secondsParam(info),
+                            isWebCard: true))
     }
 
     /// Convenience for links that need no resolution (used by tests and any
@@ -303,7 +329,9 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
             return mediaDirectory.appendingPathComponent(filename, isDirectory: false)
         case .direct(let url):
             guard episode == nil, let info = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                  Self.validHTTPS(info), info.query == nil, info.fragment == nil,
+                  Self.validHTTPS(info) else { return nil }
+            if isWebCard == true { return url }
+            guard info.query == nil, info.fragment == nil,
                   Self.remoteExtensions.contains(url.pathExtension.lowercased()) else { return nil }
             return url
         case .bilibili(let videoID, let initial):
@@ -346,6 +374,13 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
         case .local(let filename):
             return "本地文件 · \(filename)"
         case .direct(let url):
+            if isWebCard == true {
+                var text = "网页课程 · \(url.host ?? url.absoluteString) · 手动时间"
+                if let manualMilliseconds {
+                    text += " · " + OwlVideoTime.preciseLabel(milliseconds: manualMilliseconds)
+                }
+                return text
+            }
             return url.absoluteString
         case .bilibili(let videoID, let initial):
             var text = "bilibili.com/video/\(videoID)"
@@ -511,11 +546,17 @@ struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
     /// "auto" (player clock) or "manual" (typed in, F08). Optional for
     /// the same old-record reason; nil means auto.
     var origin: String?
+    /// F07: the raw CMTime numerator/timescale behind `milliseconds`
+    /// for local media, kept beside the derived ms. Optional: web and
+    /// older records have none.
+    var cmValue: Int64?
+    var cmTimescale: Int32?
 
     init(id: UUID = UUID(), sourceID: UUID, episode: Int? = nil,
          milliseconds: Int64, pageID: UUID, label: String? = nil,
          videoID: String? = nil, isVideoPlacement: Bool? = nil,
-         frameMilliseconds: Int64? = nil, origin: String? = nil) {
+         frameMilliseconds: Int64? = nil, origin: String? = nil,
+         cmValue: Int64? = nil, cmTimescale: Int32? = nil) {
         self.id = id
         self.sourceID = sourceID
         self.episode = episode
@@ -525,6 +566,13 @@ struct OwlVideoBookmark: Codable, Equatable, Identifiable, Sendable {
         self.isVideoPlacement = isVideoPlacement
         self.frameMilliseconds = frameMilliseconds.map { max(0, $0) }
         self.origin = origin == "manual" ? "manual" : (origin == nil ? nil : "auto")
+        if let cmValue, let cmTimescale, cmTimescale > 0 {
+            self.cmValue = cmValue
+            self.cmTimescale = cmTimescale
+        } else {
+            self.cmValue = nil
+            self.cmTimescale = nil
+        }
         let text = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.label = text.isEmpty ? nil : String(text.prefix(256))
     }
@@ -749,7 +797,7 @@ enum OwlVideoInputError: LocalizedError, Equatable {
         case .invalidBilibiliLink: return "这不是 B 站视频链接。请粘贴视频页地址（带 BV 号或 av 号）或 b23.tv 短链接。"
         case .invalidYouTubeLink: return "这不是 YouTube 视频链接。请粘贴 watch、youtu.be 或 shorts 地址。"
         case .invalidEpisode: return "链接里的分集编号不正确。"
-        case .unsupportedLink: return "请使用 B 站或 YouTube 视频链接，或公开的 MP4、MOV、M4V、M3U8 播放地址。"
+        case .unsupportedLink: return "这个链接读不了。请使用 B 站、YouTube、公开的 MP4/MOV/M4V/M3U8 地址，或普通网页课程链接。"
         case .invalidLocalFilename: return "只能导入 MP4、MOV 或 M4V 视频文件。"
         case .shortLinkNeedsResolution: return "b23.tv 短链接需要联网解析。"
         case .avLinkNeedsResolution: return "av 号链接需要联网换算成 BV 号。"

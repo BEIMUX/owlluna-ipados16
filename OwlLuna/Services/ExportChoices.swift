@@ -14,6 +14,67 @@ struct ExportChoices: View {
                     if job.choosesPages, let package = job.package {
                         ProofStrip(pages: job.pages, package: package, range: $job.range, current: job.currentPage)
                     }
+                    if job.choosesPages {
+                        VStack(alignment: .leading, spacing: Space.x2) {
+                            Text("不连续选页（点页号开关；不选则用上方连续范围）")
+                                .font(.footnote).foregroundStyle(Color.textSecondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: Space.x2) {
+                                    ForEach(job.pages.indices, id: \.self) { index in
+                                        Button("\(index + 1)") {
+                                            if job.selectedIndices.contains(index) {
+                                                job.selectedIndices.remove(index)
+                                            } else {
+                                                job.selectedIndices.insert(index)
+                                            }
+                                        }
+                                        .buttonStyle(.owlLuna(job.selectedIndices.contains(index) ? .primary : .secondary, compact: true))
+                                        .accessibilityIdentifier("export.pick.\(index)")
+                                    }
+                                }
+                            }
+                            Text(job.preview.summary)
+                                .font(.footnote).foregroundStyle(Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("export.preview.summary")
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: Space.x2) {
+                        Text("包含内容（隐藏层默认排除）").font(.footnote).foregroundStyle(Color.textSecondary)
+                        Toggle("母版", isOn: $job.extra.includeMaster)
+                        Toggle("书签", isOn: $job.extra.includeBookmarks)
+                        Toggle("评论批注", isOn: $job.extra.includeComments)
+                        Toggle("日程快照", isOn: $job.extra.includeAgenda)
+                        Toggle("子页", isOn: $job.extra.includeSubpages)
+                        Toggle("展开子文档（入口+返回链接）", isOn: $job.extra.expandSubdocuments)
+                            .disabled(!job.extra.includeSubpages)
+                        Toggle("可用链接", isOn: $job.extra.includeLinks)
+                        Text("分享前逐类取消").font(.footnote).foregroundStyle(Color.textSecondary)
+                        Toggle("位置信息", isOn: $job.extra.includeLocation)
+                        Toggle("私人日历", isOn: $job.extra.includePrivateCalendar)
+                        Toggle("音视频资源", isOn: $job.extra.includeMedia)
+                    }
+                    .font(.subheadline).toggleStyle(.owlLuna)
+                    if job.format == .images {
+                        VStack(alignment: .leading, spacing: Space.x2) {
+                            Picker("图片格式", selection: $job.extra.imageFormat) {
+                                Text("PNG（透明）").tag(OwlExportOptions.ImageFormat.png)
+                                Text("JPEG").tag(OwlExportOptions.ImageFormat.jpeg)
+                            }.pickerStyle(.segmented)
+                            if job.extra.imageFormat == .jpeg {
+                                HStack {
+                                    Text("JPEG 质量 \(Int(job.extra.jpegQuality * 100))%").font(.footnote)
+                                    Slider(value: $job.extra.jpegQuality, in: 0.3...1)
+                                }
+                            }
+                            Toggle("多页图片放进一个文件夹", isOn: $job.extra.imagesToFolder)
+                                .font(.subheadline).toggleStyle(.owlLuna)
+                        }
+                    }
+                    if job.format == .timelapse {
+                        Toggle("演示影片（按书签时间轴）", isOn: $job.extra.presentationFilm)
+                            .font(.subheadline).toggleStyle(.owlLuna)
+                    }
                     if job.outsideLinkCount > 0 {
                         Label("有 \(job.outsideLinkCount) 条链接指向未选中的页面：导出后保留外观但不能跳转，也不会跳到别的页面。把目标页一起选进来即可保留跳转。",
                               systemImage: "link.badge.plus")
@@ -38,6 +99,23 @@ struct ExportChoices: View {
                         note(job.options.area == .pageOnly
                              ? "只导出页面框内的内容，框外的媒体不带出。"
                              : "页面框外的内容和媒体也一起导出。")
+                        if let estimate = job.htmlEstimate {
+                            Text(estimate.summary)
+                                .font(.footnote)
+                                .foregroundStyle(estimate.overBudget ? Color.red : Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("export.html.estimate")
+                            if estimate.overBudget {
+                                Picker("超过预算时", selection: Binding(
+                                    get: { NotebookHTML.overBudgetChoice },
+                                    set: { NotebookHTML.overBudgetChoice = $0 })) {
+                                    ForEach(NotebookHTML.OverBudget.allCases, id: \.rawValue) {
+                                        Text($0.title).tag($0)
+                                    }
+                                }.pickerStyle(.segmented)
+                                note("不会静默改成 ZIP；压缩副本降低图片/视频清晰度，排除媒体保留页面与链接文字。")
+                            }
+                        }
                         note("单个 HTML 文件，不用解压。本地录音和视频会随文件一起分享，可离线播放；B站和 YouTube 需联网，播放受平台限制。")
                     }
                     if job.format == .svg {

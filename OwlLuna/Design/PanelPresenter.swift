@@ -848,9 +848,14 @@ private struct AdaptingPanel<Panel: View>: ViewModifier {
     let adapts: Bool
     @ViewBuilder var content: () -> Panel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.panelTopInset) private var topInset
 
     func body(content anchor: Content) -> some View {
-        if adapts, sizeClass == .compact {
+        // A system sheet cannot be clamped below the docked chrome, so
+        // where docked rows stand (the editor) even a compact pane keeps
+        // the middle-area card; the sheet is only for places with no
+        // docked rows to cover (the library).
+        if adapts, sizeClass == .compact, topInset <= 0 {
             anchor.sheet(isPresented: $isPresented) {
                 content().presentationBackground(Color.surface).presentationCornerRadius(Radius.sheet).appModels()
             }

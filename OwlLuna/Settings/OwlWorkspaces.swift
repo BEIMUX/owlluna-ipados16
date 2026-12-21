@@ -21,6 +21,23 @@ final class OwlWorkspaces: ObservableObject {
         var order: [String] = []
         var gestures: [String: Value] = [:]
         var bars: [String: Value] = [:]
+        /// A05: fixed-slot order/visibility and tray style ride along.
+        var fixedOrder: [String] = []
+        var fixedHidden: [String] = []
+        var trayStyle: String = OwlTrayStyle.single.rawValue
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            extras = try box.decodeIfPresent([String].self, forKey: .extras) ?? []
+            order = try box.decodeIfPresent([String].self, forKey: .order) ?? []
+            gestures = try box.decodeIfPresent([String: Value].self, forKey: .gestures) ?? [:]
+            bars = try box.decodeIfPresent([String: Value].self, forKey: .bars) ?? [:]
+            fixedOrder = try box.decodeIfPresent([String].self, forKey: .fixedOrder) ?? []
+            fixedHidden = try box.decodeIfPresent([String].self, forKey: .fixedHidden) ?? []
+            trayStyle = try box.decodeIfPresent(String.self, forKey: .trayStyle)
+                ?? OwlTrayStyle.single.rawValue
+        }
     }
 
     struct Profile: Codable, Identifiable, Equatable {
@@ -168,6 +185,11 @@ final class OwlWorkspaces: ObservableObject {
             order: clean.order.compactMap(ToolExtra.init(rawValue:)))
         for (key, value) in clean.gestures { Self.write(value, key: key, defaults: defaults) }
         for (key, value) in clean.bars { Self.write(value, key: key, defaults: defaults) }
+        defaults.set(clean.fixedOrder, forKey: OwlFixedSlots.orderKey)
+        defaults.set(clean.fixedHidden, forKey: OwlFixedSlots.hiddenKey)
+        defaults.set(clean.trayStyle, forKey: OwlTrayStyle.storageKey)
+        NotificationCenter.default.post(name: .owlFixedSlotsDidChange, object: nil)
+        NotificationCenter.default.post(name: .owlTrayStyleDidChange, object: nil)
     }
 
     private func persist() {
@@ -250,6 +272,9 @@ final class OwlWorkspaces: ObservableObject {
         for (key, fallback) in barFlags {
             snapshot.bars[key] = .bool(defaults.object(forKey: key) as? Bool ?? fallback)
         }
+        snapshot.fixedOrder = OwlFixedSlots.order.map(\.rawValue)
+        snapshot.fixedHidden = OwlFixedSlots.hidden.map(\.rawValue).sorted()
+        snapshot.trayStyle = OwlTrayStyle.current.rawValue
         return snapshot
     }
 
@@ -293,6 +318,12 @@ final class OwlWorkspaces: ObservableObject {
             if case .bool(let flag)? = snapshot.bars[key] { clean.bars[key] = .bool(flag) }
             else { clean.bars[key] = .bool(fallback) }
         }
+        let fixed = OwlCatalogueCommandID.resolve(snapshot.fixedOrder).commands
+            .filter { OwlFixedSlots.defaults.contains($0) }
+        clean.fixedOrder = (fixed + OwlFixedSlots.defaults.filter { !fixed.contains($0) }).map(\.rawValue)
+        clean.fixedHidden = OwlCatalogueCommandID.resolve(snapshot.fixedHidden).commands
+            .filter { $0 != .pen && OwlFixedSlots.defaults.contains($0) }.map(\.rawValue)
+        clean.trayStyle = (OwlTrayStyle(rawValue: snapshot.trayStyle) ?? .single).rawValue
         return clean
     }
 

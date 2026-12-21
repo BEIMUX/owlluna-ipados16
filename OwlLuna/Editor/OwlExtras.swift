@@ -77,10 +77,38 @@ final class PenCollections: ObservableObject {
         return true
     }
 
-    func rename(_ id: UUID, to name: String) {
+    /// Whether another collection already carries this name (C05 重名提示）.
+    func nameTaken(_ name: String, excluding id: UUID? = nil) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return collections.contains { $0.id != id && $0.name == trimmed }
+    }
+
+    /// Renames, refusing an empty or duplicate name. False when refused,
+    /// so the caller can say why instead of silently keeping the old name.
+    @discardableResult
+    func rename(_ id: UUID, to name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        guard !name.isEmpty, !nameTaken(name, excluding: id),
+              let index = collections.firstIndex(where: { $0.id == id }) else { return false }
         collections[index].name = name
+        persist()
+        return true
+    }
+
+    /// The pen in this collection that is the same tool as `pen`, if any:
+    /// adding a duplicate scrolls to it and flashes it instead of
+    /// silently storing a second copy (C04).
+    func duplicate(of pen: ToolPreset, in id: UUID) -> ToolPreset? {
+        collections.first { $0.id == id }?.pens.first { $0.isSameTool(as: pen) }
+    }
+
+    /// Moves a pen inside its collection to a new index （组内拖序， C04).
+    func movePen(_ penID: UUID, in collectionID: UUID, to target: Int) {
+        guard let owner = collections.firstIndex(where: { $0.id == collectionID }),
+              let from = collections[owner].pens.firstIndex(where: { $0.id == penID }),
+              collections[owner].pens.indices.contains(target), from != target else { return }
+        let pen = collections[owner].pens.remove(at: from)
+        collections[owner].pens.insert(pen, at: target)
         persist()
     }
 
@@ -129,13 +157,35 @@ final class PenCollections: ObservableObject {
         persist()
     }
 
-    func delete(_ id: UUID) {
-        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
-        collections.remove(at: index)
+    /// Deletes a collection, returning it and its place so the caller
+    /// can offer 撤销 (C05). Deleting the last collection leaves an empty
+    /// default group rather than no collections at all (C04); deleting
+    /// the current one moves to the next at the same place, else back.
+    @discardableResult
+    func delete(_ id: UUID) -> (collection: PenCollection, index: Int)? {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = collections.remove(at: index)
+        if collections.isEmpty {
+            collections = [PenCollection(name: "默认", pens: [])]
+        }
         persist()
         if openID == id {
-            select(collections.isEmpty ? nil : collections[min(index, collections.count - 1)].id)
+            select(collections[min(index, collections.count - 1)].id)
         }
+        return (removed, index)
+    }
+
+    /// Puts a deleted collection back where it was （删撤销）.
+    func restore(_ collection: PenCollection, at index: Int) {
+        // The empty default left behind by deleting the last group goes
+        // away again when the real one comes back.
+        if collections.count == 1, collections[0].name == "默认", collections[0].pens.isEmpty,
+           collection.name != "默认" || !collection.pens.isEmpty {
+            collections = []
+        }
+        collections.insert(collection, at: min(max(index, 0), collections.count))
+        persist()
+        select(collection.id)
     }
 
     private func persist() {
@@ -154,6 +204,13 @@ struct PenCollectionsPanel: View {
     @State private var deleting: UUID?
     @State private var status: String?
     @State private var moving: UUID?
+    /// The pen just found already in the group: scrolled to and flashed.
+    @State private var flashPenID: UUID?
+    /// A duplicate add waiting on 另存一支 confirmation.
+    @State private var duplicateAsk: (collection: PenCollection, pen: ToolPreset)?
+    /// The last deleted collection, for 撤销.
+    @State private var deletedUndo: (collection: PenCollection, index: Int)?
+    @State private var movingPen: UUID?
     @Environment(\.dismiss) private var dismiss
     @State private var gate = TrayHoldGate()
 
@@ -189,19 +246,42 @@ struct PenCollectionsPanel: View {
             TextField("集合名称", text: $draft)
             Button("取消", role: .cancel) { editing = nil }
             Button("保存") {
-                if let editing { store.rename(editing, to: draft) }
+                if let editing, !store.rename(editing, to: draft) {
+                    status = "已有叫「\(draft.trimmingCharacters(in: .whitespacesAndNewlines))」的集合，换个名字。"
+                }
                 editing = nil
-            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                       || store.nameTaken(draft, excluding: editing))
+        } message: {
+            if store.nameTaken(draft, excluding: editing) {
+                Text("已有同名集合，保存会重名。")
+            }
+        }
+        .alert("这支笔已在集合里", isPresented: Binding(get: { duplicateAsk != nil },
+                                                     set: { if !$0 { duplicateAsk = nil } })) {
+            Button("不用了", role: .cancel) { duplicateAsk = nil }
+            Button("另存一支") {
+                if let ask = duplicateAsk, store.append(ask.pen, to: ask.collection.id) {
+                    store.select(ask.collection.id)
+                    status = "已另存一支到「\(ask.collection.name)」。"
+                }
+                duplicateAsk = nil
+            }
+        } message: {
+            Text("已定位到集合里那支相同的笔。还要再存一支吗？")
         }
         .alert("删除集合？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("取消", role: .cancel) { deleting = nil }
             Button("删除", role: .destructive) {
-                if let deleting { store.delete(deleting) }
+                if let deleting, let removed = store.delete(deleting) {
+                    deletedUndo = removed
+                    status = "已删除「\(removed.collection.name)」（\(removed.collection.pens.count) 支笔）。"
+                }
                 deleting = nil
             }
         } message: {
             if let deleting, let collection = store.collections.first(where: { $0.id == deleting }) {
-                Text("仅删除「\(collection.name)」，不会影响页面上已有的笔迹。")
+                Text("删除「\(collection.name)」的 \(collection.pens.count) 支笔，不会影响页面上已有的笔迹。删后可撤销。")
             }
         }
     }
@@ -232,7 +312,18 @@ struct PenCollectionsPanel: View {
     private var collectionList: some View {
         Group {
             if managing {
-                List {
+                VStack(spacing: 0) {
+                    if let current = store.current {
+                        // The floating tray's group stays pinned as the
+                        // first row while managing, so its pens can still
+                        // be picked and written with (C05 并存）; the tray
+                        // and this panel read the same store, so switching
+                        // groups here moves the tray's title/arrows too.
+                        collectionStrip(current)
+                            .padding(Space.x2)
+                        rule
+                    }
+                    List {
                     Section {
                         ForEach(Array(store.collections.enumerated()), id: \.element.id) { index, collection in
                             collectionRow(collection, index: index)
@@ -256,22 +347,29 @@ struct PenCollectionsPanel: View {
                                     return true
                                 }
                         }
+                        .onMove { store.reorder($0, to: $1) }
                     } header: {
                         Text("所有集合").font(.subheadline.weight(.semibold)).textCase(nil)
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.x3) {
-                        ForEach(store.collections) { collection in
-                            collectionStrip(collection)
-                        }
-                    }
-                    .padding(Space.x3)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.x3) {
+                            ForEach(store.collections) { collection in
+                                collectionStrip(collection)
+                            }
+                        }
+                        .padding(Space.x3)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .legacyOnChange(of: flashPenID) { _, id in
+                        if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                    }
+                }
             }
         }
         .accessibilityIdentifier("editor.pens.details")
@@ -365,14 +463,27 @@ struct PenCollectionsPanel: View {
             }
             .frame(maxWidth: .infinity, minHeight: 48)
             .padding(.vertical, Space.x1)
-            .background(Color.board, in: RoundedRectangle.plate)
+            .background(flashPenID == pen.id ? Color.accentColor.opacity(0.22) : Color.board,
+                        in: RoundedRectangle.plate)
             .overlay {
-                RoundedRectangle.plate.strokeBorder(chosen ? Color.accentColor : Color.hairline,
-                                                    lineWidth: chosen ? 2 : 1)
+                RoundedRectangle.plate.strokeBorder(chosen || flashPenID == pen.id ? Color.accentColor : Color.hairline,
+                                                    lineWidth: chosen || flashPenID == pen.id ? 2 : 1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .id(pen.id)
+        .onDrag {
+            movingPen = pen.id
+            return OwlToolbarDrag.provider(type: .collections)
+        }
+        .onDrop(of: [OwlToolbarDrag.Kind.collections.rawValue], isTargeted: nil) { _ in
+            guard let source = movingPen, source != pen.id,
+                  let target = collection.pens.firstIndex(where: { $0.id == pen.id }) else { return false }
+            movingPen = nil
+            store.movePen(source, in: collection.id, to: target)
+            return true
+        }
         .accessibilityLabel(Text(pen.name(light: InkStyle.inkIsLight(session))))
         .accessibilityValue(Text("线宽 \(pen.widthName)，不透明度 \(pen.opacityName)"))
         .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -395,24 +506,57 @@ struct PenCollectionsPanel: View {
         }
     }
 
-    private func addLastPen(to collection: PenCollection) {
-        guard let pen = toolbox.lastUsedPen else {
-            status = "还没有最近使用的笔。先在页面上写一笔再来添加。"
+    /// The + rule (C04): the last pen actually written with; before any
+    /// stroke, the pen in hand (the preview), and say so. A duplicate
+    /// already in the group is located and flashed, and only stored
+    /// again on an explicit 另存一支.
+    private func addPenToCollection(_ collection: PenCollection) {
+        guard let (pen, fromPreview) = toolbox.penToSave else {
+            status = "还没有可加入的笔。"
+            return
+        }
+        if let existing = store.duplicate(of: pen, in: collection.id) {
+            store.select(collection.id)
+            flashPenID = existing.id
+            status = "这支笔已在「\(collection.name)」里，已定位到它。"
+            duplicateAsk = (collection, pen)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                if flashPenID == existing.id { flashPenID = nil }
+            }
             return
         }
         if store.append(pen, to: collection.id) {
             store.select(collection.id)
-            status = "已将最近用过的笔加入「\(collection.name)」。"
+            status = fromPreview
+                ? "还没落过笔，已把当前预览的笔加入「\(collection.name)」。"
+                : "已将最近用过的笔加入「\(collection.name)」。"
             UISelectionFeedbackGenerator().selectionChanged()
         }
+    }
+
+    private func addLastPen(to collection: PenCollection) {
+        addPenToCollection(collection)
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let status {
-                Text(status).font(.footnote).foregroundStyle(Color.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, Space.x2)
-                    .accessibilityIdentifier("editor.pens.status")
+                HStack(spacing: Space.x2) {
+                    Text(status).font(.footnote).foregroundStyle(Color.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("editor.pens.status")
+                    if let deletedUndo {
+                        Button("撤销删除") {
+                            store.restore(deletedUndo.collection, at: deletedUndo.index)
+                            self.deletedUndo = nil
+                            self.status = "已恢复「\(deletedUndo.collection.name)」。"
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 36)
+                        .accessibilityIdentifier("editor.pens.undoDelete")
+                    }
+                }
+                .padding(.top, Space.x2)
             }
             HStack(spacing: 0) {
                 Button { store.create(); status = nil } label: {
@@ -481,15 +625,8 @@ struct PenCollectionsPanel: View {
 
     private func saveLastPen() {
         guard let current = store.current else { return }
-        guard let pen = toolbox.lastUsedPen else {
-            status = "还没有最近使用的笔。先在页面上写一笔再来添加。"
-            return
-        }
-        if store.append(pen, to: current.id) {
-            status = "已将最近用过的笔加入「\(current.name)」。"
-            UISelectionFeedbackGenerator().selectionChanged()
-            if let status { LegacyAccessibility.Announcement(status).post() }
-        }
+        addPenToCollection(current)
+        if let status { LegacyAccessibility.Announcement(status).post() }
     }
 }
 
@@ -562,6 +699,29 @@ enum OwlLayers {
         guard let value = extra["owlLayers"], let data = try? value.serialized(pretty: false),
               let layers = try? JSONDecoder().decode([OwlLayer].self, from: data), !layers.isEmpty else { return nil }
         return layers
+    }
+
+    /// Page-independent layer definitions (E05 页面独立层）: when the
+    /// reader detached this page's layers, the page carries its own copy
+    /// in `owlPageLayers` and rendering/export must walk that, not the
+    /// notebook's. Nil when the page follows the notebook.
+    static func pageLayers(of page: NotebookPage) -> [OwlLayer]? {
+        guard let value = page.extra["owlPageLayers"],
+              let data = try? value.serialized(pretty: false),
+              let layers = try? JSONDecoder().decode([OwlLayer].self, from: data),
+              !layers.isEmpty else { return nil }
+        return layers
+    }
+
+    /// The definitions a page renders with: its own when detached.
+    static func layers(forPage page: NotebookPage, notebook: UUID) -> [OwlLayer] {
+        pageLayers(of: page) ?? layers(notebook: notebook)
+    }
+
+    /// Resolved layer identity for object operations (D04 跨层检查）.
+    static func layerIDForOps(_ item: PageItem, notebook: UUID) -> UUID? {
+        OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue,
+                              in: layers(notebook: notebook))?.id
     }
 
     static func manifestValue(_ layers: [OwlLayer]) -> JSONValue? {
@@ -706,11 +866,14 @@ enum OwlLayers {
         let own = page.items
         guard !page.isBoard else { return own }
         let ownIDs = Set(own.map(\.id))
-        let layerList: [OwlLayer] = notebook.map { (id: UUID) -> [OwlLayer] in layers(notebook: id) } ?? []
+        // E05: a page with detached layers orders by its own definitions.
+        let layerList: [OwlLayer] = notebook.map { layers(forPage: page, notebook: $0) } ?? []
         let master = masterItems.filter { item in
-            guard !ownIDs.contains(item.id), !isHidden(item, notebook: notebook) else { return false }
+            guard !ownIDs.contains(item.id),
+                  !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layerList)
+            else { return false }
             guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layerList) else { return true }
-            return !layer.excludedPageIDs.contains(page.id)
+            return layer.showsOn(pageID: page.id)
         }
         guard !layerList.isEmpty else { return own + master }
         // The list's top layer is the foreground: draw bottom layers first, keeping each
@@ -767,7 +930,8 @@ enum OwlLayers {
 
     /// Whether a stroke may be selected/erased/moved: its layer is visible and unlocked.
     static func strokeIsProtected(_ stroke: PKStroke, page: NotebookPage, notebook: UUID) -> Bool {
-        OwlLayerLogic.isProtected(tagged: inkLayerMap(of: page)[strokeKey(stroke)], in: layers(notebook: notebook))
+        OwlLayerLogic.isProtected(tagged: inkLayerMap(of: page)[strokeKey(stroke)],
+                                  in: layers(forPage: page, notebook: notebook))
     }
 
     /// The ink as the canvas shows it: same strokes, same order, same count (so lasso indices
@@ -775,7 +939,7 @@ enum OwlLayers {
     /// its layer — zero when hidden. The document keeps the original ink; only this display
     /// copy is faded, and `reconciled` restores originals on commit.
     static func displayInk(_ ink: PKDrawing, page: NotebookPage, notebook: UUID) -> PKDrawing {
-        let layers = layers(notebook: notebook)
+        let layers = layers(forPage: page, notebook: notebook)
         guard layers.contains(where: { !$0.visible || $0.opacity < 1 }) else { return ink }
         let map = inkLayerMap(of: page)
         return PKDrawing(strokes: ink.strokes.map { stroke in
@@ -788,7 +952,7 @@ enum OwlLayers {
     /// The ink as an export carries it: hidden-layer strokes left out entirely, visible ones
     /// at their layer's opacity.
     static func exportInk(_ ink: PKDrawing, page: NotebookPage, notebook: UUID) -> PKDrawing {
-        let layers = layers(notebook: notebook)
+        let layers = layers(forPage: page, notebook: notebook)
         let map = inkLayerMap(of: page)
         let kept = ink.strokes.compactMap { stroke -> PKStroke? in
             let tagged = map[strokeKey(stroke)]
@@ -806,15 +970,27 @@ enum OwlLayers {
     /// path can leak it.
     static func exportPage(_ page: NotebookPage, allPages: [NotebookPage], notebook: UUID) -> NotebookPage {
         var page = page
-        let layers = layers(notebook: notebook)
+        // E05: detached pages export by their own definitions; the
+        // notebook definitions only supply master sources.
+        let layers = layers(forPage: page, notebook: notebook)
+        let notebookLayers = self.layers(notebook: notebook)
         page.items = displayedItems(of: page, masterItems: masterItems(in: allPages, notebook: notebook), notebook: notebook)
-            .filter { !isHidden($0, notebook: notebook) }
+            .filter { !OwlLayerLogic.isHidden(tagged: $0.raw["layer"]?.stringValue, in: layers) }
             .map { item in
                 // Write the resolved layer in, so renderers that only see the object
                 // (opacity registries) treat untagged base content correctly.
                 var item = item
                 if let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers) {
                     item.raw["layer"] = .string(layer.id.uuidString)
+                    // Fold the page-definition opacity ratio into the
+                    // object, so a detached page's fading survives a
+                    // renderer that reads the notebook registry. (Asset
+                    // items read the registry only; see wiring report.)
+                    let notebookOpacity = OwlLayerLogic.opacity(
+                        tagged: item.raw["layer"]?.stringValue, in: notebookLayers)
+                    if notebookOpacity > 0, abs(layer.opacity - notebookOpacity) > 0.001 {
+                        item.owlOpacity = min(max(item.owlOpacity * layer.opacity / notebookOpacity, 0), 1)
+                    }
                 }
                 return item
             }
@@ -826,15 +1002,26 @@ enum OwlLayers {
     /// original alpha back (the canvas held a layer-faded display copy); strokes that are
     /// new to the page are tagged with the current layer. Returns the ink to store and the
     /// page's updated stroke->layer map.
-    static func reconciled(before: PKDrawing, incoming: PKDrawing, page: NotebookPage, notebook: UUID)
+    static func reconciled(before: PKDrawing, incoming: PKDrawing, page: NotebookPage, notebook: UUID,
+                           onlyCurrentLayer: Bool = false)
         -> (ink: PKDrawing, map: [String: String]) {
         let layers = layers(notebook: notebook)
         var map = inkLayerMap(of: page)
         let beforeStrokes = before.strokes
         var beforeByKey: [String: [PKStroke]] = [:]
         for stroke in beforeStrokes { beforeByKey[strokeKey(stroke), default: []].append(stroke) }
+        // 仅当前层橡皮 (C06): with it on, every stroke not on the current
+        // layer is protected exactly like a hidden/locked one, so the
+        // eraser can only ever take current-layer ink.
+        let currentID = onlyCurrentLayer ? currentID(notebook: notebook, layers: layers) : nil
         let protectedKeys = Set(beforeStrokes.compactMap { stroke -> String? in
-            OwlLayerLogic.isProtected(tagged: map[strokeKey(stroke)], in: layers) ? strokeKey(stroke) : nil
+            let tagged = map[strokeKey(stroke)]
+            if OwlLayerLogic.isProtected(tagged: tagged, in: layers) { return strokeKey(stroke) }
+            if let currentID,
+               OwlLayerLogic.resolve(tagged: tagged, in: layers)?.id != currentID {
+                return strokeKey(stroke)
+            }
+            return nil
         })
         // Incoming strokes in order; protected ones are swapped back for their originals.
         var queues = beforeByKey
@@ -930,6 +1117,9 @@ struct OwlLayersPanel: View {
     @State private var copyTargets: Set<UUID> = []
     @State private var copyStatus: String?
     @State private var deletingLayer: OwlLayer?
+    @State private var applicableLayer: OwlLayer?
+    @State private var applicableTargets: Set<UUID> = []
+    @State private var pageIndependent = false
     @State private var gate = TrayHoldGate()
     @Environment(\.dismiss) private var dismiss
 
@@ -988,6 +1178,35 @@ struct OwlLayersPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 4)
             }
+            if let current = layers.first(where: { $0.id == currentID }), current.isMaster {
+                let affected = session.document.pages.filter { current.showsOn(pageID: $0.id) }.count
+                Text("正在编辑母版「\(current.name)」：改动影响 \(affected) 页（共 \(session.document.pages.count) 页）。普通页上母版只读，显式设为当前才可写。")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            HStack(spacing: Space.x2) {
+                Toggle("页面独立层（本页复制定义）", isOn: $pageIndependent)
+                    .font(.caption).foregroundStyle(Color.ink)
+                    .onChange(of: pageIndependent) { on in
+                        guard let page = session.shownPage else { return }
+                        if on {
+                            // Copy definitions into the page, keeping object
+                            // ownership exactly as it stands (E05).
+                            session.document.setPageStyleValue(
+                                OwlLayers.manifestValue(layers),
+                                key: "owlPageLayers", forPage: page.id)
+                            copyStatus = "已为本页复制图层定义，对象归属不变。"
+                        } else {
+                            session.document.setPageStyleValue(
+                                nil, key: "owlPageLayers", forPage: page.id)
+                            copyStatus = "已回到文档共用图层定义。"
+                        }
+                    }
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.bottom, 4)
             if let current = layers.first(where: { $0.id == currentID }), !OwlLayerLogic.isWritable(current) {
                 Text("当前图层「\(current.name)」\(current.locked ? "已锁定" : "已隐藏")，不能写入；点另一层名设为当前。")
                     .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -1050,6 +1269,7 @@ struct OwlLayersPanel: View {
             renaming = nil
             copyingLayer = nil
             layers = OwlLayers.layers(notebook: session.document.id)
+            pageIndependent = session.shownPage?.extra["owlPageLayers"] != nil
             currentID = OwlLayers.currentID(notebook: session.document.id, layers: layers)
             backgroundOpacity = OwlLayers.backgroundOpacity(notebook: session.document.id)
         }
@@ -1075,6 +1295,11 @@ struct OwlLayersPanel: View {
         }
         .sheet(item: $copyingLayer) { layer in
             copySheet(layer)
+                .presentationBackground(Color.board)
+                .presentationCompactAdaptation(.popover)
+        }
+        .sheet(item: $applicableLayer) { layer in
+            applicableSheet(layer)
                 .presentationBackground(Color.board)
                 .presentationCompactAdaptation(.popover)
         }
@@ -1153,6 +1378,78 @@ struct OwlLayersPanel: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(idealWidth: 370, maxWidth: 400, idealHeight: 560, maxHeight: 640)
+        .background(Color.board)
+    }
+
+    /// Pick the pages a master layer applies to (empty selection = all).
+    private func applicableSheet(_ layer: OwlLayer) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { applicableLayer = nil }
+                    .frame(minWidth: 44, minHeight: 44)
+                Spacer()
+                Text("「\(layer.name)」适用页").font(.headline).foregroundStyle(Color.ink)
+                Spacer()
+                Button("保存") {
+                    if let index = layers.firstIndex(where: { $0.id == layer.id }) {
+                        layers[index].applicablePageIDs = Array(applicableTargets)
+                        persist()
+                        let affected = session.document.pages
+                            .filter { layers[index].showsOn(pageID: $0.id) }.count
+                        copyStatus = "母版「\(layer.name)」现在影响 \(affected) 页。"
+                    }
+                    applicableLayer = nil
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            Divider()
+            HStack(spacing: Space.x3) {
+                Button("全部页") { applicableTargets = [] }
+                Button("只选当前页") {
+                    if session.document.pages.indices.contains(session.currentPage) {
+                        applicableTargets = [session.document.pages[session.currentPage].id]
+                    }
+                }
+                Spacer()
+                Text(applicableTargets.isEmpty ? "适用全部页" : "已选 \(applicableTargets.count) 页")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+            }
+            .font(.subheadline)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            Divider()
+            List(Array(session.document.pages.enumerated()), id: \.element.id) { index, page in
+                Button {
+                    if applicableTargets.remove(page.id) == nil {
+                        applicableTargets.insert(page.id)
+                    }
+                } label: {
+                    HStack(spacing: Space.x3) {
+                        Image(systemName: applicableTargets.contains(page.id)
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(Color.accentColor)
+                        Text("第 \(index + 1) 页").foregroundStyle(Color.ink)
+                        if layer.excludedPageIDs.contains(page.id) {
+                            Text("已排除").font(.caption2).foregroundStyle(Color.red)
+                        }
+                        Spacer()
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.board)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            Text("不选任何页 = 适用全部页；排除页优先于适用页。")
+                .font(.caption).foregroundStyle(Color.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        .frame(idealWidth: 370, maxWidth: 400, idealHeight: 520, maxHeight: 620)
         .background(Color.board)
     }
 
@@ -1240,6 +1537,13 @@ struct OwlLayersPanel: View {
                         .disabled(layer.locked)
                     }
                     if layer.isMaster {
+                        Button {
+                            applicableTargets = Set(layer.applicablePageIDs)
+                            applicableLayer = layer
+                        } label: {
+                            Label("母版适用页…（\(layer.applicablePageIDs.isEmpty ? "全部页" : "\(layer.applicablePageIDs.count) 页")）",
+                                  systemImage: "rectangle.stack")
+                        }
                         Button { toggleMasterExclusion(layer) } label: {
                             let pageID = session.document.pages.indices.contains(session.currentPage)
                                 ? session.document.pages[session.currentPage].id : nil

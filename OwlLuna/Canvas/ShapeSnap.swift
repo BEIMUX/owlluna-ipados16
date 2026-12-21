@@ -356,7 +356,7 @@ extension SnappedShape {
 
 enum ShapeSnap {
     /// How long the pen has to rest at the end of a stroke.
-    static let holdDuration: TimeInterval = 0.45
+    static let holdDuration: TimeInterval = 0.4
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: SettingsKey.snapsShapes, default: true) }
 
@@ -387,3 +387,89 @@ enum ShapeSnap {
     }
 }
 
+
+
+/// 连接线 (C08): a recognised open path converted to a connector with
+/// editable nodes — insert, delete and smooth nodes, arrowheads at
+/// either end. The connector is a value the editor stores on the item;
+/// drawing it is the renderer's, editing maths is here.
+struct OwlConnector: Equatable, Codable {
+    var nodes: [CGPoint]
+    var arrowAtStart = false
+    var arrowAtEnd = true
+    var smoothed = false
+
+    /// Converts a recognised shape: a polyline keeps its nodes, a line
+    /// or arrow becomes its two ends.
+    init?(_ shape: SnappedShape) {
+        switch shape {
+        case .polyline(let points) where points.count >= 2:
+            nodes = points
+        case .line(let from, let to):
+            nodes = [from, to]
+        case .arrow(let from, let to, _):
+            nodes = [from, to]
+            arrowAtEnd = true
+        default:
+            return nil
+        }
+    }
+
+    init(nodes: [CGPoint], arrowAtStart: Bool = false, arrowAtEnd: Bool = true) {
+        self.nodes = nodes
+        self.arrowAtStart = arrowAtStart
+        self.arrowAtEnd = arrowAtEnd
+    }
+
+    /// Inserts a node on the segment nearest `point`, returning its index.
+    @discardableResult
+    mutating func insertNode(near point: CGPoint) -> Int? {
+        guard nodes.count >= 2 else { return nil }
+        var best: (index: Int, distance: CGFloat)?
+        for index in 0..<(nodes.count - 1) {
+            let a = nodes[index], b = nodes[index + 1]
+            let lengthSquared = pow(b.x - a.x, 2) + pow(b.y - a.y, 2)
+            let t = lengthSquared > 0
+                ? min(max(((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / lengthSquared, 0), 1)
+                : 0
+            let foot = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            let distance = hypot(point.x - foot.x, point.y - foot.y)
+            if best == nil || distance < best!.distance { best = (index, distance) }
+        }
+        guard let best else { return nil }
+        nodes.insert(point, at: best.index + 1)
+        return best.index + 1
+    }
+
+    /// Deletes a node; a connector keeps at least its two ends.
+    @discardableResult
+    mutating func deleteNode(at index: Int) -> Bool {
+        guard nodes.count > 2, nodes.indices.contains(index) else { return false }
+        nodes.remove(at: index)
+        return true
+    }
+
+    /// Chaikin smoothing: corners cut twice, ends kept, so the line
+    /// rounds without wandering off its nodes' neighbourhood.
+    mutating func smooth(passes: Int = 2) {
+        guard nodes.count >= 3 else { return }
+        for _ in 0..<max(passes, 0) {
+            var next: [CGPoint] = [nodes[0]]
+            for index in 0..<(nodes.count - 1) {
+                let a = nodes[index], b = nodes[index + 1]
+                next.append(CGPoint(x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25))
+                next.append(CGPoint(x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75))
+            }
+            next.append(nodes[nodes.count - 1])
+            nodes = next
+        }
+        smoothed = true
+    }
+
+    var bounds: CGRect {
+        guard let first = nodes.first else { return .null }
+        return nodes.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
+            $0.union(CGRect(origin: $1, size: .zero))
+        }
+    }
+}

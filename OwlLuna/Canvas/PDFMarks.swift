@@ -223,3 +223,52 @@ extension PDFImport {
         }.value
     }
 }
+
+extension PDFMarks {
+    /// Write reader-made marks back as real PDF annotations (spec G02):
+    /// highlight/underline/strikethrough with quad points per line, and
+    /// comment notes carrying excerpt + comment, so an external reader can
+    /// select/edit them instead of only seeing baked pixels. `pageSize` is
+    /// the notebook page the marks were made on; coordinates flip to PDF
+    /// space (and honour the page rotation via the same transform search
+    /// uses, inverted).
+    static func writeBack(_ notes: [OwlPDFNote], onto page: PDFPage, pageSize: CGSize) {
+        let toPDF = NotebookFind.transform(of: page, to: pageSize).inverted()
+        for note in notes {
+            let color = UIColor(red: CGFloat((note.tint >> 16) & 0xFF) / 255,
+                                green: CGFloat((note.tint >> 8) & 0xFF) / 255,
+                                blue: CGFloat(note.tint & 0xFF) / 255, alpha: 1)
+            let subtype: PDFAnnotationSubtype
+            switch note.kind {
+            case .highlight: subtype = .highlight
+            case .underline: subtype = .underline
+            case .strikethrough: subtype = .strikeOut
+            case .comment: subtype = .text
+            }
+            for line in note.lines {
+                let box = line.applying(toPDF).standardized
+                guard box.width > 0, box.height > 0 else { continue }
+                let annotation = PDFAnnotation(bounds: box, forType: subtype, withProperties: nil)
+                annotation.color = color
+                annotation.contents = note.comment.isEmpty ? note.excerpt
+                    : "\(note.excerpt)\n\(note.comment)"
+                if note.kind != .comment {
+                    // Quad points: top-left, top-right, bottom-left, bottom-right.
+                    annotation.quadrilateralPoints = [
+                        NSValue(cgPoint: CGPoint(x: 0, y: box.height)),
+                        NSValue(cgPoint: CGPoint(x: box.width, y: box.height)),
+                        NSValue(cgPoint: CGPoint(x: 0, y: 0)),
+                        NSValue(cgPoint: CGPoint(x: box.width, y: 0)),
+                    ]
+                }
+                page.addAnnotation(annotation)
+            }
+        }
+    }
+
+    /// Whether a PDF forbids copying its text (permissions), so the UI can
+    /// say why instead of faking an empty clipboard.
+    static func copyRestricted(_ document: PDFDocument) -> Bool {
+        document.isLocked || !document.allowsCopying
+    }
+}

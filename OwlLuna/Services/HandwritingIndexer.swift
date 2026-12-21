@@ -9,6 +9,11 @@ actor HandwritingIndexer {
     static let shared = HandwritingIndexer()
 
     private var running: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Bumped whenever a page is edited/cancelled: a job that started under
+    /// an older generation must not write its result back (spec G01 索引
+    /// 任务带对象 ID、修订号和语言，结果过期即丢弃）.
+    private var generations: [UUID: Int] = [:]
+    func generation(of page: UUID) -> Int { generations[page] ?? 0 }
     private let signposter = OSSignposter(category: "ocr")
 
     struct Job: Sendable {
@@ -90,8 +95,21 @@ actor HandwritingIndexer {
     }
 
     func cancel(page: UUID) {
+        generations[page] = generation(of: page) + 1
         running[page]?.task.cancel()
         running[page] = nil
+    }
+
+    /// Whether a job captured at `generation` for `page` (revision = the
+    /// header its snapshot hashes to, in the chosen recognition language)
+    /// may still publish: the page must still exist in the saved manifest
+    /// with the same revision. A deleted picture/page or a newer edit
+    /// makes the result stale and it is discarded, never written back.
+    func isStillCurrent(page: NotebookPage, generation: Int, in package: NotebookPackage) async -> Bool {
+        guard self.generation(of: page.id) == generation, !Task.isCancelled else { return false }
+        guard let manifest = try? await package.readManifest().manifest,
+              let now = manifest.pages.first(where: { $0.id == page.id }) else { return false }
+        return Self.header(for: now) == Self.header(for: page)
     }
 
     private func isCurrent(_ page: NotebookPage, in package: NotebookPackage) async -> Bool {
@@ -122,6 +140,7 @@ actor HandwritingIndexer {
     /// Rendering and Vision run off the actor, so an edit's `cancel(page:)` gets through while they work.
     /// A PDF page with next to no text of its own is a picture of a page, and is read as a scan is.
     private nonisolated func recognize(_ page: NotebookPage, in package: NotebookPackage, pdf: OpenPDF) async {
+        let generation = await self.generation(of: page.id)
         let interval = signposter.beginInterval("OCR page")
         defer { signposter.endInterval("OCR page", interval) }
         var chunks: [String] = []
@@ -134,7 +153,7 @@ actor HandwritingIndexer {
                 // Stamped before PDF pages were marked: that reading still holds, since the page has text of its own.
                 let earlier = Self.stamp(for: page, mark: "")
                 if let read = await package.readText(page.id), read.hasPrefix(earlier) {
-                    guard !Task.isCancelled else { return }
+                    guard await isStillCurrent(page: page, generation: generation, in: package) else { return }
                     try? await package.writeText(Self.header(for: page) + read.dropFirst(earlier.count), pageID: page.id)
                     return
                 }
@@ -156,8 +175,11 @@ actor HandwritingIndexer {
             guard !Task.isCancelled, let lines = await Self.recognizeTextInBackground(in: image) else { return }
             chunks += lines
         }
-        guard !Task.isCancelled else { return }
-        try? await package.writeText(Self.header(for: page) + chunks.joined(separator: "\n"), pageID: page.id)
+        // Expiry gate: an old job finishing after an edit/deletion drops
+        // its result instead of resurrecting deleted words in search.
+        guard await isStillCurrent(page: page, generation: generation, in: package) else { return }
+        let taught = chunks.map { OwlGlyphTraining.apply(to: $0) }
+        try? await package.writeText(Self.header(for: page) + taught.joined(separator: "\n"), pageID: page.id)
     }
 
     /// Each picture placed on the page as it shows, crop and all. Its files never change, so what each showed is kept
@@ -179,6 +201,10 @@ actor HandwritingIndexer {
             }
             lines += read[key] ?? []
         }
+        // A picture deleted/cropped while it was being read must not leave
+        // its words behind: keep only keys the page still carries.
+        let live = Set(pictures.compactMap(\.readingKey))
+        read = read.filter { live.contains($0.key) }
         if read != saved { try? await package.writePictureText(read, pageID: page.id) }
         return lines
     }

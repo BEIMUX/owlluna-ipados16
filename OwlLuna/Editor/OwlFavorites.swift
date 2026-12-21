@@ -431,6 +431,13 @@ enum OwlSymbolSets {
         OwlSymbolLibrary.remove(symbolID, defaults: defaults)
     }
 
+    /// Sync landing (H04): replace sets + membership with the merged ones.
+    static func replaceAll(sets list: [Set_], membership members: [String: String],
+                           defaults: UserDefaults = .standard) {
+        save(list, defaults: defaults)
+        storeMembership(members, defaults: defaults)
+    }
+
     /// Built-in glyph sets, by kind.
     static let glyphSets: [(name: String, glyphs: [String])] = [
         ("标记", ["★", "✓", "✕", "※", "♥", "♪"]),

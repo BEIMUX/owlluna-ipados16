@@ -116,3 +116,23 @@ enum TextPlacement {
             ?? preferred
     }
 }
+
+
+extension TextPlacement {
+    /// 默认文字宽 (D05): a new text box is 220pt wide.
+    /// Wiring: EditorSession.placeText should use this instead of 280.
+    static let defaultWidth: CGFloat = 220
+
+    /// The tap is the origin, exactly (D05): at 200% a tap at (120,180)
+    /// places the box's top-left within a point of it, even near an
+    /// edge — the box may run past the paper rather than the origin
+    /// silently moving.
+    static func exactAnchor(at tap: CGPoint) -> CGPoint { tap }
+
+    /// A full-page text box (D06 双击空白整页框）.
+    static func fullPageBox(page: CGSize, margin: CGFloat = 36) -> CGRect {
+        CGRect(x: margin, y: margin,
+               width: max(page.width - margin * 2, 40),
+               height: max(page.height - margin * 2, 40))
+    }
+}

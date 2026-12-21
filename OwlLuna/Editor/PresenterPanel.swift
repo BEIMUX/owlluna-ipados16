@@ -52,6 +52,7 @@ struct PresenterPanel: View {
                     }
                     notes
                 }
+                OwlExternalControls(session: session)
             }
             .padding(Space.x4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -197,5 +198,79 @@ struct PresenterNotesSheet: View {
             text = document.index(of: pageID).map { document.pages[$0].notes } ?? ""
             focused = true
         }
+    }
+}
+
+/// External-screen controls beside the page (spec G06): mode, per-layer
+/// outside visibility, occlusion lock, film clips and sound/output plan.
+/// The audience only ever sees the page (and solid masks).
+struct OwlExternalControls: View {
+    @ObservedObject var session: EditorSession
+    @State private var mode: OwlExternalMode = ExternalDisplay.shared.mode
+    @State private var layers: [OwlLayer] = []
+    @State private var occlusions: [OwlOcclusion] = ExternalDisplay.shared.occlusions
+    @State private var sound: OwlSoundMode = .inFrame
+    @State private var extendStay = true
+    @State private var clips: [OwlFilmClip] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("外接屏").metaStyle(.footnote).accessibilityAddTraits(.isHeader)
+            Picker("外接屏模式", selection: $mode) {
+                ForEach(OwlExternalMode.allCases, id: \.rawValue) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: mode) { ExternalDisplay.shared.mode = $0 }
+            ForEach(layers) { layer in
+                Toggle("外屏显示「\(layer.name)」", isOn: Binding(
+                    get: { ExternalDisplay.shared.layerShownOutside(layer.id) },
+                    set: { ExternalDisplay.shared.setLayerShownOutside($0, layerID: layer.id) }))
+                    .font(.subheadline)
+            }
+            HStack(spacing: Space.x2) {
+                Button("加遮挡") {
+                    occlusions.append(OwlOcclusion(rect: CGRect(x: 0.2, y: 0.35, width: 0.6, height: 0.2)))
+                    ExternalDisplay.shared.occlusions = occlusions
+                }.buttonStyle(.owlLuna(.secondary, compact: true))
+                Button(occlusions.allSatisfy(\.locked) && !occlusions.isEmpty ? "解除遮挡" : "锁定遮挡") {
+                    if occlusions.allSatisfy(\.locked) { occlusions = [] }
+                    else { occlusions = occlusions.map { var m = $0; m.locked = true; return m } }
+                    ExternalDisplay.shared.occlusions = occlusions
+                }.buttonStyle(.owlLuna(.secondary, compact: true))
+            }
+            Text("教师端半透明、外屏实心；换书写笔后自动锁定，可在遮挡后面书写。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+            Picker("声音输出", selection: $sound) {
+                ForEach(OwlSoundMode.allCases, id: \.rawValue) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented)
+            Toggle("时长不足延长停留", isOn: $extendStay).font(.subheadline)
+            let plan = OwlOutputPlan.plan(stays: [4], clips: clips, recordings: [],
+                                          sound: sound, extendStay: extendStay)
+            Text("输出总长 \(String(format: "%.1f", plan.totalSeconds)) 秒（\(plan.frames) 帧 @\(Int(plan.fps))fps，按输出时钟渲染）")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+            Button("加影片片段") {
+                clips.append(OwlFilmClip(fileName: "影片 \(clips.count + 1).mp4",
+                                         start: Double(clips.count * 5), duration: 5))
+            }.buttonStyle(.owlLuna(.secondary, compact: true))
+            ForEach($clips) { $clip in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(clip.fileName).font(.footnote).foregroundStyle(Color.ink)
+                    HStack(spacing: Space.x2) {
+                        Stepper("起点 \(Int(clip.start))s", value: $clip.start, in: 0...3600, step: 1)
+                        Stepper("时长 \(Int(clip.duration))s", value: $clip.duration, in: 1...3600, step: 1)
+                    }.font(.caption)
+                    HStack(spacing: Space.x2) {
+                        Toggle("循环", isOn: $clip.loops)
+                        Toggle("缺失用静帧", isOn: $clip.missingStillFrame)
+                    }.font(.caption)
+                    if clip.missing {
+                        Text("影片文件缺失：导出前将\(clip.missingStillFrame ? "用替代静帧" : "取消导出")。")
+                            .font(.caption).foregroundStyle(Color.red)
+                    }
+                }
+            }
+        }
+        .onAppear { layers = OwlLayers.layers(notebook: session.document.id) }
+        .accessibilityIdentifier("presenter.external")
     }
 }

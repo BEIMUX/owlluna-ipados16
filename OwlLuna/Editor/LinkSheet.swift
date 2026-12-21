@@ -7,7 +7,8 @@ struct LinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tab = Tab.pages
 
-    enum Tab: Hashable { case pages, notebooks, web }
+    enum Tab: Hashable { case pages, notebooks, web, bookmarks, dates }
+    @State private var backlink = true
 
     var body: some View {
         NavigationStack {
@@ -16,15 +17,24 @@ struct LinkSheet: View {
                 case .pages: LinkPagePicker(session: session, choose: choose)
                 case .notebooks: LinkNotebookPicker(current: session.document.id, choose: choose)
                 case .web: LinkAddressForm(choose: choose)
+                case .bookmarks: LinkBookmarkPicker(session: session, choose: choose)
+                case .dates: LinkDatePicker(session: session, choose: choose)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                OwlLunaSegmentedPicker("Link to", selection: $tab, options: [Tab.pages, .notebooks, .web]) { tab in
-                    switch tab {
-                    case .pages: Text("This Notebook")
-                    case .notebooks: Text("Another Notebook")
-                    case .web: Text("Web")
+                VStack(spacing: Space.x2) {
+                    OwlLunaSegmentedPicker("Link to", selection: $tab,
+                                           options: [Tab.pages, .bookmarks, .dates, .notebooks, .web]) { tab in
+                        switch tab {
+                        case .pages: Text("页面")
+                        case .bookmarks: Text("书签")
+                        case .dates: Text("日期")
+                        case .notebooks: Text("其他笔记本")
+                        case .web: Text("网址")
+                        }
                     }
+                    Toggle("同时创建双向回链", isOn: $backlink)
+                        .font(.subheadline).foregroundStyle(Color.ink)
                 }
                 .accessibilityIdentifier("link.tabs")
                 .padding(.horizontal, Space.x5)
@@ -43,6 +53,22 @@ struct LinkSheet: View {
     }
 
     private func choose(_ link: PageLink) {
+        // E07 backlink: a return link lands on the target page, and can
+        // be cancelled there from the Edit Menu E07 section.
+        if backlink, let targetID = link.target,
+           let target = session.document.pages.first(where: { $0.id == targetID }),
+           let origin = session.shownPage {
+            var back = PageItem(
+                content: .link(PageLink(target: origin.id, label: "回链")),
+                center: CGPoint(x: target.size.width - 110, y: 60),
+                size: CGSize(width: 140, height: 36))
+            back.owlIsBacklink = true
+            session.tagCurrentLayer(&back)
+            let placed = back
+            session.document.updateItems(onPage: targetID, actionName: "创建回链") {
+                $0.append(placed)
+            }
+        }
         pick(link)
         dismiss()
     }
@@ -298,5 +324,87 @@ private struct LinkAddressForm: View {
     private func add() {
         guard let url else { return }
         choose(PageLink(.web(url), label: label.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+}
+
+
+/// E07 bookmark targets.
+private struct LinkBookmarkPicker: View {
+    @ObservedObject var session: EditorSession
+    let choose: (PageLink) -> Void
+
+    var body: some View {
+        let bookmarked = Array(session.document.pages.enumerated()
+            .filter { $0.element.bookmark != nil })
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.x3) {
+                if bookmarked.isEmpty {
+                    Text("还没有书签页。先给页面加书签，再回来链接。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+                ForEach(bookmarked, id: \.element.id) { index, page in
+                    Button {
+                        choose(PageLink(target: page.id,
+                                        label: page.bookmarkTitle(number: index + 1)))
+                    } label: {
+                        HStack(spacing: Space.x3) {
+                            Image(systemName: "bookmark.fill").foregroundStyle(Color.accentColor)
+                            Text(page.bookmarkTitle(number: index + 1)).foregroundStyle(Color.ink)
+                            Spacer()
+                            Text("第 \(index + 1) 页").font(.caption)
+                                .foregroundStyle(Color.textSecondary)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(Space.x5)
+        }
+        .background(Color.desk)
+    }
+}
+
+/// E07 date targets: every candidate page for the day is listed.
+private struct LinkDatePicker: View {
+    @ObservedObject var session: EditorSession
+    let choose: (PageLink) -> Void
+    @State private var date = Date.now
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.x3) {
+                DatePicker("日期", selection: $date, displayedComponents: .date)
+                    .font(.subheadline).foregroundStyle(Color.ink)
+                let candidates = session.owlDateCandidates(date)
+                if candidates.isEmpty {
+                    Text("这一天没有候选页（日记页或正文含日期的页）。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                } else {
+                    Text("候选 \(candidates.count) 页，点一页作为目标：")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+                ForEach(candidates, id: \.page.id) { candidate in
+                    Button {
+                        choose(PageLink(
+                            target: candidate.page.id,
+                            label: date.formatted(.dateTime.month().day())))
+                    } label: {
+                        HStack(spacing: Space.x3) {
+                            Image(systemName: "calendar").foregroundStyle(Color.accentColor)
+                            Text(candidate.page.bookmarkTitle(number: candidate.index + 1))
+                                .foregroundStyle(Color.ink)
+                            Spacer()
+                            Text("第 \(candidate.index + 1) 页").font(.caption)
+                                .foregroundStyle(Color.textSecondary)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(Space.x5)
+        }
+        .background(Color.desk)
     }
 }

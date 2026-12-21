@@ -16,6 +16,8 @@ struct CloudFolder: Sendable, Hashable {
     var smartShelvesFile: URL { library.appending(path: "smart-shelves.json") }
     /// The pens in the tray, which every device shares.
     var pensFile: URL { url.appending(path: "pens.json") }
+    /// The symbol library (packs, sets, saved symbols), shared like pens (H04).
+    var symbolsFile: URL { url.appending(path: "symbols.json") }
     /// A random ID naming this synced copy, so a device can tell an erased or different copy from the one it knows.
     var copyFile: URL { url.appending(path: "copy-id") }
 

@@ -75,14 +75,15 @@ struct OwlVideoItemPairs {
 
     /// A single-item gesture edits the anchor and companion together. Moving
     /// either moves both; resizing/cropping/rotating the shot tracks its rotated
-    /// top-left bounds while keeping the time label at a readable, fixed size.
+    /// lower-left bounds (the chip hangs under that corner) while keeping the
+    /// time label at a readable, fixed size.
     func arranging(_ changed: PageItem, in items: [PageItem]) -> [PageItem] {
         guard let previous = items.first(where: { $0.id == changed.id }), previous != changed else { return [] }
         var result = [retargeted(changed)]
         guard let otherID = companion(of: changed.id), let original = items.first(where: { $0.id == otherID }) else { return result }
         var other = retargeted(original)
-        let was = chip(forScreenshot: changed.id) == nil ? previous.center : Self.upperLeft(previous)
-        let now = chip(forScreenshot: changed.id) == nil ? changed.center : Self.upperLeft(changed)
+        let was = chip(forScreenshot: changed.id) == nil ? previous.center : Self.lowerLeft(previous)
+        let now = chip(forScreenshot: changed.id) == nil ? changed.center : Self.lowerLeft(changed)
         other.center = CGPoint(x: other.center.x + now.x - was.x, y: other.center.y + now.y - was.y)
         result.append(other)
         return result
@@ -100,6 +101,14 @@ struct OwlVideoItemPairs {
 
     private static func isScreenshot(_ item: PageItem) -> Bool {
         item.source == markSource && item.assetFile != nil
+    }
+
+    /// Rotated bounds' lower-left corner: the anchor the time chip follows
+    /// when the screenshot is resized or cropped.
+    private static func lowerLeft(_ item: PageItem) -> CGPoint {
+        let c = abs(cos(item.rotation)), s = abs(sin(item.rotation))
+        return CGPoint(x: item.center.x - (item.size.width * c + item.size.height * s) / 2,
+                       y: item.center.y + (item.size.width * s + item.size.height * c) / 2)
     }
 
     private static func upperLeft(_ item: PageItem) -> CGPoint {

@@ -73,10 +73,16 @@ struct PenOptions: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            PenRoll(kind: Binding(get: { ink }, set: { kind in
-                toolbox.changePen(id) { $0.ink = kind.rawValue; $0.width = Double(kind.defaultWidth) }
+            // The eight kinds (C01), each remembering its own parameters;
+            // the sample line under them previews the kind and drags
+            // sideways to set the width, long-press changes kind.
+            OwlPenKindRoll(kind: Binding(get: { pen.shownKind }, set: { kind in
+                toolbox.changePen(id) { $0.switchKind(to: kind) }
             }), ink: solid, paper: paper, night: night)
                 .accessibilityIdentifier("editor.tools.pen.kind")
+            OwlPenSampleBar(pen: pen, ink: colour, paper: paper,
+                            setWidth: { width in toolbox.changePen(id) { $0.width = width } },
+                            switchKind: { kind in toolbox.changePen(id) { $0.switchKind(to: kind) } })
             // The pen's own colours as a plain grid of tiles, with a custom
             // colour entry under it — not the full palette manager, which
             // lives on the tray's 笔颜色 shortcut.
@@ -87,9 +93,10 @@ struct PenOptions: View {
                      input: (pen.width, ToolPreset.widths(of: ink), false, { width in
                          toolbox.changePen(id) { $0.width = width }
                      }))
-            if pen.width <= ToolPreset.minimumWidth(of: ink) + 0.000_001 {
-                Text("已是最细（\(ToolPreset.leastWidth.formatted(.number.precision(.fractionLength(0...2))))）。")
+            if pen.isHairline {
+                Text("发丝线：存为 0，屏幕至少一个物理像素，导出按 0.15 pt。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if pen.width < Double(ink.validWidthRange.lowerBound) {
                 Text("比系统最细还细：书写时即按设定的粗细连续成线，松手后保持同一粗细。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
@@ -102,7 +109,17 @@ struct PenOptions: View {
                      identifier: "editor.tools.pen.opacity", input: (pen.opacity * 100, faintest * 100...100, true, { percent in
                          toolbox.changePen(id) { $0.opacity = percent / 100 }
                      }))
+            if pen.opacity <= 0 {
+                Text("不透明度 0%：完全透明，笔迹仍在页面上，可用套索或对象列表找回。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if ink == .marker { evenColour }
+            if let session, session.inkLook != nil { selectedInkStyle(pen, session: session) }
+            Divider()
+            OwlTripleTapSettings()
+            Divider()
+            OwlRulerSettings(toolbox: toolbox)
             place(pen)
         }
         .padding(Space.x4)
@@ -137,10 +154,15 @@ struct PenOptions: View {
             HStack(spacing: Space.x2) {
                 if let session {
                     Button {
-                        session.armEyedropper { tint in
+                        closePanel?()
+                        let apply = { (tint: UInt32) in
                             toolbox.changePen(id) { $0.setTint(tint) }
                         }
-                        closePanel?()
+                        // Drag crosshair + loupe + numbers, release to
+                        // apply (C03); tap sampling stays as the fallback.
+                        if !OwlEyedropper.arm(apply: apply) {
+                            session.armEyedropper(apply: apply)
+                        }
                     } label: {
                         Label("取色", systemImage: "eyedropper")
                             .frame(minHeight: 36).padding(.horizontal, Space.x2)
@@ -171,6 +193,55 @@ struct PenOptions: View {
                     toolbox.changePen(id) { $0.setTint(ToolPreset.bytes(of: colour) | 0xFF) }
                 }
             }
+        }
+    }
+
+    /// 应用给所选 / 取所选样式 (C01/D04): only open while ink is caught.
+    /// A mixed attribute shows a short dash （短横线） instead of a value.
+    private func selectedInkStyle(_ pen: ToolPreset, session: EditorSession) -> some View {
+        let look = session.inkLook
+        let mixedColour = (look?.tints.count ?? 0) > 1
+        let mixedWidth = look.map { $0.widths.upperBound - $0.widths.lowerBound > 0.05 } ?? false
+        return VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: Space.x2) {
+                Text("所选笔迹").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Text("颜色 \(mixedColour ? "—" : look?.tints.first.map { OwlPenPaletteSelection.hex($0) } ?? "—")")
+                    .font(.caption.monospaced()).foregroundStyle(Color.textSecondary)
+                Text("线宽 \(mixedWidth ? "—" : look.map { String(format: "%.2f", $0.widths.lowerBound) } ?? "—")")
+                    .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: Space.x2) {
+                Button {
+                    session.canvas?.tintInkSelection(pen.tint)
+                    session.canvas?.tryInkLine(.width(pen.exportWidth))
+                    session.canvas?.settleInkLine()
+                } label: {
+                    Label("应用给所选", systemImage: "paintbrush")
+                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .background(Color.well, in: RoundedRectangle.plate)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.tools.pen.applyToSelected")
+                Button {
+                    guard let look, let tint = look.tints.first else { return }
+                    let width = (look.widths.lowerBound + look.widths.upperBound) / 2
+                    toolbox.changePen(id) {
+                        $0.setTint(tint)
+                        $0.width = min(max(width, 0), ToolPreset.greatestWidth)
+                    }
+                } label: {
+                    Label("取所选样式", systemImage: "eyedropper")
+                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .background(Color.well, in: RoundedRectangle.plate)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.tools.pen.takeSelectedStyle")
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline)
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
         }
     }
 
@@ -340,12 +411,68 @@ struct EraserOptions: View {
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("压感调节宽度").foregroundStyle(Color.ink)
-                        Text("支持压感的 Apple Pencil 从 0.1 到上方设定的最大宽度；手指和不支持压感的笔使用系统固定宽度。")
+                        Text("直径 = 最小 +（最大 − 最小）× 压力^γ。手指和不支持压感的笔可开下面的速度模式。")
                             .font(.footnote).foregroundStyle(Color.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .toggleStyle(.owlLuna)
                 .accessibilityIdentifier("editor.tools.eraser.pressure")
+            }
+            if eraser.kind == .part, eraser.usesPressure {
+                // Min/max as a pair, and the curve exponent (C06).
+                HStack(spacing: Space.x2) {
+                    OwlEraserNumber(title: "最小直径", value: eraser.minimumWidth, range: 0.1...160) { value in
+                        var changed = eraser
+                        changed.minimumWidth = min(value, changed.width)
+                        toolbox.setEraser(changed)
+                    }
+                    OwlEraserNumber(title: "最大直径", value: eraser.width, range: 0.1...240) { value in
+                        var changed = eraser
+                        changed.width = max(value, changed.minimumWidth)
+                        toolbox.setEraser(changed)
+                    }
+                    OwlEraserNumber(title: "曲线 γ", value: eraser.gamma, range: 0.2...4) { value in
+                        var changed = eraser
+                        changed.gamma = value
+                        toolbox.setEraser(changed)
+                    }
+                }
+                Text("压力 0 / 50% / 100% 时直径 \(diameterText(eraser, 0)) / \(diameterText(eraser, 0.5)) / \(diameterText(eraser, 1)) pt。")
+                    .font(.footnote.monospacedDigit()).foregroundStyle(Color.textSecondary)
+                Toggle(isOn: Binding(get: { eraser.speedMode }, set: { on in
+                    var changed = eraser
+                    changed.speedMode = on
+                    if on { changed.usesPressure = true }
+                    toolbox.setEraser(changed)
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("速度模式（无压感时）").foregroundStyle(Color.ink)
+                        Text("手指或无压感的笔扫得越快擦得越宽，停住时是最小直径。")
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.owlLuna)
+                .accessibilityIdentifier("editor.tools.eraser.speed")
+                Toggle(isOn: Binding(get: { eraser.onlyCurrentLayer }, set: { on in
+                    var changed = eraser
+                    changed.onlyCurrentLayer = on
+                    toolbox.setEraser(changed)
+                })) {
+                    Text("仅擦当前层").foregroundStyle(Color.ink)
+                }
+                .toggleStyle(.owlLuna)
+                .accessibilityIdentifier("editor.tools.eraser.currentLayer")
+                Toggle(isOn: Binding(get: { eraser.returnToPen }, set: { on in
+                    var changed = eraser
+                    changed.returnToPen = on
+                    toolbox.setEraser(changed)
+                })) {
+                    Text("抬笔回到上支笔").foregroundStyle(Color.ink)
+                }
+                .toggleStyle(.owlLuna)
+                .accessibilityIdentifier("editor.tools.eraser.returnToPen")
             }
             Toggle(isOn: Binding(get: { eraser.highlighterOnly }, set: { only in
                 var changed = eraser
@@ -578,5 +705,65 @@ private struct WidthBar: View {
             path.closeSubpath()
             return path
         }
+    }
+}
+
+
+private func diameterText(_ eraser: Eraser, _ pressure: Double) -> String {
+    eraser.diameter(pressure: pressure).formatted(.number.precision(.fractionLength(0...1)))
+}
+
+/// One eraser number: tap, type, confirm; out of range is refused with
+/// the range shown and the old value kept.
+private struct OwlEraserNumber: View {
+    let title: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let apply: (Double) -> Void
+    @State private var draft = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(Color.ink)
+            TextField(formatted(value), text: $draft)
+                .keyboardType(.numbersAndPunctuation)
+                .submitLabel(.done)
+                .focused($focused)
+                .onSubmit { commit() }
+                .multilineTextAlignment(.trailing)
+                .font(.subheadline.monospacedDigit())
+                .frame(minHeight: 40)
+                .padding(.horizontal, Space.x2)
+                .background(Color.well, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(invalid ? Color.red : Color.hairline, lineWidth: 1) }
+                .accessibilityLabel(Text(title))
+            if invalid {
+                Text("\(formatted(range.lowerBound))–\(formatted(range.upperBound))")
+                    .font(.caption2).foregroundStyle(.red)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onAppear { draft = formatted(value) }
+        .legacyOnChange(of: value) { _, value in if !focused { draft = formatted(value) } }
+        .legacyOnChange(of: focused) { _, isFocused in
+            draft = isFocused ? "" : formatted(value)
+            invalid = false
+        }
+    }
+
+    private func formatted(_ value: Double) -> String {
+        value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
+    }
+
+    private func commit() {
+        guard let entered = Double(draft.trimmingCharacters(in: .whitespaces)),
+              range.contains(entered) else {
+            invalid = true
+            return
+        }
+        apply(entered)
+        focused = false
     }
 }

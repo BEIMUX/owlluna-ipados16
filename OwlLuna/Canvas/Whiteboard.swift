@@ -76,7 +76,9 @@ extension NotebookPage {
         return page
     }
 
-    var isBoard: Bool { extra["board"]?.boolValue ?? false }
+    /// 白板页：自建白板（board）与导入的网格白板（owlGridBoard，B03）
+    /// 走同一套 solo 打开/内容定位/卡片呈现。
+    var isBoard: Bool { (extra["board"]?.boolValue ?? false) || (extra["owlGridBoard"]?.boolValue ?? false) }
 
     /// Where on its board a piece was cut from. Never saved: only pieces made for drawing carry it.
     var cut: CGPoint? {

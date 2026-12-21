@@ -4,6 +4,8 @@ import AVFoundation
 import PhotosUI
 import PencilKit
 import UniformTypeIdentifiers
+import CoreLocation
+import MapKit
 
 struct EditorView: View {
     @ObservedObject var document: NotebookDocument
@@ -238,6 +240,36 @@ fileprivate struct EditorContent: View {
     @ScaledMetric(relativeTo: .body) private var findWidth: CGFloat = 260
     @ScaledMetric(relativeTo: .body) private var compactFindWidth: CGFloat = 190
     @StateObject private var bar = BarWidths()
+    /// A03 snap-slot previews while a bar is being dragged, one per tray.
+    @State private var traySnap = OwlSnapHysteresis()
+    @State private var collectionSnap = OwlSnapHysteresis()
+    @State private var traySnapCentre = CGPoint.zero
+    @State private var collectionSnapCentre = CGPoint.zero
+    /// Set when the app leaves the foreground mid-drag (A03): the landing
+    /// is cancelled and the bar returns to its last committed place.
+    @State private var dragCancelled = false
+    @Environment(\.scenePhase) private var scenePhase
+    /// The keyboard's frame in window coordinates, for collection
+    /// avoidance (A06); nil while no keyboard is up.
+    @State private var keyboardFrame: CGRect?
+    @State private var showingProperties = false
+    /// F: the media insert panel, camera-denied card, triple-tap settings.
+    @State private var showingMediaInsert = false
+    @State private var showingCameraDenied = false
+    @State private var showingTripleSettings = false
+    /// F: where a scan should land, frozen when scanning starts.
+    @State private var scanTarget: (pageID: UUID, point: CGPoint?)?
+    /// F: several time anchors on one object, for the chooser.
+    @State private var anchorChoices: [OwlNotebookVideo.TimeAnchor] = []
+    @State private var showingAnchorChoices = false
+    /// J: every shortcut/menu command passes canExecute first.
+    @State private var commandRouter = OwlCommandRouter()
+    /// A06 焦点回触发钮： which chrome button a closing panel returns to.
+    private enum ChromeFocus: Hashable { case layers, more, add, bookmarks }
+    @FocusState private var chromeFocus: ChromeFocus?
+    @State private var readOnlyNotice: String?
+    @State private var userReadOnlyTick = 0
+    @State private var restoredTabState = false
     @ObservedObject private var legacyExternalDisplay = ExternalDisplay.shared
 
     init(session: EditorSession, isCovered: Bool, width: CGFloat?, close: @escaping () -> Void) {
@@ -268,7 +300,8 @@ fileprivate struct EditorContent: View {
     }
 
     /// A pane beside another notebook has about half a window: its bar keeps the essentials and the rest move into More.
-    private var isNarrow: Bool { paneWidth < EditorPanes.narrowWidth }
+    private var widthTier: OwlWidthTier { OwlWidthTier(width: paneWidth) }
+    private var isNarrow: Bool { widthTier.isCompact }
     /// Bold, Italic and Underline stand in a text box's bar only where the bar still clears the page ribbons.
     private var textBarIsRoomy: Bool {
         !(isCompact || dynamicTypeSize.isAccessibilitySize) && paneWidth >= (dynamicTypeSize > .large ? 820 : 760)
@@ -304,15 +337,65 @@ fileprivate struct EditorContent: View {
     var body: some View {
         // The layout is a 20 KB value and every modifier below would copy it onto the stack, more than an iPad's main thread has.
         owlVideoSheets(studySheets(sheets(AnyView(layout))))
+            .onAppear {
+                // Each tab returns with its own tool, layer and
+                // selection (A01), not the previous tab's.
+                if !restoredTabState {
+                    restoredTabState = true
+                    OwlTabStates.restore(session: session)
+                }
+            }
+            .onDisappear { OwlTabStates.capture(session: session) }
+            .legacyOnChange(of: scenePhase) { _, phase in
+                if phase != .active, trayDrag != .zero || collectionTrayDrag != .zero {
+                    dragCancelled = true
+                    traySnap.reset()
+                    collectionSnap.reset()
+                }
+                if phase == .active { dragCancelled = false }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                    keyboardFrame = frame.height > 0 && frame.minY < UIScreen.main.bounds.height ? frame : nil
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardFrame = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .owlUserReadOnlyDidChange)) { _ in
+                userReadOnlyTick += 1
+                if !OwlUserReadOnly.isOn(document.id) { readOnlyNotice = nil }
+            }
+            // C02: triple-tap 开设置 presents Settings from the editor.
+            .onReceive(NotificationCenter.default.publisher(for: OwlTripleTap.openSettingsNote)) { _ in
+                showingTripleSettings = true
+            }
+            .sheet(isPresented: $showingTripleSettings) {
+                NavigationStack { OwlLunaSettingsView() }
+                    .presentationBackground(Color.surface)
+                    .appModels()
+            }
+            // D06 键盘集合折叠： keyboard up + collection tray out folds
+            // the collection (its group selection is kept for recall).
+            .legacyOnChange(of: keyboardFrame) { _, frame in
+                if frame != nil { foldCollectionForKeyboard() }
+            }
+            .legacyOnChange(of: session.isEditingText) { _, editing in
+                if editing { foldCollectionForKeyboard() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: OwlCollectionCoordination.foldNote)) { _ in
+                collectionTrayShown = false
+            }
     }
 
     private var layout: some View {
-        NavigationStack {
+        let _ = userReadOnlyTick
+        return NavigationStack {
             GeometryReader { paneGeometry in
                 VStack(spacing: 0) {
                     if hasTopTrayRow {
                         Color.board
-                            .frame(height: ToolTray.height)
+                            .frame(height: max(ToolTray.height, traySize.height))
                             .overlay(alignment: .topLeading) {
                                 primaryTray(in: paneGeometry)
                             }
@@ -322,7 +405,42 @@ fileprivate struct EditorContent: View {
                     }
                     HStack(spacing: 0) {
                         if side == .leading { AnyView(sidePanels) }
-                        pageStack.onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { typingPageFrame = $0 }
+                        pageStack
+                            .overlay {
+                                if OwlUserReadOnly.isOn(document.id) {
+                                    OwlReadOnlyPencilBlocker {
+                                        readOnlyNotice = OwlUserReadOnly.reason(title: document.title)
+                                    }
+                                }
+                            }
+                            .overlay(alignment: .top) {
+                                if OwlUserReadOnly.isOn(document.id) {
+                                    Label(readOnlyNotice ?? "只读中：在文档属性里关掉只读后可编辑",
+                                          systemImage: "lock.doc")
+                                        .font(.callout.weight(.semibold))
+                                        .padding(.horizontal, Space.x3).padding(.vertical, Space.x2)
+                                        .floatingBar()
+                                        .padding(.top, Space.x2 + collectionTopExtra)
+                                        .accessibilityIdentifier("editor.readOnly.banner")
+                                }
+                            }
+                            .overlay(alignment: .top) {
+                                if let skipped = session.shownPage?.extra["owlSkippedPDFPages"]?.arrayValue,
+                                   !skipped.isEmpty {
+                                    let numbers = skipped.compactMap { value -> Int? in
+                                        if case .number(let number) = value { return Int(number) }
+                                        return nil
+                                    }
+                                    Label("导入时跳过损坏页：第 \(numbers.map(String.init).joined(separator: "、")) 页，其余页已正常导入",
+                                          systemImage: "exclamationmark.triangle")
+                                        .font(.callout.weight(.semibold))
+                                        .padding(.horizontal, Space.x3).padding(.vertical, Space.x2)
+                                        .floatingBar()
+                                        .padding(.top, Space.x2 + collectionTopExtra + (OwlUserReadOnly.isOn(document.id) ? 44 : 0))
+                                        .accessibilityIdentifier("editor.skippedPages.banner")
+                                }
+                            }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { typingPageFrame = $0 }
                         if side == .trailing { AnyView(sidePanels) }
                     }
                 }
@@ -574,10 +692,51 @@ fileprivate struct EditorContent: View {
                     .padding(.top, Space.x2 + collectionTopExtra)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if session.mode == .writing {
+                    VStack(alignment: .leading, spacing: Space.x2) {
+                        OwlOffPaperIndicator(session: session)
+                        HStack(spacing: Space.x2) {
+                            Button { session.backToPaper() } label: {
+                                Label("回到纸面", systemImage: "arrow.uturn.backward.circle")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .accessibilityIdentifier("editor.backToPaper")
+                            if session.selection != nil {
+                                Button { _ = session.moveSelectionToAdjacentPage(forward: false) } label: {
+                                    Label("移到上一页", systemImage: "arrow.left.doc")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                Button { _ = session.moveSelectionToAdjacentPage(forward: true) } label: {
+                                    Label("移到下一页", systemImage: "arrow.right.doc")
+                                        .font(.caption.weight(.semibold))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, Space.x3).padding(.vertical, Space.x2)
+                        .background(Color.board.opacity(0.92), in: Capsule())
+                        .overlay { Capsule().strokeBorder(Color.hairline) }
+                    }
+                    .padding(.leading, Space.x3)
+                    .padding(.bottom, (offersTrays && trayEdge == "bottom" ? ToolTray.height : 0) + Space.x3)
+                }
+            }
             .overlay(alignment: .top) { owlPanelAnchor }
             .overlay(alignment: .top) { layersPanelAnchor }
             .overlay(alignment: .top) { owlFavoritesOverlay }
             .overlay(alignment: .top) { owlNoticeOverlay }
+            .overlay(alignment: .bottom) { recordingFloatBar }
+            .confirmationDialog("播放此处", isPresented: $showingAnchorChoices,
+                                titleVisibility: .visible) {
+                ForEach(Array(anchorChoices.enumerated()), id: \.offset) { _, anchor in
+                    Button("\(anchor.milliseconds / 60000):\(String(format: "%02d", anchor.milliseconds / 1000 % 60))（\(anchor.origin)）") {
+                        _ = owlVideos.playAnchor(anchor, document: document)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            }
             .legacyOnChange(of: session.owlPanelRequest) { old, request in
                 // A fresh request anchors to the button just touched; a
                 // sub-panel swapped in from inside keeps that anchor.
@@ -586,12 +745,27 @@ fileprivate struct EditorContent: View {
             }
             .legacyOnChange(of: showingLayerSheet) { _, shown in
                 if shown { panelTriggerFrame = PanelTrigger.frame }
+                else { chromeFocus = .layers }
+            }
+            .legacyOnChange(of: showingLayers) { _, shown in
+                // J 侧栈互斥： layers / symbols / bookmarks, one at a time.
+                if shown {
+                    showingViewBookmarks = false
+                    if session.owlPanelRequest == .symbols { session.owlPanelRequest = nil }
+                } else { chromeFocus = .layers }
+            }
+            .legacyOnChange(of: session.owlPanelRequest) { _, request in
+                if request == nil { chromeFocus = .more }
             }
             .legacyOnChange(of: showingRecordingsSheet) { _, shown in
                 if shown { panelTriggerFrame = PanelTrigger.frame }
             }
             .legacyOnChange(of: showingViewBookmarks) { _, shown in
-                if shown { panelTriggerFrame = PanelTrigger.frame }
+                if shown {
+                    panelTriggerFrame = PanelTrigger.frame
+                    showingLayers = false
+                    if session.owlPanelRequest == .symbols { session.owlPanelRequest = nil }
+                } else { chromeFocus = .bookmarks }
             }
             .legacyOnChange(of: showingOwlVideos) { _, shown in
                 if shown { panelTriggerFrame = PanelTrigger.frame }
@@ -619,8 +793,87 @@ fileprivate struct EditorContent: View {
         }
     }
 
+    /// F 录音浮条： while recording, pause/resume and 标记 stay one tap
+    /// away above the tray.
+    @ViewBuilder private var recordingFloatBar: some View {
+        if session.recorder.isRecording {
+            HStack(spacing: Space.x3) {
+                Circle().fill(Color.red).frame(width: 10, height: 10)
+                    .opacity(session.recorder.recordingPaused ? 0.35 : 1)
+                Text(session.recorder.recordingPaused ? "录音已暂停" : "录音中")
+                    .font(.caption.weight(.semibold))
+                Button {
+                    if session.recorder.recordingPaused { session.recorder.resumeRecording() }
+                    else { session.recorder.pauseRecording() }
+                } label: {
+                    Label(session.recorder.recordingPaused ? "继续" : "暂停",
+                          systemImage: session.recorder.recordingPaused ? "play.fill" : "pause.fill")
+                        .font(.caption.weight(.semibold))
+                }
+                Button { session.recorder.addRecordingMark() } label: {
+                    Label("标记\(session.recorder.recordingMarks.isEmpty ? "" : "（\(session.recorder.recordingMarks.count)）")",
+                          systemImage: "bookmark.fill")
+                        .font(.caption.weight(.semibold))
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, Space.x3).padding(.vertical, Space.x2)
+            .background(Color.board.opacity(0.94), in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.hairline) }
+            .padding(.bottom, (offersTrays && trayEdge == "bottom" ? ToolTray.height : 0) + Space.x3)
+        }
+    }
+
+    private func foldCollectionForKeyboard() {
+        guard collectionTrayShown else { return }
+        let decision = OwlCollectionCoordination.resolve(
+            collectionFrame: typingObstacles[.collection] ?? CGRect(x: 0, y: 0, width: 10, height: 10),
+            formatFrame: typingObstacles[.penTray] ?? CGRect(x: 0, y: 0, width: 10, height: 10),
+            keyboardTop: keyboardFrame?.minY)
+        if decision.foldCollection {
+            NotificationCenter.default.post(name: OwlCollectionCoordination.foldNote, object: nil)
+        }
+    }
+
+    /// J 命令路由： the context canExecute judges against, filled fresh
+    /// at each dispatch from the live editor state.
+    private var commandContext: OwlCommandContext {
+        OwlCommandContext(
+            isReadOnly: document.isReadOnly,
+            selectionCount: (session.selection == nil ? 0 : 1)
+                + session.inkSelectionCount + session.lassoObjectCount,
+            activeLayerWritable: OwlLayers.currentIsWritable(notebook: document.id),
+            activeLayerName: OwlLayers.currentLayer(notebook: document.id)?.name ?? "",
+            canUndo: session.canUndo, canRedo: session.canRedo,
+            clipboardHasContent: UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages,
+            mediaCapabilities: owlVideos.capabilities,
+            isOnline: true)
+    }
+
+    private func commandID(for extra: ToolExtra) -> OwlCommandID? {
+        switch extra {
+        case .picture: .insertImage
+        case .text: .text
+        case .video: .video
+        case .layers: .layers
+        case .penCollections: .penCollections
+        case .table: .insertTable
+        case .symbols: .insertSymbol
+        case .zoomWindow: .zoomWindow
+        case .sticker, .link, .penColor, .tape, .ruler, .typing, .shapes: nil
+        }
+    }
+
     /// A shortcut in the tool tray: the same things the Add and More menus do.
+    /// J: routed through OwlCommandRouter.canExecute first; a disabled
+    /// command says why instead of silently doing nothing.
     private func use(_ extra: ToolExtra) {
+        if let id = commandID(for: extra),
+           let reason = commandRouter.disabledReason(id, context: commandContext) {
+            session.owlNotice(reason)
+            return
+        }
         switch extra {
         case .picture:
             photoBecomesPage = false
@@ -678,6 +931,12 @@ fileprivate struct EditorContent: View {
             PageNavigator(session: session)
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
+        }
+        .sheet(isPresented: $showingProperties) {
+            OwlDocumentPropertiesView(document: document, session: session)
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: Binding(get: { showingBoardGuide && !showsBoardMenu }, set: { showingBoardGuide = $0 })) {
             WhiteboardGuide(layout: guideLayout).presentationBackground(Color.surface)
@@ -999,7 +1258,7 @@ fileprivate struct EditorContent: View {
     // MARK: Pen tray placement
 
     private var offersTrays: Bool {
-        session.showsToolTray && !isCovered && !owlVideos.fullscreen &&
+        session.showsToolTray && !isCovered && !owlVideos.fullscreen && !OwlUserReadOnly.isOn(document.id) &&
         session.mode != .presenting && session.mode != .replaying
     }
 
@@ -1035,8 +1294,38 @@ fileprivate struct EditorContent: View {
 
     @ViewBuilder private func floatingTrays(in geo: GeometryProxy) -> some View {
         if offersTrays {
+            // A03: the landing slot, flush to its edge, while the
+            // 16/30 hysteresis holds the preview.
+            if trayDrag != .zero, let edge = traySnap.preview {
+                OwlSnapSlotPreview(edge: edge, along: snapAlong(edge: edge, centre: traySnapCentre, in: geo),
+                                   bar: traySize, room: geo.size)
+            }
+            if collectionTrayDrag != .zero, let edge = collectionSnap.preview {
+                OwlSnapSlotPreview(edge: edge, along: snapAlong(edge: edge, centre: collectionSnapCentre, in: geo),
+                                   bar: collectionTraySize, room: geo.size)
+            }
             if !inStrip, !hasTopTrayRow { primaryTray(in: geo) }
             if collectionTrayShown { collectionTray(in: geo) }
+        }
+    }
+
+    private func snapAlong(edge: OwlTrayPlacement.Edge, centre: CGPoint, in geo: GeometryProxy) -> Double {
+        Double(edge.horizontal ? centre.x - geo.size.width / 2 : centre.y - geo.size.height / 2)
+    }
+
+    /// Feeds a live drag into the hysteresis; called as the tray moves.
+    private func noteDrag(collection: Bool, centre: CGPoint, room: CGSize, bar: CGSize) {
+        let gaps = OwlSnapHysteresis.gaps(centre: centre, room: room, bar: bar)
+        if collection {
+            collectionSnapCentre = centre
+            var snap = collectionSnap
+            _ = snap.update(gaps: gaps)
+            if snap != collectionSnap { collectionSnap = snap }
+        } else {
+            traySnapCentre = centre
+            var snap = traySnap
+            _ = snap.update(gaps: gaps)
+            if snap != traySnap { traySnap = snap }
         }
     }
 
@@ -1067,13 +1356,22 @@ fileprivate struct EditorContent: View {
                 if typingObstacles[.penTray] != $0 { typingObstacles[.penTray] = $0 }
             }
             .position(centre)
+            .legacyOnChange(of: trayDrag) { _, drag in
+                if drag == .zero { traySnap.reset() }
+                else { noteDrag(collection: false, centre: centre, room: geo.size, bar: traySize) }
+            }
     }
 
     private func collectionTray(in geo: GeometryProxy) -> some View {
         let edge = OwlTrayPlacement.Edge(rawValue: collectionTrayEdge)
         let vertical = edge == .leading || edge == .trailing
+        // A02: docked to the top with no pen-tray row above it, the
+        // collection stands flush under the tab row — seam 0 pt. The
+        // inner lane (one tray height in) applies only when it shares
+        // the pen tray's own edge.
+        let sharesEdge = collectionTrayInnerLane && edge?.rawValue == trayEdge
         let inset = (edge == .bottom ? session.zoomPanelLift : 0) +
-            (hasTopTrayRow && edge == .top ? ToolTray.height : collectionTrayInnerLane ? ToolTray.height : 0)
+            (hasTopTrayRow && edge == .top ? ToolTray.height : sharesEdge ? ToolTray.height : 0)
         let resting = edge.map {
             OwlTrayPlacement.centre(edge: $0, along: collectionTrayAlong, room: geo.size, bar: collectionTraySize, inset: inset)
         } ?? OwlTrayPlacement.floatingCentre(x: collectionTrayFloatX, y: collectionTrayFloatY,
@@ -1082,7 +1380,17 @@ fileprivate struct EditorContent: View {
         let bounded = OwlTrayPlacement.bounded(moved, room: geo.size, bar: collectionTraySize)
         let topOfContent = hasTopTrayRow ? ToolTray.height : 0
         let half = min(geo.size.height / 2, collectionTraySize.height / 2)
-        let centre = CGPoint(x: bounded.x, y: min(max(bounded.y, topOfContent + half), geo.size.height - half))
+        var centre = CGPoint(x: bounded.x, y: min(max(bounded.y, topOfContent + half), geo.size.height - half))
+        // A06: the keyboard moves the collection, not the input panel —
+        // only the intersecting part is avoided, and the bar returns to
+        // its committed place when the keyboard goes away.
+        if collectionTrayDrag == .zero, let keyboardFrame {
+            let origin = geo.frame(in: .global).origin
+            let barFrame = CGRect(x: origin.x + centre.x - collectionTraySize.width / 2,
+                                  y: origin.y + centre.y - collectionTraySize.height / 2,
+                                  width: collectionTraySize.width, height: collectionTraySize.height)
+            centre.y -= OwlKeyboardAvoidance.lift(bar: barFrame, keyboard: keyboardFrame)
+        }
         return CollectionToolTray(session: session, vertical: vertical, dockEdge: edge?.rawValue,
                                   room: vertical ? geo.size.height - topOfContent : geo.size.width,
                                   dockGesture: trayDockGesture(in: geo, from: resting, drag: $collectionTrayDrag, isCollection: true))
@@ -1093,6 +1401,10 @@ fileprivate struct EditorContent: View {
                 if typingObstacles[.collection] != $0 { typingObstacles[.collection] = $0 }
             }
             .position(centre)
+            .legacyOnChange(of: collectionTrayDrag) { _, drag in
+                if drag == .zero { collectionSnap.reset() }
+                else { noteDrag(collection: true, centre: centre, room: geo.size, bar: collectionTraySize) }
+            }
     }
 
     private func toggleCollectionTray() {
@@ -1101,7 +1413,7 @@ fileprivate struct EditorContent: View {
             collectionTrayAlong = trayAlong
             collectionTrayFloatX = trayFloatX
             collectionTrayFloatY = min(0.92, trayFloatY + 0.12)
-            collectionTrayInnerLane = !inStrip
+            collectionTrayInnerLane = !inStrip && collectionTrayEdge == trayEdge
         }
         collectionTrayShown.toggle()
     }
@@ -1119,6 +1431,8 @@ fileprivate struct EditorContent: View {
     private func trayDockGesture(in geo: GeometryProxy, from centre: CGPoint,
                                  drag: GestureState<CGSize>, isCollection: Bool) -> ToolTray.DockGesture {
         OwlBarDock.gesture(drag: drag) { value in
+            // 切后台取消 (A03): restore the last committed position.
+            if dragCancelled { dragCancelled = false; return }
             let frame = geo.frame(in: .global)
             let finger = CGPoint(x: value.location.x - frame.minX, y: value.location.y - frame.minY)
             let moved = CGPoint(x: centre.x + value.translation.width, y: centre.y + value.translation.height)
@@ -1205,10 +1519,21 @@ fileprivate struct EditorContent: View {
             // Freeze the media time in the tap itself (native player),
             // before any async work can drift it (F06/F07).
             onMark: {
-                let frozen = owlVideos.playback.immediateTime()
-                document.perform { await owlVideos.mark(session, capture: false, frozen: frozen) }
+                // J05: no read-time capability -> manual time, labelled.
+                if owlVideos.capabilities.contains(.readTime) {
+                    let frozen = owlVideos.playback.immediateTime()
+                    document.perform { await owlVideos.mark(session, capture: false, frozen: frozen) }
+                } else {
+                    session.owlNotice(owlVideos.capabilities.disabledReason(for: .readTime))
+                    owlVideos.requestManualTime(session)
+                }
             },
             onCapture: {
+                // J09: never save a black frame; say so and keep the time.
+                guard owlVideos.capabilities.contains(.capture) else {
+                    session.owlNotice(owlVideos.capabilities.disabledReason(for: .capture))
+                    return
+                }
                 let frozen = owlVideos.playback.immediateTime()
                 document.perform { await owlVideos.mark(session, capture: true, frozen: frozen) }
             },
@@ -1258,7 +1583,11 @@ fileprivate struct EditorContent: View {
                     onToggleFavorite: { owlVideos.toggleFavorite($0, document: document) },
                     onRename: { owlVideos.rename($0, to: $1, document: document) },
                     onDeleteSource: { owlVideos.deleteSource($0, document: document) },
-                    onDeleteBookmark: { owlVideos.deleteBookmark($0, document: document) }
+                    onDeleteBookmark: { owlVideos.deleteBookmark($0, document: document) },
+                    onUpdateWebCard: { source, title, note, manual in
+                        owlVideos.updateWebCard(source, title: title, note: note,
+                                                manualText: manual, document: document)
+                    }
                 )
         }
         .frame(idealWidth: 400, maxWidth: 460, idealHeight: 420, maxHeight: 525)
@@ -1285,17 +1614,17 @@ fileprivate struct EditorContent: View {
                 case .failure(let error): owlVideos.issue = error.localizedDescription
                 }
             }
-            .alert("添加视频链接", isPresented: $addingOwlVideoLink) {
+            .owlClampedAlert("添加视频链接", isPresented: $addingOwlVideoLink,
+                             message: "粘贴 B 站视频页、b23.tv 短链接、av 号链接或 YouTube 链接，分集会自动识别。") {
                 TextField("B 站 / YouTube 链接（b23.tv 短链接也可以）", text: $owlVideoLinkText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled().keyboardType(.URL)
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) { addingOwlVideoLink = false }
                 Button("打开") {
+                    addingOwlVideoLink = false
                     let text = owlVideoLinkText
                     document.perform { await owlVideos.addLink(text, document: document) }
                 }
-            } message: {
-                Text("粘贴 B 站视频页、b23.tv 短链接、av 号链接或 YouTube 链接，分集会自动识别。")
             }
             .alert("手工输入时间点", isPresented: $owlVideos.manualTimePrompt) {
                 TextField("例如 03:21.800", text: $owlManualTimeText)
@@ -1616,14 +1945,21 @@ fileprivate struct EditorContent: View {
             .boardBackground()
         }
         ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44).environment(\.panelTopInset, dockedChromeBottom)) }
+        if session.isEditingText {
+            // D05 顶栏唯一完成键 (the strip carries none).
+            ToolbarItem(placement: .navigationBarTrailing) {
+                OwlTextTopDone(session: session)
+            }
+            .boardBackground()
+        }
         if isNarrow {
+            // A06 窄栏精简保留集： 返回（leading) / 图层 / 显隐工具 /
+            // 撤销 / 更多. Delete, add and favourites live in More.
             ToolbarItem(placement: .navigationBarTrailing) {
                 BarGroup {
+                    toolsButton
                     undoButtons
-                    deleteSelectedButton
-                    AnyView(addMenu)
                     if session.recorder.isRecording { recordButton }
-                    favoritesBlockButton(showsTitle: false)
                     AnyView(moreMenu)
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
@@ -1792,6 +2128,7 @@ fileprivate struct EditorContent: View {
         Button { showingLayers = true } label: {
             Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol)
         }
+        .focused($chromeFocus, equals: .layers)
         .modifier(PanelPresenter(isPresented: $showingLayers) {
             OwlLayersPanel(session: session)
         })
@@ -1800,8 +2137,10 @@ fileprivate struct EditorContent: View {
 
     private var titleMenu: some View {
         OwlLunaMenu(Text(document.title)) {
+            Button { showingProperties = true } label: { Label("文档属性…", systemImage: "info.circle") }
+                .accessibilityIdentifier("editor.title.properties")
             Button { titleText = document.title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
-                .disabled(document.isReadOnly)
+                .disabled(document.isReadOnly || OwlUserReadOnly.isOn(document.id))
             if !document.isReadOnly {
                 Button { editingCover = store.record(document.id) } label: { Label("Change Cover…", systemImage: "book.closed") }
                 let locked = document.manifest.library.isLocked
@@ -1816,8 +2155,25 @@ fileprivate struct EditorContent: View {
                 if pane == .single, !isNarrow, sizeClass != .compact, !Device.isPhone {
                     Button { pickingBeside = true } label: { Label("Open Another Notebook Beside…", systemImage: "rectangle.split.2x1") }
                         .disabled(window.beside != nil)
+                    // B06 同本分窗： the same notebook beside itself, on
+                    // the next page, each pane with its own page and zoom.
+                    Button {
+                        let next = document.pages.indices.contains(session.currentPage + 1)
+                            ? document.pages[session.currentPage + 1].id : session.shownPage?.id
+                        window.beside = OpenNotebook(id: document.id, pageID: next)
+                        window.active = document.id
+                    } label: { Label("本本分窗看另一页", systemImage: "rectangle.split.2x1") }
+                        .disabled(window.beside != nil)
+                        .accessibilityIdentifier("editor.title.splitSame")
                 } else if pane == .primary, let beside = window.beside {
-                    Button { NotificationCenter.default.post(name: .owlLunaCloseEditor, object: beside.id) } label: {
+                    Button {
+                        if beside.id == document.id {
+                            window.beside = nil
+                            DocumentRegistry.shared.register(document, scene: window.scene)
+                        } else {
+                            NotificationCenter.default.post(name: .owlLunaCloseEditor, object: beside.id)
+                        }
+                    } label: {
                         Label("Close the Other Notebook", systemImage: "rectangle")
                     }
                 }
@@ -1934,6 +2290,11 @@ fileprivate struct EditorContent: View {
                 Task {
                     try? await Task.sleep(for: .milliseconds(350))
                     if await session.beginReplay(recording, at: time) { announce(EditorMode.replaying.announcement) }
+                }
+            }, insertIcon: { recording in
+                if let page = session.shownPage {
+                    session.recorder.insertIcon(of: recording, pageID: page.id)
+                    dismiss()
                 }
             }, anchored: true)
         }
@@ -2742,49 +3103,115 @@ fileprivate struct EditorContent: View {
         RecordButton(recorder: session.recorder, isCompact: isCompact)
     }
 
+    /// F: the + button opens one panel: page actions, the media insert
+    /// menu (photo/video/camera/scan/file/web/map/clipboard) and the
+    /// page-object rows. Nothing the old menu offered is dropped.
     private var addMenu: some View {
-        OwlLunaMenu {
-            Button { session.addPage(before: session.currentPage) } label: { Label("Page Before Current", systemImage: "arrow.up.doc") }
-            Button { session.addPage(after: session.currentPage) } label: { Label("Page After Current", systemImage: "doc.badge.plus") }
-            Button { session.addPageAtEnd() } label: { Label("Page at End", systemImage: "arrow.down.doc") }
-            Button { paperMode = .add(after: session.currentPage) } label: { Label("Choose Paper…", systemImage: "square.grid.3x3") }
-            Button { session.addBoard(after: session.currentPage) } label: { Label("Whiteboard", systemImage: "scribble.variable") }
-                .accessibilityIdentifier("editor.add.board")
-            MenuBreak()
-            Button { importingPDF = true } label: { Label("Insert PDF…", systemImage: "doc.richtext") }
-            Button { photoBecomesPage = true; showingPhotoPicker = true } label: { Label("插入照片或视频…", systemImage: "photo") }
-            if DocumentScan.isAvailable {
-                Button(action: startScan) { Label("Scan Documents…", systemImage: "doc.viewfinder") }
-            }
-            MenuBreak()
-            if PhotoCamera.isAvailable {
-                Button(action: startPhotos) { Label("Take Photos…", systemImage: "camera") }
-            }
-            Button { photoBecomesPage = false; showingPhotoPicker = true } label: { Label("把照片或视频放在本页…", systemImage: "photo.on.rectangle.angled") }
-            Button { showingStickers = true } label: { Label("Sticker…", systemImage: "seal") }
-            Button { session.addText() } label: { Label("Text Box", systemImage: "character.textbox") }
-            Button { pickingLink = true } label: { Label("Link…", systemImage: "link") }
-            Button { owlTableInsertNew = true; session.owlPanelRequest = .table } label: { Label("表格…", systemImage: "tablecells") }
-                .accessibilityIdentifier("editor.add.table")
-            Button { subpageName = ""; namingSubpage = true } label: { Label("子页面…", systemImage: "doc.on.doc") }
-                .accessibilityIdentifier("editor.add.subpage")
-            Button { session.owlPanelRequest = .symbols } label: { Label("符号库…", systemImage: "face.smiling") }
-                .accessibilityIdentifier("editor.add.symbols")
-            Button { session.addTape() } label: { Label("Study Tape", systemImage: "rectangle.dashed") }
-            Button(action: addAgenda) { Label("Today's Events", systemImage: "calendar") }
-            Button { focusEventID = nil; session.owlPanelRequest = .events } label: {
-                Label("事件/提醒…", systemImage: "calendar.badge.plus")
-            }
-            .accessibilityIdentifier("editor.add.events")
-            Button { use(.shapes) } label: { Label("形状/直线/箭头（在页面上拖画）", systemImage: "pentagon") }
-                .accessibilityIdentifier("editor.add.shapes")
-        } label: {
+        Button { showingMediaInsert = true } label: {
             Label("Add", systemImage: "plus")
         }
         .disabled(document.isReadOnly)
         .recordsPanelTrigger()
+        .focused($chromeFocus, equals: .add)
+        .panel("添加", isPresented: $showingMediaInsert, adapts: true) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x2) {
+                    addRow("Page Before Current", "arrow.up.doc") { session.addPage(before: session.currentPage) }
+                    addRow("Page After Current", "doc.badge.plus") { session.addPage(after: session.currentPage) }
+                    addRow("Page at End", "arrow.down.doc") { session.addPageAtEnd() }
+                    addRow("Choose Paper…", "square.grid.3x3") { paperMode = .add(after: session.currentPage) }
+                    addRow("Whiteboard", "scribble.variable") { session.addBoard(after: session.currentPage) }
+                    Divider()
+                    OwlMediaInsertMenu(
+                        addPhoto: { showingMediaInsert = false; photoBecomesPage = false; showingPhotoPicker = true },
+                        addVideo: { showingMediaInsert = false; importingOwlVideo = true },
+                        takePhoto: { showingMediaInsert = false; startPhotos() },
+                        scan: { showingMediaInsert = false; startScan() },
+                        file: { showingMediaInsert = false; importingPDF = true },
+                        web: { showingMediaInsert = false; owlVideoLinkText = ""; addingOwlVideoLink = true },
+                        map: { showingMediaInsert = false; insertMapSnapshotHere() },
+                        clipboard: { showingMediaInsert = false; insertClipboardHere() })
+                    addRow("插入照片或视频成新页…", "photo") { photoBecomesPage = true; showingPhotoPicker = true }
+                    Divider()
+                    addRow("Sticker…", "seal") { showingStickers = true }
+                    addRow("Text Box", "character.textbox") { session.addText() }
+                    addRow("Link…", "link") { pickingLink = true }
+                    addRow("表格…", "tablecells") { owlTableInsertNew = true; session.owlPanelRequest = .table }
+                    addRow("子页面…", "doc.on.doc") { subpageName = ""; namingSubpage = true }
+                    addRow("符号库…", "face.smiling") { session.owlPanelRequest = .symbols }
+                    addRow("Study Tape", "rectangle.dashed") { session.addTape() }
+                    addRow("Today's Events", "calendar") { addAgenda() }
+                    addRow("事件/提醒…", "calendar.badge.plus") { focusEventID = nil; session.owlPanelRequest = .events }
+                    addRow("形状/直线/箭头（在页面上拖画）", "pentagon") { use(.shapes) }
+                }
+                .padding(Space.x3)
+                .frame(width: 320, alignment: .leading)
+            }
+            .frame(maxHeight: 560)
+            .onDisappear { chromeFocus = .add }
+        }
         .panel("Paper", item: Binding(get: { paperMode?.isAdding == true ? paperMode : nil }, set: { paperMode = $0 }), adapts: true) { mode in
             PaperDrawer(session: session, mode: mode)
+        }
+        .owlClampedSheet("相机", isPresented: $showingCameraDenied) {
+            OwlCameraDeniedView(
+                chooseFile: { showingCameraDenied = false; importingPDF = true },
+                choosePhoto: { showingCameraDenied = false; photoBecomesPage = false; showingPhotoPicker = true },
+                openSettings: {
+                    showingCameraDenied = false
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                },
+                cancel: { showingCameraDenied = false })
+                .presentationBackground(Color.surface)
+        }
+    }
+
+    private func addRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            showingMediaInsert = false
+            action()
+        } label: {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
+        .padding(.vertical, 6)
+    }
+
+    private func insertClipboardHere() {
+        guard let page = session.shownPage else { return }
+        let point = owlVideos.nextDropPoint?.pageID == page.id ? owlVideos.nextDropPoint?.point : nil
+        owlVideos.nextDropPoint = nil
+        document.perform {
+            do {
+                try await OwlMediaInsert.insertClipboard(
+                    document: document, pageID: page.id, point: point,
+                    visible: session.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func insertMapSnapshotHere() {
+        guard let page = session.shownPage else { return }
+        let point = owlVideos.nextDropPoint?.pageID == page.id ? owlVideos.nextDropPoint?.point : nil
+        owlVideos.nextDropPoint = nil
+        // No location picker exists yet, so the snapshot centres on
+        // Chengdu (home) as a starting frame the user can replace.
+        let centre = CLLocationCoordinate2D(
+            latitude: 30.5728,
+            longitude: 104.0668)
+        document.perform {
+            do {
+                try await OwlMediaInsert.insertMapSnapshot(
+                    center: centre,
+                    span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05),
+                    document: document, pageID: page.id,
+                    point: point, visible: session.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 
@@ -2792,6 +3219,19 @@ fileprivate struct EditorContent: View {
     /// catcher over the editor. Keep custom panel styles for actual tools.
     private var moreMenu: some View {
         Menu {
+            if isNarrow {
+                // A06: what the slim bar put away stays reachable here.
+                Button { showingLayers = true } label: { Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol) }
+                Button { showingMediaInsert = true } label: { Label("添加…", systemImage: "plus") }
+                    .disabled(document.isReadOnly)
+                if session.selection != nil || session.lassoObjectCount > 0 {
+                    Button(role: .destructive) { session.deleteSelection() } label: {
+                        Label("删除所选", systemImage: "trash")
+                    }
+                }
+                Button { showingFavoritesBar.toggle() } label: { Label("常用功能", systemImage: "star") }
+                Divider()
+            }
             if barInMore {
                 Section {
                     Button { openVideoList() } label: { Label("视频", systemImage: "film") }
@@ -3050,6 +3490,12 @@ extension EditorContent {
     }
 
     fileprivate func startScan() {
+        // F: freeze where the scan lands before the scanner opens.
+        if let page = session.shownPage {
+            let point = owlVideos.nextDropPoint?.pageID == page.id ? owlVideos.nextDropPoint?.point : nil
+            scanTarget = (page.id, point)
+            owlVideos.nextDropPoint = nil
+        } else { scanTarget = nil }
         #if DEBUG
         if LaunchOptions.arguments.contains("-fakeScan") { return insertScan(DocumentScan.samples()) }
         #endif
@@ -3072,7 +3518,7 @@ extension EditorContent {
                 else { granted = status == .authorized }
                 checkingCamera = false
                 guard granted else {
-                    errorMessage = "相机权限未开启。请在系统设置里允许 OwlLuna 使用相机。"
+                    showingCameraDenied = true
                     return
                 }
                 guard !document.isSetAside, document.index(of: target.pageID) != nil else {
@@ -3151,9 +3597,24 @@ extension EditorContent {
         }
     }
 
-    /// Each scanned sheet becomes a page after the current one, as one undo step.
+    /// F: scanned sheets land on the frozen page (insertOnPage), not
+    /// as new pages; without a target they become pages as before.
     fileprivate func insertScan(_ images: [UIImage]) {
         guard !images.isEmpty else { return }
+        let target = scanTarget
+        scanTarget = nil
+        if let target, document.index(of: target.pageID) != nil {
+            let visible = session.visibleRect(ofPage: session.currentPage)
+                ?? CGRect(origin: .zero, size: session.shownPage?.sheetSize ?? CGSize(width: 600, height: 800))
+            document.perform {
+                do {
+                    try await DocumentScan.insertOnPage(images, document: document,
+                                                        pageID: target.pageID,
+                                                        point: target.point, visible: visible)
+                } catch { errorMessage = error.localizedDescription }
+            }
+            return
+        }
         let position = session.currentPage + 1
         document.perform {
             do {
@@ -3200,10 +3661,31 @@ extension EditorContent {
         }
         session.openOwlLocalVideo = { [weak session, weak owlVideos] item in
             guard let session else { return }
+            owlVideos?.playback.inlineAnchorRect = session.owlLocalVideoAnchorRect
             owlVideos?.openLocalVideo(item, document: session.document)
         }
         session.onTouchDown = { [weak window] in window?.touched(id) }
         session.isActivePane = { [weak window] in window?.isActive(id) ?? true }
+        // F: recording start pauses the video; long-press blank sets
+        // the next drop point; anchor taps play from that time.
+        session.recorder.onRecordingWillStart = { [weak owlVideos] in
+            owlVideos?.playback.pause()
+        }
+        session.setNextDropPoint = { [weak session, weak owlVideos] pageID, point in
+            owlVideos?.nextDropPoint = (pageID, point)
+            session?.owlNotice("下一次插入将落在这里")
+        }
+        session.playTimeAnchor = { [weak session, weak owlVideos] item, pageID in
+            guard let session, let owlVideos else { return false }
+            let anchors = OwlNotebookVideo.anchors(of: item)
+            guard !anchors.isEmpty else { return false }
+            if anchors.count == 1 {
+                return owlVideos.playAnchor(anchors[0], document: session.document)
+            }
+            anchorChoices = anchors
+            showingAnchorChoices = true
+            return true
+        }
         session.recorder.onTranscriptChange = { [weak store] in
             Task {
                 let text = await Task.detached(priority: .utility) { LibraryIndex.searchText(in: directory) }.value
@@ -3219,6 +3701,9 @@ extension EditorContent {
         session.onTouchDown = nil
         session.isActivePane = { true }
         session.recorder.onTranscriptChange = nil
+        session.recorder.onRecordingWillStart = nil
+        session.setNextDropPoint = nil
+        session.playTimeAnchor = nil
     }
 
     fileprivate func addSticker(_ sticker: CustomSticker) async {

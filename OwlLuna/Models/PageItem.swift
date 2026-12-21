@@ -494,8 +494,20 @@ struct PageItem: Sendable, Hashable, Identifiable {
             let rows = object["rows"]?.intValue ?? 0, cols = object["cols"]?.intValue ?? 0
             if OwlTable.rowRange.contains(rows), OwlTable.columnRange.contains(cols) {
                 let cells = object["cells"]?.arrayValue?.map { $0.stringValue ?? "" } ?? []
-                content = .table(OwlTable(rows: rows, cols: cols, cells: cells,
-                                          headerRow: object["header"]?.boolValue ?? true))
+                var table = OwlTable(rows: rows, cols: cols, cells: cells,
+                                     headerRow: object["header"]?.boolValue ?? true)
+                table.owlRowWeights = object["owlRowW"]?.arrayValue?.compactMap(\.doubleValue) ?? []
+                table.owlColWeights = object["owlColW"]?.arrayValue?.compactMap(\.doubleValue) ?? []
+                if let ids = object["owlCellIDs"]?.arrayValue?.compactMap(\.stringValue),
+                   ids.count == rows * cols {
+                    table.owlCellIDs = ids
+                } else {
+                    // Deterministic legacy IDs: decoding twice must give the
+                    // same table, or every commit would look like a change.
+                    table.owlCellIDs = (0..<(rows * cols)).map { "legacy-\($0 / cols)-\($0 % cols)" }
+                }
+                table.syncGeometry()
+                content = .table(table)
             } else {
                 content = .unknown
             }
@@ -564,6 +576,12 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["cols"] = .number(Double(table.cols))
             object["cells"] = .array(table.cells.map(JSONValue.string))
             object["header"] = .bool(table.headerRow)
+            object["owlRowW"] = table.owlRowWeights.isEmpty ? nil
+                : .array(table.owlRowWeights.map(JSONValue.number))
+            object["owlColW"] = table.owlColWeights.isEmpty ? nil
+                : .array(table.owlColWeights.map(JSONValue.number))
+            object["owlCellIDs"] = table.owlCellIDs.count == table.rows * table.cols
+                ? .array(table.owlCellIDs.map(JSONValue.string)) : nil
         case .subpage(let target):
             object["kind"] = .string("subpage")
             object["target"] = .string(target.uuidString)
@@ -581,6 +599,14 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["fillOpacity"] = .number(spec.fillOpacity)
             object["contours"] = spec.contours.isEmpty ? nil
                 : .array(spec.contours.map { .array($0.flatMap { [.number(Double($0.x)), .number(Double($0.y))] }) })
+            object["fillPattern"] = spec.fillPattern.map(JSONValue.string)
+            object["tileScale"] = spec.fillPattern == nil ? nil : .number(Double(spec.tileScale))
+            object["tileAxis"] = spec.fillPattern == nil ? nil : .string(spec.tileAxis)
+            object["windowKind"] = spec.windowKind.map(JSONValue.string)
+            object["windowPage"] = spec.windowPageID.map { .string($0.uuidString) }
+            object["windowPreview"] = spec.windowPreview.isEmpty ? nil
+                : .array(spec.windowPreview.map(JSONValue.string))
+            object["throughWrite"] = spec.throughWrite ? .bool(true) : nil
         case .connector(let spec):
             object["kind"] = .string("owlConnector")
             object["src"] = spec.sourceID.map { .string($0.uuidString) }
@@ -599,6 +625,10 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["labelPos"] = .number(spec.labelPosition)
             object["srcBroken"] = spec.sourceBroken ? .bool(true) : nil
             object["dstBroken"] = spec.targetBroken ? .bool(true) : nil
+            object["waypoints"] = spec.waypoints.isEmpty ? nil
+                : .array(spec.waypoints.flatMap { [.number(Double($0.x)), .number(Double($0.y))] })
+            object["labelAlong"] = spec.labelAlong ? .bool(true) : nil
+            object["labelOffset"] = spec.labelOffset == 0 ? nil : .number(Double(spec.labelOffset))
         case .unknown:
             break
         }
@@ -619,6 +649,13 @@ struct PageItem: Sendable, Hashable, Identifiable {
             guard values.count >= 6, values.count % 2 == 0, values.allSatisfy(\.isFinite) else { return nil }
             return stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
         } ?? []
+        spec.fillPattern = object["fillPattern"]?.stringValue
+        spec.tileScale = object["tileScale"]?.doubleValue.map { CGFloat(min(max($0, 6), 120)) } ?? 18
+        spec.tileAxis = object["tileAxis"]?.stringValue ?? "both"
+        spec.windowKind = object["windowKind"]?.stringValue
+        spec.windowPageID = object["windowPage"]?.uuidValue
+        spec.windowPreview = object["windowPreview"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        spec.throughWrite = object["throughWrite"]?.boolValue ?? false
         return spec
     }
 
@@ -645,6 +682,14 @@ struct PageItem: Sendable, Hashable, Identifiable {
         spec.labelPosition = min(max(object["labelPos"]?.doubleValue ?? 0.5, 0), 1)
         spec.sourceBroken = object["srcBroken"]?.boolValue ?? false
         spec.targetBroken = object["dstBroken"]?.boolValue ?? false
+        let waypointValues = object["waypoints"]?.arrayValue?.compactMap(\.doubleValue) ?? []
+        if waypointValues.count >= 2, waypointValues.count % 2 == 0,
+           waypointValues.allSatisfy(\.isFinite) {
+            spec.waypoints = stride(from: 0, to: waypointValues.count, by: 2)
+                .map { CGPoint(x: waypointValues[$0], y: waypointValues[$0 + 1]) }
+        }
+        spec.labelAlong = object["labelAlong"]?.boolValue ?? false
+        spec.labelOffset = object["labelOffset"]?.doubleValue.map { CGFloat(min(max($0, -200), 200)) } ?? 0
         return spec
     }
 

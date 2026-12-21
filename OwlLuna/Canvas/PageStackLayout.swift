@@ -12,6 +12,10 @@ import CoreGraphics
 /// the gap between the papers, in `pageIndex(atY:)` and `ownerIndex(at:)`; the workspace remains the extent a
 /// page's ink and objects may occupy and be drawn in, unchanged in single flow.
 struct PageStackLayout {
+    /// How the papers run (B06): down the stack, across in one row, or in
+    /// facing pairs (cover single when asked) with rows down the stack.
+    enum Flow: Equatable { case vertical, horizontal, spread }
+
     static let margin: CGFloat = 16
     static let side: CGFloat = 320
     static let aboveBelow: CGFloat = 120
@@ -27,17 +31,35 @@ struct PageStackLayout {
     let solo: Int?
     /// The page shown on its own in single flow, when no whiteboard is open.
     let single: Int?
+    let flow: Flow
+    /// The width a fit-to-width zoom should frame: the whole stack across
+    /// in vertical flow, one paper (plus its side room) in horizontal, one
+    /// facing row in spread — never the whole row of papers.
+    private(set) var fitWidth: CGFloat = 1
 
-    init(pages: [NotebookPage] = [], solo: Int? = nil, single: Int? = nil) {
+    init(pages: [NotebookPage] = [], solo: Int? = nil, single: Int? = nil,
+         flow: Flow = .vertical, coverSingle: Bool = true) {
+        self.flow = flow
         self.solo = solo.flatMap { pages.indices.contains($0) && pages[$0].isBoard ? $0 : nil }
         if let solo = self.solo {
             self.single = nil
             frames = pages.indices.map { $0 == solo ? CGRect(origin: .zero, size: Whiteboard.size) : .zero }
             workspaces = frames
             size = Whiteboard.size
+            fitWidth = size.width
             return
         }
         self.single = single.flatMap { pages.indices.contains($0) ? $0 : nil }
+        if self.single == nil, flow != .vertical, !pages.isEmpty {
+            let built = flow == .horizontal
+                ? Self.horizontal(pages: pages)
+                : Self.spread(pages: pages, coverSingle: coverSingle)
+            frames = built.frames
+            workspaces = built.workspaces
+            size = built.size
+            fitWidth = built.fitWidth
+            return
+        }
         let shown = self.single.map { [pages[$0]] } ?? pages
         let sheet = Self.sheetWidth(shown)
         let width = sheet + (Self.margin + Self.side) * 2
@@ -59,6 +81,87 @@ struct PageStackLayout {
         workspaces = self.single.map { single in pages.indices.map { $0 == single ? shownWorkspaces[0] : .zero } } ?? shownWorkspaces
         let bottom = shownWorkspaces.map(\.maxY).max() ?? 0
         size = CGSize(width: width, height: max(bottom + Self.margin, 1))
+        fitWidth = width
+    }
+
+    private static func paperSize(_ page: NotebookPage, sheet: CGFloat) -> CGSize {
+        page.isBoard
+            ? CGSize(width: sheet, height: (sheet * Whiteboard.shownSize.height / Whiteboard.shownSize.width).rounded())
+            : page.size
+    }
+
+    /// Papers in one row, left to right. Each workspace keeps the full
+    /// off-paper reach above and below, but sideways only half the gap
+    /// toward a neighbour (the full side room at the row's two ends), so a
+    /// touch beside one paper is never claimed by the next.
+    private static func horizontal(pages: [NotebookPage])
+        -> (frames: [CGRect], workspaces: [CGRect], size: CGSize, fitWidth: CGFloat) {
+        let sheet = sheetWidth(pages)
+        var frames: [CGRect] = []
+        var workspaces: [CGRect] = []
+        var x = margin + side
+        var tallest: CGFloat = 0
+        for (index, page) in pages.enumerated() {
+            let size = paperSize(page, sheet: sheet)
+            let top = page.isBoard ? margin : margin + aboveBelow
+            let paper = CGRect(x: x, y: top, width: size.width, height: size.height)
+            let leftReach = index == 0 ? side : pageGap / 2
+            let rightReach = index == pages.count - 1 ? side : pageGap / 2
+            let work = page.isBoard ? paper : CGRect(
+                x: paper.minX - leftReach, y: top - aboveBelow,
+                width: size.width + leftReach + rightReach,
+                height: size.height + 2 * aboveBelow)
+            frames.append(paper)
+            workspaces.append(work)
+            tallest = max(tallest, work.maxY)
+            x = paper.maxX + pageGap
+        }
+        let width = (workspaces.map(\.maxX).max() ?? 0) + margin
+        return (frames, workspaces,
+                CGSize(width: max(width, 1), height: max(tallest + margin, 1)),
+                sheet + (margin + side) * 2)
+    }
+
+    /// Facing pairs in rows down the stack (cover single when asked).
+    /// A lone cover centres on the row; a pair sits side by side with the
+    /// gap between. Workspaces keep their above/below reach but only half
+    /// the gap toward the facing page, so the pair never fights for a touch.
+    private static func spread(pages: [NotebookPage], coverSingle: Bool)
+        -> (frames: [CGRect], workspaces: [CGRect], size: CGSize, fitWidth: CGFloat) {
+        let sheet = sheetWidth(pages)
+        let rows = OwlReadingFlow.spreads(pageCount: pages.count, coverSingle: coverSingle)
+        let rowWidth = sheet * 2 + pageGap
+        let width = rowWidth + (margin + side) * 2
+        var frames = [CGRect](repeating: .zero, count: pages.count)
+        var workspaces = [CGRect](repeating: .zero, count: pages.count)
+        var y: CGFloat?
+        for row in rows {
+            let sizes = row.map { paperSize(pages[$0], sheet: sheet) }
+            let rowPaperWidth = sizes.map(\.width).reduce(0, +) + pageGap * CGFloat(max(row.count - 1, 0))
+            var x = ((width - rowPaperWidth) / 2).rounded()
+            let rowTop = y ?? (margin + aboveBelow)
+            var rowBottom = rowTop
+            for (position, index) in row.enumerated() {
+                let page = pages[index]
+                let size = sizes[position]
+                let top = page.isBoard ? max(margin, rowTop - aboveBelow) : rowTop
+                let paper = CGRect(x: x, y: top, width: size.width, height: size.height)
+                let leftReach = position == 0 ? side : pageGap / 2
+                let rightReach = position == row.count - 1 ? side : pageGap / 2
+                let work = page.isBoard ? paper : CGRect(
+                    x: paper.minX - leftReach, y: top - aboveBelow,
+                    width: size.width + leftReach + rightReach,
+                    height: size.height + 2 * aboveBelow)
+                frames[index] = paper
+                workspaces[index] = work
+                rowBottom = max(rowBottom, paper.maxY)
+                x = paper.maxX + pageGap
+            }
+            y = rowBottom + pageGap
+        }
+        let bottom = workspaces.map(\.maxY).max() ?? 0
+        return (frames, workspaces,
+                CGSize(width: width, height: max(bottom + margin, 1)), width)
     }
 
     /// The widest page that has a width; a whiteboard counts as a Letter page when there is none.
@@ -86,10 +189,32 @@ struct PageStackLayout {
     func pageIndex(atY y: CGFloat) -> Int {
         if let alone { return alone }
         guard !frames.isEmpty else { return 0 }
+        if flow == .spread {
+            // Facing pages may differ in height, so rows are not strictly
+            // ordered by maxY; a short linear walk is exact.
+            var best = 0
+            for index in frames.indices where frames[index].minY - Self.pageGap / 2 <= y {
+                if frames[index].minY >= frames[best].minY { best = index }
+            }
+            return best
+        }
         var low = 0, high = frames.count - 1
         while low < high {
             let mid = (low + high) / 2
             if frames[mid].maxY + Self.pageGap / 2 < y { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    /// The page at `x` in horizontal flow: papers divide the row at the
+    /// midpoint of the gap, as they do down the stack.
+    func pageIndex(atX x: CGFloat) -> Int {
+        if let alone { return alone }
+        guard !frames.isEmpty else { return 0 }
+        var low = 0, high = frames.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if frames[mid].maxX + Self.pageGap / 2 < x { low = mid + 1 } else { high = mid }
         }
         return low
     }
@@ -99,6 +224,19 @@ struct PageStackLayout {
     func ownerIndex(at point: CGPoint) -> Int? {
         if let alone { return workspaces[alone].contains(point) ? alone : nil }
         guard !frames.isEmpty else { return nil }
+        if flow == .horizontal {
+            let index = pageIndex(atX: point.x)
+            return workspaces[index].contains(point) ? index : nil
+        }
+        if flow == .spread {
+            // Either facing page may own the point; the workspace that
+            // contains it decides (they meet at the gap's midpoint).
+            let near = pageIndex(atY: point.y)
+            for index in [near - 1, near, near + 1] where frames.indices.contains(index) {
+                if workspaces[index].contains(point) { return index }
+            }
+            return nil
+        }
         let index = pageIndex(atY: point.y)
         return workspaces[index].contains(point) ? index : nil
     }
@@ -108,10 +246,32 @@ struct PageStackLayout {
     func range(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
         if let alone { return alone...alone }
         guard !frames.isEmpty else { return nil }
+        if flow == .spread {
+            let hits = workspaces.indices.filter {
+                workspaces[$0].maxY > top && workspaces[$0].minY <= bottom
+            }
+            guard let first = hits.first, let last = hits.last else {
+                let near = pageIndex(atY: top)
+                return near...near
+            }
+            return first...last
+        }
         var first = pageIndex(atY: top)
         while first > 0, workspaces[first - 1].maxY > top { first -= 1 }
         var last = max(first, pageIndex(atY: bottom))
         while last + 1 < workspaces.count, workspaces[last + 1].minY <= bottom { last += 1 }
+        return first...last
+    }
+
+    /// The pages whose workspace meets the stretch from `left` to `right`
+    /// in horizontal flow.
+    func rangeX(from left: CGFloat, to right: CGFloat) -> ClosedRange<Int>? {
+        if let alone { return alone...alone }
+        guard !frames.isEmpty else { return nil }
+        var first = pageIndex(atX: left)
+        while first > 0, workspaces[first - 1].maxX > left { first -= 1 }
+        var last = max(first, pageIndex(atX: right))
+        while last + 1 < workspaces.count, workspaces[last + 1].minX <= right { last += 1 }
         return first...last
     }
 

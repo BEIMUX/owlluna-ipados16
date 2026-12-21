@@ -277,6 +277,14 @@ struct LibraryRootView: View {
             incoming.isOnShow = { id in shownID == id || window.beside?.id == id }
         }
         .task { await shareLaunchPDFs() }
+        // H05 timed trigger: check on arrival, then hourly while the
+        // library is alive. The runner itself decides due/cellular.
+        .task {
+            while !Task.isCancelled {
+                _ = await store.runAutoBackupIfDue()
+                try? await Task.sleep(for: .seconds(3600))
+            }
+        }
         .task(id: app.phase) { await openWhatWaits() }
         .legacyOnChange(of: app.pendingAction) { takePendingAction() }
         .legacyOnChange(of: curtain?.isUp) { Task { await openWhatWaits() } }

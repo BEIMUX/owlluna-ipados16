@@ -58,6 +58,20 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
         UIPinchGestureRecognizer(target: self, action: #selector(pinched)),
         UIRotationGestureRecognizer(target: self, action: #selector(twisted)),
     ]
+    /// 组双击进组内 (D02) / 长按对象出菜单 (D03): callbacks the page
+    /// stack may set; the group request is also posted as a notification.
+    var onDoubleTap: (() -> Void)?
+    var onLongPress: ((CGPoint) -> Void)?
+    private lazy var doubleTap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        tap.numberOfTapsRequired = 2
+        return tap
+    }()
+    private lazy var longPress: UILongPressGestureRecognizer = {
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
+        press.minimumPressDuration = 0.45
+        return press
+    }()
     private lazy var handlePan = GripPan(target: self, action: #selector(dragHandle))
     private lazy var turnPan = GripPan(target: self, action: #selector(dragHandle))
     /// Everything that is dragged apart from the item itself.
@@ -69,6 +83,8 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: .zero)
         backgroundColor = .clear
         isAccessibilityElement = false
+        addGestureRecognizer(doubleTap)
+        addGestureRecognizer(longPress)
         for (layer, color, width) in [(underline, UIColor.ink.withAlphaComponent(0.55), 3.5 as CGFloat), (outline, UIColor.mustard, 2),
                                       (stalkUnder, UIColor.ink.withAlphaComponent(0.55), 3.5), (stalk, UIColor.mustard, 2)] {
             layer.fillColor = nil
@@ -255,9 +271,18 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// `base` scaled by `pinch` and turned by `twist`, settling on the quarter turns. With no turn asked it keeps the one it has.
+    /// 字号跟随 off keeps the text size while the box scales (D02);
+    /// 旋转吸附 off turns freely.
     nonisolated static func arranged(_ base: PageItem, pinch: CGFloat, twist: CGFloat, limit: CGFloat) -> PageItem {
         var changed = base.scaled(by: pinch, limit: limit)
-        if twist != 0 { changed.rotation = snapped(base.rotation + twist) }
+        if !OwlSelectionSettings.fontSizeFollows, var text = changed.text, let original = base.text {
+            text.fontSize = original.fontSize
+            changed.text = text
+        }
+        if twist != 0 {
+            changed.rotation = OwlSelectionSettings.rotationSnaps
+                ? snapped(base.rotation + twist) : base.rotation + twist
+        }
         return changed
     }
 
@@ -282,8 +307,33 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
         report(composed(from: base, translation: CGPoint(x: moved.x / max(scale, 0.01), y: moved.y / max(scale, 0.01))), state: gesture.state)
     }
 
+    @objc private func doubleTapped() {
+        onDoubleTap?()
+        OwlGroupEnterRequest.post(groupID: item.owlGroupID)
+    }
+
+    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onLongPress?(gesture.location(in: superview ?? self))
+        NotificationCenter.default.post(name: OwlObjectLongPress.note, object: nil,
+                                        userInfo: [OwlObjectLongPress.itemIDKey: item.id])
+    }
+
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
-        if gesture.state == .began { begin() }
+        // 双指默认缩放视图 (D02): the pinch scales the selection only
+        // when 缩放所选 is on and both fingers started inside the box;
+        // one in, one out zooms the canvas (this recogniser fails and
+        // the scroll view takes it).
+        if gesture.state == .began {
+            let inside = (0..<gesture.numberOfTouches).map {
+                bounds.insetBy(dx: -12, dy: -12).contains(gesture.location(ofTouch: $0, in: self))
+            }
+            guard OwlSelectionSettings.pinchScales(touchesInside: inside) else {
+                gesture.state = .failed
+                return
+            }
+            begin()
+        }
         guard let base else { return }
         pinch = gesture.scale
         report(composed(from: base), state: gesture.state)

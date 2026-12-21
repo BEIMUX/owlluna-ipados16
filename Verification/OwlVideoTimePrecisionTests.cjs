@@ -36,8 +36,8 @@ assert.doesNotMatch(player, /requestedTimeToleranceBefore = CMTime\(seconds: 0\.
 assert.match(player, /exact \? \[0, 1\.0 \/ 30\.0\] : \[1\.0 \/ 30\.0, 0\.1\]/);
 assert.match(player, /actual\.seconds/); // actual frame time reported
 // Marking disabled while a seek is landing.
-assert.match(integration, /guard !playback\.isSeeking else/);
-assert.match(player, /action: playback\.youtubeDirect \? onManualMark : onMark\)\s*\n\s*\.disabled\(playback\.isSeeking\)/);
+assert.match(integration, /guard !playback\.isSeeking, !playback\.isScrubbing else/);
+assert.match(player, /action: playback\.youtubeDirect \? onManualMark : onMark\)\s*\n\s*\.disabled\(playback\.isSeeking \|\| playback\.isScrubbing\)/);
 
 // --- F08: floored starts everywhere a t=/start= is built; manual entry
 assert.doesNotMatch(player, /Int\(\$0\.rounded\(\)\)/);

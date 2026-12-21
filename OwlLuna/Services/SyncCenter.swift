@@ -137,7 +137,7 @@ final class SyncCenter: ObservableObject {
     private var isDecided: Bool { hadSynced || defaults.object(forKey: SettingsKey.syncsWithICloud) != nil }
 
     /// Whether a pass may run: sync is on, the copy is found, and nothing is being asked or worked out.
-    var canSync: Bool { isEnabled && question == nil && availability == .available && reviewing == 0 && cloud != nil }
+    var canSync: Bool { isEnabled && !isPaused && question == nil && availability == .available && reviewing == 0 && cloud != nil }
 
     /// A marker for an Apple Account: a digest of the token iPadOS gives the app for it. It tells one account from
     /// another and nothing else.
@@ -638,3 +638,115 @@ final class SyncCenter: ObservableObject {
     }
 }
 
+
+// MARK: - H04 per-item state, pause, sharing vs copies
+
+/// One notebook's sync state (spec H04 状态）.
+enum OwlSyncItemState: String, Codable, Equatable, Sendable {
+    case localOnly, pendingUpload, uploading, synced, pendingDownload
+    case offline, noSpace, noPermission, conflict, paused
+    var title: String {
+        switch self {
+        case .localOnly: "仅本地"
+        case .pendingUpload: "待上传"
+        case .uploading: "上传中"
+        case .synced: "已同步"
+        case .pendingDownload: "待下载"
+        case .offline: "离线"
+        case .noSpace: "空间不足"
+        case .noPermission: "无权限"
+        case .conflict: "冲突"
+        case .paused: "已暂停"
+        }
+    }
+}
+
+struct OwlSyncItemStatus: Codable, Equatable, Sendable {
+    var state: OwlSyncItemState = .localOnly
+    var lastSuccess: Date?
+    var pendingCount = 0
+    var failureReason: String?
+}
+
+/// Sharing a notebook for joint editing vs sending a copy are different
+/// things (spec H04 资源）; a revoked share stops remote writes and keeps
+/// whatever local content was legitimately received.
+enum OwlShareKind: String, Codable, CaseIterable, Sendable {
+    case sharedEditing, sentCopy
+    var title: String { self == .sharedEditing ? "共享编辑" : "发送副本" }
+    var detail: String {
+        self == .sharedEditing
+            ? "对方的修改会同步回来；收回共享后停止写远端，已获准的本地内容保留。"
+            : "对方拿到独立副本，之后互不影响。"
+    }
+}
+
+extension SyncCenter {
+    /// Pausing sync never stops local saving (spec H04).
+    var isPaused: Bool {
+        get { UserDefaults.standard.bool(forKey: "owlSyncPaused") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "owlSyncPaused")
+            // Pausing cancels the pending pass outright; local saving
+            // continues, nothing is uploaded until resumed (H04).
+            if newValue { pending?.cancel(); pending = nil } else { schedule(after: .zero) }
+        }
+    }
+
+    /// Per-item status derived from the last report/uploads, for the
+    /// state line: last success, pending count, failure reason.
+    func itemStatus(_ id: UUID) -> OwlSyncItemStatus {
+        var status = OwlSyncItemStatus(lastSuccess: lastSynced)
+        if isPaused { status.state = .paused; return status }
+        if !isEnabled { status.state = .localOnly; return status }
+        if case .unavailable = availability { status.state = .offline; return status }
+        if let failure = lastReport?.failed.first(where: { $0.id == id }) {
+            status.failureReason = "\(failure.reason)"
+            status.state = switch failure.reason {
+            case .noRoom: .noSpace
+            case .coordination: .noPermission
+            default: .pendingUpload
+            }
+            return status
+        }
+        if lastReport?.conflictCopies.contains(id) == true {
+            status.state = .conflict; return status
+        }
+        if uploads.pending.contains(id) {
+            status.state = .uploading
+            status.pendingCount = uploads.pending.count
+            return status
+        }
+        if lastReport?.arriving.contains(id) == true {
+            status.state = .pendingDownload; return status
+        }
+        if lastReport?.open.contains(id) == true || hasWaitingSends {
+            status.state = .pendingUpload; return status
+        }
+        status.state = isUpToDate ? .synced : .pendingUpload
+        return status
+    }
+
+    /// Record a share kind / revocation for a notebook.
+    func setShareKind(_ kind: OwlShareKind?, for id: UUID) {
+        var map = UserDefaults.standard.dictionary(forKey: "owlShareKinds") as? [String: String] ?? [:]
+        map[id.uuidString] = kind?.rawValue
+        UserDefaults.standard.set(map, forKey: "owlShareKinds")
+    }
+    func shareKind(for id: UUID) -> OwlShareKind? {
+        (UserDefaults.standard.dictionary(forKey: "owlShareKinds") as? [String: String])?[id.uuidString]
+            .flatMap(OwlShareKind.init(rawValue:))
+    }
+    /// Share revoked: stop writing that notebook to the remote, keep the
+    /// local copy, and say so. Returns the notice to show.
+    func shareRevoked(_ id: UUID) -> String {
+        setShareKind(nil, for: id)
+        var stopped = Set(UserDefaults.standard.stringArray(forKey: "owlShareRevoked") ?? [])
+        stopped.insert(id.uuidString)
+        UserDefaults.standard.set(Array(stopped), forKey: "owlShareRevoked")
+        return "共享已被收回：已停止向远端写入，你获准保留的本地内容还在。"
+    }
+    func isShareRevoked(_ id: UUID) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: "owlShareRevoked") ?? []).contains(id.uuidString)
+    }
+}

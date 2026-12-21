@@ -1,0 +1,36 @@
+{
+  "id": "11111111-2222-3333-4444-555555555555",
+  "title": "旧格式样本",
+  "pages": [
+    {
+      "id": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+      "items": [
+        {
+          "id": "12345678-1234-1234-1234-1234567890AB",
+          "kind": "image",
+          "file": "photo.jpg",
+          "x": 300,
+          "y": 400,
+          "w": 200,
+          "h": 150,
+          "futureUnknownKey": {
+            "nested": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        {
+          "id": "12345678-1234-1234-1234-1234567890AC",
+          "kind": "link",
+          "target": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+          "x": 100,
+          "y": 100,
+          "w": 120,
+          "h": 40
+        }
+      ]
+    }
+  ]
+}

@@ -28,6 +28,44 @@ extension RecordingEntry {
 
     /// Its title, or when it began, which stays the same when another recording is deleted.
     var name: String { title ?? startedAt.formatted(date: .abbreviated, time: .shortened) }
+
+    /// F04 标记, effective milliseconds.
+    var marksMs: [Int64] {
+        get { (extra["marksMs"]?.arrayValue ?? []).compactMap { $0.doubleValue.map(Int64.init) } }
+        set { extra["marksMs"] = newValue.isEmpty ? nil
+            : .array(newValue.map { .number(Double($0)) }) }
+    }
+
+    /// F04 pause wall-clock intervals, so ink written after a pause
+    /// maps to effective (pause-free) recording time.
+    var pauseIntervals: [(start: Date, end: Date)] {
+        get {
+            (extra["pauses"]?.arrayValue ?? []).compactMap { value in
+                guard let pair = value.arrayValue, pair.count == 2,
+                      let start = pair[0].dateValue,
+                      let end = pair[1].dateValue, end > start
+                else { return nil }
+                return (start, end)
+            }
+        }
+        set {
+            extra["pauses"] = newValue.isEmpty ? nil : .array(newValue.map {
+                .array([ManifestCodec.encodeDate($0.start),
+                        ManifestCodec.encodeDate($0.end)])
+            })
+        }
+    }
+
+    /// Wall-clock moment -> effective recording seconds.
+    func effectiveSeconds(at date: Date) -> TimeInterval {
+        var seconds = date.timeIntervalSince(startedAt)
+        for pause in pauseIntervals {
+            let overlap = min(date, pause.end).timeIntervalSince(
+                max(startedAt, pause.start))
+            if overlap > 0 { seconds -= overlap }
+        }
+        return seconds
+    }
 }
 
 /// When each stroke written during a recording was begun, measured from the start of the recording.
@@ -49,10 +87,12 @@ struct ReplayTimeline: Sendable, Equatable {
     init(recording: RecordingEntry, drawings: [UUID: PKDrawing]) {
         self.recording = recording.id
         duration = recording.duration
-        let start = recording.startedAt
         for (page, drawing) in drawings {
             for (index, stroke) in drawing.strokes.enumerated() {
-                let time = stroke.path.creationDate.timeIntervalSince(start)
+                // Pause-free effective time (F04): write 10 s, pause
+                // 5 s, write 3 s -> the stroke sits at ~13 s.
+                let time = recording.effectiveSeconds(
+                    at: stroke.path.creationDate)
                 guard time >= -0.5, time <= recording.duration + 0.5 else { continue }
                 marks.append(Mark(time: min(max(time, 0), recording.duration), page: page, stroke: index))
             }

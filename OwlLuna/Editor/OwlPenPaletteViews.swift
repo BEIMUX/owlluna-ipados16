@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 @MainActor
 final class OwlPenPalettes: ObservableObject {
@@ -266,6 +267,8 @@ struct OwlColourPaletteView: View {
     @State private var renamingPalette: OwlPenPalette?
     @State private var paletteNameDraft = ""
     @State private var deletingPalette: OwlPenPalette?
+    @State private var photoItem: PhotosPickerItem?
+    @State private var extracted: [UInt32] = []
     @Environment(\.colorScheme) private var scheme
 
     private enum DetailMode: String, CaseIterable { case rgb = "RGB", hsv = "HSV", mixer = "混色" }
@@ -278,6 +281,8 @@ struct OwlColourPaletteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             headerRow
+            currentColourRow
+            if !extracted.isEmpty { extractedRow }
             if editing {
                 OwlPaletteControls(store: store, currentSwatches: fallback, draft: $draft)
                 if let draft {
@@ -453,6 +458,90 @@ struct OwlColourPaletteView: View {
             Button { store.keepColour(tint) } label: {
                 Label("加入已保存颜色", systemImage: "bookmark")
             }
+        }
+    }
+
+    /// The current colour with its hex and RGB side by side (C03):
+    /// typing #336699 shows 51, 102, 153 as it is typed, before it is
+    /// applied. Always on show, not buried in the editor.
+    private var currentColourRow: some View {
+        let rgb = OwlColourMath.rgb(of: current)
+        return HStack(spacing: Space.x2) {
+            RoundedRectangle.plate
+                .fill(InkStyle.shown(current, light: light))
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.ink.opacity(0.25), lineWidth: 1) }
+                .frame(width: 44, height: 36)
+            OwlColourHexField(tint: current) { apply($0) }
+            Text("R \(rgb.red)  G \(rgb.green)  B \(rgb.blue)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Color.textSecondary)
+                .accessibilityIdentifier("editor.tools.colour.rgbReadout")
+            Spacer(minLength: 0)
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                Label("从图片提取", systemImage: "photo.on.rectangle")
+                    .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                    .background(Color.well, in: RoundedRectangle.plate)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("editor.tools.colour.extract")
+        }
+        .font(.subheadline)
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
+        .legacyOnChange(of: photoItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    extracted = OwlEyedropper.dominantColours(of: image)
+                }
+                photoItem = nil
+            }
+        }
+    }
+
+    /// Extracted candidates: preview first, then save as a palette or
+    /// add to the saved strip (C03 先预览再存）.
+    private var extractedRow: some View {
+        VStack(alignment: .leading, spacing: Space.x1) {
+            Text("图片主色（点选使用）").font(.caption).foregroundStyle(Color.textSecondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: Space.x2)],
+                      alignment: .leading, spacing: Space.x2) {
+                ForEach(extracted, id: \.self) { tint in
+                    Button { apply(tint) } label: {
+                        RoundedRectangle.plate
+                            .fill(InkStyle.shown(tint, light: light))
+                            .overlay { RoundedRectangle.plate.strokeBorder(Color.ink.opacity(0.25), lineWidth: 1) }
+                            .frame(width: 36, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(OwlPenPaletteSelection.hex(tint)))
+                }
+            }
+            HStack(spacing: Space.x2) {
+                Button {
+                    let list = extracted.map(OwlPenPaletteSelection.hex).joined(separator: "\n")
+                    try? store.save(id: nil, name: "图片主色", list: list)
+                    extracted = []
+                } label: {
+                    Label("存为新色盘", systemImage: "paintpalette")
+                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .background(Color.well, in: RoundedRectangle.plate)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.tools.colour.extractSave")
+                Button { extracted = [] } label: {
+                    Text("不要了")
+                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .background(Color.well, in: RoundedRectangle.plate)
+                        .contentShape(Rectangle())
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline)
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
         }
     }
 
@@ -780,6 +869,15 @@ private struct OwlColourHexField: View {
 
     var body: some View {
         HStack(spacing: Space.x1) {
+            // While a valid hex is being typed, its RGB shows beside it
+            // at once (#336699 -> 51, 102, 153), before applying.
+            if focused, let entered = OwlColourMath.tint(hex: draft) {
+                let rgb = OwlColourMath.rgb(of: entered)
+                Text("\(rgb.red), \(rgb.green), \(rgb.blue)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.textSecondary)
+                    .accessibilityIdentifier("editor.tools.colour.hexRGB")
+            }
             TextField(OwlPenPaletteSelection.hex(tint), text: $draft)
                 .font(.subheadline.monospaced())
                 .textInputAutocapitalization(.characters)

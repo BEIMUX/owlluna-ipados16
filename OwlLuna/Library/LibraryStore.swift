@@ -1,4 +1,5 @@
 import Combine
+import Network
 import UIKit
 import PDFKit
 import os
@@ -113,6 +114,26 @@ final class LibraryStore: ObservableObject {
         return manifest.id
     }
 
+    /// A planner notebook from the wizard (G03): month/week/day pages
+    /// generated up front, stamped with their natural days.
+    func createPlanner(config: OwlPlannerConfig, title: String, cover: CoverSpec,
+                       defaults: PageDefaults, folder: FolderRecord?) async throws -> UUID {
+        let pages = OwlPlanner.pages(config: config, defaults: defaults)
+        guard !pages.isEmpty else { throw ImportError.empty }
+        let id = UUID()
+        let folderID = folder?.id
+        let manifest = try await assemble(id) { package in
+            var manifest = NotebookManifest(id: id, title: title, cover: cover,
+                                            defaults: defaults, pages: pages)
+            manifest.library.folderID = folderID
+            manifest.library.lastOpenedAt = .now
+            try await package.create(manifest)
+            return manifest
+        }
+        index(manifest)
+        return manifest.id
+    }
+
     /// Puts a new notebook together in `Arriving/` and renames it into the library once its manifest is written.
     @discardableResult
     func assemble(_ id: UUID, _ build: (NotebookPackage) async throws -> NotebookManifest) async throws -> NotebookManifest {
@@ -161,7 +182,8 @@ final class LibraryStore: ObservableObject {
     func importPDF(from url: URL, folder: FolderRecord?, selectedPages: [Int]? = nil,
                    password: PDFImport.Password? = nil,
                    progress: PDFImport.Progress? = nil) async throws -> UUID {
-        try await importPages(folder: folder) { package in
+        try checkSpace(forFileAt: url)
+        return try await importPages(folder: folder) { package in
             let file = try await package.importAsset(from: url, ext: "pdf")
             let pages = try await PDFImport.pages(in: package, file: file, selectedPages: selectedPages,
                                                   password: password, progress: progress)
@@ -443,11 +465,13 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Whether `addPDF` takes a notebook: not one in Recently Deleted, or saved by a newer version. A locked one does.
-    func takesPages(_ record: NotebookRecord) -> Bool { !record.isTrashed && !record.isReadOnly }
+    func takesPages(_ record: NotebookRecord) -> Bool {
+        !record.isTrashed && !record.isReadOnly && !OwlUserReadOnly.isOn(record.id)
+    }
 
     private func checkTakesPages(_ id: UUID) throws {
         guard let record = record(id), !record.isTrashed else { throw AddPagesError.notebookGone }
-        guard !record.isReadOnly else { throw PackageError.readOnly }
+        guard !record.isReadOnly, !OwlUserReadOnly.isOn(id) else { throw PackageError.readOnly }
     }
 
     /// Appends pages standing on the PDF at `arrived`, in turn with the notebook's other writes. Returns its document when that took them.
@@ -526,6 +550,24 @@ final class LibraryStore: ObservableObject {
                 try FileManager.default.copyItem(at: source, to: destination)
                 try CardFiles.renew(in: destination)
             }.value
+            // B01: the copy is a new notebook, not the same one twice —
+            // every page and object gets a fresh ID, links between its
+            // own pages are rewritten to the copies, links naming the
+            // original notebook now name the copy, layer IDs are
+            // renewed with their tags, and the ink files are renamed to
+            // the new page IDs they belong to.
+            let loaded = try await package.readManifest().manifest
+            let pageMap = Dictionary(uniqueKeysWithValues: loaded.pages.map { ($0.id, UUID()) })
+            let layerMap = Dictionary(uniqueKeysWithValues:
+                (OwlLayers.manifestLayers(in: loaded.extra) ?? []).map { ($0.id, UUID()) })
+            let inkDirectory = destination.appending(path: "ink", directoryHint: .isDirectory)
+            for (oldPage, newPage) in pageMap {
+                let from = inkDirectory.appending(path: "\(oldPage.uuidString).pkdrawing")
+                let to = inkDirectory.appending(path: "\(newPage.uuidString).pkdrawing")
+                if FileManager.default.fileExists(atPath: from.path(percentEncoded: false)) {
+                    try? FileManager.default.moveItem(at: from, to: to)
+                }
+            }
             return try await package.updateManifest { manifest in
                 manifest.id = newID
                 manifest.title = String(localized: "\(manifest.title) Copy")
@@ -534,6 +576,59 @@ final class LibraryStore: ObservableObject {
                 manifest.library.isFavorite = false
                 manifest.library.isJournal = false
                 manifest.library.lastOpenedAt = nil
+                manifest.library.deletedAt = nil
+                manifest.extra.removeValue(forKey: "owlUserReadOnly")
+                manifest.library.extra.removeValue(forKey: OwlUserReadOnly.manifestKey)
+                manifest.pages = loaded.pages.map { page in
+                    var copy = page.duplicated(pageMap: pageMap, notebookID: sourceID)
+                    copy.day = page.day
+                    copy.bookmark = page.bookmark
+                    copy.items = copy.items.map { item in
+                        var item = item
+                        if case .link(let link) = item.content,
+                           case .notebook(let notebook, let target, let name) = link.destination,
+                           notebook == sourceID {
+                            item.content = .link(PageLink(.notebook(newID, page: target, name: name),
+                                                          label: link.label))
+                        }
+                        if let attached = item.attachedLink,
+                           case .notebook(let notebook, let target, let name) = attached.destination,
+                           notebook == sourceID {
+                            item.attachedLink = PageLink(.notebook(newID, page: target, name: name),
+                                                         label: attached.label)
+                        }
+                        if let tag = item.raw["layer"]?.uuidValue, let renewed = layerMap[tag] {
+                            item.raw["layer"] = .string(renewed.uuidString)
+                        }
+                        return item
+                    }
+                    return copy
+                }
+                if var outline = manifest.extra["owlOutline"]?.arrayValue {
+                    outline = outline.map { entry in
+                        guard var object = entry.objectValue,
+                              let old = object["page"]?.uuidValue,
+                              let mapped = pageMap[old] else { return entry }
+                        object["page"] = .string(mapped.uuidString)
+                        object["id"] = .string(UUID().uuidString)
+                        return .object(object)
+                    }
+                    manifest.extra["owlOutline"] = .array(outline)
+                }
+                if !layerMap.isEmpty, let layers = OwlLayers.manifestLayers(in: loaded.extra) {
+                    let renewed = layers.map { layer -> OwlLayer in
+                        var layer = layer
+                        layer.id = layerMap[layer.id] ?? layer.id
+                        layer.excludedPageIDs = layer.excludedPageIDs.compactMap { pageMap[$0] }
+                        return layer
+                    }
+                    manifest.extra["owlLayers"] = OwlLayers.manifestValue(renewed)
+                }
+                manifest.recordings = manifest.recordings.map { recording in
+                    var recording = recording
+                    recording.id = UUID()
+                    return recording
+                }
             }
         }
         index(copy)
@@ -545,7 +640,7 @@ final class LibraryStore: ObservableObject {
 
     func rename(_ record: NotebookRecord, to title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !record.isReadOnly, !trimmed.isEmpty, trimmed != record.title else { return }
+        guard !record.isReadOnly, !OwlUserReadOnly.isOn(record.id), !trimmed.isEmpty, trimmed != record.title else { return }
         record.title = trimmed
         searchVersion &+= 1
         saveIndex()
@@ -557,7 +652,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func setCover(_ cover: CoverSpec, for record: NotebookRecord) {
-        guard !record.isReadOnly else { return }
+        guard !record.isReadOnly, !OwlUserReadOnly.isOn(record.id) else { return }
         record.cover = cover
         saveIndex()
         if let document = DocumentRegistry.shared.document(for: record.id) {
@@ -700,7 +795,7 @@ final class LibraryStore: ObservableObject {
     private func changeLibraryState(_ records: [NotebookRecord], includingReadOnly: Bool = false, index: (NotebookRecord) -> Void,
                                     manifest change: @escaping @Sendable (inout LibraryState) -> Void) {
         let now = Date.now
-        for record in records where includingReadOnly || !record.isReadOnly {
+        for record in records where includingReadOnly || (!record.isReadOnly && !OwlUserReadOnly.isOn(record.id)) {
             index(record)
             if record.isReadOnly {
                 refile(record.id) {
@@ -1372,11 +1467,24 @@ enum PDFImport {
         } else {
             indices = Array(0..<document.numberOfPages)
         }
-        var pages = try indices.map { index -> NotebookPage in
-            guard let page = document.page(at: index + 1) else { throw ImportError.invalidPDF }
-            return NotebookPage(background: .pdf(file: file, index: index), paperColor: .white, size: PageRenderer.displaySize(of: page))
+        // 损坏页跳过并记录页码 (B03): a page the PDF cannot produce is
+        // skipped, the rest import, and the skipped source page numbers
+        // are recorded on the first kept page instead of failing the
+        // whole import into a half notebook.
+        var pages: [NotebookPage] = []
+        var skipped: [Int] = []
+        for index in indices {
+            guard let page = document.page(at: index) else {
+                skipped.append(index + 1)
+                continue
+            }
+            pages.append(NotebookPage(background: .pdf(file: file, index: index),
+                                      paperColor: .white, size: PageRenderer.displaySize(of: page)))
         }
         guard !pages.isEmpty else { throw ImportError.empty }
+        if !skipped.isEmpty {
+            pages[0].extra["owlSkippedPDFPages"] = .array(skipped.map { .number(Double($0)) })
+        }
         addLinks(to: &pages, from: url, file: file, progress: progress)
         addOutline(to: &pages, from: url, file: file)
         return pages
@@ -1479,5 +1587,125 @@ enum PDFImport {
     private static func part(of progress: Progress?, from start: Double, to end: Double) -> Progress? {
         guard let progress else { return nil }
         return { @Sendable value in progress(start + value * (end - start)) }
+    }
+}
+
+
+// MARK: - H05 automatic backup runner
+
+extension LibraryStore {
+    /// Where automatic backups land: the chosen folder, or the app's own
+    /// Auto Backups folder beside the library.
+    static func autoBackupFolder(config: OwlAutoBackupConfig, root: StorageRoot) -> URL {
+        if !config.targetFolder.isEmpty {
+            return URL(fileURLWithPath: config.targetFolder, isDirectory: true)
+        }
+        return root.url.appending(path: "Auto Backups", directoryHint: .isDirectory)
+    }
+
+    static var autoBackupLastRun: Date? {
+        UserDefaults.standard.object(forKey: "owlAutoBackupLastRun") as? Date
+    }
+    static var autoBackupStatus: String? {
+        UserDefaults.standard.string(forKey: "owlAutoBackupStatus")
+    }
+
+    private static func onExpensiveNetwork() async -> Bool {
+        await withCheckedContinuation { continuation in
+            let monitor = NWPathMonitor()
+            let box = OwlOnceBox()
+            monitor.pathUpdateHandler = { path in
+                if box.claim() {
+                    monitor.cancel()
+                    continuation.resume(returning: path.isExpensive)
+                }
+            }
+            monitor.start(queue: DispatchQueue(label: "owlluna.autoBackup.path"))
+        }
+    }
+
+    /// Timed trigger (H05): run when enabled and due, or when forced from
+    /// Settings. Eligible notebooks go through the persisted queue, so a
+    /// pause/restart resumes without duplicating finished ones.
+    @discardableResult
+    func runAutoBackupIfDue(force: Bool = false) async -> String {
+        let config = OwlAutoBackupConfig.load()
+        guard config.enabled || force else { return "自动备份未开启" }
+        if !force, let last = Self.autoBackupLastRun,
+           Date.now.timeIntervalSince(last) < config.frequencyHours * 3600 {
+            return "未到自动备份时间"
+        }
+        if !config.allowCellular, await Self.onExpensiveNetwork() {
+            let status = "当前是蜂窝网络且未允许，已跳过自动备份"
+            UserDefaults.standard.set(status, forKey: "owlAutoBackupStatus")
+            return status
+        }
+        let records = ((try? context.fetch(FetchDescriptor<NotebookRecord>(
+            predicate: { $0.deletedAt == nil }))) ?? [])
+        let tags = Dictionary(records.map { ($0.id, $0.tags) },
+                              uniquingKeysWith: { first, _ in first })
+        await OwlBackupQueue.shared.enqueueAllEligible(records.map(\.id),
+                                                       config: config, tags: tags)
+        let folder = Self.autoBackupFolder(config: config, root: root)
+        let root = root
+        let format = config.format
+        var failures: [String] = []
+        await OwlBackupQueue.shared.run { id in
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter().string(from: .now)
+                .replacingOccurrences(of: ":", with: "-")
+            if format == "pdf" {
+                let input = try await NotebookExporter.input(for: id, root: root)
+                let made = try await NotebookExporter.export(input) { _ in }
+                let target = folder.appending(path: "\(input.title) \(stamp).pdf")
+                try FileManager.default.copyItem(at: made, to: target)
+            } else {
+                let made = try LibraryBackup.create(root: root, only: [id],
+                                                    named: "OwlLuna Auto \(id.uuidString.prefix(8)) \(stamp)")
+                let target = folder.appending(path: made.lastPathComponent)
+                if FileManager.default.fileExists(atPath: target.path(percentEncoded: false)) {
+                    try FileManager.default.removeItem(at: target)
+                }
+                try FileManager.default.copyItem(at: made, to: target)
+            }
+        }
+        let jobs = await OwlBackupQueue.shared.jobs
+        failures = jobs.filter { $0.state == .failed }
+            .map { $0.lastError ?? "备份失败" }
+        if format != "pdf" {
+            LibraryBackup.pruneVersions(in: folder, keep: config.keepVersions)
+        } else {
+            let pdfs = ((try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "pdf" }
+                .sorted {
+                    (($0.resourceValues(forKeys: [.contentModificationDateKey])
+                        .contentModificationDate) ?? .distantPast)
+                        > (($1.resourceValues(forKeys: [.contentModificationDateKey])
+                            .contentModificationDate) ?? .distantPast)
+                }
+            for stale in pdfs.dropFirst(max(config.keepVersions, 1)) {
+                try? FileManager.default.removeItem(at: stale)
+            }
+        }
+        UserDefaults.standard.set(Date.now, forKey: "owlAutoBackupLastRun")
+        let status = failures.isEmpty
+            ? "自动备份完成（\(Date.now.formatted(date: .abbreviated, time: .shortened))），保留最近 \(config.keepVersions) 个版本"
+            : "自动备份有 \(failures.count) 项失败：\(failures.first ?? "")"
+        UserDefaults.standard.set(status, forKey: "owlAutoBackupStatus")
+        OwlSaveLog.log(kind: "autoBackup", detail: status)
+        return status
+    }
+}
+
+/// One-shot claim for the path monitor callback.
+final class OwlOnceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }

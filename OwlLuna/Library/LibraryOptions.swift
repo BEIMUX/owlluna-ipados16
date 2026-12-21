@@ -16,7 +16,7 @@ enum LibraryScope: Hashable {
 }
 
 enum LibrarySortOrder: String, CaseIterable, Identifiable {
-    case opened, modified, created, title
+    case opened, modified, created, title, size
     var id: String { rawValue }
 
     var displayName: String {
@@ -25,6 +25,7 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
         case .modified: String(localized: "Date Modified")
         case .created: String(localized: "Date Created")
         case .title: String(localized: "Title")
+        case .size: "大小"
         }
     }
 
@@ -39,6 +40,8 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
         case (.created, true): String(localized: "oldest first")
         case (.title, false): String(localized: "A to Z")
         case (.title, true): String(localized: "Z to A")
+        case (.size, false): "最大的先"
+        case (.size, true): "最小的先"
         }
     }
 
@@ -46,6 +49,8 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
         switch (self, reversed) {
         case (.title, false): String(localized: "A to Z")
         case (.title, true): String(localized: "Z to A")
+        case (.size, false): "从大到小"
+        case (.size, true): "从小到大"
         case (_, false): String(localized: "Newest First")
         case (_, true): String(localized: "Oldest First")
         }
@@ -54,11 +59,23 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
 
 /// The notebooks as covers on shelves, or as rows in columns.
 enum LibraryLayout: String, CaseIterable, Identifiable {
-    case shelf, list
+    case shelf, list, map
     var id: String { rawValue }
 
-    var displayName: String { self == .shelf ? String(localized: "Shelf") : String(localized: "List") }
-    var symbol: String { self == .shelf ? "square.grid.2x2" : "list.bullet" }
+    var displayName: String {
+        switch self {
+        case .shelf: String(localized: "Shelf")
+        case .list: String(localized: "List")
+        case .map: "地图"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .shelf: "square.grid.2x2"
+        case .list: "list.bullet"
+        case .map: "map"
+        }
+    }
 }
 
 enum LibraryGrouping: String, CaseIterable, Identifiable {

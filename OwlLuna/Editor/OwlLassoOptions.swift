@@ -12,6 +12,12 @@ struct OwlLassoOptions: View {
     @AppStorage(OwlLassoRule.key) private var rule: OwlLassoRule = .touching
     @AppStorage(OwlLassoShape.key) private var shape: OwlLassoShape = .free
     @AppStorage(OwlLassoCombine.key) private var combine: OwlLassoCombine = .replace
+    @AppStorage("owlSelection.lineWidthFollows") private var lineWidthFollows = true
+    @AppStorage("owlSelection.fontSizeFollows") private var fontSizeFollows = true
+    @AppStorage("owlSelection.rotationSnaps") private var rotationSnaps = true
+    @AppStorage("owlSelection.pinchScales") private var pinchScales = false
+    @AppStorage("owlSelection.anchor") private var anchor: OwlSelectionSettings.Anchor = .diagonal
+    @AppStorage(OwlStrokeLink.key) private var strokeLink = false
 
     /// Kinds the lasso can catch, in menu order. PDF 链接 and 学习胶带
     /// stay with their own tools and are never lasso-caught.
@@ -78,6 +84,30 @@ struct OwlLassoOptions: View {
                     .accessibilityIdentifier("editor.tools.lasso.currentLayerOnly")
                 Text("隐藏层永远选不中；锁定层即使打开上面两项也受保护。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
+
+                Text("选区变换").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Toggle("缩放时线宽跟随", isOn: $lineWidthFollows)
+                    .foregroundStyle(Color.ink).font(.subheadline)
+                    .accessibilityIdentifier("editor.tools.selection.lineWidthFollows")
+                Toggle("缩放时字号跟随", isOn: $fontSizeFollows)
+                    .foregroundStyle(Color.ink).font(.subheadline)
+                    .accessibilityIdentifier("editor.tools.selection.fontSizeFollows")
+                Toggle("旋转吸附", isOn: $rotationSnaps)
+                    .foregroundStyle(Color.ink).font(.subheadline)
+                    .accessibilityIdentifier("editor.tools.selection.rotationSnaps")
+                Toggle("双指缩放所选（两指都在框内才生效）", isOn: $pinchScales)
+                    .foregroundStyle(Color.ink).font(.subheadline)
+                    .accessibilityIdentifier("editor.tools.selection.pinchScales")
+                Text("关掉时双指始终缩放页面；打开后一指在框内一指在框外也只缩放页面。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                OwlLunaSegmentedPicker("角柄锚定", selection: $anchor,
+                                       options: OwlSelectionSettings.Anchor.allCases) { option in
+                    Text(option.displayName)
+                }
+                .accessibilityIdentifier("editor.tools.selection.anchor")
+                Toggle("笔触链接（笔尖落在链接上打开）", isOn: $strokeLink)
+                    .foregroundStyle(Color.ink).font(.subheadline)
+                    .accessibilityIdentifier("editor.tools.selection.strokeLink")
             }
             .padding(Space.x4)
         }

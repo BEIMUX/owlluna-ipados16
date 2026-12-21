@@ -132,6 +132,16 @@ final class LibraryChangeCenter: ObservableObject {
         return store.context.folder(id)
     }
 
+    /// Batch undo (B01): the batch already ran and reported per item;
+    /// this registers the slip + ⌘Z undo/redo for the part that succeeded.
+    func postBatch(_ message: String, symbol: String = "arrow.uturn.backward",
+                   isTrash: Bool = false, undoManager: UndoManager?, action: String,
+                   undo: @escaping @MainActor () -> Void,
+                   redo: @escaping @MainActor () -> Void) {
+        perform(message, symbol: symbol, isTrash: isTrash, undoManager: undoManager,
+                action: action, apply: {}, undo: undo, redo: redo)
+    }
+
     private func perform(_ records: [NotebookRecord], includingReadOnly: Bool = false, in store: LibraryStore, undoManager: UndoManager?, action: String,
                          symbol: String, isTrash: Bool = false, message: ([NotebookRecord]) -> String,
                          apply: @escaping @MainActor ([NotebookRecord]) -> Void, inverse: @escaping @MainActor ([NotebookRecord]) -> Void) {

@@ -1,18 +1,58 @@
 import Foundation
 
-/// Converts the stylus's force into a width in page points. The width shown
-/// in the eraser panel is the ceiling; unsupported input uses that preset.
+/// Converts the stylus's force into an eraser diameter in page points
+/// (C06). The diameter is exactly the spec's formula
+///     d = min + (max − min) × p^γ
+/// with `p` the normalised pressure 0...1 and γ adjustable (1 by
+/// default): min 0.1, max 100.1, γ 1 gives 0.1 / 50.1 / 100.1 at
+/// p 0 / 0.5 / 1. Min and max are set as a pair in the eraser panel.
 enum OwlPressureProfile {
     static let minimum: CGFloat = 0.1
 
+    /// The pure formula, in Double so the acceptance numbers are exact.
+    static func diameter(minimum: Double, maximum: Double, gamma: Double, pressure p: Double) -> Double {
+        let low = min(max(minimum.isFinite ? minimum : 0.1, 0.01), 400)
+        let high = min(max(maximum.isFinite ? maximum : low, low), 480)
+        let exponent = min(max(gamma.isFinite ? gamma : 1, 0.2), 4)
+        let pressure = min(max(p.isFinite ? p : 0, 0), 1)
+        return low + (high - low) * pow(pressure, exponent)
+    }
+
+    /// Hardware force normalised to 0...1: a dead zone for tentative
+    /// contact, then a continuous sweep saturating before the absolute
+    /// hardware limit so heavy use doesn't demand an unnatural press.
+    static func normalised(force: CGFloat, limit: CGFloat) -> CGFloat {
+        guard force.isFinite, force >= 0, limit.isFinite, limit > 1 else { return 0 }
+        return min(1, max(0, (force / limit - 0.02) / 0.78))
+    }
+
+    /// The diameter for the eraser in hand at this touch. `base` is the
+    /// maximum the canvas was configured with; the min/γ pair and the
+    /// speed mode come from the toolbox's eraser, so panel changes apply
+    /// to the very next stroke without reconfiguring the canvas.
+    @MainActor
     static func width(base: CGFloat, force: CGFloat, limit: CGFloat) -> CGFloat {
         guard base.isFinite, base > 0 else { return 1 }
-        guard force.isFinite, force >= 0, limit.isFinite, limit > 1 else { return base }
-        let low = min(minimum, base)
-        // Dead zone for tentative contact, then a continuous sweep. Saturate
-        // before the absolute hardware limit so heavy use doesn't demand
-        // an unnatural amount of pressure on the stylus.
-        let normal = min(1, max(0, (force / limit - 0.02) / 0.78))
-        return low + (base - low) * normal
+        let eraser = Toolbox.shared.eraser
+        let p = normalised(force: force, limit: limit)
+        return CGFloat(diameter(minimum: eraser.minimumWidth,
+                                maximum: Double(base),
+                                gamma: eraser.gamma,
+                                pressure: Double(p)))
+    }
+
+    /// Speed mode for input without pressure (C06): the diameter grows
+    /// with sweep speed between the same min/max pair, reaching the
+    /// maximum around 1400 page points a second. A still touch erases at
+    /// the minimum, so precise work stays possible.
+    @MainActor
+    static func width(base: CGFloat, speed: CGFloat) -> CGFloat {
+        guard base.isFinite, base > 0 else { return 1 }
+        let eraser = Toolbox.shared.eraser
+        let p = min(max(speed.isFinite ? speed / 1400 : 0, 0), 1)
+        return CGFloat(diameter(minimum: eraser.minimumWidth,
+                                maximum: Double(base),
+                                gamma: eraser.gamma,
+                                pressure: Double(p)))
     }
 }

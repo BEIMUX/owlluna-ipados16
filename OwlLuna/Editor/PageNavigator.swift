@@ -24,6 +24,10 @@ struct PageNavigator: View {
     @State private var landings = 0
     /// An export of just the ticked pages, on its way.
     @State private var exportJob: ExportJob?
+    @EnvironmentObject private var store: LibraryStore
+    @ObservedObject private var pageClipboard = OwlPageClipboard.shared
+    @State private var pickingMoveTarget = false
+    @State private var pageActionNotice: String?
     /// Grid or list in the Pages tab; the grid reads the same key.
     @AppStorage("owlPageManagerListLayout") private var listLayout = false
 
@@ -113,6 +117,14 @@ struct PageNavigator: View {
                 }
             }
             .toolbar {
+                if selection != nil {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        pageActionsMenu
+                    }
+                    .boardBackground()
+                }
+            }
+            .toolbar {
                 if let selection {
                     PageSelectionFootBar(count: selection.count, pageCount: document.pages.count, words: footWordsFit, isDuplicating: duplicating,
                                          move: movePicked, duplicate: duplicatePicked,
@@ -136,6 +148,23 @@ struct PageNavigator: View {
                 Button(role: .destructive, action: deletePicked) {
                     (selection?.count ?? 0) == 1 ? Text("Delete Page") : Text("Delete Pages")
                 }
+            }
+            .sheet(isPresented: $pickingMoveTarget) {
+                BesidePicker(current: document.id, title: "搬到哪一本") { targetID in
+                    let ids = picked()
+                    Task {
+                        pageActionNotice = await session.movePages(ids, toNotebook: targetID, store: store)
+                            ?? "已搬到目标笔记本末尾。"
+                        if pageActionNotice?.hasPrefix("已搬") == true { endSelection() }
+                    }
+                }
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+            }
+            .notice("页面操作", isPresented: Binding(get: { pageActionNotice != nil },
+                                                    set: { if !$0 { pageActionNotice = nil } }),
+                    message: Text(pageActionNotice ?? "")) {
+                Button("好", role: .cancel) { pageActionNotice = nil }
             }
             .sheet(item: $exportJob) { job in
                 ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels()
@@ -313,6 +342,59 @@ struct PageNavigator: View {
         animated { document.movePages(ids, toSlot: slot) }
         landings += 1
         LegacyAccessibility.Announcement(announcement).post()
+    }
+
+
+    /// B05 page operations beyond move/duplicate/delete: cut, copy,
+    /// paste before/after, carry whole pages to another notebook,
+    /// rotate, and save as paper.
+    private var pageActionsMenu: some View {
+        OwlLunaMenu(Text("页面操作")) {
+            Button {
+                let ids = picked()
+                Task { await session.copyPagesToClipboard(ids); pageActionNotice = "已复制 \(ids.count) 页，可粘贴到任意页前后。" }
+            } label: { Label("复制页面", systemImage: "doc.on.doc") }
+                .disabled(picked().isEmpty)
+            Button {
+                let ids = picked()
+                Task { await session.cutPagesToClipboard(ids); endSelection() }
+            } label: { Label("剪切页面", systemImage: "scissors") }
+                .disabled(picked().isEmpty)
+            if !pageClipboard.isEmpty {
+                Button {
+                    if let first = picked().first, let index = document.index(of: first) {
+                        _ = session.pastePages(before: true, at: index)
+                    }
+                } label: { Label("粘贴到所选页之前（\(pageClipboard.count) 页）", systemImage: "doc.badge.plus") }
+                Button {
+                    if let last = picked().last, let index = document.index(of: last) {
+                        _ = session.pastePages(before: false, at: index)
+                    }
+                } label: { Label("粘贴到所选页之后（\(pageClipboard.count) 页）", systemImage: "doc.badge.plus") }
+            }
+            MenuBreak()
+            Button { pickingMoveTarget = true } label: {
+                Label("整页搬到另一本…", systemImage: "arrow.right.doc.on.clipboard")
+            }
+            .disabled(picked().isEmpty)
+            Button {
+                for id in picked() { session.rotatePage(id) }
+            } label: { Label("旋转所选页 90°", systemImage: "rotate.right") }
+                .disabled(picked().isEmpty)
+            if picked().count == 1, let only = picked().first {
+                Button {
+                    Task {
+                        pageActionNotice = await session.savePageAsPaper(
+                            only, name: "\(document.title) 第 \((document.index(of: only) ?? 0) + 1) 页",
+                            store: store) ?? "已存为纸样，在页面设置的自备纸张里可选。"
+                    }
+                } label: { Label("存为纸样", systemImage: "doc.plaintext") }
+            }
+        } label: {
+            Label("页面操作", systemImage: "ellipsis.circle")
+        }
+        .buttonStyle(.plateIcon)
+        .accessibilityIdentifier("navigator.selection.pageActions")
     }
 
     private func duplicatePicked() {

@@ -23,6 +23,41 @@ enum NotebookHTML {
         }
     }
 
+    /// Suggested budget (spec H03 容量）: over this the reader is offered a
+    /// compressed copy or excluding media, never a silent ZIP.
+    static let budget = 150 * 1_000_000
+
+    struct Estimate: Equatable, Sendable {
+        var bytes: Int
+        var decodePeakBytes: Int
+        var mediaBytes: Int
+        var overBudget: Bool { bytes > budget }
+        var summary: String {
+            "预计约 \(bytes / 1_000_000) MB（媒体 \(mediaBytes / 1_000_000) MB，Base64 约增三分之一；解码峰值约 \(decodePeakBytes / 1_000_000) MB）\(overBudget ? "，超过 150 MB 建议预算" : "")"
+        }
+    }
+
+    /// Pre-export estimate from page count and referenced local media.
+    static func estimate(_ input: NotebookExporter.Input) -> Estimate {
+        let assets = input.package.assetsDirectory
+        var media = 0
+        var seen: Set<String> = []
+        func add(_ file: String?) {
+            guard let file, seen.insert(file).inserted else { return }
+            media += (try? assets.appending(path: file).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        }
+        for entry in input.recordings { add(entry.file) }
+        for source in input.videos?.sources ?? [] {
+            if case .local(let file) = source.location { add(file) }
+        }
+        for page in input.pages where page.hasItems {
+            for item in page.items { add(item.localVideoFile) }
+        }
+        let pageBytes = input.pages.count * 900_000
+        let total = pageBytes + media + media / 3
+        return Estimate(bytes: total, decodePeakBytes: total + media, mediaBytes: media)
+    }
+
     static func export(_ input: NotebookExporter.Input, options: NotebookExporter.Options,
                        progress: @escaping @Sendable (Double) async -> Void) async throws -> URL {
         guard !input.pages.isEmpty else { throw Failure.empty }
@@ -41,8 +76,32 @@ enum NotebookHTML {
             var mediaRows: [String: String] = [:]
             var mediaOrder: [String] = []
             let full = Set(input.pages.map(\.id)) == Set(input.allPages.map(\.id))
+            let sized = estimate(input)
+            let excludeMedia = sized.overBudget && overBudgetChoice == .excludeMedia
+            let compress = sized.overBudget && overBudgetChoice == .compress
 
             func register(_ destination: ExportLinks.Destination) {
+                if excludeMedia {
+                    // Pages/links/time text stay; media bytes are left out
+                    // by the reader's explicit choice, with the degrade
+                    // wording in the file.
+                    switch destination {
+                    case .recording(let entry):
+                        let id = "audio-" + entry.id.uuidString
+                        if mediaRows[id] == nil {
+                            mediaOrder.append(id)
+                            mediaRows[id] = "<span>\(escape(entry.name))（已排除媒体，联网后打开原笔记播放）</span>"
+                        }
+                    case .video(let source, _):
+                        let id = "video-" + source.id.uuidString
+                        if mediaRows[id] == nil {
+                            mediaOrder.append(id)
+                            mediaRows[id] = "<span>\(escape(source.displayTitle))（联网后打开）</span>"
+                        }
+                    default: break
+                    }
+                    return
+                }
                 switch destination {
                 case .recording(let entry):
                     let id = "audio-" + entry.id.uuidString
@@ -87,7 +146,11 @@ enum NotebookHTML {
                 let label = page.bookmarkTitle(number: numbers[page.id] ?? 1)
                 try out.write("<li><a href=\"#page-\(page.id.uuidString)\">\(escape(label))</a></li>")
             }
-            try out.write("</ul></nav><main>")
+            try out.write("</ul></nav>")
+            // Embedded data block (spec H03 文件构成）: metadata, viewports,
+            // links and time points as data, not only baked into pixels.
+            try out.write(dataBlock(input: input, routing: routing, numbers: numbers))
+            try out.write("<main>")
 
             for (index, original) in input.pages.enumerated() {
                 try Task.checkCancellation()
@@ -99,7 +162,8 @@ enum NotebookHTML {
                 }
                 let png = autoreleasepool {
                     PageRenderer.image(of: page, ink: ink, assets: packageAssets, width: page.size.width,
-                                       scale: Whiteboard.scale(for: page.size, wanted: 2, limit: 3200), links: labels,
+                                       scale: Whiteboard.scale(for: page.size, wanted: compress ? 1 : 2,
+                                                               limit: compress ? 1600 : 3200), links: labels,
                                        paper: options.paper, evenHighlights: options.evenHighlights).pngData()
                 }
                 guard let png else { throw ImportError.unreadable }
@@ -114,6 +178,21 @@ enum NotebookHTML {
                 try out.writeBase64(png)
                 try out.write("\">")
                 for item in page.items {
+                    // Local video cover objects play in the file even on a
+                    // selected-pages export (spec H03), not only whole-book.
+                    if let file = item.localVideoFile, !excludeMedia {
+                        let id = "video-file-" + item.id.uuidString
+                        if assets[id] == nil {
+                            assets[id] = Asset(id: id, title: item.localVideoTitle ?? "本地视频",
+                                               url: packageAssets.appending(path: file), video: true)
+                            mediaOrder.append(id)
+                            mediaRows[id] = "<button type=\"button\" data-local=\"\(id)\" data-seconds=\"0\" data-title=\"\(escape(item.localVideoTitle ?? "本地视频"))\">\(escape(item.localVideoTitle ?? "本地视频"))</button>"
+                        }
+                        let box = item.boundingBox
+                        func pct(_ x: CGFloat, _ full: CGFloat) -> Double { Double(x / full * 100) }
+                        let style = "left:\(pct(box.minX, page.size.width))%;top:\(pct(box.minY, page.size.height))%;width:\(pct(box.width, page.size.width))%;height:\(pct(box.height, page.size.height))%"
+                        try out.write("<button type=\"button\" class=\"spot\" style=\"\(style)\" data-local=\"\(id)\" data-seconds=\"0\" data-title=\"\(escape(item.localVideoTitle ?? "本地视频"))\" aria-label=\"播放本地视频\"></button>")
+                    }
                     if options.area == .pageOnly {
                         let frame = CGRect(x: item.center.x - item.size.width / 2, y: item.center.y - item.size.height / 2, width: item.size.width, height: item.size.height)
                         guard frame.intersects(CGRect(origin: .zero, size: page.size)) else { continue }
@@ -128,7 +207,7 @@ enum NotebookHTML {
                     let position = "left:\(pct(box.minX, page.size.width))%;top:\(pct(box.minY, page.size.height))%;width:\(pct(box.width, page.size.width))%;height:\(pct(box.height, page.size.height))%"
                     try out.write(action(target, title: labels.title(for: link), style: position))
                 }
-                try out.write("</div></section>")
+                try out.write("</div><p class=\"hint\"><a href=\"#top\">回到目录</a> · <a href=\"javascript:history.back()\">上一处</a></p></section>")
                 await progress(0.50 * Double(index + 1) / Double(input.pages.count))
             }
             try out.write("</main>")
@@ -303,7 +382,7 @@ enum NotebookHTML {
                 return "<button type=\"button\"\(attrs) data-local=\"video-\(source.id.uuidString)\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</button>"
             }
             guard let url = ExportLinks.webVideo(source, mark: mark) else {
-                return missing("旧时间点没有记录播放列表中这一集的实际视频。请在 OwlLuna 中重新打点后导出。")
+                return missing("联网后打开：旧时间点没有记录播放列表中这一集的实际视频，请在 OwlLuna 中重新打点后导出。")
             }
             let link = escape(url.absoluteString)
             // The embed URL rides in data-frame only: no iframe exists (and
@@ -358,7 +437,7 @@ enum NotebookHTML {
         #media-holder audio{width:100%}
         .frame-loading{margin:0;padding:1rem;background:#111;color:#f5f0e8;text-align:center}
         #player-status:empty{display:none}
-        </style></head><body><h1>\(title)</h1>
+        </style></head><body id="top"><h1>\(title)</h1>
         <p class="hint">点击页上的标签来跳转或播放。本地录音和视频可离线播放；在线视频需要联网，受平台和视频权限限制。本文件可能包含私密录音和视频，请确认后再分享。</p>
         \(outsideNote)
         <noscript>当前预览不允许播放交互式媒体。请把此文件保存后用浏览器打开。</noscript>
@@ -517,4 +596,57 @@ enum NotebookHTML {
       });
     })();
     """#
+}
+
+
+extension NotebookHTML {
+    /// Reader choices when over budget: compressed copy or exclude media.
+    enum OverBudget: String, CaseIterable {
+        case ask, compress, excludeMedia
+        var title: String {
+            switch self {
+            case .ask: "先提示我"
+            case .compress: "压缩副本"
+            case .excludeMedia: "排除媒体"
+            }
+        }
+    }
+    static var overBudgetChoice: OverBudget {
+        get { OverBudget(rawValue: UserDefaults.standard.string(forKey: "owlHTMLOverBudget") ?? "") ?? .ask }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "owlHTMLOverBudget") }
+    }
+
+    /// Embedded JSON data block: title, pages (viewport/bookmark/day),
+    /// links with targets, and video/recording time points. Escaped so a
+    /// title with angle brackets/quotes stays plain text.
+    static func dataBlock(input: NotebookExporter.Input, routing: ExportLinks,
+                          numbers: [UUID: Int]) -> String {
+        var pages: [[String: Any]] = []
+        var links: [[String: Any]] = []
+        for page in input.pages {
+            pages.append(["id": page.id.uuidString, "number": numbers[page.id] ?? 0,
+                          "title": page.bookmark ?? "", "day": page.day ?? "",
+                          "width": Double(page.size.width), "height": Double(page.size.height)])
+            guard page.hasItems else { continue }
+            for item in page.items {
+                guard let link = routing.hotspotLink(for: item) else { continue }
+                var row: [String: Any] = ["from": page.id.uuidString, "label": link.label]
+                switch routing.destination(link) {
+                case .page(let id): row["to"] = id.uuidString
+                case .web(let url): row["url"] = url.absoluteString
+                case .recording(let entry): row["recording"] = entry.id.uuidString
+                case .video(let source, let mark):
+                    row["video"] = source.id.uuidString; row["seconds"] = mark.seconds
+                case .unavailable(let message): row["unavailable"] = message
+                }
+                links.append(row)
+            }
+        }
+        let object: [String: Any] = ["title": input.title, "pages": pages, "links": links,
+                                     "estimateMB": estimate(input).bytes / 1_000_000]
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let json = String(data: data, encoding: .utf8) else { return "" }
+        let safe = json.replacingOccurrences(of: "</", with: "<\\/")
+        return "<script type=\"application/json\" id=\"owl-data\">\(safe)</script>"
+    }
 }

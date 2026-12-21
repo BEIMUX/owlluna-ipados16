@@ -62,6 +62,12 @@ struct ShelfView: View {
     /// The file chooser is for 选页导入: one PDF, then the page picker.
     @State private var pickingPDFPages = false
     @State private var pdfPagePick: PDFPagePickRequest?
+    /// B03: one PDF chosen for the destination confirm sheet.
+    @State private var confirmingImport: PDFPagePickRequest?
+    @State private var importDestination: OwlPDFDestination = .document
+    @State private var importInspection: PDFImport.Inspection?
+    @State private var importInspectionFailed = false
+    @State private var pickingDestination = false
     /// What the one file chooser takes this time: PDFs alone, or a ZoomNotes export (PDF, HTML, zip).
     /// One chooser, because two on a view don't both open.
     @State private var importTypes: [UTType] = [.pdf]
@@ -75,6 +81,9 @@ struct ShelfView: View {
     @State private var renameText = ""
     @State private var confirmingEmptyTrash = false
     @State private var errorMessage: String?
+    @State private var batchReport: OwlBatchReport?
+    @State private var pendingInsert: OwlPendingInsert?
+    @State private var insertTargetSearch = ""
     @State private var shelfWidth: CGFloat?
     @State private var listWidth: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
@@ -111,7 +120,15 @@ struct ShelfView: View {
 
     private var filter: ShelfFilter { ShelfFilter(scope: scope, tree: tree, rule: rule, matches: matches, sort: sort, reversed: sortReversed) }
 
-    private var visible: [NotebookRecord] { filter.shown(records) }
+    private var visible: [NotebookRecord] {
+        let shown = filter.shown(records)
+        guard sort == .size else { return shown }
+        // 大小排序 (B01): package bytes, read once per record.
+        return shown
+            .map { ($0, OwlNotebookSize.bytes(of: $0, root: store.root)) }
+            .sorted { sortReversed ? $0.1 < $1.1 : $0.1 > $1.1 }
+            .map(\.0)
+    }
 
     /// Matches titles and handwriting on a background context, a moment after typing stops, so neither the
     /// keystroke nor a library full of PDF text ever scans on the main thread. Only when the shelf would show nothing
@@ -201,7 +218,9 @@ struct ShelfView: View {
     /// The notebooks in the chosen layout, with what lies over them and the search field above.
     private func shelf(_ visible: [NotebookRecord]) -> some View {
         AnyView(Group {
-            if layout == .list {
+            if layout == .map {
+                OwlLibraryMapView(records: visible) { onOpen($0) }
+            } else if layout == .list {
                 list(visible)
             } else if dynamicTypeSize.isAccessibilitySize {
                 ledger(visible)
@@ -256,8 +275,22 @@ struct ShelfView: View {
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
         .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes,
-                      allowsMultipleSelection: !pickingPDFPages) { result in
-            if pickingPDFPages {
+                      allowsMultipleSelection: !pickingPDFPages && !pickingDestination) { result in
+            if pickingDestination {
+                pickingDestination = false
+                if let url = try? result.get().first {
+                    importInspection = nil
+                    importInspectionFailed = false
+                    confirmingImport = PDFPagePickRequest(url: url)
+                    Task.detached(priority: .userInitiated) {
+                        let found = try? PDFImport.inspect(url)
+                        await MainActor.run {
+                            importInspection = found
+                            importInspectionFailed = found == nil
+                        }
+                    }
+                }
+            } else if pickingPDFPages {
                 pickingPDFPages = false
                 // Cancelling the picker imports nothing and creates no
                 // half notebook; the file is only copied on confirm.
@@ -287,7 +320,7 @@ struct ShelfView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let renaming { store.rename(renaming, to: renameText) } }
         }
-        .notice("Delete all notebooks in Recently Deleted?", isPresented: $confirmingEmptyTrash, message: Text("This can't be undone.")) {
+        .notice("Delete all notebooks in Recently Deleted?", isPresented: $confirmingEmptyTrash, message: Text(emptyTrashMessage(visible))) {
             Button("Cancel", role: .cancel) {}
             Button("Delete All", role: .destructive) { store.deletePermanently(visible) }
         }
@@ -304,6 +337,11 @@ struct ShelfView: View {
         .task(id: searchKey) { await runSearch() }
         .task(id: tagPagesKey) { await loadTagPages() }
         .sheet(item: $export) { job in ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels() }
+        .sheet(item: $batchReport) { report in
+            OwlBatchReportView(report: report)
+                .presentationCornerRadius(Radius.sheet)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(item: $editingCover) { record in
             CoverEditorView(record: record)
                 .presentationCornerRadius(Radius.sheet)
@@ -331,6 +369,22 @@ struct ShelfView: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(Color.surface)
         }
+        .sheet(item: $confirmingImport) { pick in
+            OwlPDFImportConfirmView(url: pick.url, inspection: importInspection, inspectionFailed: importInspectionFailed,
+                                    freeBytes: store.freeBytes,
+                                    destination: $importDestination) {
+                dispatchImport(url: pick.url, destination: importDestination)
+            }
+            .presentationCornerRadius(Radius.sheet)
+            .appModels()
+            .presentationDetents([.large])
+        }
+        .sheet(item: $pendingInsert) { pending in
+            insertTargetPicker(pending.url)
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+                .presentationDetents([.medium, .large])
+        }
         .sheet(item: $pdfPagePick) { pick in
             PDFPagePickerView(url: pick.url) { selected, password in
                 importPDFPages(url: pick.url, selected: selected, password: password)
@@ -342,7 +396,7 @@ struct ShelfView: View {
         }
         .notice(Text(permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
                                                                  set: { if !$0 { changes.pendingPermanentDelete = [] } }),
-                message: Text("This can't be undone.")) {
+                message: Text(permanentDeleteMessage)) {
             Button("Cancel", role: .cancel) {}
             Button("Delete Permanently", role: .destructive) { confirmPermanentDelete() }
         }
@@ -750,13 +804,27 @@ struct ShelfView: View {
 
     private func selected(_ visible: [NotebookRecord]) -> [NotebookRecord] { visible.filter { selection.contains($0.id) } }
 
+    /// B01: a batch reports item by item; failures stay ticked so the
+    /// reader can fix the cause and retry just those.
+    private func showReport(_ report: OwlBatchReport) {
+        let failed = Set(report.failed.map(\.id))
+        if failed.isEmpty {
+            endSelection()
+        } else {
+            selection = failed
+            isSelecting = true
+        }
+        batchReport = report
+        LegacyAccessibility.Announcement(report.summary).post()
+    }
+
     /// A narrow bar drops the actions that don't fit, so there they stand on a strip of the app's own at the foot of the screen.
     private var footInStrip: Bool { sizeClass == .compact }
 
     /// Favourite, Tags, Move, Lock and Export for the chosen notebooks.
     @ViewBuilder
     private func selectionActions(_ chosen: [NotebookRecord]) -> some View {
-        Button { changes.setFavorite(true, for: chosen, in: store, undoManager: undoManager); endSelection() } label: {
+        Button { batchFavoriteUndo(chosen) } label: {
             Label("Favourite", systemImage: "star")
         }
         .accessibilityIdentifier("library.selection.favourite")
@@ -764,13 +832,19 @@ struct ShelfView: View {
             .disabled(!chosen.contains { !$0.isReadOnly })
             .accessibilityIdentifier("library.selection.tags")
         OwlLunaMenu {
-            Button("Not on a shelf") { move(chosen, to: nil); endSelection() }
-            ForEach(folders) { folder in Button(tree.path(of: folder.id)) { move(chosen, to: folder); endSelection() } }
+            Button("Not on a shelf") { batchMoveUndo(chosen, to: nil) }
+            ForEach(folders) { folder in Button(tree.path(of: folder.id)) { batchMoveUndo(chosen, to: folder) } }
         } label: { Label("Move", systemImage: "folder") }
         .accessibilityIdentifier("library.selection.move")
         Button { lockSelection(chosen) } label: { Label("Lock", systemImage: "lock") }
             .disabled(!chosen.contains { !$0.isLocked && !$0.isReadOnly })
             .accessibilityIdentifier("library.selection.lock")
+        Button {
+            Task { await batchDuplicateUndo(chosen) }
+        } label: { Label("批量复制", systemImage: "plus.square.on.square") }
+        .accessibilityIdentifier("library.selection.duplicate")
+        Button { exportNotebooks(chosen) } label: { Label("批量分享", systemImage: "square.and.arrow.up") }
+            .accessibilityIdentifier("library.selection.share")
         OwlLunaMenu {
             Button { exportSelection(chosen) } label: { Label("As PDFs", systemImage: "doc.richtext") }
                 .accessibilityIdentifier("library.selection.export.pdfs")
@@ -786,8 +860,7 @@ struct ShelfView: View {
             if scope == .trash {
                 changes.requestPermanentDelete(chosen.map(\.id))
             } else {
-                changes.moveToTrash(chosen, in: store, undoManager: undoManager)
-                endSelection()
+                batchTrashUndo(chosen)
             }
         } label: {
             Label("Delete", systemImage: "trash")
@@ -796,7 +869,7 @@ struct ShelfView: View {
     }
 
     private func selectionRestore(_ chosen: [NotebookRecord]) -> some View {
-        Button("Restore") { changes.restore(chosen, in: store, undoManager: undoManager); endSelection() }
+        Button("Restore") { batchRestoreUndo(chosen) }
             .accessibilityIdentifier("library.selection.restore")
     }
 
@@ -832,6 +905,85 @@ struct ShelfView: View {
         let writable = chosen.filter { !$0.isReadOnly }
         let shared = TagEdit.shared(writable.map(\.tags))
         taggingSelection = SelectionTags(ids: writable.map(\.id), common: shared.common, mixed: shared.mixed)
+    }
+
+    // MARK: B01 batch actions with LibraryChangeCenter undo
+
+    private func batchFavoriteUndo(_ chosen: [NotebookRecord]) {
+        let previous = Dictionary(chosen.map { ($0.id, $0.isFavorite) },
+                                  uniquingKeysWith: { first, _ in first })
+        let report = store.batchFavorite(chosen)
+        showReport(report)
+        let done = report.lines.filter(\.ok).map(\.id)
+        guard !done.isEmpty else { return }
+        changes.postBatch(report.summary, symbol: "star", undoManager: undoManager,
+                          action: String(localized: "Favourite"),
+                          undo: { [store] in
+                              for (favorite, group) in Dictionary(
+                                  grouping: done.compactMap(store.record),
+                                  by: { previous[$0.id] ?? false }) {
+                                  store.setFavorite(favorite, for: group)
+                              }
+                          },
+                          redo: { [store] in
+                              store.setFavorite(true, for: done.compactMap(store.record))
+                          })
+    }
+
+    private func batchMoveUndo(_ chosen: [NotebookRecord], to folder: FolderRecord?) {
+        let previous = Dictionary(chosen.map { ($0.id, $0.folder?.id) },
+                                  uniquingKeysWith: { first, _ in first })
+        let report = store.batchMove(chosen, to: folder)
+        showReport(report)
+        let done = report.lines.filter(\.ok).map(\.id)
+        guard !done.isEmpty else { return }
+        let targetID = folder?.id
+        changes.postBatch(report.summary, symbol: "folder", undoManager: undoManager,
+                          action: String(localized: "Move"),
+                          undo: { [store] in
+                              for (folderID, group) in Dictionary(
+                                  grouping: done.compactMap(store.record),
+                                  by: { previous[$0.id] ?? nil }) {
+                                  store.move(group, to: folderID.flatMap { store.context.folder($0) })
+                              }
+                          },
+                          redo: { [store] in
+                              store.move(done.compactMap(store.record),
+                                         to: targetID.flatMap { store.context.folder($0) })
+                          })
+    }
+
+    private func batchTrashUndo(_ chosen: [NotebookRecord]) {
+        let report = store.batchTrash(chosen)
+        showReport(report)
+        let done = report.lines.filter(\.ok).map(\.id)
+        guard !done.isEmpty else { return }
+        changes.postBatch(report.summary, symbol: "trash", isTrash: true,
+                          undoManager: undoManager, action: String(localized: "Delete"),
+                          undo: { [store] in store.restore(done.compactMap(store.record)) },
+                          redo: { [store] in store.moveToTrash(done.compactMap(store.record)) })
+    }
+
+    private func batchRestoreUndo(_ chosen: [NotebookRecord]) {
+        let report = store.batchRestore(chosen)
+        showReport(report)
+        let done = report.lines.filter(\.ok).map(\.id)
+        guard !done.isEmpty else { return }
+        changes.postBatch(report.summary, symbol: "arrow.uturn.backward",
+                          undoManager: undoManager, action: String(localized: "Restore"),
+                          undo: { [store] in store.moveToTrash(done.compactMap(store.record)) },
+                          redo: { [store] in store.restore(done.compactMap(store.record)) })
+    }
+
+    private func batchDuplicateUndo(_ chosen: [NotebookRecord]) async {
+        let report = await store.batchDuplicate(chosen)
+        showReport(report)
+        let copies = report.lines.compactMap(\.copyID)
+        guard !copies.isEmpty else { return }
+        changes.postBatch(report.summary, symbol: "plus.square.on.square",
+                          undoManager: undoManager, action: String(localized: "Duplicate"),
+                          undo: { [store] in store.moveToTrash(copies.compactMap(store.record)) },
+                          redo: { [store] in store.restore(copies.compactMap(store.record)) })
     }
 
     private func lockSelection(_ chosen: [NotebookRecord]) {
@@ -1001,6 +1153,8 @@ struct ShelfView: View {
                     Button { onQuickNote() } label: { Label("Quick Note", systemImage: "square.and.pencil") }
                     Button { onWhiteboard() } label: { Label("Whiteboard", systemImage: "scribble.variable") }
                         .accessibilityIdentifier("library.new.board")
+                    Button { importTypes = [.pdf]; pickingPDFPages = false; pickingDestination = true; importingPDF = true } label: { Label("导入 PDF（选去向）…", systemImage: "doc.richtext") }
+                        .accessibilityIdentifier("library.new.importPDFDestination")
                     Button { importTypes = [.pdf]; pickingPDFPages = false; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
                     Button { importTypes = [.pdf]; pickingPDFPages = true; importingPDF = true } label: {
                         Label("选页导入 PDF…", systemImage: "checklist")
@@ -1113,8 +1267,56 @@ struct ShelfView: View {
             Button { toggleLock(record) } label: {
                 Label(record.isLocked ? "Remove Lock…" : "Lock…", systemImage: record.isLocked ? "lock.open" : "lock")
             }
+            syncShareMenu(for: record)
             MenuBreak()
             deleteButton(for: record)
+        }
+    }
+
+    /// H04 per-notebook sync status + sharing kind/revocation.
+    @ViewBuilder
+    private func syncShareMenu(for record: NotebookRecord) -> some View {
+        if let sync = app?.sync {
+            let status = sync.itemStatus(record.id)
+            Menu {
+                Text("状态：\(status.state.title)")
+                if let last = status.lastSuccess {
+                    Text("上次成功：\(last.formatted(date: .abbreviated, time: .shortened))")
+                }
+                if status.pendingCount > 0 {
+                    Text("待处理 \(status.pendingCount) 项")
+                }
+                if let reason = status.failureReason {
+                    Text(reason)
+                }
+                Divider()
+                Button {
+                    sync.setShareKind(nil, for: record.id)
+                } label: {
+                    Label("未共享", systemImage: sync.shareKind(for: record.id) == nil
+                          && !sync.isShareRevoked(record.id) ? "checkmark" : "person.slash")
+                }
+                ForEach(OwlShareKind.allCases, id: \.rawValue) { kind in
+                    Button {
+                        sync.setShareKind(kind, for: record.id)
+                        errorMessage = kind.detail
+                    } label: {
+                        Label(kind.title, systemImage: sync.shareKind(for: record.id) == kind
+                              ? "checkmark" : "person.2")
+                    }
+                }
+                if sync.shareKind(for: record.id) != nil {
+                    Button(role: .destructive) {
+                        errorMessage = sync.shareRevoked(record.id)
+                    } label: { Label("收回共享", systemImage: "person.crop.circle.badge.xmark") }
+                }
+                if sync.isShareRevoked(record.id) {
+                    Text("共享已收回：停止向远端写入，本地内容保留。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+            } label: {
+                Label("同步与共享（\(status.state.title)）", systemImage: "icloud")
+            }
         }
     }
 
@@ -1173,6 +1375,27 @@ struct ShelfView: View {
         if ids.count > 1 { return String(localized: "Delete \(ids.count) notebooks permanently?") }
         let title = records.first { $0.id == first }?.title ?? ""
         return String(localized: "Delete “\(title)” permanently?")
+    }
+
+    /// B01: permanent deletion names the links that will break.
+    /// Emptying the trash lists incoming links too, like the
+    /// selection permanent-delete does (B01).
+    private func emptyTrashMessage(_ visible: [NotebookRecord]) -> String {
+        let links = visible.reduce(0) {
+            $0 + OwlIncomingLinks.count(to: $1.id, among: records, root: store.root)
+        }
+        if links > 0 {
+            return "This can't be undone. \(links) link(s) in other notebooks point into these and will break."
+        }
+        return "This can't be undone. No other notebook links point into these."
+    }
+
+    private var permanentDeleteMessage: String {
+        let ids = changes.pendingPermanentDelete
+        let links = ids.reduce(0) { $0 + OwlIncomingLinks.count(to: $1, among: records, root: store.root) }
+        return links > 0
+            ? "This can't be undone. 库里有 \(links) 处链接指向它（们），删除后那些链接将失效。"
+            : "This can't be undone. 没有其他本子的链接指向它（们）。"
     }
 
     private func confirmPermanentDelete() {
@@ -1277,6 +1500,102 @@ struct ShelfView: View {
         }
     }
 
+    /// Notebooks a PDF can be inserted into (B03): writable, unlocked,
+    /// not user-read-only, not trashed.
+    private var insertTargets: [NotebookRecord] {
+        let all = (try? store.context.fetch(FetchDescriptor<NotebookRecord>(
+            predicate: { $0.deletedAt == nil }))) ?? []
+        return all.filter {
+            store.takesPages($0) && !$0.isLocked && !OwlUserReadOnly.isOn($0.id)
+        }.sorted { ($0.lastOpenedAt ?? $0.modifiedAt) > ($1.lastOpenedAt ?? $1.modifiedAt) }
+    }
+
+    private func insertTargetPicker(_ url: URL) -> some View {
+        NavigationStack {
+            List {
+                ForEach(insertTargets.filter {
+                    insertTargetSearch.isEmpty
+                        || $0.title.localizedCaseInsensitiveContains(insertTargetSearch)
+                }) { record in
+                    Button {
+                        pendingInsert = nil
+                        insertIntoExisting(url: url, target: record)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.title.orUntitled).foregroundStyle(Color.ink)
+                            Text("\(record.pageCount) 页 · 上次打开 \((record.lastOpenedAt ?? record.modifiedAt).formatted(date: .abbreviated, time: .omitted))")
+                                .font(.footnote).foregroundStyle(Color.textSecondary)
+                        }
+                    }
+                }
+            }
+            .searchable(text: $insertTargetSearch, prompt: "搜索笔记本")
+            .navigationTitle("插入到哪一本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { pendingInsert = nil }
+                }
+            }
+        }
+    }
+
+    private func insertIntoExisting(url: URL, target: NotebookRecord) {
+        let store = store
+        let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
+        pdfImport = run
+        run.add([url]) { url, password, progress in
+            defer { IncomingPDFs.discard(url) }
+            _ = try await store.addPDF(from: url, to: target.id,
+                                       password: password, progress: progress)
+            LegacyAccessibility.Announcement("已插入「\(target.title)」末尾。").post()
+        }
+    }
+
+    /// B03 seven destinations, dispatched after the confirm sheet.
+    /// Cancelling the sheet imports nothing and leaves no half notebook.
+    private func dispatchImport(url: URL, destination: OwlPDFDestination) {
+        let folder = folder, store = store
+        switch destination {
+        case .document:
+            importPDFs(.success([url]))
+        case .pickPages:
+            pdfPagePick = PDFPagePickRequest(url: url)
+        case .paperTemplate:
+            Task {
+                do {
+                    _ = try await PaperShelf.add(file: url, to: store.root, password: nil)
+                    LegacyAccessibility.Announcement("已存为纸张模板，在页面设置里可选。").post()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        case .insertExisting:
+            // B03 目标选择器： the reader picks the notebook; cancelling
+            // imports nothing. Encrypted PDFs go through the run's
+            // password prompt like every other destination.
+            guard !insertTargets.isEmpty else {
+                errorMessage = "没有可插入的已有文档（先建一本，或打开一本未只读的）。"
+                return
+            }
+            pendingInsert = OwlPendingInsert(url: url)
+        case .journal, .gridBoard, .formFields:
+            let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
+            pdfImport = run
+            run.add([url]) { url, password, progress in
+                defer { IncomingPDFs.discard(url) }
+                switch destination {
+                case .journal:
+                    try await store.importPDFAsJournal(from: url, folder: folder, password: password, progress: progress)
+                case .gridBoard:
+                    try await store.importPDFAsGridBoard(from: url, folder: folder, password: password, progress: progress)
+                default:
+                    try await store.importPDFFormFields(from: url, folder: folder, password: password, progress: progress)
+                }
+            }
+        }
+    }
+
     /// 选页导入 confirmed in the picker: only the chosen source pages
     /// become the new notebook, in the order previewed. The password
     /// that opened the picker is offered first, so it is not typed
@@ -1304,6 +1623,7 @@ extension LibrarySortOrder {
         case .opened: record.lastOpenedAt ?? record.modifiedAt
         case .modified, .title: record.modifiedAt
         case .created: record.createdAt
+        case .size: record.modifiedAt
         }
     }
 }
@@ -1432,4 +1752,11 @@ private struct HiddenBar: ViewModifier {
         bar
         #endif
     }
+}
+
+
+/// A PDF waiting for its insert-into-existing target (B03).
+struct OwlPendingInsert: Identifiable {
+    let id = UUID()
+    let url: URL
 }

@@ -1,0 +1,8 @@
+{
+  "sample": "S2-moved",
+  "version": "S-1.0",
+  "mediaID": "f847562f-737f-ccff-63d8-e1ce2d94bf2a",
+  "expectedPath": "samples/S2-已被移走.mp4",
+  "note": "文件故意不存在，验附件缺失占位与重新定位入口",
+  "timeCardMs": 73420
+}

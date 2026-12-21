@@ -30,9 +30,18 @@ enum PageItemRenderer {
                     ctx.restoreGState()
                 }
                 if item.isLocalVideo { OwlLocalVideoBadge.draw(in: ctx, rect: rect, duration: item.localVideoDurationLabel) }
-            case .text(let box):
+            case .text:
                 ctx.scaleBy(x: scale, y: scale)
-                box.draw(in: ctx, rect: CGRect(x: -item.size.width / 2, y: -item.size.height / 2, width: item.size.width, height: item.size.height), onDark: onDark)
+                // D05/D06: rich-registered draw, reflowing round neighbours
+                // when wrap is on. Exclusions are in box points; the rect
+                // here is centred, so shift them to match.
+                let exclusions = item.owlRich?.wrapEnabled == true
+                    ? OwlTextWrap.exclusions(for: item, among: items).map {
+                        $0.offsetBy(dx: -item.size.width / 2, dy: -item.size.height / 2)
+                      }
+                    : []
+                item.owlDrawText(in: ctx, rect: CGRect(x: -item.size.width / 2, y: -item.size.height / 2, width: item.size.width, height: item.size.height),
+                                 onDark: onDark, exclusions: exclusions)
             case .link(let link) where item.isPDFLink:
                 PageLinkArt.drawWash(kind: link.kind, resolved: links?.resolves(link) ?? true, in: ctx, rect: rect)
             case .link(let link):

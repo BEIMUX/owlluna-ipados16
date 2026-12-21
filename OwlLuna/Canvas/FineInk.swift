@@ -58,9 +58,20 @@ enum FineInk {
     /// any width; the rest swell with force, the fountain pen and reed with
     /// the direction of travel across their nib, and the pencil and crayon
     /// broaden as the Pencil is laid over.
-    static func radius(of pen: ToolPreset, touch: UITouch, direction: CGFloat?) -> CGFloat {
+    static func radius(of pen: ToolPreset, touch: UITouch, direction: CGFloat?,
+                       speed: CGFloat = 0) -> CGFloat {
         guard let ink = pen.inkType else { return 0 }
         let base = ToolPreset.drawingWidth(pen.width, for: ink) / 2
+        // C01: a self-drawn pen kind shapes its live line by the same
+        // breadthFactor the landed stroke uses, so lift-off changes nothing.
+        if let kind = pen.penKind {
+            let factor = kind.breadthFactor(
+                force: touch.type == .pencil ? touch.force : 0,
+                direction: direction,
+                azimuth: touch.azimuthAngle(in: nil),
+                altitude: touch.altitudeAngle, speed: speed)
+            return base * factor
+        }
         let kind = OwlInkKind(ink)
         guard kind != .monoline, kind != .marker else { return base }
         var factor: CGFloat = 1
@@ -160,6 +171,9 @@ struct FineActive {
     var layer: CAShapeLayer
     var samples: [FineInkSample]
     var predicted: [FineInkSample]
+    /// Last real sample's time/place, for the pen kind's speed term.
+    var lastTime: TimeInterval?
+    var lastLocation: CGPoint?
 }
 
 /// A landed fine line's ribbon, kept up until the canvas is given the stroke.
@@ -231,7 +245,9 @@ extension PageCanvasView {
             if overrideUserInterfaceStyle == .dark {
                 color = PKInkingTool.convertColor(color, from: .light, to: .dark)
             }
-            if let ink = pen.inkType {
+            if let kind = pen.penKind {
+                color = color.withAlphaComponent(color.cgColor.alpha * kind.alphaShare)
+            } else if let ink = pen.inkType {
                 color = color.withAlphaComponent(color.cgColor.alpha * FineInk.alphaShare(of: ink))
             }
             layer.fillColor = color.cgColor
@@ -282,8 +298,20 @@ extension PageCanvasView {
             if let last, hypot(location.x - last.location.x, location.y - last.location.y) > 0.01 {
                 direction = atan2(location.y - last.location.y, location.x - last.location.x)
             }
-            let sample = FineInkSample(location: location, radius: FineInk.radius(of: active.pen, touch: part, direction: direction))
-            if predicted { active.predicted.append(sample) } else { active.samples.append(sample) }
+            var speed: CGFloat = 0
+            if !predicted, let lastTime = active.lastTime, let lastLocation = active.lastLocation,
+               part.timestamp > lastTime {
+                speed = hypot(location.x - lastLocation.x, location.y - lastLocation.y)
+                    / CGFloat(part.timestamp - lastTime)
+            }
+            let sample = FineInkSample(location: location,
+                                       radius: FineInk.radius(of: active.pen, touch: part,
+                                                              direction: direction, speed: speed))
+            if predicted { active.predicted.append(sample) } else {
+                active.samples.append(sample)
+                active.lastTime = part.timestamp
+                active.lastLocation = location
+            }
         }
         fineActive = active
     }
