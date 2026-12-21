@@ -1990,7 +1990,7 @@ struct OwlEditMenuPanel: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: OwlClipLibrary.pasteNote)) { note in
             guard let id = note.userInfo?[OwlClipLibrary.clipIDKey] as? UUID,
-                  let clip = OwlClipLibrary.shared.clips.first { $0.id == id } else { return }
+                  let clip = OwlClipLibrary.shared.clips.first(where: { $0.id == id }) else { return }
             showingClipLibrary = false
             session.owlPasteClip(clip)
             notice = String(localized: "剪辑已粘贴到当前页")
@@ -3335,7 +3335,7 @@ struct OwlEditorWiringHost: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: OwlClipLibrary.pasteNote)) { note in
             guard let id = note.userInfo?[OwlClipLibrary.clipIDKey] as? UUID,
-                  let clip = OwlClipLibrary.shared.clips.first { $0.id == id } else { return }
+                  let clip = OwlClipLibrary.shared.clips.first(where: { $0.id == id }) else { return }
             showingClipLibrary = false
             session.owlPasteClip(clip)
         }

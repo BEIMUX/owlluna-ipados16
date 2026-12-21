@@ -861,5 +861,3 @@ extension EditorSession {
         owlRefreshSubpagePreviews()
     }
 }
-SWIFT
-echo done
