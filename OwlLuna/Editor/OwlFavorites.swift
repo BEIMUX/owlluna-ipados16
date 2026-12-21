@@ -3,6 +3,10 @@ import SwiftUI
 /// One favourite function: a button in the favourites bar that runs at a tap.
 /// The pool is the ZoomNotes selection functions the reader reaches for most;
 /// the bar itself is theirs to add to, remove from and reorder.
+extension Notification.Name {
+    static let owlFavoritesDidChange = Notification.Name("OwlFavoritesDidChange")
+}
+
 enum OwlFavorite: String, CaseIterable, Identifiable {
     case goPage, copy, cut, paste, pasteInPlace, pasteReplace, pasteAsImage
     case addLink, editImage, scanCorrect, moveToCurrentLayer, opacity
@@ -178,75 +182,25 @@ struct OwlFavoritesBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: collapse) {
-                Label("收起常用功能", systemImage: "chevron.down")
-                    .labelStyle(.iconOnly)
-                    .frame(width: ToolTray.button, height: ToolTray.button)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.textSecondary)
-            .accessibilityIdentifier("editor.favorites.collapse")
+            collapseButton
             Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(favorites) { favorite in
-                        Button {
-                            favorite.perform(in: session)
-                            UISelectionFeedbackGenerator().selectionChanged()
-                        } label: {
-                            VStack(spacing: 1) {
-                                Image(systemName: favorite.symbol).font(.body)
-                                Text(favorite.title).font(.caption2).lineLimit(1)
-                            }
-                            .frame(minWidth: 52, height: ToolTray.button)
-                            .padding(.horizontal, Space.x1)
-                            .foregroundStyle(Color.ink)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(favorite.title))
-                        .accessibilityIdentifier("editor.favorites.\(favorite.rawValue)")
-                    }
-                    if favorites.isEmpty {
-                        Text("长按这里添加常用功能")
-                            .font(.caption).foregroundStyle(Color.textSecondary)
-                            .padding(.horizontal, Space.x3)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            favoritesStrip
             Rectangle().fill(Color.hairline).frame(width: 1, height: 24)
-            Button(action: edit) {
-                Label("编辑常用功能", systemImage: "slider.horizontal.3")
-                    .labelStyle(.iconOnly)
-                    .frame(width: ToolTray.button, height: ToolTray.button)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.textSecondary)
-            .accessibilityIdentifier("editor.favorites.edit")
+            editButton
         }
-        .padding(.horizontal, Space.x1)
-        .frame(height: ToolTray.height + 14)
+        .padding(.horizontal, Space.x2)
+        .frame(height: ToolTray.height)
         .board(in: RoundedRectangle.bar)
-        .onAppear { favorites = OwlFavoritesStore.load() }
-        .onReceive(NotificationCenter.default.publisher(for: .owlFavoritesDidChange)) { _ in
-            favorites = OwlFavoritesStore.load()
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("常用功能"))
         .accessibilityIdentifier("editor.favorites.bar")
+        .onReceive(NotificationCenter.default.publisher(for: .owlFavoritesDidChange)) { _ in
+            favorites = OwlFavoritesStore.load()
+        }
     }
 }
 
-extension Notification.Name {
-    static let owlFavoritesDidChange = Notification.Name("OwlFavoritesDidChange")
-}
-
-/// Editing the favourites bar: the strip's functions in order (move / remove),
-/// then the whole pool to add from. Saved as it changes.
+/// Editing the favourites strip: remove, reorder, add from the full pool.
 struct OwlFavoritesEditPanel: View {
     var close: () -> Void
     @State private var favorites: [OwlFavorite] = OwlFavoritesStore.load()
@@ -257,66 +211,12 @@ struct OwlFavoritesEditPanel: View {
         } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
-                    VStack(alignment: .leading, spacing: Space.x2) {
-                        Text("功能框里（点按直接执行）").metaStyle(.footnote)
-                        if favorites.isEmpty {
-                            Text("还没有功能，从下面添加。")
-                                .font(.footnote).foregroundStyle(Color.textSecondary)
-                        }
-                        ForEach(Array(favorites.enumerated()), id: \.element.id) { index, favorite in
-                            HStack(spacing: Space.x3) {
-                                Image(systemName: favorite.symbol).frame(width: 22)
-                                Text(favorite.title)
-                                Spacer()
-                                Button { move(index, by: -1) } label: {
-                                    Image(systemName: "chevron.up").frame(width: 32, height: 32)
-                                }
-                                .disabled(index == 0)
-                                .accessibilityLabel(Text("上移\(favorite.title)"))
-                                Button { move(index, by: 1) } label: {
-                                    Image(systemName: "chevron.down").frame(width: 32, height: 32)
-                                }
-                                .disabled(index == favorites.count - 1)
-                                .accessibilityLabel(Text("下移\(favorite.title)"))
-                                Button(role: .destructive) { remove(favorite) } label: {
-                                    Image(systemName: "minus.circle.fill").frame(width: 32, height: 32)
-                                }
-                                .accessibilityLabel(Text("移除\(favorite.title)"))
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(Color.ink)
-                            .padding(.horizontal, Space.x3)
-                            .frame(minHeight: 44)
-                            .background(Color.paper, in: RoundedRectangle.plate)
-                            .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: Space.x2) {
-                        Text("添加功能").metaStyle(.footnote)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: Space.x2)],
-                                  spacing: Space.x2) {
-                            ForEach(OwlFavorite.allCases.filter { !favorites.contains($0) }) { favorite in
-                                Button { add(favorite) } label: {
-                                    HStack(spacing: Space.x2) {
-                                        Image(systemName: favorite.symbol)
-                                        Text(favorite.title).lineLimit(1)
-                                        Spacer(minLength: 0)
-                                        Image(systemName: "plus").foregroundStyle(Color.accentColor)
-                                    }
-                                    .font(.caption)
-                                    .foregroundStyle(Color.ink)
-                                    .padding(.horizontal, Space.x2)
-                                    .frame(minHeight: 40)
-                                    .background(Color.paper, in: RoundedRectangle.plate)
-                                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(Text("添加\(favorite.title)"))
-                            }
-                        }
-                    }
+                    Text("点按直接使用；在这里增删和排序。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                    currentList
+                    Divider()
+                    Text("添加功能").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                    addGrid
                     Button("恢复默认集合") {
                         favorites = OwlFavoritesStore.starters
                         persist()
@@ -329,6 +229,52 @@ struct OwlFavoritesEditPanel: View {
             .frame(maxHeight: 620)
         }
         .accessibilityIdentifier("editor.favorites.editPanel")
+    }
+
+    private var currentList: some View {
+        VStack(spacing: Space.x1) {
+            ForEach(Array(favorites.enumerated()), id: \.element.id) { index, favorite in
+                HStack(spacing: Space.x2) {
+                    Image(systemName: favorite.symbol).frame(width: 28)
+                    Text(favorite.title).foregroundStyle(Color.ink)
+                    Spacer()
+                    Button { move(index, by: -1) } label: { Image(systemName: "arrow.up") }
+                        .disabled(index == 0)
+                    Button { move(index, by: 1) } label: { Image(systemName: "arrow.down") }
+                        .disabled(index >= favorites.count - 1)
+                    Button(role: .destructive) { remove(favorite) } label: { Image(systemName: "minus.circle") }
+                }
+                .font(.subheadline)
+                .padding(.horizontal, Space.x2)
+                .frame(minHeight: 36)
+                .background(Color.paper, in: RoundedRectangle.plate)
+            }
+            if favorites.isEmpty {
+                Text("集合是空的，从下面添加。").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
+    }
+
+    private var addGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: Space.x2)], spacing: Space.x2) {
+            ForEach(OwlFavorite.allCases.filter { !favorites.contains($0) }) { favorite in
+                Button { add(favorite) } label: {
+                    HStack(spacing: Space.x1) {
+                        Image(systemName: "plus.circle")
+                        Text(favorite.title).lineLimit(1)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color.ink)
+                    .padding(.horizontal, Space.x2)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("添加\(favorite.title)"))
+            }
+        }
     }
 
     private func persist() {
@@ -493,5 +439,67 @@ struct OwlSymbolSetPicker: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private extension OwlFavoritesBar {
+    var collapseButton: some View {
+        Button(action: collapse) {
+            Label("收起常用功能", systemImage: "chevron.down")
+                .labelStyle(.iconOnly)
+                .frame(width: ToolTray.button, height: ToolTray.button)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.textSecondary)
+        .accessibilityIdentifier("editor.favorites.collapse")
+    }
+
+    var editButton: some View {
+        Button(action: edit) {
+            Label("编辑常用功能", systemImage: "slider.horizontal.3")
+                .labelStyle(.iconOnly)
+                .frame(width: ToolTray.button, height: ToolTray.button)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.textSecondary)
+        .accessibilityIdentifier("editor.favorites.edit")
+    }
+
+    var favoritesStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(favorites) { favorite in
+                    favoriteButton(favorite)
+                }
+                if favorites.isEmpty {
+                    Text("长按这里添加常用功能")
+                        .font(.caption).foregroundStyle(Color.textSecondary)
+                        .padding(.horizontal, Space.x3)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    func favoriteButton(_ favorite: OwlFavorite) -> some View {
+        Button {
+            favorite.perform(in: session)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: favorite.symbol).font(.body)
+                Text(favorite.title).font(.caption2).lineLimit(1)
+            }
+            .frame(minWidth: 52, height: ToolTray.button)
+            .padding(.horizontal, Space.x1)
+            .foregroundStyle(Color.ink)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(favorite.title))
+        .accessibilityIdentifier("editor.favorites.\(favorite.rawValue)")
     }
 }

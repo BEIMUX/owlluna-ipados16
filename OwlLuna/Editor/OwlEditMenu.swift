@@ -696,7 +696,7 @@ extension String {
 
 extension EditorSession {
     /// The pick drawn on transparency, at twice page size.
-    static func owlRender(items: [PageItem], bounds: CGRect, assets: URL) -> UIImage? {
+    nonisolated static func owlRender(items: [PageItem], bounds: CGRect, assets: URL) -> UIImage? {
         guard bounds.width > 1, bounds.height > 1 else { return nil }
         let scale = min(2, 2400 / max(bounds.width, bounds.height))
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
