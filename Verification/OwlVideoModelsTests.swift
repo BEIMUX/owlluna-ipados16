@@ -66,6 +66,13 @@ struct OwlVideoModelsTests {
         precondition(local.title == "课件" && local.url(in: base)?.lastPathComponent == "课件.mov")
         precondition(local.shareURL() == nil)
 
+        // F09: public HTTPS pages that are not playable media become web
+        // course cards instead of errors.
+        for card in ["https://www.bilibili.com.evil.example/video/BV1qW4y1a7fU/",
+                     "https://example.com/course.mp4?token=secret",
+                     "https://example.com/course.mp4#secret"] {
+            precondition((try? OwlVideoSource.fromLink(card))?.isWebCard == true, card)
+        }
         for invalid in [
             "http://www.bilibili.com/video/BV1qW4y1a7fU/",
             "https://foo:bar@example.com/course.mp4",
@@ -73,9 +80,6 @@ struct OwlVideoModelsTests {
             "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=2&p=3",
             "https://www.bilibili.com/video/BV-invalid/",
             "https://www.bilibili.com/video/av0",
-            "https://www.bilibili.com.evil.example/video/BV1qW4y1a7fU/",
-            "https://example.com/course.mp4?token=secret",
-            "https://example.com/course.mp4#secret",
             "https://www.youtube.com/watch",
             "https://www.youtube.com/watch?v=!!bad!!",
             "https://youtu.be/",
