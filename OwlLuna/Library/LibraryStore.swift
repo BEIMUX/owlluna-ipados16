@@ -1691,11 +1691,10 @@ extension LibraryStore {
             let pdfs = ((try? FileManager.default.contentsOfDirectory(
                 at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
                 .filter { $0.pathExtension == "pdf" }
-                .sorted {
-                    ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))
-                        .contentModificationDate) ?? .distantPast)
-                        > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]))
-                            .contentModificationDate) ?? .distantPast)
+                .sorted { a, b in
+                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                    return da > db
                 }
             for stale in pdfs.dropFirst(max(config.keepVersions, 1)) {
                 try? FileManager.default.removeItem(at: stale)
