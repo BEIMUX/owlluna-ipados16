@@ -126,19 +126,29 @@ struct OwlShapeSpec: Sendable, Hashable {
             case .addQuadCurveToPoint:
                 if let from = previous {
                     for step in 1...16 {
-                        let t = CGFloat(step) / 16, u = 1 - t
-                        current.append(CGPoint(x: u * u * from.x + 2 * u * t * points[0].x + t * t * points[1].x,
-                                               y: u * u * from.y + 2 * u * t * points[0].y + t * t * points[1].y))
+                        let t: CGFloat = CGFloat(step) / 16
+                        let u: CGFloat = 1 - t
+                        let a: CGFloat = u * u
+                        let b: CGFloat = 2 * u * t
+                        let c: CGFloat = t * t
+                        let x: CGFloat = a * from.x + b * points[0].x + c * points[1].x
+                        let y: CGFloat = a * from.y + b * points[0].y + c * points[1].y
+                        current.append(CGPoint(x: x, y: y))
                     }
                 }
                 previous = points[1]
             case .addCurveToPoint:
                 if let from = previous {
                     for step in 1...24 {
-                        let t = CGFloat(step) / 24, u = 1 - t
-                        current.append(CGPoint(
-                            x: u * u * u * from.x + 3 * u * u * t * points[0].x + 3 * u * t * t * points[1].x + t * t * t * points[2].x,
-                            y: u * u * u * from.y + 3 * u * u * t * points[0].y + 3 * u * t * t * points[1].y + t * t * t * points[2].y))
+                        let t: CGFloat = CGFloat(step) / 24
+                        let u: CGFloat = 1 - t
+                        let a: CGFloat = u * u * u
+                        let b: CGFloat = 3 * u * u * t
+                        let c: CGFloat = 3 * u * t * t
+                        let d: CGFloat = t * t * t
+                        let x: CGFloat = a * from.x + b * points[0].x + c * points[1].x + d * points[2].x
+                        let y: CGFloat = a * from.y + b * points[0].y + c * points[1].y + d * points[2].y
+                        current.append(CGPoint(x: x, y: y))
                     }
                 }
                 previous = points[2]
