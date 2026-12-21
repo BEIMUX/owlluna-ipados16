@@ -31,10 +31,10 @@ extension View {
     }
 }
 
-private struct OwlClampedSheet<Content: View>: ViewModifier {
+private struct OwlClampedSheet<SheetContent: View>: ViewModifier {
     let title: Text
     @Binding var isPresented: Bool
-    @ViewBuilder var sheetContent: () -> Content
+    @ViewBuilder var sheetContent: () -> SheetContent
     @Environment(\.panelTopInset) private var topInset
     @Environment(\.horizontalSizeClass) private var sizeClass
 

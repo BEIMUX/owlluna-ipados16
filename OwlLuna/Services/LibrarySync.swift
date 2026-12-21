@@ -1036,7 +1036,7 @@ enum LibrarySync {
             file.folders = merged
             file.listID = file.listID ?? UUID().uuidString
             let data = try file.encoded()
-            try coordinated(writing: cloud.foldersFile) { try data.write(to: $0, options: .atomic) }
+            try coordinated(writing: cloud.foldersFile) { try data.write(to: $0, options: Data.WritingOptions.atomic) }
             remote = file
         }
         return FolderPass(changedHere: changedHere, agreed: ids, list: remote.listID)
@@ -1106,7 +1106,7 @@ enum LibrarySync {
             file.shelves = merged
             if replaced || file.listID == nil { file.listID = UUID().uuidString }
             let data = try file.encoded()
-            try coordinated(writing: cloud.smartShelvesFile) { try data.write(to: $0, options: .atomic) }
+            try coordinated(writing: cloud.smartShelvesFile) { try data.write(to: $0, options: Data.WritingOptions.atomic) }
             remote = file
         }
         return FolderPass(changedHere: changedHere, agreed: Set(merged.map(\.id)), list: remote.listID)
@@ -1131,7 +1131,7 @@ enum LibrarySync {
             object["pens"] = .array(try pens.presets.map { try JSONValue.parse(JSONEncoder().encode($0)) })
             object["changedAt"] = pens.changedAt.map(ManifestCodec.encodeDate)
             let data = try JSONValue.object(object).serialized()
-            try coordinated(writing: cloud.pensFile) { try data.write(to: $0, options: .atomic) }
+            try coordinated(writing: cloud.pensFile) { try data.write(to: $0, options: Data.WritingOptions.atomic) }
             var written = pens
             written.changedAt = pens.changedAt.flatMap { ManifestCodec.encodeDate($0).dateValue }
             return (alike(written, here) ? nil : written, true)
@@ -1157,7 +1157,7 @@ enum LibrarySync {
     /// Deletions do not propagate under a union merge — a deleted symbol
     /// can return from another device; that is the safe side to err on.
     private struct OwlSymbolPayload: Codable, Equatable {
-        struct SavedSymbol: Codable, Equatable {
+        struct SavedSymbol: Codable, Equatable, Identifiable {
             var id: UUID
             var name: String
             var itemJSON: String
@@ -1201,7 +1201,7 @@ enum LibrarySync {
         }
         if merged != remote {
             let data = try JSONEncoder().encode(merged)
-            try coordinated(writing: cloud.symbolsFile) { try data.write(to: $0, options: .atomic) }
+            try coordinated(writing: cloud.symbolsFile) { try data.write(to: $0, options: Data.WritingOptions.atomic) }
         }
     }
 

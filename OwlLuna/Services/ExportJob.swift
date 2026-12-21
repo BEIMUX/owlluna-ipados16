@@ -419,7 +419,6 @@ struct OwlExportOptions: Equatable, Sendable {
             return page
         }
         if !includeMedia { input.recordings = []; input.videos = nil }
-        if !includeAgenda || !includePrivateCalendar { input.recordings = input.recordings }
         return input
     }
 
