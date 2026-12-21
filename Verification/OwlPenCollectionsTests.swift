@@ -70,9 +70,10 @@ struct OwlPenCollectionsTests {
         restored.delete(second.id)
         precondition(restored.openID == first.id)
         restored.delete(first.id)
-        precondition(restored.collections.isEmpty && restored.openID == nil)
+        // C04: deleting the last group leaves an empty default group.
+        precondition(restored.collections.count == 1 && restored.current?.name == "默认" && restored.current?.pens.isEmpty == true)
         restored.create()
-        precondition(restored.current?.name == "集合 1" && restored.current?.pens.isEmpty == true)
+        precondition(restored.current?.name == "集合 2" && restored.current?.pens.isEmpty == true)
         precondition(PenCollections(defaults: defaults).openID == restored.openID)
         print("Pen collection migration, reorder, rename, exact snapshots, selection and reload passed.")
     }
