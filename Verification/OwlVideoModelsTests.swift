@@ -3,6 +3,7 @@ import Foundation
 @main
 struct OwlVideoModelsTests {
     static func main() throws {
+        func checkpoint(_ n: Int) { let s="checkpoint \(n)\n"; if let h=FileHandle(forWritingAtPath:"legacy-build.log") { h.seekToEndOfFile(); h.write(Data(s.utf8)); try? h.close() } else { try? s.write(toFile:"legacy-build.log",atomically:true,encoding:.utf8) } }
         let base = URL(fileURLWithPath: "/tmp/media", isDirectory: true)
 
         // Bilibili canonical link, remembered part, start offset.
@@ -12,6 +13,7 @@ struct OwlVideoModelsTests {
         precondition(clip.url(in: base)?.absoluteString == "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=7")
         precondition(clip.url(in: base, episode: 8)?.absoluteString == "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=8")
         precondition(clip.url(in: base, episode: 0) == nil)
+        checkpoint(15)
         precondition(clip.shareURL(episode: 7)?.absoluteString == "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=7")
         precondition(clip.panelSubtitle.contains("第7集"))
 
@@ -27,6 +29,7 @@ struct OwlVideoModelsTests {
 
         // Share-sheet text around the link is stripped before validation.
         let shared = try OwlVideoSource.parseLink("【课程标题】 https://b23.tv/AbC123x 复制打开哔哩哔哩")
+        checkpoint(30)
         guard case .shortLink = shared else { preconditionFailure("share text extraction") }
         let sharedFull = try OwlVideoSource.fromLink("快看这个 https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3 好看")
         precondition(sharedFull.initialEpisode == 3)
@@ -42,6 +45,7 @@ struct OwlVideoModelsTests {
         let yt = try OwlVideoSource.fromLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf&index=3&t=45")
         precondition(yt.isYouTube && yt.initialEpisode == 3 && yt.initialSeconds == 45)
         precondition(yt.youtubeIDs?.videoID == "dQw4w9WgXcQ")
+        checkpoint(45)
         precondition(yt.youtubeIDs?.playlistID == "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
         precondition(yt.hasEpisodes)
         precondition(yt.shareURL(episode: 5)?.absoluteString ==
@@ -57,6 +61,7 @@ struct OwlVideoModelsTests {
         // Direct media + local files still work.
         let remote = try OwlVideoSource.fromLink("https://example.com/course.mp4")
         precondition(!remote.isBilibili && remote.url(in: base) != nil)
+        checkpoint(60)
         let local = try OwlVideoSource.local(filename: "课件.mov", title: " ")
         precondition(local.title == "课件" && local.url(in: base)?.lastPathComponent == "课件.mov")
         precondition(local.shareURL() == nil)
@@ -87,6 +92,7 @@ struct OwlVideoModelsTests {
         let mark = OwlVideoBookmark(sourceID: clip.id, episode: 7, milliseconds: 754_250, pageID: page, label: "  重点  ")
         // F06: chip shows the stored milliseconds, not just mm:ss.
         precondition(mark.seconds == 754.25 && mark.timeLabel == "12:34.250" && mark.label == "重点")
+        checkpoint(90)
         precondition(mark.chipLabel == "P07 12:34.250")
         precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 754_000, pageID: page).chipLabel == "12:34.000")
         precondition(OwlVideoBookmark(sourceID: clip.id, milliseconds: 3_661_000, pageID: page).timeLabel == "1:01:01.000")
@@ -102,6 +108,7 @@ struct OwlVideoModelsTests {
         precondition(OwlVideoTime.startSecond(seconds: -5) == 0)
         precondition(OwlVideoTime.parseManualTime("03:21.800") == 201_800)
         precondition(OwlVideoTime.parseManualTime("3:21") == 201_000)
+        checkpoint(105)
         precondition(OwlVideoTime.parseManualTime("1:02:03.5") == 3_723_500)
         precondition(OwlVideoTime.parseManualTime("201.8") == 201_800)
         precondition(OwlVideoTime.parseManualTime(" 03:21.80 ") == 201_800)
@@ -132,6 +139,7 @@ struct OwlVideoModelsTests {
         precondition(info?.episodes.count == 3 && info?.episodes.last?.page == 7)
         precondition(info?.episodes.first?.title == "第一讲 导论" && info?.episodes.first?.duration == 754)
 
+        checkpoint(135)
         let apiError = try JSONDecoder().decode(
             OwlBilibiliViewResponse.self,
             from: Data(#"{"code":-404,"message":"啥都木有","data":null}"#.utf8))
@@ -207,6 +215,7 @@ struct OwlVideoModelsTests {
             {"order":1,"length":120000,"url":"https://upos.example.bilivideo.com/a.mp4?e=x"}]}}
             """#.utf8))
         precondition(play.segments.count == 2 && play.segments.first?.seconds == 120)
+        checkpoint(210)
         precondition(play.segment(at: 30)?.offset == 30)
         precondition(play.segment(at: 150)?.offset == 30)
         precondition(play.segment(at: 150)?.url.lastPathComponent == "b.mp4")
@@ -237,6 +246,7 @@ struct OwlVideoModelsTests {
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: watchPage.absoluteString + "&p=3")!,
                                                       expectedVideoID: "BV1qW4y1a7fU", expectedEpisode: 7))
         precondition(!OwlBilibiliEmbed.isOfficialWatch(watchPage, expectedVideoID: "BV1H44y1a7JM"))
+        checkpoint(240)
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: "https://player.bilibili.com/player.html")!))
         precondition(!OwlBilibiliEmbed.isOfficialWatch(URL(string: "https://x@www.bilibili.com/video/BV1qW4y1a7fU")!))
         let redirected = URL(string: "https://www.bilibili.com/en/video/BV1GR4y1e7yB/?p=2")!
@@ -252,6 +262,7 @@ struct OwlVideoModelsTests {
         precondition(embedQuery == ["bvid": "BV1qW4y1a7fU", "p": "7", "t": "96", "poster": "1", "autoplay": "0"])
         precondition(OwlBilibiliEmbed.url(bvid: "BVinvalid", episode: 0, start: 0, autoplay: false) == nil)
         for allowed in ["https://www.bilibili.com/video/BV1qW4y1a7fU/", "bilibili://video/12345", "https://b23.tv/example"] {
+            checkpoint(255)
             precondition(OwlBilibiliEmbed.isWatchHandoff(URL(string: allowed)!))
         }
         for refused in ["https://bilibili.com.evil.test/video/1", "https://www.bilibili.com/login",
