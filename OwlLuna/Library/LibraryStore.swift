@@ -218,7 +218,7 @@ final class LibraryStore: ObservableObject {
                                          folder: folder, progress: progress)]
         case "zip":
             return try await importZip(from: url, folder: folder, password: password, progress: progress, depth: 0)
-        case "znd":
+        case "znd", "zndpz":
             return try await importZND(from: url, folder: folder, password: password, progress: progress, depth: 0)
         case "svg":
             return [try await importSVG(from: url, base: url.deletingLastPathComponent(), files: [],
@@ -313,13 +313,26 @@ final class LibraryStore: ObservableObject {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try ZipArchive.extract(url, to: directory, progress: unpacking)
         }.value
+        // A ZoomNotes document package (.zndpz, or a .znd with the same zip
+        // container) is one document, not an archive of documents: parse its
+        // real structure — page order, templates, text, links, media.
+        if OwlZNDPackage.isPackage(files: files) {
+            let title = url.deletingPathExtension().lastPathComponent
+            let id = try await importPages(folder: folder) { package in
+                let builder = OwlZNDPackageBuilder(package: package, base: directory,
+                                                   files: files, progress: progress)
+                return try await builder.build(fallbackTitle: title)
+            }
+            progress?(1)
+            return [id]
+        }
         let sorted = files.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         func withExtension(_ extensions: Set<String>) -> [String] {
             sorted.filter { extensions.contains(($0 as NSString).pathExtension.lowercased()) }
         }
         let htmls = withExtension(["html", "htm"])
         let pdfs = withExtension(["pdf"])
-        let znds = withExtension(["znd"])
+        let znds = withExtension(["znd", "zndpz"])
         let svgs = withExtension(["svg"])
         let media = withExtension(["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff",
                                    "mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"])

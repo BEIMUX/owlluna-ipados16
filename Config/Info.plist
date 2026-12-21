@@ -147,6 +147,24 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
+			<string>ZoomNotes document</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.zoomnotes.document</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>znd</string>
+					<string>zndpz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
 			<string>OwlLuna backup</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.swiftscribe.backup</string>

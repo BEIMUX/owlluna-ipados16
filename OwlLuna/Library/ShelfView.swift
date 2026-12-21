@@ -1160,7 +1160,7 @@ struct ShelfView: View {
                         Label("选页导入 PDF…", systemImage: "checklist")
                     }
                     .accessibilityIdentifier("library.new.importPDFPages")
-                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "svg")].compactMap { $0 }; pickingPDFPages = false; importingPDF = true } label: {
+                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "zndpz"), UTType(filenameExtension: "svg")].compactMap { $0 }; pickingPDFPages = false; importingPDF = true } label: {
                         Label("Import ZoomNotes Export…", systemImage: "archivebox")
                     }
                     .accessibilityIdentifier("library.new.importZoomNotes")

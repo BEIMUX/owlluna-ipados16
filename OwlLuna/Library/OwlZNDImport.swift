@@ -5,9 +5,11 @@ import SQLite3
 
 /// Recovering what can be recovered from a ZoomNotes `.znd` file.
 ///
-/// `.znd` is ZoomNotes' private format: no public specification and no third-party parser exist
-/// (see 第三轮研究-ZoomNotes格式.md), and the container inside is undocumented. So this reader does
-/// not pretend to know the format. It sniffs the file head and does the most each container allows:
+/// `.znd` is ZoomNotes' private format with no public specification. A zip
+/// container that is a document package (`.zndpz` shape) is parsed to its real
+/// structure by `OwlZNDPackage`; this reader is the fallback for a bare `.znd`
+/// whose container is something else. It sniffs the file head and does the
+/// most each container allows:
 ///
 /// - a zip container is unpacked by the caller (`ZipArchive`) and its PDFs / HTML / nested `.znd`
 ///   files and loose media are imported by the normal paths, media attached back onto PDF pages;
