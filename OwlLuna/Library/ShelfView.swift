@@ -8,6 +8,12 @@ struct Shelf: Identifiable {
     var cloth: ClothColor?
 }
 
+/// One PDF waiting for its pages to be picked (B03 选页导入).
+private struct PDFPagePickRequest: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
 struct ShelfView: View {
     let scope: LibraryScope
     let zoomNamespace: Namespace.ID
@@ -53,6 +59,9 @@ struct ShelfView: View {
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     @State private var importingPDF = false
+    /// The file chooser is for 选页导入: one PDF, then the page picker.
+    @State private var pickingPDFPages = false
+    @State private var pdfPagePick: PDFPagePickRequest?
     /// What the one file chooser takes this time: PDFs alone, or a ZoomNotes export (PDF, HTML, zip).
     /// One chooser, because two on a view don't both open.
     @State private var importTypes: [UTType] = [.pdf]
@@ -246,8 +255,18 @@ struct ShelfView: View {
         .toolbar { toolbar(visible) }
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
-            importPDFs(result)
+        .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes,
+                      allowsMultipleSelection: !pickingPDFPages) { result in
+            if pickingPDFPages {
+                pickingPDFPages = false
+                // Cancelling the picker imports nothing and creates no
+                // half notebook; the file is only copied on confirm.
+                if let url = try? result.get().first {
+                    pdfPagePick = PDFPagePickRequest(url: url)
+                }
+            } else {
+                importPDFs(result)
+            }
         }
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
@@ -312,6 +331,15 @@ struct ShelfView: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(Color.surface)
         }
+        .sheet(item: $pdfPagePick) { pick in
+            PDFPagePickerView(url: pick.url) { selected, password in
+                importPDFPages(url: pick.url, selected: selected, password: password)
+            }
+            .presentationCornerRadius(Radius.sheet)
+            .appModels()
+            .presentationDetents([.large])
+            .presentationBackground(Color.paper)
+        }
         .notice(Text(permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
                                                                  set: { if !$0 { changes.pendingPermanentDelete = [] } }),
                 message: Text("This can't be undone.")) {
@@ -330,6 +358,7 @@ struct ShelfView: View {
             guard asked else { return }
             requests?.importPDF = false
             importTypes = [.pdf]
+            pickingPDFPages = false
             importingPDF = true
         }
         .legacyOnChange(of: requests?.scan ?? false) { _, asked in
@@ -972,8 +1001,12 @@ struct ShelfView: View {
                     Button { onQuickNote() } label: { Label("Quick Note", systemImage: "square.and.pencil") }
                     Button { onWhiteboard() } label: { Label("Whiteboard", systemImage: "scribble.variable") }
                         .accessibilityIdentifier("library.new.board")
-                    Button { importTypes = [.pdf]; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
-                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "svg")].compactMap { $0 }; importingPDF = true } label: {
+                    Button { importTypes = [.pdf]; pickingPDFPages = false; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
+                    Button { importTypes = [.pdf]; pickingPDFPages = true; importingPDF = true } label: {
+                        Label("选页导入 PDF…", systemImage: "checklist")
+                    }
+                    .accessibilityIdentifier("library.new.importPDFPages")
+                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "svg")].compactMap { $0 }; pickingPDFPages = false; importingPDF = true } label: {
                         Label("Import ZoomNotes Export…", systemImage: "archivebox")
                     }
                     .accessibilityIdentifier("library.new.importZoomNotes")
@@ -1195,7 +1228,7 @@ struct ShelfView: View {
             EmptyShelf(title: String(localized: "Your shelf is ready."),
                        message: String(localized: "Create a notebook to start writing, or import a PDF to annotate.")) {
                 Button("New Notebook", action: onCreate).buttonStyle(.owlLuna(.primary))
-                Button("Import PDF") { importTypes = [.pdf]; importingPDF = true }.buttonStyle(.owlLuna)
+                Button("Import PDF") { importTypes = [.pdf]; pickingPDFPages = false; importingPDF = true }.buttonStyle(.owlLuna)
             } illustration: {
                 ShelfIllustration()
             }
@@ -1241,6 +1274,26 @@ struct ShelfView: View {
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// 选页导入 confirmed in the picker: only the chosen source pages
+    /// become the new notebook, in the order previewed. The password
+    /// that opened the picker is offered first, so it is not typed
+    /// twice; if it is somehow refused, the usual prompt takes over.
+    private func importPDFPages(url: URL, selected: [Int], password typed: String?) {
+        guard !selected.isEmpty else { return }
+        let folder = folder, store = store
+        let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
+        pdfImport = run
+        run.add([url]) { url, password, progress in
+            defer { IncomingPDFs.discard(url) }
+            let asking: PDFImport.Password = { wrong in
+                if let typed, !wrong { return typed }
+                return await password(wrong)
+            }
+            try await store.importPDF(from: url, folder: folder, selectedPages: selected,
+                                      password: asking, progress: progress)
         }
     }
 }

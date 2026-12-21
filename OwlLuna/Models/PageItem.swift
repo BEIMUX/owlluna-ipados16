@@ -4,7 +4,7 @@ import CoreGraphics
 /// Typed text on a page. The box's width is the item's; its height follows the text.
 struct TextBox: Sendable, Hashable {
     enum Tint: String, Sendable, CaseIterable, Identifiable {
-        case ink, tomato, cobalt, moss, plum
+        case ink, slate, brown, tomato, orange, mustard, moss, teal, cobalt, sky, plum, pink
         var id: String { rawValue }
     }
 
@@ -26,7 +26,7 @@ struct TextBox: Sendable, Hashable {
 
     /// The highlighter's tints, laid behind the words.
     enum Highlight: String, Sendable, CaseIterable, Identifiable {
-        case yellow, green, pink, blue
+        case yellow, orange, pink, red, purple, blue, teal, green
         var id: String { rawValue }
     }
 
@@ -249,6 +249,10 @@ struct PageItem: Sendable, Hashable, Identifiable {
         case subpage(UUID)
         /// Covers what is under it, ink included, until it is tapped.
         case tape(TapeColor)
+        /// A closed shape object with fill and stroke (E02).
+        case shape(OwlShapeSpec)
+        /// A line joining objects, or ending free (E01).
+        case connector(OwlConnectorSpec)
         /// Made by a newer version; kept as read and not drawn.
         case unknown
     }
@@ -499,6 +503,10 @@ struct PageItem: Sendable, Hashable, Identifiable {
             content = object["target"]?.uuidValue.map(Content.subpage) ?? .unknown
         case ("tape", _, _):
             content = object["tint"]?.stringValue.flatMap(TapeColor.init(rawValue:)).map(Content.tape) ?? .unknown
+        case ("owlShape", _, _):
+            content = .shape(Self.shapeSpec(from: object))
+        case ("owlConnector", _, _):
+            content = .connector(Self.connectorSpec(from: object))
         default: content = .unknown
         }
         raw = object
@@ -562,10 +570,82 @@ struct PageItem: Sendable, Hashable, Identifiable {
         case .tape(let color):
             object["kind"] = .string("tape")
             object["tint"] = .string(color.rawValue)
+        case .shape(let spec):
+            object["kind"] = .string("owlShape")
+            object["shapeKind"] = .string(spec.kind.rawValue)
+            object["sides"] = .number(Double(spec.sides))
+            object["corner"] = .number(Double(spec.cornerRadius))
+            object["stroke"] = .number(Double(spec.stroke))
+            object["strokeW"] = .number(Double(spec.strokeWidth))
+            object["fill"] = spec.fill.map { .number(Double($0)) }
+            object["fillOpacity"] = .number(spec.fillOpacity)
+            object["contours"] = spec.contours.isEmpty ? nil
+                : .array(spec.contours.map { .array($0.flatMap { [.number(Double($0.x)), .number(Double($0.y))] }) })
+        case .connector(let spec):
+            object["kind"] = .string("owlConnector")
+            object["src"] = spec.sourceID.map { .string($0.uuidString) }
+            object["dst"] = spec.targetID.map { .string($0.uuidString) }
+            object["srcAnchor"] = .array([.number(Double(spec.sourceAnchor.x)), .number(Double(spec.sourceAnchor.y))])
+            object["dstAnchor"] = .array([.number(Double(spec.targetAnchor.x)), .number(Double(spec.targetAnchor.y))])
+            object["freeStart"] = .array([.number(Double(spec.freeStart.x)), .number(Double(spec.freeStart.y))])
+            object["freeEnd"] = .array([.number(Double(spec.freeEnd.x)), .number(Double(spec.freeEnd.y))])
+            object["lineStyle"] = .string(spec.style.rawValue)
+            object["arrowStart"] = spec.arrowAtStart ? .bool(true) : nil
+            object["arrowEnd"] = spec.arrowAtEnd ? .bool(true) : .bool(false)
+            object["dashed"] = spec.dashed ? .bool(true) : nil
+            object["lineColor"] = .number(Double(spec.color))
+            object["lineW"] = .number(Double(spec.width))
+            object["lineLabel"] = spec.label.isEmpty ? nil : .string(spec.label)
+            object["labelPos"] = .number(spec.labelPosition)
+            object["srcBroken"] = spec.sourceBroken ? .bool(true) : nil
+            object["dstBroken"] = spec.targetBroken ? .bool(true) : nil
         case .unknown:
             break
         }
         return .object(object)
+    }
+
+    private static func shapeSpec(from object: [String: JSONValue]) -> OwlShapeSpec {
+        var spec = OwlShapeSpec()
+        spec.kind = object["shapeKind"]?.stringValue.flatMap(OwlShapeSpec.Kind.init(rawValue:)) ?? .rectangle
+        spec.sides = min(max(object["sides"]?.intValue ?? 5, 3), 12)
+        spec.cornerRadius = object["corner"]?.doubleValue.map { CGFloat(min(max($0, 0), 400)) } ?? 0
+        spec.stroke = object["stroke"]?.doubleValue.map { UInt32(clamping: Int64(min(max($0, 0), 4_294_967_295))) } ?? spec.stroke
+        spec.strokeWidth = object["strokeW"]?.doubleValue.map { CGFloat(min(max($0, 0), 40)) } ?? 2
+        spec.fill = object["fill"]?.doubleValue.map { UInt32(clamping: Int64(min(max($0, 0), 4_294_967_295))) }
+        spec.fillOpacity = min(max(object["fillOpacity"]?.doubleValue ?? 0.35, 0), 1)
+        spec.contours = object["contours"]?.arrayValue?.compactMap { contour in
+            let values = contour.arrayValue?.compactMap(\.doubleValue) ?? []
+            guard values.count >= 6, values.count % 2 == 0, values.allSatisfy(\.isFinite) else { return nil }
+            return stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
+        } ?? []
+        return spec
+    }
+
+    private static func connectorSpec(from object: [String: JSONValue]) -> OwlConnectorSpec {
+        func point(_ key: String, fallback: CGPoint) -> CGPoint {
+            let values = object[key]?.arrayValue?.compactMap(\.doubleValue) ?? []
+            guard values.count == 2, values.allSatisfy(\.isFinite) else { return fallback }
+            return CGPoint(x: values[0], y: values[1])
+        }
+        var spec = OwlConnectorSpec()
+        spec.sourceID = object["src"]?.uuidValue
+        spec.targetID = object["dst"]?.uuidValue
+        spec.sourceAnchor = point("srcAnchor", fallback: spec.sourceAnchor)
+        spec.targetAnchor = point("dstAnchor", fallback: spec.targetAnchor)
+        spec.freeStart = point("freeStart", fallback: spec.freeStart)
+        spec.freeEnd = point("freeEnd", fallback: spec.freeEnd)
+        spec.style = object["lineStyle"]?.stringValue.flatMap(OwlConnectorSpec.Style.init(rawValue:)) ?? .straight
+        spec.arrowAtStart = object["arrowStart"]?.boolValue ?? false
+        spec.arrowAtEnd = object["arrowEnd"]?.boolValue ?? true
+        spec.dashed = object["dashed"]?.boolValue ?? false
+        spec.color = object["lineColor"]?.doubleValue.map { UInt32(clamping: Int64(min(max($0, 0), 4_294_967_295))) } ?? spec.color
+        spec.width = object["lineW"]?.doubleValue.map { CGFloat(min(max($0, 0.5), 24)) } ?? 2
+        spec.label = object["lineLabel"]?.stringValue ?? ""
+        spec.labelPosition = min(max(object["labelPos"]?.doubleValue ?? 0.5, 0), 1)
+        spec.sourceBroken = object["srcBroken"]?.boolValue ?? false
+        spec.targetBroken = object["dstBroken"]?.boolValue ?? false
+        return spec
     }
 
     /// A mail or phone address stored as a link, which `WebAddress` won't read back as a web address.

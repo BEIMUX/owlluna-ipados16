@@ -55,11 +55,119 @@ struct NotebookPage: Sendable, Hashable, Identifiable {
     var inkFile: String { "ink/\(id.uuidString).pkdrawing" }
 
     /// A copy with a new identity and no ink, for duplicating structure.
+    /// Links to this page itself land on the copy; links elsewhere keep
+    /// their original target (B05: only the copied set is rewritten).
     func duplicated() -> NotebookPage {
+        duplicated(pageMap: [id: UUID()])
+    }
+
+    /// The copy as one of a set copied together: `pageMap` names every
+    /// original page in the set and the copy it becomes, so a link between
+    /// two copied pages jumps between the copies, while a link to a page
+    /// outside the set keeps pointing at the original. Every object gets a
+    /// fresh ID, and references between objects on the page (group,
+    /// comment bubble, video screenshot chip) are rewritten to the copies;
+    /// media files and layer tags are shared with the original, as a paste
+    /// shares them. `notebookID` lets a notebook link naming this same
+    /// notebook be rewritten the same way.
+    func duplicated(pageMap: [UUID: UUID], notebookID: UUID? = nil) -> NotebookPage {
         var copy = self
-        copy.id = UUID()
+        copy.id = pageMap[id] ?? UUID()
         copy.day = nil
         copy.extra["bookmark"] = nil
+        if let parent = copy.owlParentID, let mapped = pageMap[parent] {
+            copy.owlParentID = mapped
+        }
+
+        let originals = items
+        let unreadable = extra["items"]?.arrayValue?.filter { PageItem(json: $0) == nil } ?? []
+        // First occurrence wins for a repeated ID; every occurrence still
+        // gets its own fresh ID below.
+        var itemMap: [UUID: UUID] = [:]
+        for item in originals where itemMap[item.id] == nil { itemMap[item.id] = UUID() }
+        for entry in unreadable {
+            if let old = entry["id"]?.uuidValue, itemMap[old] == nil { itemMap[old] = UUID() }
+        }
+        var groupMap: [UUID: UUID] = [:]
+        for item in originals {
+            if let group = item.owlGroupID, groupMap[group] == nil { groupMap[group] = UUID() }
+        }
+        for entry in unreadable {
+            if let group = entry["owlGroup"]?.uuidValue, groupMap[group] == nil { groupMap[group] = UUID() }
+        }
+
+        func rewritten(_ destination: PageLink.Destination) -> PageLink.Destination {
+            switch destination {
+            case .page(let target):
+                return .page(pageMap[target] ?? target)
+            case .notebook(let notebook, let page, let name):
+                guard notebook == notebookID, let page, let mapped = pageMap[page] else { return destination }
+                return .notebook(notebook, page: mapped, name: name)
+            case .web:
+                return destination
+            }
+        }
+
+        var seen: Set<UUID> = []
+        copy.items = originals.map { item in
+            var item = item
+            // A repeated ID's later occurrences are distinct objects too.
+            item.id = seen.insert(item.id).inserted ? (itemMap[item.id] ?? UUID()) : UUID()
+            switch item.content {
+            case .link(let link):
+                item.content = .link(PageLink(rewritten(link.destination), label: link.label))
+            case .subpage(let target):
+                item.content = .subpage(pageMap[target] ?? target)
+            default:
+                break
+            }
+            if let attached = item.attachedLink {
+                item.attachedLink = PageLink(rewritten(attached.destination), label: attached.label)
+            }
+            if let group = item.owlGroupID { item.owlGroupID = groupMap[group] }
+            // A chip/bubble whose partner is not on this page must not keep
+            // claiming the original page's object.
+            if item.owlVideoShotID != nil { item.owlVideoShotID = item.owlVideoShotID.flatMap { itemMap[$0] } }
+            if let commentFor = item.raw["owlCommentFor"]?.uuidValue {
+                item.raw["owlCommentFor"] = itemMap[commentFor].map { .string($0.uuidString) }
+            }
+            // The printed agenda belongs to the original day, which the
+            // copy does not carry; the words stay as ordinary text.
+            item.raw["agenda"] = nil
+            return item
+        }
+
+        // Entries this version cannot read ride along in `extra["items"]`
+        // verbatim; rewrite the identity/reference keys they carry too, so
+        // no object ID is duplicated and no copied link jumps back.
+        if !unreadable.isEmpty, var entries = copy.extra["items"]?.arrayValue {
+            func remapped(_ value: JSONValue?, in map: [UUID: UUID]) -> JSONValue? {
+                guard let old = value?.uuidValue, let mapped = map[old] else { return value }
+                return .string(mapped.uuidString)
+            }
+            entries = entries.map { entry in
+                guard PageItem(json: entry) == nil, var object = entry.objectValue else { return entry }
+                if object["id"] != nil { object["id"] = remapped(object["id"], in: itemMap) }
+                object["target"] = remapped(object["target"], in: pageMap)
+                if object["notebook"]?.uuidValue == notebookID {
+                    object["page"] = remapped(object["page"], in: pageMap)
+                }
+                object["owlGroup"] = remapped(object["owlGroup"], in: groupMap)
+                for key in ["owlCommentFor", "owlVideoShotID"] where object[key] != nil {
+                    object[key] = object[key]?.uuidValue.flatMap { itemMap[$0] }.map { .string($0.uuidString) }
+                }
+                if var link = object["owlLink"]?.objectValue {
+                    link["target"] = remapped(link["target"], in: pageMap)
+                    if link["notebook"]?.uuidValue == notebookID {
+                        link["page"] = remapped(link["page"], in: pageMap)
+                    }
+                    object["owlLink"] = .object(link)
+                }
+                object["agenda"] = nil
+                return .object(object)
+            }
+            copy.extra["items"] = .array(entries)
+        }
         return copy
     }
 
@@ -84,7 +192,7 @@ struct NotebookPage: Sendable, Hashable, Identifiable {
         let styled = extra["items"]?.arrayValue?.contains { item in
             item["kind"]?.stringValue == "text" && ["face", "italic", "underline", "list", "highlight"].contains { item[$0] != nil }
         } == true
-        let hash = fnv1a("\(backgroundKey)|\(paperColorRaw)|\(Int(size.width))x\(Int(size.height))\(dayKey)\(itemsKey)\(styled ? "|styled" : "")")
+        let hash = fnv1a("\(backgroundKey)|\(paperColorRaw)|\(Int(size.width))x\(Int(size.height))\(dayKey)\(itemsKey)\(styled ? "|styled" : "")\(owlPageStyle.key)")
         return String(hash, radix: 16).prefix(8).description
     }
 }

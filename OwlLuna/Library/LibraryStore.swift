@@ -158,11 +158,13 @@ final class LibraryStore: ObservableObject {
 
     /// A notebook of a PDF's pages. A locked PDF is opened with what `password` gives and kept without its lock.
     @discardableResult
-    func importPDF(from url: URL, folder: FolderRecord?, password: PDFImport.Password? = nil,
+    func importPDF(from url: URL, folder: FolderRecord?, selectedPages: [Int]? = nil,
+                   password: PDFImport.Password? = nil,
                    progress: PDFImport.Progress? = nil) async throws -> UUID {
         try await importPages(folder: folder) { package in
             let file = try await package.importAsset(from: url, ext: "pdf")
-            let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
+            let pages = try await PDFImport.pages(in: package, file: file, selectedPages: selectedPages,
+                                                  password: password, progress: progress)
             return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: pages)
         }
     }
@@ -417,14 +419,16 @@ final class LibraryStore: ObservableObject {
 
     /// Adds a PDF's pages after the last page of a notebook in the library, through its document when it is open, and returns them.
     @discardableResult
-    func addPDF(from url: URL, to id: UUID, password: PDFImport.Password? = nil, progress: PDFImport.Progress? = nil) async throws -> [UUID] {
+    func addPDF(from url: URL, to id: UUID, selectedPages: [Int]? = nil,
+                password: PDFImport.Password? = nil, progress: PDFImport.Progress? = nil) async throws -> [UUID] {
         try checkTakesPages(id)
         // Read and unlocked beside the library first, so a PDF that fails or is skipped never touches the notebook.
         let staging = StorageRoot(url: root.staging(id))
         defer { try? FileManager.default.removeItem(at: staging.url) }
         let arrived = NotebookPackage(root: staging, id: id)
         let file = try await arrived.importAsset(from: url, ext: "pdf")
-        let pages = try await PDFImport.pages(in: arrived, file: file, password: password, progress: progress)
+        let pages = try await PDFImport.pages(in: arrived, file: file, selectedPages: selectedPages,
+                                              password: password, progress: progress)
         let document = try await append(pages, standingOn: arrived.assetURL(file), to: id)
         if let document {
             // A save that fails is the document's to retry, and the record follows it then.
@@ -1307,11 +1311,68 @@ enum PDFImport {
     /// How far through one PDF, from 0 to 1.
     typealias Progress = @Sendable (Double) -> Void
 
-    /// One page per PDF page, sized to its displayed crop box, with the PDF's links on it. Refuses locked and empty PDFs.
-    static func pages(at url: URL, file: String, progress: Progress? = nil) throws -> [NotebookPage] {
+    /// What the page picker shows before importing (B03): how many pages
+    /// the PDF has, whether it is locked, and where each page's internal
+    /// links point (source page index -> target source page indices), so
+    /// a selection can preview its order and mark links whose target is
+    /// not being imported. A locked PDF inspected without its password
+    /// reports the lock and no links; a wrong password throws `.locked`
+    /// so the picker can stay on the password step.
+    struct Inspection {
+        var pageCount: Int
+        var isLocked: Bool
+        var internalLinkTargets: [Int: [Int]] = [:]
+    }
+
+    static func inspect(_ url: URL, password: String? = nil) throws -> Inspection {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let document = PDFDocument(url: url) else { throw ImportError.invalidPDF }
+        if document.isLocked {
+            guard let password else {
+                return Inspection(pageCount: document.pageCount, isLocked: true)
+            }
+            guard document.unlock(withPassword: password) else { throw ImportError.locked }
+        }
+        var targets: [Int: [Int]] = [:]
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            var found: [Int] = []
+            for annotation in page.annotations where annotation.type == "Link" {
+                guard let target = (annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination)?.page,
+                      target.document === document else { continue }
+                let targetIndex = document.index(for: target)
+                if !found.contains(targetIndex) { found.append(targetIndex) }
+            }
+            if !found.isEmpty { targets[index] = found }
+        }
+        return Inspection(pageCount: document.pageCount, isLocked: false, internalLinkTargets: targets)
+    }
+
+    /// One page per PDF page — or per selected source page, in the order
+    /// given, when `selectedPages` is set (B03 选页: selecting source
+    /// pages 1 and 3 of 3 makes a two-page notebook whose first page's
+    /// link to source page 3 lands on the new second page, and whose
+    /// link to the unselected source page 2 is kept marked as a missing
+    /// target; see `addLinks`). Sized to the displayed crop box, with
+    /// the PDF's links on it. Refuses locked and empty PDFs, an empty
+    /// selection, and a selection naming a page the PDF does not have.
+    static func pages(at url: URL, file: String, selectedPages: [Int]? = nil,
+                      progress: Progress? = nil) throws -> [NotebookPage] {
         guard let document = CGPDFDocument(url as CFURL) else { throw ImportError.invalidPDF }
         if isLocked(document) { throw ImportError.locked }
-        var pages = try (0..<document.numberOfPages).map { index -> NotebookPage in
+        let indices: [Int]
+        if let selectedPages {
+            var seen: Set<Int> = []
+            indices = selectedPages.filter { seen.insert($0).inserted }
+            guard !indices.isEmpty else { throw ImportError.empty }
+            guard indices.allSatisfy({ (0..<document.numberOfPages).contains($0) }) else {
+                throw ImportError.invalidPDF
+            }
+        } else {
+            indices = Array(0..<document.numberOfPages)
+        }
+        var pages = try indices.map { index -> NotebookPage in
             guard let page = document.page(at: index + 1) else { throw ImportError.invalidPDF }
             return NotebookPage(background: .pdf(file: file, index: index), paperColor: .white, size: PageRenderer.displaySize(of: page))
         }
@@ -1323,11 +1384,14 @@ enum PDFImport {
 
     /// The pages of the PDF kept as `file`. A locked one is asked for its password until it opens, then kept without
     /// its lock; skipped, or with no one to ask, it is refused.
-    static func pages(in package: NotebookPackage, file: String, password: Password?, progress: Progress?) async throws -> [NotebookPage] {
+    static func pages(in package: NotebookPackage, file: String, selectedPages: [Int]? = nil,
+                      password: Password?, progress: Progress?) async throws -> [NotebookPage] {
         let url = package.assetURL(file), opening = part(of: progress, from: 0, to: 0.5)
         let unlocked = try await self.password(for: url, asking: password) { try unlock(url, with: $0, progress: opening) } != nil
         let reading = part(of: progress, from: unlocked ? 0.5 : 0, to: 1)
-        return try await Task.detached(priority: .userInitiated) { try pages(at: url, file: file, progress: reading) }.value
+        return try await Task.detached(priority: .userInitiated) {
+            try pages(at: url, file: file, selectedPages: selectedPages, progress: reading)
+        }.value
     }
 
     /// The password `opens` takes for a locked PDF, asked for until one works; nil for a PDF that isn't locked.

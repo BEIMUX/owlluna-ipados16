@@ -92,11 +92,15 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
 
     /// The narrowest width a pen can be set to, every ink alike. The small end
     /// belongs to the user: no ink's floor is raised above this, however
-    /// textured it is. PencilKit still clamps a *live* tool to its native
-    /// lower bound, so a set width under that bound writes live at the bound
-    /// and is scaled down to the set width when the stroke lands (see
-    /// `landedScale` / `rescaled(_:by:)`); the set width itself is never
-    /// silently raised.
+    /// textured it is. A set width under PencilKit's native lower bound is a
+    /// *fine* pen (see `isFine`): PencilKit itself only ever draws it at the
+    /// native bound, in clear ink, while `FineInk` shows the live line at the
+    /// set width and `fineLanded(_:)` stores the landed stroke as a similarity
+    /// transform of the native one. The set width itself is never silently
+    /// raised, and no landed point size is ever shrunk towards zero: a pen's
+    /// nib is drawn `2 * (size - 2)` broad, so shrinking sizes by the width
+    /// ratio drives the radius through zero and the line breaks into the dots
+    /// seen wherever pressure pushed a point back over the threshold.
     static let leastWidth = 0.05
 
     static func minimumWidth(of ink: PKInkingTool.InkType) -> Double { leastWidth }
@@ -113,15 +117,15 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
         return CGFloat(min(max(width.isFinite ? width : range.lowerBound, range.lowerBound), range.upperBound))
     }
 
-    /// The width PencilKit will actually draw live: the set width, but not
-    /// under the ink's native lower bound, which PencilKit enforces anyway.
+    /// The width PencilKit draws a stroke of this ink at while it is being
+    /// written: the set width, but not under the ink's native lower bound,
+    /// which PencilKit enforces anyway.
     static func liveWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
         max(drawingWidth(width, for: ink), ink.validWidthRange.lowerBound)
     }
 
-    /// How much a landed stroke's point sizes shrink so it lands at the set
-    /// width after writing live at `liveWidth`. 1 when the set width is at or
-    /// above the native bound and nothing needs doing.
+    /// How much narrower than PencilKit's native floor this pen is set:
+    /// `drawingWidth / liveWidth`, 1 at or above the floor.
     static func landedScale(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
         let live = liveWidth(width, for: ink)
         guard live > 0 else { return 1 }
@@ -133,30 +137,69 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
         return Self.landedScale(width, for: inkType)
     }
 
-    /// The same stroke with every point's size scaled by `scale`, keeping
-    /// location, timing, opacity, force and angles. For landing a stroke
-    /// written live at PencilKit's native floor at a narrower set width.
-    /// Point opacity is raised towards full as the line thins, so a hairline
-    /// pencil or highlighter stays a continuous line instead of breaking
-    /// into faint dots; a point already at full opacity is untouched.
-    static func rescaled(_ stroke: PKStroke, by scale: CGFloat) -> PKStroke {
-        guard scale.isFinite, scale > 0, scale < 1 else { return stroke }
-        let lift = 1 - scale
+    /// Whether this pen is set finer than PencilKit will draw live, so the
+    /// canvas takes it in clear ink and the fine-ink layer shows the line.
+    var isFine: Bool { landedScale < 1 }
+
+    /// The tool as a writing canvas takes it. A fine pen writes in clear ink
+    /// at the native floor: PencilKit still records the whole stroke (path,
+    /// pressure, tilt, timing, ruler), it just shows nothing, because the
+    /// line the user sees is drawn at the set width by `FineInk` and the
+    /// landed stroke is stored by `fineLanded(_:)`. Everywhere else (shape
+    /// strip, previews) `tool` keeps the pen's own colour.
+    var canvasTool: PKInkingTool? {
+        guard let inkType else { return nil }
+        guard isFine else { return tool }
+        return PKInkingTool(inkType, color: .clear, width: Self.liveWidth(width, for: inkType))
+    }
+
+    /// The landed form of a stroke written with this fine pen: the very
+    /// stroke PencilKit recorded at its native floor, similarity-transformed
+    /// to the set width. Point locations are divided by the scale and the
+    /// stroke's transform gains that scale, so every rendered point lands
+    /// exactly where it was written while point sizes, spacing, texture
+    /// density, opacity and pressure swell all scale together — the spacing
+    /// to nib-size ratio that makes the native line continuous is preserved
+    /// at any set width, for every ink, instead of the nib alone shrinking
+    /// between unmoved points. The pen's colour, hidden live, is restored.
+    /// A pen at or above the floor returns the stroke untouched.
+    func fineLanded(_ stroke: PKStroke) -> PKStroke {
+        let scale = landedScale
+        guard scale < 1, scale > 0, let inkType else { return stroke }
         let points = stroke.path.map { point -> PKStrokePoint in
-            let size = CGSize(width: point.size.width * scale, height: point.size.height * scale)
-            let opacity = min(1, point.opacity + (1 - point.opacity) * lift)
+            let location = CGPoint(x: point.location.x / scale, y: point.location.y / scale)
+            #if OWL_SDK27
+            if #available(iOS 27.0, *) {
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
+                                     altitude: point.altitude, secondaryScale: point.secondaryScale,
+                                     threshold: point.threshold, lateralJitter: point.lateralJitter)
+            }
+            #endif
+            if #available(iOS 26.0, *) {
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
+                                     altitude: point.altitude, secondaryScale: point.secondaryScale,
+                                     threshold: point.threshold)
+            }
             if #available(iOS 17.0, *) {
-                return PKStrokePoint(location: point.location, timeOffset: point.timeOffset, size: size,
-                                     opacity: opacity, force: point.force, azimuth: point.azimuth,
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                      altitude: point.altitude, secondaryScale: point.secondaryScale)
             }
-            return PKStrokePoint(location: point.location, timeOffset: point.timeOffset, size: size,
-                                 opacity: opacity, force: point.force, azimuth: point.azimuth,
+            return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                 opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                  altitude: point.altitude)
         }
-        let path = PKStrokePath(controlPoints: points, creationDate: stroke.path.creationDate)
-        return PKStroke(ink: stroke.ink, path: path, transform: stroke.transform,
-                        mask: stroke.mask, randomSeed: stroke.randomSeed)
+        var mask = stroke.mask
+        if let original = stroke.mask, let copy = original.copy() as? UIBezierPath {
+            copy.apply(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+            mask = copy
+        }
+        let transform = CGAffineTransform(scaleX: scale, y: scale).concatenating(stroke.transform)
+        return PKStroke(ink: PKInk(inkType, color: uiColor),
+                        path: PKStrokePath(controlPoints: points, creationDate: stroke.path.creationDate),
+                        transform: transform, mask: mask, randomSeed: stroke.randomSeed)
     }
 
     /// This pen with its width kept inside the selectable range; only a save
@@ -171,10 +214,10 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
 
     var tool: PKInkingTool? { tool(zoom: 1) }
 
-    /// The tool as a canvas takes it. Live, PencilKit draws at no less than
-    /// the ink's native bound (`liveWidth`); a narrower set width is reached
-    /// when the stroke lands and is scaled by `landedScale`. `zoom` no
-    /// longer raises the floor: what is set is what lands, at every zoom.
+    /// The tool in the pen's own colour at PencilKit's native floor or the
+    /// set width, whichever is broader. `zoom` no longer raises the floor:
+    /// what is set is what is shown and what lands, at every zoom. Writing
+    /// canvases take `canvasTool` instead.
     func tool(zoom: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
         return PKInkingTool(inkType, color: uiColor, width: Self.liveWidth(width, for: inkType))
@@ -685,6 +728,16 @@ final class Toolbox: ObservableObject {
         }
     }
 
+    /// The tool in hand as a writing canvas takes it: a fine pen in clear
+    /// ink (see `ToolPreset.canvasTool`), everything else as `tool(zoom:)`.
+    func canvasTool(zoom: CGFloat) -> PKTool {
+        switch choice {
+        case .pen: pen?.canvasTool ?? PKInkingTool(.pen)
+        case .eraser: eraser.tool
+        case .lasso: PKLassoTool()
+        }
+    }
+
     /// The pen to go back to when a temporary eraser is done: set only while the eraser was taken up by the
     /// double-tap gesture, never by picking it in the tray.
     private(set) var temporaryEraserReturn: ToolChoice?
@@ -815,6 +868,28 @@ final class Toolbox: ObservableObject {
         if !shown, extra == .typing { typesHandwriting = false }
         if !shown, extra == .shapes { shape = nil }
         save()
+    }
+
+    /// Applies a workspace's tool set and shortcut order in one step (A05).
+    /// Unknown or duplicate entries are dropped, every known shortcut keeps a
+    /// slot, and the layers entry always stays reachable. Helpers the new
+    /// set hides are put away, exactly as `setExtra` does, so nothing stays
+    /// on with no button to turn it off. Pens, the eraser and the tool in
+    /// hand are untouched: hiding a tool never deletes page content.
+    func applyWorkspace(extras newExtras: [ToolExtra], order newOrder: [ToolExtra]) {
+        var seen = Set<ToolExtra>()
+        var ordered = newOrder.filter { $0 != .layers && seen.insert($0).inserted }
+        ordered += ToolExtra.allCases.filter { $0 != .layers && seen.insert($0).inserted }
+        var shown = Set(newExtras)
+        shown.insert(.layers)
+        guard shown != extras || ordered != shortcutOrder else { return }
+        extras = shown
+        shortcutOrder = ordered
+        if !shown.contains(.ruler) { isRulerActive = false }
+        if !shown.contains(.typing) { typesHandwriting = false }
+        if !shown.contains(.shapes) { shape = nil }
+        save()
+        post()
     }
 
     /// ZoomNotes-style slot reassignment: the chosen tool takes this

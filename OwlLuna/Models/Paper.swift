@@ -129,3 +129,62 @@ enum PageSize: String, Codable, CaseIterable, Identifiable {
         return nil
     }
 }
+
+/// A page's own paper style beyond its template and colour (ZoomNotes Page
+/// Settings), kept in the page's extra keys so older builds keep it untouched.
+/// A line setting that was never touched stays nil, and the template's own
+/// ruling is drawn exactly as before; only what the reader set is honoured.
+struct OwlPageStyle: Equatable, Sendable {
+    /// "none", "paper" (纸纹), "linen" (布纹) or "grid" (细格纹).
+    var texture = "none"
+    /// The gap between the template's rules, in page points.
+    var lineSpacing: Double?
+    /// The ruling's weight, 1 being the template's own.
+    var lineWidth: Double?
+    /// The ruling's colour as "RRGGBB".
+    var lineColourHex: String?
+    /// Margin guide inset in page points, drawn dashed inside the page edge.
+    var margin: Double?
+    /// Surround (desktop/frame) colour as "RRGGBB", drawn as the band
+    /// framing the page in the editor, thumbnails and exports.
+    var surroundHex: String?
+
+    init() {}
+
+    init(extra: [String: JSONValue]) {
+        if let texture = extra["owlTexture"]?.stringValue,
+           ["paper", "linen", "grid"].contains(texture) {
+            self.texture = texture
+        }
+        if let spacing = extra["owlLineSpacing"]?.doubleValue, spacing.isFinite {
+            lineSpacing = min(max(spacing, 8), 120)
+        }
+        if let width = extra["owlLineWidth"]?.doubleValue, width.isFinite {
+            lineWidth = min(max(width, 0.25), 6)
+        }
+        lineColourHex = extra["owlLineColour"]?.stringValue
+        if let margin = extra["owlMargin"]?.doubleValue, margin.isFinite, margin > 0 {
+            self.margin = min(margin, 240)
+        }
+        surroundHex = extra["owlSurroundColour"]?.stringValue
+    }
+
+    var isEmpty: Bool {
+        texture == "none" && lineSpacing == nil && lineWidth == nil && lineColourHex == nil
+            && margin == nil && surroundHex == nil
+    }
+
+    /// What a slot or thumbnail is keyed by, so a style change is redrawn;
+    /// empty (and so unchanged from older builds) when nothing was set.
+    var key: String {
+        guard !isEmpty else { return "" }
+        let spacing = lineSpacing.map { String($0) } ?? "-"
+        let width = lineWidth.map { String($0) } ?? "-"
+        let marginText = margin.map { String($0) } ?? "-"
+        return "|s:\(texture),\(spacing),\(width),\(lineColourHex ?? "-"),\(marginText),\(surroundHex ?? "-")"
+    }
+}
+
+extension NotebookPage {
+    var owlPageStyle: OwlPageStyle { OwlPageStyle(extra: extra) }
+}

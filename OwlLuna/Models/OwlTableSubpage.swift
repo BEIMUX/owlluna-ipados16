@@ -115,6 +115,25 @@ enum OwlSymbolLibrary {
         store(saved(defaults: defaults).filter { $0.id != id }, defaults: defaults)
     }
 
+    /// One saved symbol a step earlier or later in its strip's order.
+    static func move(_ id: UUID, by step: Int, defaults: UserDefaults = .standard) {
+        var list = saved(defaults: defaults)
+        guard step == -1 || step == 1, let from = list.firstIndex(where: { $0.id == id }),
+              list.indices.contains(from + step) else { return }
+        list.swapAt(from, from + step)
+        store(list, defaults: defaults)
+    }
+
+    /// Swap two saved symbols' places (reordering inside one set strip,
+    /// where neighbours in the whole library may belong to another set).
+    static func swap(_ first: UUID, _ second: UUID, defaults: UserDefaults = .standard) {
+        var list = saved(defaults: defaults)
+        guard let a = list.firstIndex(where: { $0.id == first }),
+              let b = list.firstIndex(where: { $0.id == second }), a != b else { return }
+        list.swapAt(a, b)
+        store(list, defaults: defaults)
+    }
+
     /// A fresh copy of a saved symbol, ready to place: new identity, same look and size.
     static func item(from symbol: Saved) -> PageItem? {
         guard let value = try? JSONValue.parse(Data(symbol.itemJSON.utf8)),
