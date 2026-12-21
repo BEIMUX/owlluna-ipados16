@@ -861,7 +861,7 @@ fileprivate struct EditorContent: View {
         case .table: .insertTable
         case .symbols: .insertSymbol
         case .zoomWindow: .zoomWindow
-        case .sticker, .link, .penColor, .tape, .ruler, .typing, .shapes: nil
+        case .sticker, .link, .penColor, .tape, .ruler, .typing, .shapes, .subpage: nil
         }
     }
 
@@ -3190,7 +3190,7 @@ fileprivate struct EditorContent: View {
             do {
                 try await OwlMediaInsert.insertClipboard(
                     document: document, pageID: page.id, point: point,
-                    visible: session.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
+                    visible: session.canvas?.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
             } catch { errorMessage = error.localizedDescription }
         }
     }
@@ -3210,7 +3210,7 @@ fileprivate struct EditorContent: View {
                     center: centre,
                     span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05),
                     document: document, pageID: page.id,
-                    point: point, visible: session.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
+                    point: point, visible: session.canvas?.visibleRect(ofPage: session.currentPage) ?? CGRect(origin: .zero, size: page.sheetSize))
             } catch { errorMessage = error.localizedDescription }
         }
     }
@@ -3604,7 +3604,7 @@ extension EditorContent {
         let target = scanTarget
         scanTarget = nil
         if let target, document.index(of: target.pageID) != nil {
-            let visible = session.visibleRect(ofPage: session.currentPage)
+            let visible = session.canvas?.visibleRect(ofPage: session.currentPage)
                 ?? CGRect(origin: .zero, size: session.shownPage?.sheetSize ?? CGSize(width: 600, height: 800))
             document.perform {
                 do {
