@@ -758,7 +758,7 @@ fileprivate struct EditorContent: View {
     }
 
     private func sheets<Content: View>(_ content: Content) -> some View {
-        sheetsTail(sheetsHead(content))
+        sheetsObservers(sheetsTail(sheetsHead(content)))
     }
 
     private func sheetsTail<Content: View>(_ content: Content) -> some View {
@@ -862,6 +862,10 @@ fileprivate struct EditorContent: View {
                                      onPage: session.currentPage) }
             }
         }
+    }
+
+    private func sheetsObservers<Content: View>(_ content: Content) -> some View {
+        content
         .legacyOnChange(of: document.pages.count) { old, new in announcePages(from: old, to: new) }
         .onAppear {
             knownPages = Set(document.pages.map(\.id))
