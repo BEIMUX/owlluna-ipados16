@@ -42,14 +42,20 @@ if device is not None:
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testIncomingCleanupProtectsOriginalsAndSiblingFolders",
         "-jobs", "4", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
         "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-Onone",
+        "GCC_GENERATE_DEBUGGING_SYMBOLS=NO", "DEBUG_INFORMATION_FORMAT=",
         "COMPILER_INDEX_STORE_ENABLE=NO", "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
+    # Keep time for artifact upload even when the device build runs slowly.
+    budget = 1200 if os.environ.get("OWL_STAGE_IPA") == "1" else 810
+    if os.environ.get("OWL_SMOKE_END"):
+        budget = min(budget, int(os.environ["OWL_SMOKE_END"]) - time.time())
+    if budget < 60:
+        print("SIM_EDITOR_SMOKE=BLOCKED (insufficient time before artifact upload)", flush=True)
+        raise SystemExit(0)
     job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            text=True, start_new_session=True)
     start = time.monotonic()
-    # Cold simulator builds plus two UI cases took over 810s on M2.
-    # Leave ten minutes for the device build and artifact upload.
-    deadline = start + (1200 if os.environ.get("OWL_STAGE_IPA") == "1" else 810)
+    deadline = start + budget
     try:
         while True:
             try:
@@ -78,7 +84,7 @@ if device is not None:
         print("SIM_EDITOR_SMOKE=BLOCKED (simulator run timed out; no touch pass)", flush=True)
     else:
         print(output[-180000:], flush=True)
-        required = ("testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll",
+        required = ("testBookmarkAfterTextEditing", "testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll",
                     "testTemporaryRubAndManualChoice",
                     "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",

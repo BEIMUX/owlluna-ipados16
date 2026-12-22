@@ -21,6 +21,12 @@ run_suite() {
     swiftc "${sources[@]}" -o "$scratch/$suite"
     (cd "$scratch" && "./$suite")
 }
+mkdir "$scratch/taps"
+{
+    printf 'import Foundation\n'
+    sed -n '/^struct OwlTapSequence {/,/^}/p; /^struct OwlPrimaryToolTaps</,/^}/p' OwlLuna/Editor/OwlTripleTap.swift
+} > "$scratch/taps/OwlPrimaryToolTaps.swift"
+run_suite OwlPrimaryToolTaps "$scratch/taps/OwlPrimaryToolTaps.swift"
 run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 # Compile the production geometry without the UIKit views or NotebookPage adapter.

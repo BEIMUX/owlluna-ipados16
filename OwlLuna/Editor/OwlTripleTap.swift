@@ -109,7 +109,37 @@ struct OwlTapSequence {
     mutating func cancel() { taps = [] }
 }
 
-/// Applies triple-tap handling to a screen tool key. The key's own
+/// Pens, eraser and lasso share a single native button action. Selecting a
+/// different key must never complete a sequence started by the previous key.
+struct OwlPrimaryToolTaps<Key: Equatable> {
+    enum Action: Equatable { case select, settings, deferSettings, triple }
+    private(set) var key: Key?
+    private var sequence = OwlTapSequence()
+
+    mutating func cancel() {
+        key = nil
+        sequence.cancel()
+    }
+
+    mutating func tap(_ next: Key, active: Bool, at time: TimeInterval, tripleEnabled: Bool) -> Action {
+        guard tripleEnabled else {
+            cancel()
+            return active ? .settings : .select
+        }
+        if next != key || !active {
+            cancel()
+            key = next
+        }
+        let result = sequence.tap(at: time, place: .zero, tripleEnabled: true)
+        if result == .triple {
+            cancel()
+            return .triple
+        }
+        return active ? .deferSettings : .select
+    }
+}
+
+/// Applies triple-tap handling to a screen shortcut key. The key's own
 /// single/double actions are the caller's; the mapped triple command
 /// runs through `OwlTripleTap.perform()`.
 /// Wiring: apply `.owlToolKeyTaps(single:double:)` to each tray tool key

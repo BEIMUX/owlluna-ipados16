@@ -33,6 +33,9 @@ struct ToolTray: View {
     /// One gate for every button on the bar: a hold that opens a panel or
     /// drags the tray must not also fire the button's tap on release.
     @State private var gate = TrayHoldGate()
+    @State private var primaryTaps = OwlPrimaryToolTaps<ToolChoice>()
+    @State private var pendingSettings: Task<Void, Never>?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var trayAnchor: CGPoint?
     /// Where the tray stands in the window, for keeping its indicators
     /// and shape strip below the docked chrome wherever it is docked.
@@ -112,12 +115,20 @@ struct ToolTray: View {
         }
         .modifier(TrayDockGesture(gesture: dockGesture))
         .trayDragFreeze()
+        .onDisappear { cancelPrimaryTaps() }
+        .legacyOnChange(of: scenePhase) { _, phase in
+            if phase != .active { cancelPrimaryTaps() }
+        }
+        .legacyOnChange(of: toolbox.choice) { _, tool in
+            if let key = primaryTaps.key, key != tool { cancelPrimaryTaps() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .owlFixedSlotsDidChange)) { _ in layoutTick += 1 }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { frame in
             if trayFrame != frame { trayFrame = frame }
         }
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin in
             if let trayAnchor, hypot(origin.x - trayAnchor.x, origin.y - trayAnchor.y) > 12 {
+                cancelPrimaryTaps()
                 gate.trayMoved()
                 self.trayAnchor = origin
             } else if trayAnchor == nil {
@@ -457,14 +468,12 @@ struct ToolTray: View {
         let inHand = toolbox.choice == .pen(pen.id) && !session.isQuickZooming, name = pen.name(light: InkStyle.inkIsLight(session))
         // The pen in hand opens; any other is taken up.
         return Button {
-            guard !gate.tapSuppressed else { return }
-            if inHand { editing = pen.id } else { take(.pen(pen.id), named: name) }
+            tapPrimary(.pen(pen.id), named: name) { editing = pen.id }
         } label: {
             ToolSwatch(preset: pen, inUse: inHand, onDark: session.inkIsLight, turned: session.paperIsNight)
         }
         .buttonStyle(ToolSwatchButtonStyle(turned: vertical))
-        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { editing = pen.id } })
-        .trayHold(gate: gate) { change(pen) }
+        .trayHold(gate: gate) { cancelPrimaryTaps(); change(pen) }
         .dockedPopover(isPresented: Binding(get: { editing == pen.id }, set: { if !$0, editing == pen.id { editing = nil } }), arrowEdge: popoverArrow) {
             OwlPenOptionsCard(id: pen.id, toolbox: toolbox, onDark: session.inkIsLight, turned: session.paperIsNight, session: session,
                               finish: { editing = nil }, remove: { remove(pen) })
@@ -481,6 +490,39 @@ struct ToolTray: View {
         }
         .accessibilityShowsLargeContentViewer { Label(name, systemImage: pen.symbol) }
         .accessibilityIdentifier("editor.tools.\(index + 1)")
+    }
+
+    private func cancelPrimaryTaps() {
+        pendingSettings?.cancel()
+        pendingSettings = nil
+        primaryTaps.cancel()
+    }
+
+    private func isActiveTool(_ choice: ToolChoice) -> Bool {
+        toolbox.choice == choice && !session.isQuickZooming &&
+            !(choice == .eraser && toolbox.isTemporaryEraser)
+    }
+
+    private func tapPrimary(_ choice: ToolChoice, named name: String, settings: @escaping () -> Void) {
+        guard !gate.tapSuppressed else { cancelPrimaryTaps(); return }
+        pendingSettings?.cancel()
+        pendingSettings = nil
+        let action = primaryTaps.tap(choice, active: isActiveTool(choice),
+                                     at: ProcessInfo.processInfo.systemUptime, tripleEnabled: OwlTripleTap.isEnabled)
+        switch action {
+        case .select: take(choice, named: name)
+        case .settings: settings()
+        case .triple: OwlTripleTap.perform()
+        case .deferSettings:
+            pendingSettings = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(OwlTapSequence.window)) }
+                catch { return }
+                guard !Task.isCancelled, primaryTaps.key == choice else { return }
+                primaryTaps.cancel()
+                pendingSettings = nil
+                if !gate.tapSuppressed && isActiveTool(choice) && scenePhase == .active { settings() }
+            }
+        }
     }
 
     private func take(_ choice: ToolChoice, named name: String) {
@@ -518,15 +560,12 @@ struct ToolTray: View {
     private var eraserButton: some View {
         let inHand = toolbox.choice == .eraser && !session.isQuickZooming
         return Button {
-            guard !gate.tapSuppressed else { return }
-            if inHand && !toolbox.isTemporaryEraser { editingEraser = true }
-            else { take(.eraser, named: String(localized: "Eraser")) }
+            tapPrimary(.eraser, named: String(localized: "Eraser")) { editingEraser = true }
         } label: {
             Label("Eraser", systemImage: "eraser")
         }
         .buttonStyle(TrayIconStyle(isOn: inHand))
-        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { editingEraser = true } })
-        .trayHold(gate: gate, showEraser)
+        .trayHold(gate: gate) { cancelPrimaryTaps(); showEraser() }
         .panel("Eraser", isPresented: $editingEraser) {
             ScrollView { EraserOptions(toolbox: toolbox) }
                 .scrollBounceBehavior(.basedOnSize)
@@ -548,13 +587,11 @@ struct ToolTray: View {
         let inHand = toolbox.choice == .lasso && !session.isQuickZooming
         // Tap takes it up; tapping again (or holding) opens its settings, as with the pen and eraser.
         return Button {
-            guard !gate.tapSuppressed else { return }
-            if toolbox.choice == .lasso { showingLassoOptions = true }
-            else { take(.lasso, named: String(localized: "Lasso")) }
+            tapPrimary(.lasso, named: String(localized: "Lasso")) { showingLassoOptions = true }
         } label: { Label("Lasso", systemImage: "lasso") }
         .buttonStyle(TrayIconStyle(isOn: inHand))
-        .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { showingLassoOptions = true } })
         .trayHold(gate: gate) {
+            cancelPrimaryTaps()
             take(.lasso, named: String(localized: "Lasso"))
             showingLassoOptions = true
         }
@@ -593,7 +630,7 @@ struct ToolTray: View {
 
     private var collectionButton: some View {
         let extra = ToolExtra.penCollections
-        return Button { if !gate.tapSuppressed { use(extra) } } label: { Label(extra.title, systemImage: extra.symbol) }
+        return Button { if !gate.tapSuppressed { cancelPrimaryTaps(); use(extra) } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: collectionsVisible))
             .owlToolKeyTaps(single: {}, double: { if !gate.tapSuppressed { showingCollections = true } })
             .trayHold(gate: gate) { showingCollections = true }
@@ -622,7 +659,7 @@ struct ToolTray: View {
     }
 
     private func styledShortcut(_ extra: ToolExtra, on: Bool, action: @escaping () -> Void) -> some View {
-        Button { if !gate.tapSuppressed { action() } } label: { Label(extra.title, systemImage: extra.symbol) }
+        Button { if !gate.tapSuppressed { cancelPrimaryTaps(); action() } } label: { Label(extra.title, systemImage: extra.symbol) }
             .buttonStyle(TrayIconStyle(isOn: on))
             .owlToolKeyTaps(single: {}, double: {})
             .trayHold(gate: gate) {
