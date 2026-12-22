@@ -52,6 +52,17 @@ extension NotebookHTML {
         precondition(watch.contains("v=BBBBBBBBBBB") && watch.contains("t=201s") && !watch.contains("index="))
         let old = OwlVideoBookmark(sourceID: yt.id, episode: 3, milliseconds: 0, pageID: page)
         precondition(ExportLinks.webVideo(yt, mark: old) == nil)
+        precondition(ExportLinks.youtubeEmbed(yt, mark: old) == nil)
+        let list = try OwlVideoSource.fromLink("https://www.youtube.com/playlist?list=PL1234567890&index=3")
+        let confirmed = OwlVideoBookmark(sourceID: list.id, episode: nil, milliseconds: 201800, pageID: page,
+                                         videoID: "BBBBBBBBBBB", origin: "manual")
+        let named = ExportLinks.webVideo(list, mark: confirmed)!
+        precondition(named.path == "/watch" && named.query == "v=BBBBBBBBBBB&list=PL1234567890&t=201s")
+        precondition(ExportLinks.youtubeEmbed(list, mark: confirmed)?.path == "/embed/BBBBBBBBBBB")
+        let unknown = OwlVideoBookmark(sourceID: list.id, episode: 3, milliseconds: 201800, pageID: page)
+        let menu = ExportLinks.webVideo(list, mark: unknown)!
+        precondition(menu.path == "/playlist" && menu.query == "list=PL1234567890")
+        precondition(ExportLinks.youtubeEmbed(list, mark: unknown) == nil)
         let card = OwlVideoSource(id: UUID(), title: "web",
             location: .direct(url: URL(string: "https://example.org/course#lesson")!), isWebCard: true)
         let second = OwlVideoBookmark(sourceID: card.id, milliseconds: 7654, pageID: page, origin: "manual")

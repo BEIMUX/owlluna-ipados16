@@ -231,24 +231,80 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
         let parts = info.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         let query = info.queryItems ?? []
         func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
-        var videoID: String?
-        if host == "youtu.be" {
-            videoID = parts.first
-        } else if parts == ["watch"] {
-            videoID = param("v")
-        } else if parts.count == 2, ["shorts", "live", "embed", "v"].contains(parts[0]) {
-            videoID = parts[1]
-        }
-        let playlistID = param("list").flatMap { validPlaylistID($0) ? $0 : nil }
-        guard let videoID, validYouTubeID(videoID) else {
+        // The official videoseries endpoint is a list, not a video called
+        // "videoseries". A list is stored without guessing a first video ID.
+        for name in ["v", "list", "index"] where query.filter({ $0.name == name }).count > 1 {
             throw OwlVideoInputError.invalidYouTubeLink
         }
+        let series = parts == ["embed", "videoseries"]
+        let listOnly = host != "youtu.be" && (parts == ["playlist"] || series)
+        let playlistID = param("list").flatMap { validPlaylistID($0) ? $0 : nil }
+        guard !query.contains(where: { $0.name == "list" }) || playlistID != nil,
+              parts == ["watch"] || !query.contains(where: { $0.name == "v" }) else {
+            throw OwlVideoInputError.invalidYouTubeLink
+        }
+        let videoID: String
+        if listOnly {
+            guard playlistID != nil, param("v") == nil else { throw OwlVideoInputError.invalidYouTubeLink }
+            videoID = ""
+        } else {
+            let candidate: String?
+            if host == "youtu.be" { candidate = parts.count == 1 ? parts.first : nil }
+            else if parts == ["watch"] { candidate = param("v") }
+            else if parts.count == 2, ["shorts", "live", "embed", "v"].contains(parts[0]) { candidate = parts[1] }
+            else { candidate = nil }
+            guard let candidate, validYouTubeID(candidate) else { throw OwlVideoInputError.invalidYouTubeLink }
+            videoID = candidate
+        }
         var index = 1
-        if let raw = param("index"), let value = Int(raw), validEpisode(value) { index = value }
-        return Self(id: UUID(), title: shortTitle(title, otherwise: "YouTube 视频 " + videoID),
+        if playlistID != nil, let field = query.first(where: { $0.name == "index" }) {
+            guard let raw = field.value, raw.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let value = Int(raw), (0...10_000).contains(value) else {
+                throw OwlVideoInputError.invalidEpisode
+            }
+            // Embedded playlists use a zero-based slot. Watch links use one-based numbering.
+            index = series ? value + 1 : value
+            guard validEpisode(index) else { throw OwlVideoInputError.invalidEpisode }
+        }
+        let fallback = listOnly ? "YouTube 播放列表" : "YouTube 视频 " + videoID
+        return Self(id: UUID(), title: shortTitle(title, otherwise: fallback),
                     location: .youtube(videoID: videoID, playlistID: playlistID, initialIndex: index),
                     customTitle: title != nil ? true : nil,
                     originalURL: clean, initialSeconds: secondsParam(info))
+    }
+
+    /// A saved identity takes precedence over a playlist slot, even when
+    /// reordering has moved the lesson. Only a list can open without an ID.
+    struct YouTubeSelection: Equatable {
+        let videoID: String
+        let index: Int
+        let byIndex: Bool
+    }
+
+    func youtubeSelection(requested: Int?, savedID: String?, timed: Bool) -> YouTubeSelection? {
+        guard case .youtube(let id, let list, let initial) = location,
+              list.map(Self.validPlaylistID) ?? true else { return nil }
+        let index = requested ?? initial
+        guard Self.validEpisode(index) else { return nil }
+        if let savedID, !(id == "videoseries" && savedID == id) {
+            guard Self.validYouTubeID(savedID) else { return nil }
+            return YouTubeSelection(videoID: savedID, index: index, byIndex: false)
+        }
+        // Also recognise records written before videoseries was parsed.
+        let onlyList = id.isEmpty || id == "videoseries"
+        guard onlyList ? list != nil : Self.validYouTubeID(id) else { return nil }
+        let byIndex = list != nil && (onlyList || (requested != nil && (requested != initial || !timed)))
+        return YouTubeSelection(videoID: onlyList ? "" : id, index: index, byIndex: byIndex)
+    }
+
+    /// A manual timestamp may be made while watching externally. The
+    /// pasted lesson may omit its list but must never name a different one.
+    func manualYouTubeLesson(_ text: String) -> String? {
+        guard let playlist = youtubeIDs?.playlistID,
+              let pasted = try? Self.fromLink(text),
+              let ids = pasted.youtubeIDs, Self.validYouTubeID(ids.videoID),
+              ids.playlistID == nil || ids.playlistID == playlist else { return nil }
+        return ids.videoID
     }
 
     /// Share sheets paste text like “【标题】 https://b23.tv/xxxx 复制打开…”.
@@ -347,12 +403,14 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
             info.queryItems = [URLQueryItem(name: "p", value: String(page))]
             return info.url
         case .youtube(let videoID, let playlistID, let initial):
-            guard Self.validYouTubeID(videoID) else { return nil }
+            let listOnly = videoID.isEmpty || videoID == "videoseries"
+            guard listOnly ? playlistID != nil : Self.validYouTubeID(videoID),
+                  playlistID.map(Self.validPlaylistID) ?? true else { return nil }
             var info = URLComponents()
             info.scheme = "https"
             info.host = "www.youtube.com"
-            info.path = "/watch"
-            var items = [URLQueryItem(name: "v", value: videoID)]
+            info.path = listOnly ? "/playlist" : "/watch"
+            var items = listOnly ? [] : [URLQueryItem(name: "v", value: videoID)]
             if let playlistID {
                 items.append(URLQueryItem(name: "list", value: playlistID))
                 let index = episode ?? initial
@@ -394,7 +452,8 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
             }
             return text
         case .youtube(let videoID, let playlistID, let initial):
-            var text = "youtube.com/watch?v=\(videoID)"
+            var text = videoID.isEmpty || videoID == "videoseries"
+                ? "youtube.com/playlist" : "youtube.com/watch?v=\(videoID)"
             if playlistID != nil { text += initial > 1 ? " · 播放列表第\(initial)个" : " · 播放列表" }
             return text
         }
@@ -428,7 +487,13 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func validYouTubeID(_ id: String) -> Bool {
-        (6...20).contains(id.count) && id.utf8.allSatisfy {
+        id != "videoseries" && id.utf8.count == 11 && readableStoredYouTubeID(id)
+    }
+
+    // Older notebooks allowed a wider range. Keep their anchors readable,
+    // but validate again before navigation or export.
+    static func readableStoredYouTubeID(_ id: String) -> Bool {
+        (6...20).contains(id.utf8.count) && id.utf8.allSatisfy {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
                 || $0 == 45 || $0 == 95 // - _
         }
@@ -798,7 +863,7 @@ enum OwlVideoInputError: LocalizedError, Equatable {
         switch self {
         case .invalidLink: return "请输入不含用户名或密码的 HTTPS 视频链接。"
         case .invalidBilibiliLink: return "这不是 B 站视频链接。请粘贴视频页地址（带 BV 号或 av 号）或 b23.tv 短链接。"
-        case .invalidYouTubeLink: return "这不是 YouTube 视频链接。请粘贴 watch、youtu.be 或 shorts 地址。"
+        case .invalidYouTubeLink: return "请粘贴有效的 YouTube 视频或播放列表链接。"
         case .invalidEpisode: return "链接里的分集编号不正确。"
         case .unsupportedLink: return "这个链接读不了。请使用 B 站、YouTube、公开的 MP4/MOV/M4V/M3U8 地址，或普通网页课程链接。"
         case .invalidLocalFilename: return "只能导入 MP4、MOV 或 M4V 视频文件。"
@@ -1053,6 +1118,31 @@ enum OwlPlaylistProgress {
     }
 }
 
+/// A playlist may switch inside the official player before the host receives
+/// the new index. Keep the last measured clock paired with its owning video
+/// until we know which lesson replaced it. Never persist a requested seek.
+struct OwlPlaylistCheckpoint {
+    private var owner: String?
+    private var point: OwlYouTubeResume?
+
+    mutating func measure(videoID: String, episode: Int, seconds: Double, rate: Double,
+                          duration: Double?, ended: Bool) {
+        guard OwlVideoSource.validYouTubeID(videoID), OwlVideoSource.validEpisode(episode),
+              seconds.isFinite, (0...315_360_000).contains(seconds), (0.1...8).contains(rate)
+        else { return }
+        owner = videoID
+        let finished = ended || (duration.map { $0 > 0 && seconds >= $0 - 0.5 } ?? false)
+        point = finished || seconds <= 1 ? nil :
+            OwlYouTubeResume(videoID: videoID, episode: episode, seconds: seconds, rate: rate)
+    }
+
+    mutating func leave(source: UUID, videoID: String, in defaults: UserDefaults = .standard) {
+        defer { self = Self() }
+        guard owner == videoID else { return }
+        OwlPlaylistProgress.update(source, videoID: videoID, lesson: point, in: defaults)
+    }
+}
+
 /// The identity of one playback clock. Two seeks on the same episode
 /// can finish in a different order even if they target the same second.
 struct OwlVideoClockID: Equatable, Sendable {
@@ -1061,6 +1151,13 @@ struct OwlVideoClockID: Equatable, Sendable {
     let seek: Int
     let episode: Int?
     let videoID: String?
+
+    // The recorded lesson may be different from the visible one. Its
+    // ordinal is then unknown and the original clock must stay unchanged.
+    func markLesson(manualVideoID: String?) -> (episode: Int?, videoID: String?) {
+        guard let manualVideoID, manualVideoID != videoID else { return (episode, videoID) }
+        return (nil, manualVideoID)
+    }
 }
 
 struct OwlVideoNoteRequest: Equatable, Sendable {

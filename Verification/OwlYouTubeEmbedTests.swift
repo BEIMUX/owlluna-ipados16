@@ -45,6 +45,13 @@ enum OwlYouTubeEmbedTests {
         }
         precondition(config["byIndex"] as? Bool == false)
         let list = "PLBKwx9iS-Lun2CjFOlSDek5ra73qja0n0"
+        let bare = OwlYouTubeEmbed.page(videoID: "", playlistID: list, index: 3, start: 73,
+                                         origin: origin, token: token, byIndex: true)!
+        precondition(bare.contains("/embed/videoseries") && bare.contains("autoplay=0") && bare.contains("index=2"))
+        precondition(OwlYouTubeEmbed.page(videoID: "", playlistID: nil, index: 3, start: 73,
+                                          origin: origin, token: token, byIndex: true) == nil)
+        precondition(OwlYouTubeEmbed.page(videoID: "", playlistID: list, index: 3, start: 73,
+                                          origin: origin, token: token, byIndex: false) == nil)
         let watch = OwlYouTubeEmbed.publicURL(videoID: "xHLFdWDxDhA", playlistID: list, start: 201)!
         let watchItems = URLComponents(url: watch, resolvingAgainstBaseURL: false)!.queryItems!
         precondition(watch.host == "m.youtube.com" && watch.path == "/watch")

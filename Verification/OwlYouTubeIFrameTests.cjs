@@ -109,6 +109,28 @@ assert.equal(snapshot().error,150);
 options.events.onStateChange({data:1});
 assert.equal(snapshot().ready,true);
 
+let blockedEvents;
+const blocked = {window:{}, URL, YT:{Player:function(id, params) { blockedEvents = params.events; }}};
+vm.runInNewContext(script, blocked);
+blocked.window.onYouTubeIframeAPIReady();
+blockedEvents.onReady({target:{playVideo(){throw new Error('user gesture required');}}});
+assert.equal(blocked.window.owlYT.userGestureRequired, config.autoplay);
+assert.equal(blocked.window.owlYT.ready, true);
+assert.equal(blocked.window.owlYT.error, 0);
+
+let tappedList;
+const stalled = {window:{}, URL, YT:{Player:function(id, params) { blockedEvents = params.events; }}};
+vm.runInNewContext(script.replace(/const config = (.+);/, 'const config = ' +
+    JSON.stringify({...config, videoID:'', byIndex:true, autoplay:true}) + ';'), stalled);
+stalled.window.onYouTubeIframeAPIReady();
+blockedEvents.onReady({target:{
+    loadPlaylist(){throw new Error('gesture required');},
+    cuePlaylist(value){tappedList = {...value};}
+}});
+assert.equal(stalled.window.owlYT.userGestureRequired, true);
+assert.equal(stalled.window.owlYT.ready, true);
+assert.deepEqual(tappedList, {listType:'playlist',list:config.playlistID,index:config.index,startSeconds:config.start});
+
 let part = 0, videoID = '11111111111', via;
 const videos = ['11111111111','22222222222','33333333333'];
 const byIndex = {window:{}, URL, YT:{Player:function(id, args) {
@@ -117,7 +139,7 @@ const byIndex = {window:{}, URL, YT:{Player:function(id, args) {
     getPlaylist:() => videos, getPlaylistIndex:() => part, cuePlaylist:()=>{}};
 }}};
 vm.runInNewContext(script.replace(/const config = (.+);/, 'const config = ' +
-    JSON.stringify({...config, index:2, byIndex:true, autoplay:false}) + ';'), byIndex);
+    JSON.stringify({...config, videoID:'', index:2, byIndex:true, autoplay:false}) + ';'), byIndex);
 byIndex.window.onYouTubeIframeAPIReady();
 const session = byIndex.window.owlYT;
 via.onReady({target:session.player});

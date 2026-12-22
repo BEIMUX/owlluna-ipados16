@@ -18,6 +18,10 @@ struct OwlVideoModelsTests {
                 request.matches(document: document ?? doc, source: video ?? source, clock: sample,
                                 open: open, seeking: seeking, scrubbing: scrubbing)
             }
+            let named = request.clock.markLesson(manualVideoID: "BBBBBBBBBBB")
+            precondition(named.episode == nil && named.videoID == "BBBBBBBBBBB")
+            precondition(request.clock.markLesson(manualVideoID: nil).episode == 4)
+            precondition(request.clock.markLesson(manualVideoID: "xHLFdWDxDhA").episode == 4)
             precondition(accepts(clock()) && request.pageID == page && request.destination == mode)
             precondition(!accepts(clock(UUID())) && !accepts(clock(navigation: UUID())))
             precondition(!accepts(clock(seek: 3)) && !accepts(clock(part: 5)))
@@ -64,6 +68,17 @@ struct OwlVideoModelsTests {
             OwlPlaylistProgress.update(source, videoID: other.videoID, lesson: other, in: store)
             precondition(readLesson(lesson.videoID) == lesson && readLesson(other.videoID) == other)
             OwlPlaylistProgress.update(source, videoID: lesson.videoID, lesson: nil, in: store)
+            precondition(readLesson(lesson.videoID) == nil && readLesson(other.videoID) == other)
+            var checkpoint36 = OwlPlaylistCheckpoint()
+            checkpoint36.measure(videoID: lesson.videoID, episode: 7, seconds: 123.45, rate: 1.5, duration: 200, ended: false)
+            checkpoint36.measure(videoID: lesson.videoID, episode: 7, seconds: .nan, rate: 1, duration: 200, ended: false)
+            checkpoint36.leave(source: source, videoID: lesson.videoID, in: store)
+            precondition(readLesson(lesson.videoID) == lesson)
+            checkpoint36.measure(videoID: lesson.videoID, episode: 7, seconds: 199.9, rate: 1, duration: 200, ended: true)
+            checkpoint36.leave(source: source, videoID: other.videoID, in: store)
+            precondition(readLesson(lesson.videoID) == lesson && readLesson(other.videoID) == other)
+            checkpoint36.measure(videoID: lesson.videoID, episode: 7, seconds: 199.9, rate: 1, duration: 200, ended: false)
+            checkpoint36.leave(source: source, videoID: lesson.videoID, in: store)
             precondition(readLesson(lesson.videoID) == nil && readLesson(other.videoID) == other)
             OwlPlaylistProgress.clear(source, in: store)
             precondition(readLesson(other.videoID) == nil)
@@ -123,6 +138,33 @@ struct OwlVideoModelsTests {
         let music = try OwlVideoSource.fromLink("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ12")
         precondition(music.isYouTube)
 
+        let list36 = "PLBKwx9iS-Lun2CjFOlSDek5ra73qja0n0"
+        let chooser = try OwlVideoSource.fromLink("https://www.youtube.com/playlist?list=\(list36)&index=3")
+        let series = try OwlVideoSource.fromLink("https://www.youtube-nocookie.com/embed/videoseries?list=\(list36)&index=2&start=73.42")
+        let first36 = try OwlVideoSource.fromLink("https://www.youtube.com/embed/videoseries?list=\(list36)&index=0")
+        precondition(first36.initialEpisode == 1 && chooser.initialEpisode == 3 && series.initialEpisode == 3)
+        precondition(series.initialSeconds == 73.42 && series.youtubeIDs?.videoID == "")
+        precondition(series.shareURL()?.path == "/playlist" && series.shareURL()?.absoluteString.contains("v=") == false)
+        let decoded36 = try JSONDecoder().decode(OwlVideoSource.self, from: JSONEncoder().encode(chooser))
+        precondition(decoded36 == chooser && decoded36.hasEpisodes)
+        precondition(series.youtubeSelection(requested: nil, savedID: nil, timed: true) == .init(videoID: "", index: 3, byIndex: true))
+        precondition(chooser.youtubeSelection(requested: 4, savedID: lesson.videoID, timed: true) ==
+                     .init(videoID: lesson.videoID, index: 4, byIndex: false))
+        precondition(chooser.youtubeSelection(requested: 0, savedID: nil, timed: false) == nil)
+        precondition(chooser.youtubeSelection(requested: 3, savedID: "bad", timed: true) == nil)
+        precondition(yt.youtubeSelection(requested: 3, savedID: nil, timed: true)?.byIndex == false)
+        precondition(yt.youtubeSelection(requested: 4, savedID: nil, timed: false)?.byIndex == true)
+        let legacy36 = OwlVideoSource(id: UUID(), title: "old", location: .youtube(videoID: "videoseries", playlistID: list36, initialIndex: 1))
+        precondition(legacy36.youtubeSelection(requested: nil, savedID: "videoseries", timed: false)?.byIndex == true)
+        precondition(chooser.manualYouTubeLesson("https://youtu.be/xHLFdWDxDhA?t=30") == lesson.videoID)
+        precondition(chooser.manualYouTubeLesson("https://www.youtube.com/watch?v=xHLFdWDxDhA&list=\(list36)") == lesson.videoID)
+        for rejected in ["https://www.youtube.com/watch?v=xHLFdWDxDhA&list=PL1234567890",
+                         "https://www.youtube.com/watch?v=xHLFdWDxDhA&list=bad",
+                         "https://www.youtube.com/playlist?list=\(list36)",
+                         "https://www.bilibili.com/video/BV1qW4y1a7fU/", "https://youtu.be/bad"] {
+            precondition(chooser.manualYouTubeLesson(rejected) == nil)
+        }
+
         // Direct media + local files still work.
         let remote = try OwlVideoSource.fromLink("https://example.com/course.mp4")
         precondition(!remote.isBilibili && remote.url(in: base) != nil)
@@ -147,6 +189,12 @@ struct OwlVideoModelsTests {
             "https://www.bilibili.com/video/av0",
             "https://www.youtube.com/watch",
             "https://www.youtube.com/watch?v=!!bad!!",
+            "https://www.youtube.com/watch?v=xHLFdWDxDhA&v=xHLFdWDxDhA",
+            "https://www.youtube.com/playlist?list=\(list36)&index=0",
+            "https://www.youtube.com/playlist?list=\(list36)&v=xHLFdWDxDhA",
+            "https://www.youtube.com/playlist?list=bad",
+            "https://www.youtube.com/embed/videoseries?list=\(list36)&index=10000",
+            "https://www.youtube.com/embed/videoseries",
             "https://youtu.be/",
             "file:///etc/data.mp4"
         ] {

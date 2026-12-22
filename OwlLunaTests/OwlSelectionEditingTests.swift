@@ -265,6 +265,41 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testManualPlaylistLessonSurvivesExport() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 350, height: 240))
+        let list = try OwlVideoSource.fromLink("https://www.youtube.com/playlist?list=PL1234567890&index=3")
+        let id = try XCTUnwrap(list.manualYouTubeLesson("https://youtu.be/BBBBBBBBBBB?t=55"))
+        let clock = OwlVideoClockID(load: UUID(), navigation: UUID(), seek: 1, episode: 3, videoID: "AAAAAAAAAAA")
+        let lesson = clock.markLesson(manualVideoID: id)
+        XCTAssertNil(lesson.episode)
+        let confirmed = try XCTUnwrap(lesson.videoID)
+        var item = PageItem(content: .text(TextBox(string: "练习")), center: CGPoint(x: 100, y: 80),
+                            size: CGSize(width: 100, height: 40))
+        item.raw["owlTimeAnchors"] = .array([.object(["source": .string(list.id.uuidString),
+            "ms": .number(201800), "origin": .string("manual"), "videoID": .string(confirmed)])])
+        page.items = [item]
+        let input = NotebookExporter.Input(title: "lesson", pages: [page], inMemoryInk: [page.id: PKDrawing()],
+            package: package, videos: OwlVideoLibrary(sources: [list]))
+        var options = NotebookExporter.Options()
+        options.searchable = false
+        let pdf = try await NotebookExporter.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([pdf]) }
+        let first = try XCTUnwrap(PDFDocument(url: pdf)?.page(at: 0))
+        let urls = first.annotations.compactMap { ($0.action as? PDFActionURL)?.url ?? $0.url }
+        XCTAssertEqual(urls.count, 1)
+        XCTAssertEqual(urls.first?.path, "/watch")
+        XCTAssertEqual(urls.first?.query, "v=BBBBBBBBBBB&list=PL1234567890&t=201s")
+        let output = try await NotebookHTML.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([output]) }
+        let html = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertTrue(html.contains("v=BBBBBBBBBBB"))
+        XCTAssertTrue(html.contains("t=201s"))
+        XCTAssertFalse(html.contains("AAAAAAAAAAA"))
+    }
+
+    @MainActor
     func testMixedReplacementUndoAndRedo() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())

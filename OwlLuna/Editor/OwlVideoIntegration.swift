@@ -166,18 +166,25 @@ final class OwlNotebookVideo: ObservableObject {
             target = .direct(url)
         case .bilibili(let videoID, _):
             target = .bilibili(bvid: videoID, episode: selected ?? 1)
-        case .youtube(let videoID, let playlistID, let initial):
-            target = .youtube(videoID: (actualYouTubeVideoID ?? lastLesson?.videoID).flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? videoID, playlistID: playlistID,
-                              index: selected ?? initial,
-                              byIndex: playlistID != nil && actualYouTubeVideoID == nil
-                                  && requested != nil && (requested != initial || time == nil))
+        case .youtube(_, let playlistID, _):
+            guard let choice = source.youtubeSelection(requested: requested ?? lastLesson?.episode,
+                                                        savedID: actualYouTubeVideoID ?? lastLesson?.videoID,
+                                                        timed: time != nil) else {
+                issue = "无法确认 YouTube 视频或分集，请检查课程链接。"
+                return
+            }
+            target = .youtube(videoID: choice.videoID, playlistID: playlistID,
+                              index: choice.index, byIndex: choice.byIndex)
         }
         if sourceID != source.id {
             metadataError = nil
             fetchedYouTubeTitleFor = nil
         }
         // Leaving a source/episode keeps its pause point + rate (F05).
-        if sourceID != source.id || episode != target.episode { saveResumePoint() }
+        if sourceID != source.id || episode != target.episode ||
+            (source.isYouTube && actualYouTubeVideoID != nil && actualYouTubeVideoID != playback.markVideoID) {
+            saveResumePoint()
+        }
         sourceID = source.id
         currentSource = source
         episode = target.episode
@@ -193,7 +200,8 @@ final class OwlNotebookVideo: ObservableObject {
         playback.presentation = .floating
         playback.open(target: target, title: source.displayTitle, at: start,
                       initialRate: lastLesson?.rate ?? resume?.rate,
-                      resumePlaylist: playlist && start == nil && !startAtLinkOffset ? source.id : nil)
+                      resumePlaylist: playlist && start == nil && !startAtLinkOffset ? source.id : nil,
+                      playlistSource: playlist ? source.id : nil)
         wireCaptions(source: source, document: document)
         if fetchMetadata, needsMetadata(source) {
             Task { await self.fetchMetadata(for: source, document: document) }
@@ -224,6 +232,10 @@ final class OwlNotebookVideo: ObservableObject {
     private func saveResumePoint() {
         guard let sourceID, playback.ready, !playback.isSeeking, !playback.isScrubbing,
               playback.seekFailure == nil else { return }
+        // A related video reached on the watch page must not overwrite
+        // the single original video's pause point.
+        if let youtube = currentSource?.youtubeIDs, youtube.playlistID == nil,
+           playback.markVideoID != youtube.videoID { return }
         let key = Self.resumeKey(sourceID: sourceID, episode: episode)
         let snapshot = playback.resumeSnapshot()
         if currentSource?.isYouTube == true, let episode {
@@ -377,7 +389,8 @@ final class OwlNotebookVideo: ObservableObject {
     private func needsMetadata(_ source: OwlVideoSource) -> Bool {
         switch source.location {
         case .bilibili: return source.episodes == nil || source.remoteTitle == nil
-        case .youtube: return source.remoteTitle == nil
+        case .youtube(let id, _, _):
+            return source.remoteTitle == nil && OwlVideoSource.validYouTubeID(id)
         case .local, .direct: return false
         }
     }
@@ -399,6 +412,7 @@ final class OwlNotebookVideo: ObservableObject {
                 updated.remoteTitle = info.title
                 updated.episodes = info.episodes
             case .youtube(let videoID, _, _):
+                guard OwlVideoSource.validYouTubeID(videoID) else { return }
                 updated.remoteTitle = try await OwlVideoNet.youtubeTitle(videoID: videoID)
             case .local, .direct:
                 return
@@ -426,11 +440,17 @@ final class OwlNotebookVideo: ObservableObject {
                 if updated.episodes != nil { library.sources[index].episodes = updated.episodes }
             }
         } }
-        if sourceID == updated.id {
-            currentSource = updated
-            episodes = updated.episodes ?? episodes
+        if sourceID == updated.id, var live = currentSource {
+            // Do not undo a rename or replace the current episode's title
+            // with a late metadata response for the first video.
+            live.remoteTitle = updated.remoteTitle
+            live.episodes = updated.episodes ?? live.episodes
+            currentSource = live
+            episodes = live.episodes ?? episodes
             metadataError = nil
-            if updated.customTitle != true { playback.updateTitle(updated.displayTitle) }
+            if live.customTitle != true && (!live.isYouTube || playback.markVideoID == live.youtubeIDs?.videoID) {
+                playback.updateTitle(live.displayTitle)
+            }
         }
     }
 
@@ -537,6 +557,13 @@ final class OwlNotebookVideo: ObservableObject {
         defer { busy = false }
         do {
             var source = try await resolve(try OwlVideoSource.parseLink(input))
+            // Save and open YouTube before requesting its optional oEmbed
+            // title. A stalled metadata endpoint must not block playback.
+            if source.isYouTube {
+                guard change(document, { $0.sources.append(source) }) else { return }
+                open(source, document: document, startAtLinkOffset: true)
+                return
+            }
             var metadataNote: String?
             if needsMetadata(source) {
                 do {
@@ -545,9 +572,7 @@ final class OwlNotebookVideo: ObservableObject {
                         let info = try await OwlVideoNet.bilibiliInfo(bvid: videoID)
                         source.remoteTitle = info.title
                         source.episodes = info.episodes
-                    case .youtube(let videoID, _, _):
-                        source.remoteTitle = try await OwlVideoNet.youtubeTitle(videoID: videoID)
-                    case .local, .direct:
+                    case .youtube, .local, .direct:
                         break
                     }
                 } catch {
@@ -865,37 +890,46 @@ final class OwlNotebookVideo: ObservableObject {
         manualTimeContext = nil
     }
 
-    func recordManualTime(_ text: String, session: EditorSession) {
+    func recordManualTime(_ text: String, lessonURL: String = "", session: EditorSession) {
         guard let request = manualTimeContext else { return }
         cancelManualTime()
         guard let milliseconds = OwlVideoTime.parseManualTime(text) else {
             issue = "时间格式不对。请输入 03:21.800 或 3:21 这样的时间。"
             return
         }
+        let link = lessonURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lesson = link.isEmpty ? nil : currentSource?.manualYouTubeLesson(link)
+        guard link.isEmpty || lesson != nil else {
+            issue = "未保存。请粘贴当前播放列表里某一集的 YouTube 链接，或将单集链接留空。"
+            return
+        }
         busy = true
         session.document.perform { [self] in
             defer { busy = false }
             let message = request.destination == .insert(capture: true) ? "手工输入的时间点没有截图。" : nil
-            await saveTime(request, session: session, milliseconds: milliseconds, origin: "manual", failure: message)
+            await saveTime(request, session: session, milliseconds: milliseconds, origin: "manual",
+                           manualVideoID: lesson, failure: message)
         }
     }
 
     private func saveTime(_ request: OwlVideoNoteRequest, session: EditorSession,
                           milliseconds: Int64, origin: String, picture: UIImage? = nil,
-                          frameMilliseconds: Int64? = nil, cmTime: CMTime? = nil, failure: String? = nil) async {
+                          frameMilliseconds: Int64? = nil, cmTime: CMTime? = nil,
+                          manualVideoID: String? = nil, failure: String? = nil) async {
         let document = session.document
+        let (episode, videoID) = request.clock.markLesson(manualVideoID: manualVideoID)
         guard valid(request, document) else { return }
         switch request.destination {
         case .insert:
             let placed = await placeBookmark(session: session, sourceID: request.sourceID,
-                episode: request.clock.episode, pageID: request.pageID, milliseconds: milliseconds,
+                episode: episode, pageID: request.pageID, milliseconds: milliseconds,
                 frameMilliseconds: frameMilliseconds, origin: origin, picture: picture,
-                videoID: request.clock.videoID, cmTime: cmTime)
+                videoID: videoID, cmTime: cmTime)
             if placed, let failure { issue = failure + " 已保留时间点。" }
         case .bind(let ids):
             guard editable(ids, pageID: request.pageID, document: document, removing: false) else { return }
-            let anchor = TimeAnchor(sourceID: request.sourceID, episode: request.clock.episode,
-                                    milliseconds: milliseconds, origin: origin, videoID: request.clock.videoID)
+            let anchor = TimeAnchor(sourceID: request.sourceID, episode: episode,
+                                    milliseconds: milliseconds, origin: origin, videoID: videoID)
             appendAnchor(anchor, itemIDs: ids, pageID: request.pageID, document: document)
             session.owlNotice("已关联 " + OwlVideoTime.preciseLabel(milliseconds: milliseconds))
         }
@@ -964,7 +998,7 @@ final class OwlNotebookVideo: ObservableObject {
             guard let milliseconds = Int64(exactly: ms) else { return nil }
             let videoID = object["videoID"]?.stringValue
             if object["videoID"] != nil {
-                guard let videoID, OwlVideoSource.validYouTubeID(videoID) else { return nil }
+                guard let videoID, OwlVideoSource.readableStoredYouTubeID(videoID) else { return nil }
             }
             return TimeAnchor(sourceID: source, episode: part, milliseconds: milliseconds,
                 origin: object["origin"]?.stringValue ?? "auto", videoID: videoID)
@@ -972,8 +1006,10 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     func anchorLabel(_ anchor: TimeAnchor, document: NotebookDocument) -> String {
-        let title = document.manifest.owlVideoLibrary?.sources.first { $0.id == anchor.sourceID }?.displayTitle ?? "原视频已移除"
-        let part = anchor.episode.map { "第\($0)集 · " } ?? ""
+        let source = document.manifest.owlVideoLibrary?.sources.first { $0.id == anchor.sourceID }
+        let title = source?.displayTitle ?? "原视频已移除"
+        let lesson = source?.youtubeIDs?.playlistID != nil ? anchor.videoID : nil
+        let part = anchor.episode.map { "第\($0)集 · " } ?? lesson.map { $0 + " · " } ?? ""
         let origin = anchor.origin == "manual" ? "手工" : "自动"
         return part + OwlVideoTime.preciseLabel(milliseconds: anchor.milliseconds) + "（" + origin + "）" + title
     }
@@ -1147,6 +1183,7 @@ struct OwlNotebookVideoList: View {
             if let title = source.episodeTitle(episode), !title.isEmpty { return title }
             return String(format: "P%02d", episode)
         }
+        if source.youtubeIDs?.playlistID != nil, let id = mark.videoID { return id }
         return source.displayTitle
     }
 
@@ -1161,7 +1198,7 @@ struct OwlNotebookVideoList: View {
                 }
                 Section("本笔记的视频") {
                     if library.sources.isEmpty {
-                        Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 或普通网页课程链接即可。")
+                        Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 视频或播放列表、普通网页课程链接即可。")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(sortedSources) { source in

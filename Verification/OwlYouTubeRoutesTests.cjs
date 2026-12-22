@@ -114,10 +114,10 @@ console.log('PASS: corner hot zones invisible, embed URL/identity, navigation wh
 // may run only after A is loaded and never on an advertisement or B.
 const vm = require('node:vm');
 const bridge = player.split('let requiredVideo = pinned.flatMap')[1].split('let script = """')[1].split('"""')[0];
-function seekOn(id, required, ad = false) {
+function seekOn(id, required, ad = false, loaded = id) {
   const script = bridge.replace('\\(requiredVideo)', required)
                        .replace('\\(yt)', 'p.seekTo(42); return true');
-  const video = {currentTime: 0, setAttribute() {}};
+  const video = {currentTime: 0, setAttribute() {}, getVideoData: () => ({video_id: loaded})};
   const document = {querySelector: s => s.endsWith('.ad-showing') ? ad : video};
   const location = new URL('https://m.youtube.com/watch?v=' + id);
   vm.runInNewContext(script, {document, location, URLSearchParams});
@@ -128,4 +128,5 @@ assert.equal(seekOn('BBBBBBBBBBB', 'AAAAAAAAAAA'), 0);
 assert.equal(seekOn('BBBBBBBBBBB', ''), 42);
 assert.equal(seekOn('bad', ''), 0);
 assert.equal(seekOn('AAAAAAAAAAA', 'AAAAAAAAAAA', true), 0);
+assert.equal(seekOn('AAAAAAAAAAA', 'AAAAAAAAAAA', false, 'BBBBBBBBBBB'), 0);
 console.log('PASS: watch-page bridge pins pending seeks to the requested video');

@@ -164,6 +164,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     // establishes the identity of the lesson whose clock we sampled.
     private var youtubeListedID: String?
     private var resumePlaylistSource: UUID?
+    private var playlistSource: UUID?
+    private var playlistCheckpoint = OwlPlaylistCheckpoint()
     private var youtubePageToken = UUID()
     private var youtubeNavigation: WKNavigation?
     /// YouTube route: IFrame API in a local page (main, keeps time
@@ -270,7 +272,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     func open(target: OwlPlaybackTarget, title: String, at seconds: Double? = nil,
               autoplay: Bool = true, bilibiliOriginal: Bool? = nil,
               bilibiliEmbed: Bool? = nil,
-              initialRate: Double? = nil, resumePlaylist: UUID? = nil) {
+              initialRate: Double? = nil, resumePlaylist: UUID? = nil,
+              playlistSource: UUID? = nil) {
         let original: Bool
         if case .bilibili = target {
             original = bilibiliOriginal ?? UserDefaults.standard.bool(forKey: "owlVideo.bilibiliOriginal")
@@ -328,6 +331,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         seekRetried = false
         self.target = target
         resumePlaylistSource = resumePlaylist
+        self.playlistSource = playlistSource
+        playlistCheckpoint = OwlPlaylistCheckpoint()
         youtubeListedID = nil
         showsBilibiliOriginal = original
         showsBilibiliEmbed = embed
@@ -719,6 +724,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
         webView = nil
         youtubeNavigation = nil
+        playlistSource = nil
+        playlistCheckpoint = OwlPlaylistCheckpoint()
         youtubeRoute = .iframe
         youtubeCanTryDirect = false
         youtubeNeedsSafari = false
@@ -935,7 +942,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
         open(target: retry, title: title, at: pendingSeek ?? seekFailure ?? (isYouTube && !everReady ? youtubeRequestedStart : position),
              autoplay: playing || playIntent || isYouTube,
-             bilibiliOriginal: showsBilibiliOriginal)
+             bilibiliOriginal: showsBilibiliOriginal, playlistSource: playlistSource)
     }
 
     fileprivate func openOfficialPage(_ url: URL) {
@@ -2146,7 +2153,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     /// Bilibili's official watch page uses a visible player video element. YouTube uses
     /// only its official IFrame Player methods. Statements return a value.
-    private func run(bili: String, yt: String) async -> Any? {
+    private func run(bili: String, yt: String, observingLesson: Bool = false) async -> Any? {
         guard let view = webView, isWeb else { return nil }
         let token = loadToken
         if isYouTube {
@@ -2157,7 +2164,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             // A navigation can leave the old document live while the next
             // video loads. Never deliver a pending seek to a different ID.
-            let pinned = (!everReady || pendingSeek != nil) ? (markVideoID ?? youtubeListedID) : nil
+            let pinned = (!everReady || (pendingSeek != nil && !observingLesson)) ? (markVideoID ?? youtubeListedID) : nil
             let requiredVideo = pinned.flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? ""
             let script = """
             (() => {
@@ -2168,6 +2175,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
               if (!/^[a-zA-Z0-9_-]{11}$/.test(watchID || '') || (requiredID && requiredID !== watchID)) return null;
               const v = document.querySelector('#movie_player video, #player video') || document.querySelector('video');
               if (!v || document.querySelector('#movie_player.ad-showing')) return null;
+              // During a watch-page transition the address can switch before
+              // the player. Reject a clock if the two identities disagree.
+              try {
+                const player = document.querySelector('#movie_player');
+                const loaded = player && player.getVideoData && player.getVideoData().video_id;
+                if (loaded && loaded !== watchID) return null;
+              } catch (_) { return null; }
               v.setAttribute('playsinline', '');
               v.setAttribute('webkit-playsinline', '');
               const p = {
@@ -2278,6 +2292,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     private func acceptYouTubeID(_ id: String) {
         if let previous = markVideoID, previous != id {
+            if let playlistSource {
+                playlistCheckpoint.leave(source: playlistSource, videoID: previous)
+            }
             // The user changed lessons inside the player. A retry or a
             // delayed acknowledgement still belongs to the old clock.
             seekGeneration += 1
@@ -2291,7 +2308,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             position = 0
             duration = nil
             youtubeRequestedStart = 0
-            resumePlaylistSource = nil
+            resumePlaylistSource = playlistSource
+            ready = false
+            ended = false
         }
         webVideoID = id
     }
@@ -2444,7 +2463,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   total: 0, index: Number(new URLSearchParams(location.search).get('index')) - 1, caption: caption,
                   videoID: new URLSearchParams(location.search).get('v'),
                   tapRequired: v.paused && v.readyState >= 1};
-                """) as? [String: Any]
+                """, observingLesson: true) as? [String: Any]
             guard isOpen, loadToken == expectedLoad, generation == seekGeneration, youtubeRoute == .watch,
                   youtubePageToken == watchPage else { return }
             if (object?["wall"] as? NSNumber)?.intValue == 1, !ready {
@@ -2460,7 +2479,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.needsTapToPlay, true)
             }
             if let total = object?["total"] as? Int, total > 0, total != playlistTotal { playlistTotal = total }
-            if episode != nil, let index = object?["index"] as? Int, (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
+            if object?["ready"] as? Bool == true, episode != nil, let index = object?["index"] as? Int,
+               (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
             if object?["ready"] as? Bool == true, let id = object?["videoID"] as? String,
                OwlVideoSource.validYouTubeID(id), id != webVideoID {
                 acceptYouTubeID(id)
@@ -2507,6 +2527,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                    duration.map({ lesson.seconds < $0 - 0.5 }) ?? true {
                     seek(to: lesson.seconds)
                 }
+            }
+            if playlistSource != nil, let id = webVideoID, let episode, pendingSeek == nil,
+               !isSeeking, !isScrubbing, seekFailure == nil, object["seeking"] as? Bool != true,
+               let measured = object["time"] as? Double {
+                playlistCheckpoint.measure(videoID: id, episode: episode, seconds: measured,
+                                           rate: rate, duration: duration, ended: ended)
             }
             if playing {
                 publishIfDifferent(\.needsTapToPlay, false)

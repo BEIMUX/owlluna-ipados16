@@ -55,7 +55,10 @@ assert.match(integration, /func recordManualTime/);
 assert.match(integration, /origin: "manual"/);
 assert.match(player, /手工输入时间点…/); // long-press 记时间点 entry
 assert.match(editor, /手工输入时间点/);
-assert.match(editor, /recordManualTime\(text, session: session\)/);
+assert.match(editor, /recordManualTime\(text, lessonURL: lesson, session: session\)/);
+assert.match(integration, /currentSource\?\.manualYouTubeLesson\(link\)/);
+assert.match(integration, /guard link\.isEmpty \|\| lesson != nil else/);
+assert.match(integration, /request\.clock\.markLesson\(manualVideoID: manualVideoID\)/);
 
 // --- F05: resume pause point + rate, resident progress, 2.5 s hide,
 // brightness restore, +-90 s swipe, axis lock, right-side 448 default

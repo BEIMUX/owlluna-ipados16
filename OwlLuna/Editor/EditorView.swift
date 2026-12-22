@@ -152,6 +152,7 @@ fileprivate struct EditorContent: View {
     @State private var addingOwlVideoLink = false
     @State private var owlVideoLinkText = ""
     @State private var owlManualTimeText = ""
+    @State private var owlManualLessonURL = ""
     @State private var showingRecordingsSheet = false
     @State private var showingPages = false
     @State private var showingRecordings = false
@@ -1632,14 +1633,29 @@ fileprivate struct EditorContent: View {
                 TextField("例如 03:21.800", text: $owlManualTimeText)
                     .keyboardType(.numbersAndPunctuation)
                     .autocorrectionDisabled()
-                Button("取消", role: .cancel) { owlManualTimeText = ""; owlVideos.cancelManualTime() }
-                Button("记录时间点") {
-                    let text = owlManualTimeText
+                if owlVideos.currentSource?.youtubeIDs?.playlistID != nil {
+                    TextField("单集链接（选填）", text: $owlManualLessonURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Button("取消", role: .cancel) {
                     owlManualTimeText = ""
-                    owlVideos.recordManualTime(text, session: session)
+                    owlManualLessonURL = ""
+                    owlVideos.cancelManualTime()
+                }
+                Button("记录时间点") {
+                    let text = owlManualTimeText, lesson = owlManualLessonURL
+                    owlManualTimeText = ""
+                    owlManualLessonURL = ""
+                    owlVideos.recordManualTime(text, lessonURL: lesson, session: session)
                 }
             } message: {
-                Text("读不到播放器时间时，按画面里显示的时间输入，例如 03:21.800。保存的是完整毫秒，跳回时从这一秒开头播放，不会错过讲解。")
+                if owlVideos.currentSource?.youtubeIDs?.playlistID != nil {
+                    Text("输入画面上的时间，例如 03:21.800。在原站观看时可粘贴当前单集链接。记录会优先使用这个视频，时间以手工输入为准。")
+                } else {
+                    Text("读不到播放器时间时，按画面里显示的时间输入，例如 03:21.800。记录会保留毫秒。")
+                }
             }
             .alert("视频", isPresented: Binding(get: { owlVideos.issue != nil }, set: { if !$0 { owlVideos.issue = nil } })) {
                 Button("好", role: .cancel) {}

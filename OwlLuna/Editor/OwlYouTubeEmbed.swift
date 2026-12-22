@@ -178,7 +178,7 @@ enum OwlYouTubeEmbed {
             const index = read('getPlaylistIndex', -1);
             const slot = Number.isInteger(index) && index >= 0 && index < 10000 ? index : -1;
             const data = read('getVideoData', {});
-            const validID = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id);
+            const validID = id => typeof id === 'string' && id !== 'videoseries' && /^[a-zA-Z0-9_-]{11}$/.test(id);
             let id = validID(data.video_id) ? data.video_id : null;
             // getVideoData may be unavailable. The official getVideoUrl
             // accessor identifies the currently loaded video independently
@@ -240,10 +240,18 @@ enum OwlYouTubeEmbed {
                     // when playback is wanted; cue otherwise.
                     const list = {listType:'playlist', list:config.playlistID,
                                   index:config.index, startSeconds:config.start};
-                    if (config.autoplay) e.target.loadPlaylist(list);
-                    else e.target.cuePlaylist(list);
+                    if (config.autoplay) {
+                      try { e.target.loadPlaylist(list); }
+                      catch (_) {
+                        // Keep the selected slot ready for a physical tap.
+                        e.target.cuePlaylist(list);
+                        state.userGestureRequired = true;
+                      }
+                    } else e.target.cuePlaylist(list);
                   } else if (config.autoplay && e.target.playVideo) {
-                    e.target.playVideo();
+                    // A blocked scripted play is not a broken media decoder.
+                    try { e.target.playVideo(); }
+                    catch (_) { state.userGestureRequired = true; }
                   }
                   state.ready = true;
                 } catch (_) { state.error = 5; }
@@ -270,8 +278,10 @@ enum OwlYouTubeEmbed {
     /// when WKWebView fails to attach the enclosing document's referrer.
     static func embedURL(videoID: String, playlistID: String?, start: Int,
                          origin: URL, javascript: Bool, autoplay: Bool = true, playlistIndex: Int? = nil) -> URL? {
-        guard OwlVideoSource.validYouTubeID(videoID),
-              playlistID.map(OwlVideoSource.validPlaylistID) ?? true else { return nil }
+        let listOnly = videoID.isEmpty && playlistID != nil && playlistIndex != nil
+        guard listOnly || OwlVideoSource.validYouTubeID(videoID),
+              playlistID.map(OwlVideoSource.validPlaylistID) ?? true,
+              playlistIndex.map(OwlVideoSource.validEpisode) ?? true else { return nil }
         var url = URLComponents()
         url.scheme = "https"
         url.host = "www.youtube.com"

@@ -157,8 +157,14 @@ struct ExportLinks {
             info.queryItems = items
         case .youtube(let sourceID, let playlistID, let initial):
             if let videoID = mark?.videoID, OwlVideoSource.validYouTubeID(videoID) {
+                info.path = "/watch"
                 items.removeAll { $0.name == "v" || $0.name == "index" }
                 items.insert(URLQueryItem(name: "v", value: videoID), at: 0)
+            } else if playlistID != nil && (sourceID.isEmpty || sourceID == "videoseries") {
+                // Only the list is known. Never attach a guessed timestamp.
+                info.path = "/playlist"
+                info.queryItems = items.filter { $0.name == "list" }
+                return info.url
             } else if playlistID != nil, let mark, mark.episode != initial {
                 // The old bookmark recorded playlist index but not the actual video ID.
                 // A watch URL with a different video's ID would jump to the wrong lesson.
@@ -194,7 +200,8 @@ struct ExportLinks {
     }
 
     static func youtubeEmbed(_ source: OwlVideoSource, mark: OwlVideoBookmark?) -> URL? {
-        guard case .youtube(let sourceID, let playlistID, _) = source.location else { return nil }
+        guard case .youtube(let sourceID, let playlistID, let initial) = source.location else { return nil }
+        if let mark, playlistID != nil, mark.videoID == nil, mark.episode != initial { return nil }
         let videoID = mark?.videoID ?? sourceID
         guard OwlVideoSource.validYouTubeID(videoID) else { return nil }
         var info = URLComponents()
