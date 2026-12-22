@@ -277,7 +277,7 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
         var changed = base.scaled(by: pinch, limit: limit)
         if !OwlSelectionSettings.fontSizeFollows, var text = changed.text, let original = base.text {
             text.fontSize = original.fontSize
-            changed.text = text
+            changed.content = .text(text)
         }
         if twist != 0 {
             changed.rotation = OwlSelectionSettings.rotationSnaps

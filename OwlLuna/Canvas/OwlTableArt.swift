@@ -205,6 +205,7 @@ enum OwlSubpageArt {
         ctx.clip()
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(rect)
+        let registered = preview(forTitle: title)
         let band = min(rect.height * 0.22, 44 * max(unit, 0.5))
         ctx.setFillColor((resolved ? ArtPalette.mustard : ArtPalette.ink.withAlphaComponent(0.25))
             .withAlphaComponent(0.45).cgColor)
@@ -240,7 +241,6 @@ enum OwlSubpageArt {
         }
         ctx.strokePath()
 
-        let registered = preview(forTitle: title)
         let name = title.isEmpty ? String(localized: "子页面") : title
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail

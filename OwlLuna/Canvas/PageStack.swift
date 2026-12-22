@@ -1668,10 +1668,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         alert.addAction(UIAlertAction(title: String(localized: "取消"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "删除"), style: .destructive) { [weak self, weak canvas] _ in
             guard let self, let canvas, canvas.pageID == pageID else { return }
-            document.canvasDidChangeInk(pageID, to: erased.drawing)
-            document.undoManager.setActionName(String(localized: "Scribble Erase"))
-            applyingDrawing { canvas.ink = layerShown(erased.drawing, on: pageID) }
-            mirrorInk(from: canvas, pageID: pageID)
+            self.document.canvasDidChangeInk(pageID, to: erased.drawing)
+            self.document.undoManager.setActionName(String(localized: "Scribble Erase"))
+            self.applyingDrawing { canvas.ink = self.layerShown(erased.drawing, on: pageID) }
+            self.mirrorInk(from: canvas, pageID: pageID)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             LegacyAccessibility.Announcement(String(localized: "\(erased.count) strokes erased")).post()
         })
@@ -4173,15 +4173,15 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func moveLassoObjects(by delta: CGSize, copying: Bool) {
-        let picked = boundLassoObjects
-        guard !document.isReadOnly, picked.mapValues({ Set($0.map(\.id)) }) == objectSelection
+        let pickedAll = boundLassoObjects
+        guard !document.isReadOnly, pickedAll.mapValues({ Set($0.map(\.id)) }) == objectSelection
         else { return restoreLiftedInk() }
         // D02 混合锁定： movable members move, locked ones are skipped and
         // counted in the summary; only an all-locked pick refuses the drag
         // (copying is allowed, copies come unlocked).
-        var picked = picked
+        var picked = pickedAll
         if !copying {
-            let counts = OwlLockCounts.count(locked: picked.values.flatMap { $0.map(\.owlLocked) })
+            let counts = OwlLockCounts.count(locked: picked.values.flatMap { $0.map { (item: PageItem) in item.owlLocked } })
             if counts.skipped > 0 {
                 session.owlNotice(counts.summary)
                 if counts.movable == 0 {
