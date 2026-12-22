@@ -12,10 +12,11 @@ enum NotebookHTML {
         var video: Bool
     }
 
-    private enum Failure: LocalizedError {
-        case empty, asset(String), tooLarge
+    enum Failure: LocalizedError {
+        case empty, asset(String), tooLarge, needsChoice
         var errorDescription: String? {
             switch self {
+            case .needsChoice: "预计超过 150 MB。请在导出面板选择压缩副本、排除本地音视频或减少选页。"
             case .empty: "没有可导出的页面。"
             case .asset(let title): "无法读取或转换「\(title)」。请先在笔记中确认该媒体能播放，再重新导出。没有生成缺少媒体的文件。"
             case .tooLarge: "这个单文件 HTML 超过 240 MB。为了避免收件人的浏览器打不开，请少选几页，或先换成较小的视频。没有生成不完整的文件。"
@@ -37,30 +38,80 @@ enum NotebookHTML {
         }
     }
 
-    /// Pre-export estimate from page count and referenced local media.
-    static func estimate(_ input: NotebookExporter.Input) -> Estimate {
+    static func canIncludeLibrary(_ input: NotebookExporter.Input, area: NotebookExporter.Options.Area) -> Bool {
+        area == .everything && input.includeObjectMedia && input.includeObjectLinks &&
+            Set(input.pages.map(\.id)) == Set(input.allPages.map(\.id))
+    }
+
+    /// The estimate and the writer share the same page filters, media scope,
+    /// hotspot precedence and file identity. One poster and several time
+    /// chips referring to the same movie only cost one encoded payload.
+    static func estimate(_ input: NotebookExporter.Input,
+                         area: NotebookExporter.Options.Area = .pageOnly) -> Estimate {
         let assets = input.package.assetsDirectory
-        var media = 0
-        var seen: Set<String> = []
-        func add(_ file: String?) {
-            guard let file, seen.insert(file).inserted else { return }
-            media += (try? assets.appending(path: file).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let routing = ExportLinks(input), labels = LinkTitles(pages: input.allPages)
+        var seen = Set<MediaKey>()
+        var bytes = 0
+        func add(_ url: URL, video: Bool) {
+            guard validFile(url, in: assets), seen.insert(MediaKey(url: url, video: video)).inserted else { return }
+            bytes += (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         }
-        for entry in input.recordings { add(entry.file) }
-        for source in input.videos?.sources ?? [] {
-            if case .local(let file) = source.location { add(file) }
+        func addSource(_ source: OwlVideoSource) {
+            if case .local = source.location, let url = source.url(in: assets) { add(url, video: true) }
         }
-        for page in input.pages where page.hasItems {
-            for item in page.items { add(item.localVideoFile) }
+        func addTarget(_ target: ExportLinks.Destination) {
+            switch target {
+            case .recording(let entry): add(assets.appending(path: entry.file), video: false)
+            case .video(let source, _): addSource(source)
+            default: break
+            }
         }
-        let pageBytes = input.pages.count * 900_000
-        let total = pageBytes + media + media / 3
-        return Estimate(bytes: total, decodePeakBytes: total + media, mediaBytes: media)
+        if input.includeEntireMediaLibrary && canIncludeLibrary(input, area: area) {
+            for entry in input.recordings { addTarget(.recording(entry)) }
+            for source in input.videos?.sources ?? [] { addSource(source) }
+        }
+        if input.includeObjectMedia {
+            for original in input.pages {
+                if Task.isCancelled { break }
+                let (filtered, ink) = input.exportContent(for: original)
+                let page = Whiteboard.exportPage(filtered, ink: ink, includingSurroundings: area == .everything)
+                for item in page.items {
+                    guard ExportLinks.visibleBox(item, pageSize: page.size) != nil else { continue }
+                    if let file = item.localVideoFile { add(assets.appending(path: file), video: true) }
+                    if let link = routing.hotspotLink(for: item) {
+                        if ExportLinks.rect(item, link: link, pageSize: page.size, title: labels.title(for: link)) != nil {
+                            addTarget(routing.destination(link))
+                        }
+                    } else {
+                        for time in routing.timeTargets(for: item, pageID: page.id) { addTarget(time.target) }
+                    }
+                }
+            }
+        }
+        let total = input.pages.count * 900_000 + bytes + bytes / 3
+        return Estimate(bytes: total, decodePeakBytes: total + bytes, mediaBytes: bytes)
+    }
+
+    private struct MediaKey: Hashable {
+        let url: URL
+        let video: Bool
+    }
+
+    private static func validFile(_ url: URL, in directory: URL) -> Bool {
+        guard url.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path,
+              !url.lastPathComponent.hasPrefix("."),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true
     }
 
     static func export(_ input: NotebookExporter.Input, options: NotebookExporter.Options,
+                       choice: OverBudget = .ask,
                        progress: @escaping @Sendable (Double) async -> Void) async throws -> URL {
         guard !input.pages.isEmpty else { throw Failure.empty }
+        try Task.checkCancellation()
+        let sized = estimate(input, area: options.area)
+        try Task.checkCancellation()
+        guard !sized.overBudget || choice != .ask else { throw Failure.needsChoice }
         return try await ExportFolder.make(.export) { directory in
             let url = directory.appending(path: NotebookExporter.fileName(input.title, extension: "html"))
             guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
@@ -75,10 +126,8 @@ enum NotebookHTML {
             var assets: [String: Asset] = [:]
             var mediaRows: [String: String] = [:]
             var mediaOrder: [String] = []
-            let full = Set(input.pages.map(\.id)) == Set(input.allPages.map(\.id))
-            let sized = estimate(input)
-            let excludeMedia = sized.overBudget && overBudgetChoice == .excludeMedia
-            let compress = sized.overBudget && overBudgetChoice == .compress
+            let excludeMedia = choice == .excludeMedia
+            let compress = choice == .compress
 
             func register(_ destination: ExportLinks.Destination) {
                 if excludeMedia {
@@ -90,13 +139,17 @@ enum NotebookHTML {
                         let id = "audio-" + entry.id.uuidString
                         if mediaRows[id] == nil {
                             mediaOrder.append(id)
-                            mediaRows[id] = "<span>\(escape(entry.name))（已排除媒体，联网后打开原笔记播放）</span>"
+                            mediaRows[id] = "<span>\(escape(entry.name))（未内嵌，请在原笔记播放）</span>"
                         }
                     case .video(let source, _):
                         let id = "video-" + source.id.uuidString
                         if mediaRows[id] == nil {
                             mediaOrder.append(id)
-                            mediaRows[id] = "<span>\(escape(source.displayTitle))（联网后打开）</span>"
+                            if case .local = source.location {
+                                mediaRows[id] = "<span>\(escape(source.displayTitle))（未内嵌，请在原笔记播放）</span>"
+                            } else {
+                                mediaRows[id] = action(destination, title: source.displayTitle, style: "")
+                            }
                         }
                     default: break
                     }
@@ -129,7 +182,7 @@ enum NotebookHTML {
 
             // Whole notebook exports include the video/recording lists too. A
             // range includes only the media referenced by visible page chips.
-            if full, input.includeEntireMediaLibrary, options.area == .everything {
+            if input.includeEntireMediaLibrary && canIncludeLibrary(input, area: options.area) {
                 for entry in input.recordings { register(.recording(entry)) }
                 for source in input.videos?.sources ?? [] {
                     register(.video(source, OwlVideoBookmark(sourceID: source.id, milliseconds: 0, pageID: input.pages[0].id)))
@@ -241,9 +294,16 @@ enum NotebookHTML {
             // Binary chunks become one Blob only on playback, no repeated copy
             // per timestamp. The writer retains no large Base64 strings.
             let media = mediaOrder.compactMap { assets[$0] }
+            var payloads: [MediaKey: String] = [:]
             for (index, asset) in media.enumerated() {
                 try Task.checkCancellation()
-                try await writeMedia(asset, in: directory, assets: packageAssets, to: &out)
+                let key = MediaKey(url: asset.url, video: asset.video)
+                if let original = payloads[key] {
+                    try out.write("<template id=\"\(asset.id)\" data-ref=\"\(original)\"></template>")
+                } else {
+                    try await writeMedia(asset, in: directory, assets: packageAssets, compress: compress, to: &out)
+                    payloads[key] = asset.id
+                }
                 await progress(0.50 + 0.48 * Double(index + 1) / Double(media.count))
             }
 
@@ -255,19 +315,17 @@ enum NotebookHTML {
         }
     }
 
-    private static func writeMedia(_ asset: Asset, in directory: URL, assets: URL, to out: inout Writer) async throws {
+    private static func writeMedia(_ asset: Asset, in directory: URL, assets: URL,
+                                   compress: Bool, to out: inout Writer) async throws {
         let source = asset.url
-        guard source.deletingLastPathComponent().standardizedFileURL.path == assets.standardizedFileURL.path,
-              !source.lastPathComponent.hasPrefix("."),
-              let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.asset(asset.title) }
+        guard validFile(source, in: assets) else { throw Failure.asset(asset.title) }
         var generated: URL?
         defer { if let generated { try? FileManager.default.removeItem(at: generated) } }
         let file: URL, type: String
         if asset.video {
             let mp4 = directory.appending(path: "\(UUID().uuidString).mp4")
             generated = mp4
-            try await webVideo(source, to: mp4, title: asset.title)
+            try await webVideo(source, to: mp4, title: asset.title, compress: compress)
             file = mp4
             type = "video/mp4"
         } else {
@@ -302,9 +360,10 @@ enum NotebookHTML {
 
     /// The widely supported H.264 / AAC MP4 preset, rather than sending a
     /// QuickTime/HEVC camera file most recipients' browsers cannot decode.
-    private static func webVideo(_ source: URL, to mp4: URL, title: String) async throws {
+    private static func webVideo(_ source: URL, to mp4: URL, title: String, compress: Bool) async throws {
         let asset = AVURLAsset(url: source)
-        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720),
+        let preset = compress ? AVAssetExportPreset640x480 : AVAssetExportPreset1280x720
+        guard let session = AVAssetExportSession(asset: asset, presetName: preset),
               session.supportedFileTypes.contains(.mp4) else { throw Failure.asset(title) }
         session.outputURL = mp4
         session.outputFileType = .mp4
@@ -618,7 +677,9 @@ enum NotebookHTML {
           return;
         }
 
-        const local = target.dataset.local, key = local || target.dataset.direct;
+        const requested = target.dataset.local;
+        const local = (requested && byId(requested)?.dataset.ref) || requested;
+        const key = local || target.dataset.direct;
         const sec = Math.max(0, Number(target.dataset.seconds) || 0);
         if (key && activeKey === key && media && !media.error) { show(target); playAt(media, sec); return; }
         clear();
@@ -658,21 +719,16 @@ enum NotebookHTML {
 
 extension NotebookHTML {
     /// Reader choices when over budget: compressed copy or exclude media.
-    enum OverBudget: String, CaseIterable {
+    enum OverBudget: String, CaseIterable, Sendable {
         case ask, compress, excludeMedia
         var title: String {
             switch self {
-            case .ask: "先提示我"
+            case .ask: "暂不导出"
             case .compress: "压缩副本"
             case .excludeMedia: "排除媒体"
             }
         }
     }
-    static var overBudgetChoice: OverBudget {
-        get { OverBudget(rawValue: UserDefaults.standard.string(forKey: "owlHTMLOverBudget") ?? "") ?? .ask }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "owlHTMLOverBudget") }
-    }
-
     /// Embedded JSON data block: title, pages (viewport/bookmark/day),
     /// links with targets, and video/recording time points. Escaped so a
     /// title with angle brackets/quotes stays plain text.

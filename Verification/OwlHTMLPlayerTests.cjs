@@ -101,7 +101,9 @@ function asset(id, mime) {
     assert.equal(blobs.get(player.src).type, "video/mp4");
     assert.deepEqual(Buffer.from(await blobs.get(player.src).arrayBuffer()), Buffer.concat([a, b]));
 
-    action({ local: "video-1", seconds: "3.5" });
+    // A poster and a saved time may have independent IDs but share one file.
+    nodes["poster-copy"] = Object.assign(new Element("template"), { dataset: { ref: "video-1" } });
+    action({ local: "poster-copy", seconds: "3.5" });
     assert.equal(nodes["media-holder"].children[0], player);
     assert.equal(player.currentTime, 3.5);
     assert.equal(blobs.size, 1);

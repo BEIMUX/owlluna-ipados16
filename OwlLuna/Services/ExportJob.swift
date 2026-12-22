@@ -33,8 +33,16 @@ final class ExportJob: Identifiable, ObservableObject {
     }
     /// Scope beyond pages: current viewport / selection rectangle, in page
     /// points of `currentPage`. Nil exports whole pages.
-    @Published var scopeRect: CGRect?
-    @Published var extra = OwlExportOptions()
+    @Published var scopeRect: CGRect? {
+        didSet { if oldValue != scopeRect { scheduleOutsideLinkCount() } }
+    }
+    @Published var extra = OwlExportOptions() {
+        didSet { if oldValue != extra { scheduleOutsideLinkCount() } }
+    }
+    @Published var htmlChoice: NotebookHTML.OverBudget = .ask
+    @Published private(set) var htmlEstimate: NotebookHTML.Estimate?
+    @Published private(set) var canShareLibrary = false
+    private var estimateTask: Task<Void, Never>?
     /// Frozen revision stamp taken when generation starts (spec H01 执行）:
     /// writing during export never enters this file; the next export's
     /// stamp differs.
@@ -152,8 +160,21 @@ final class ExportJob: Identifiable, ObservableObject {
         if !choosing { run() }
     }
 
-    var htmlEstimate: NotebookHTML.Estimate? {
-        format == .html && inputs.count == 1 ? NotebookHTML.estimate(inputs[0]) : nil
+    var readyToStart: Bool {
+        guard format == .html, inputs.count == 1 else { return true }
+        guard let htmlEstimate else { return false }
+        return !htmlEstimate.overBudget || htmlChoice != .ask
+    }
+
+    private func selection(_ input: NotebookExporter.Input) -> NotebookExporter.Input {
+        guard state == .choosing else { return input }
+        let narrowed: NotebookExporter.Input
+        if !choosesPages { narrowed = input }
+        else if selectedIndices.isEmpty { narrowed = input.narrowed(to: range) }
+        else { narrowed = input.narrowed(toIndices: selectedIndices.sorted()) }
+        var filters = extra
+        filters.scopeRect = scopeRect
+        return filters.applied(to: narrowed)
     }
 
     var isSeveral: Bool { max(inputs.count, notebookCount) + skipped > 1 }
@@ -166,12 +187,7 @@ final class ExportJob: Identifiable, ObservableObject {
                                     outsideObjects: 0, hiddenLayers: 0, affectedLinks: outsideLinkCount,
                                     order: [])
         }
-        let narrowed = state == .choosing && choosesPages
-            ? (selectedIndices.isEmpty ? inputs[0].narrowed(to: range)
-                                       : inputs[0].narrowed(toIndices: selectedIndices.sorted()))
-            : inputs[0]
-        // Preview counts what will actually be written, expansion included.
-        let input = extra.applied(to: narrowed)
+        let input = selection(inputs[0])
         let numbers = input.numbers
         var outside = 0
         for page in input.pages where page.hasItems {
@@ -191,14 +207,10 @@ final class ExportJob: Identifiable, ObservableObject {
 
     /// Goes ahead with what was chosen.
     func start() {
-        guard state == .choosing else { return }
-        if choosesPages {
-            inputs = [selectedIndices.isEmpty ? inputs[0].narrowed(to: range)
-                                              : inputs[0].narrowed(toIndices: selectedIndices.sorted())]
-        }
-        var applied = extra
-        applied.scopeRect = scopeRect
-        inputs = inputs.map { applied.applied(to: $0) }
+        guard state == .choosing, readyToStart else { return }
+        outsideCountTask?.cancel()
+        estimateTask?.cancel()
+        inputs = inputs.map { selection($0) }
         frozenRevision = OwlExportOptions.revision(of: inputs)
         options.evenHighlights = EvenHighlights.isOn
         state = .running
@@ -209,6 +221,12 @@ final class ExportJob: Identifiable, ObservableObject {
     /// Recounts after the chosen range settles: dragging a range end fires
     /// continuously, and counting walks the chosen pages' objects.
     private func scheduleOutsideLinkCount() {
+        guard state == .choosing, format == .pdf || format == .html else { return }
+        estimateTask?.cancel()
+        if format == .html {
+            htmlEstimate = nil
+            htmlChoice = .ask
+        }
         outsideCountTask?.cancel()
         outsideCountTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -222,12 +240,30 @@ final class ExportJob: Identifiable, ObservableObject {
             outsideLinkCount = 0
             return
         }
-        // While choosing, the prospective range; afterwards, what is actually
-        // being written (which may be a subset chosen before this job existed).
-        let narrowed = state == .choosing && choosesPages
-            ? (selectedIndices.isEmpty ? inputs[0].narrowed(to: range) : inputs[0].narrowed(toIndices: selectedIndices.sorted()))
-            : inputs[0]
-        outsideLinkCount = ExportLinks(extra.applied(to: narrowed)).outsideLinkCount(in: options.area)
+        let input = selection(inputs[0])
+        let area = options.area
+        if format == .html && state == .choosing {
+            canShareLibrary = NotebookHTML.canIncludeLibrary(input, area: area)
+                && scopeRect == nil && extra.includeSubpages && extra.includeMaster
+            estimateTask?.cancel()
+            // Avoid blocking gestures on the share sheet while reading local
+            // asset sizes. A changed selection invalidates the previous result.
+            estimateTask = Task { [weak self] in
+                let work = Task.detached(priority: .userInitiated) {
+                    let estimate = NotebookHTML.estimate(input, area: area)
+                    let links = Task.isCancelled ? 0 : ExportLinks(input).outsideLinkCount(in: area)
+                    return (estimate, links)
+                }
+                let result = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: { work.cancel() }
+                guard !Task.isCancelled, self?.state == .choosing else { return }
+                self?.htmlEstimate = result.0
+                self?.outsideLinkCount = result.1
+            }
+        } else if format == .pdf {
+            outsideLinkCount = ExportLinks(input).outsideLinkCount(in: area)
+        }
     }
 
     private func run() {
@@ -235,6 +271,7 @@ final class ExportJob: Identifiable, ObservableObject {
         var extra = self.extra
         extra.scopeRect = scopeRect
         let frozenOptions = extra
+        let choice = htmlChoice
         let count = Double(max(prepared.count, 1))
         if recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
         task = Task { [weak self] in
@@ -262,7 +299,7 @@ final class ExportJob: Identifiable, ObservableObject {
                         let progress: @Sendable (Double) async -> Void = { await report(index, $0) }
                         switch format {
                         case .pdf: urls.append(try await NotebookExporter.export(input, options: options, progress: progress))
-                        case .html: urls.append(try await NotebookHTML.export(input, options: options, progress: progress))
+                        case .html: urls.append(try await NotebookHTML.export(input, options: options, choice: choice, progress: progress))
                         case .images:
                             if extra.imageFormat == .jpeg || extra.imagesToFolder {
                                 urls += try await OwlImageExport.export(input, options: options,
@@ -290,8 +327,12 @@ final class ExportJob: Identifiable, ObservableObject {
                 self?.state = .cancelled
             } catch {
                 OwlSaveLog.logFailure(kind: "export", error: error)
-                self?.state = .failed(OwlMediaFailureCopy.message(
-                    for: error, fallback: String(localized: "导出失败")))
+                if format == .html, let detail = error as? NotebookHTML.Failure {
+                    self?.state = .failed(detail.localizedDescription)
+                } else {
+                    self?.state = .failed(OwlMediaFailureCopy.message(
+                        for: error, fallback: String(localized: "导出失败")))
+                }
             }
         }
     }
@@ -349,6 +390,7 @@ final class ExportJob: Identifiable, ObservableObject {
 
     func cancel() {
         outsideCountTask?.cancel()
+        estimateTask?.cancel()
         task?.cancel()
         state = .cancelled
     }
@@ -394,6 +436,7 @@ struct OwlExportOptions: Equatable, Sendable {
     var includeLocation = true
     var includePrivateCalendar = true
     var includeMedia = true
+    var shareEntireMediaLibrary = false
     enum ImageFormat: String, Sendable { case png, jpeg }
     var imageFormat: ImageFormat = .png
     var jpegQuality: Double = 0.85
@@ -408,7 +451,7 @@ struct OwlExportOptions: Equatable, Sendable {
         var input = input
         input.includeObjectLinks = input.includeObjectLinks && includeLinks
         input.includeObjectMedia = input.includeObjectMedia && includeMedia
-        input.includeEntireMediaLibrary = input.includeEntireMediaLibrary && scopeRect == nil
+        input.includeEntireMediaLibrary = input.includeEntireMediaLibrary && shareEntireMediaLibrary && scopeRect == nil
             && includeLinks && includeMedia && includeSubpages && includeMaster
         if !includeSubpages {
             input.pages = input.pages.filter { $0.owlParentID == nil }
@@ -432,7 +475,16 @@ struct OwlExportOptions: Equatable, Sendable {
                     if !includeComments, item.raw["owlCommentFor"] != nil { return nil }
                     if (!includeAgenda || !includePrivateCalendar), item.isPrintedAgenda { return nil }
                     if !includeLocation, item.raw["owlLocation"] != nil { return nil }
-                    if !includeMedia, item.assetFile != nil { return nil }
+                    if !includeMedia {
+                        // Ordinary photos and still screenshots are page content.
+                        // Remove video posters and recording/video tap targets.
+                        if item.localVideoFile != nil || item.link?.owlVideoLink == true ||
+                            item.link?.owlRecordingLink == true { return nil }
+                        if item.attachedLink?.owlVideoLink == true || item.attachedLink?.owlRecordingLink == true {
+                            item.attachedLink = nil
+                        }
+                        item.raw["owlTimeAnchors"] = nil
+                    }
                     if let scopeRect, !item.boundingBox.intersects(scopeRect) { return nil }
                     return item
                 }

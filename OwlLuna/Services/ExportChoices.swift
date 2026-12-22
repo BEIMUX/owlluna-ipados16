@@ -53,6 +53,12 @@ struct ExportChoices: View {
                         Toggle("位置信息", isOn: $job.extra.includeLocation)
                         Toggle("私人日历", isOn: $job.extra.includePrivateCalendar)
                         Toggle("音视频资源", isOn: $job.extra.includeMedia)
+                        if job.format == .html && job.extra.includeMedia && job.canShareLibrary {
+                            Toggle("附上整个音视频库", isOn: $job.extra.shareEntireMediaLibrary)
+                                .accessibilityIdentifier("export.html.library")
+                            Text("开启后也会包含未在页面显示的录音和课程。")
+                                .font(.footnote).foregroundStyle(Color.textSecondary)
+                        }
                     }
                     .font(.subheadline).toggleStyle(.owlLuna)
                     if job.format == .images {
@@ -108,17 +114,23 @@ struct ExportChoices: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("export.html.estimate")
                             if estimate.overBudget {
-                                Picker("超过预算时", selection: Binding(
-                                    get: { NotebookHTML.overBudgetChoice },
-                                    set: { NotebookHTML.overBudgetChoice = $0 })) {
+                                Picker("超过预算时", selection: $job.htmlChoice) {
                                     ForEach(NotebookHTML.OverBudget.allCases, id: \.rawValue) {
                                         Text($0.title).tag($0)
                                     }
                                 }.pickerStyle(.segmented)
-                                note("不会静默改成 ZIP；压缩副本降低图片/视频清晰度，排除媒体保留页面与链接文字。")
+                                note("请先选择处理方式，或减少选页。压缩副本会降低页面和视频清晰度。排除媒体会保留时间文字和在线链接。")
                             }
+                        } else {
+                            ProgressView("正在估算所选页面与音视频大小…")
                         }
-                        note("单个 HTML 文件，不用解压。本地录音和视频会随文件一起分享，可离线播放；B站和 YouTube 需联网，播放受平台限制。")
+                        if !job.extra.includeMedia {
+                            note("不附带音视频。普通照片和截图仍保留在页面上。")
+                        } else if job.htmlChoice == .excludeMedia {
+                            note("此文件不附带本地音视频。在线课程仍需联网打开。")
+                        } else {
+                            note("单个 HTML 文件，无需解压。默认只附带选中页面可见内容引用的音视频。本地资源可离线播放，在线课程受平台和网络限制。")
+                        }
                     }
                     if job.format == .svg {
                         note("Each stroke is a shape of its own that other apps can edit. Everything else goes in as pictures.")
@@ -152,6 +164,7 @@ struct ExportChoices: View {
                     .buttonStyle(.owlLuna)
                 Spacer(minLength: 0)
                 Button(startTitle) { job.start() }
+                    .disabled(!job.readyToStart)
                     .buttonStyle(.owlLuna(.primary))
                     .accessibilityIdentifier("export.start")
             }
@@ -171,6 +184,9 @@ struct ExportChoices: View {
 
     private var startTitle: String {
         guard job.choosesPages else { return String(localized: "Export") }
+        if !job.selectedIndices.isEmpty {
+            return "导出所选 " + String(job.selectedIndices.count) + " 页"
+        }
         let count = job.range.count
         return count == 1 ? String(localized: "Export Page \(job.range.lowerBound + 1)") : String(localized: "Export \(count) Pages")
     }

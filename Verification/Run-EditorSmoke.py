@@ -82,6 +82,7 @@ if device is not None:
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testZoomWindowContinuationAndMargins",
                     "testHeaderReservesBothControlGroups",
+                    "testMediaScopeAndSharedPayload",
                     "testVisibleVideoTimesInExport",
                     "testMixedReplacementUndoAndRedo",
                     "testExpandedPaperExportAndSparseRefresh",

@@ -124,6 +124,64 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testMediaScopeAndSharedPayload() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        try FileManager.default.createDirectory(at: package.assetsDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let shared = Data("recording-fixture".utf8)
+        let unreferenced = Data("library-only-fixture".utf8)
+        try shared.write(to: package.assetsDirectory.appending(path: "a.m4a"))
+        try unreferenced.write(to: package.assetsDirectory.appending(path: "b.m4a"))
+        let recordings = ["a.m4a", "a.m4a", "b.m4a"].map {
+            RecordingEntry(id: UUID(), file: $0, createdAt: Date(), duration: 1)
+        }
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 350, height: 240))
+        page.items = recordings.prefix(2).enumerated().map { index, recording in
+            PageItem(content: .link(.owlRecording(id: recording.id, label: "录音")),
+                     center: CGPoint(x: 100, y: 60 + CGFloat(index) * 55), size: CGSize(width: 100, height: 40))
+        }
+        let original = NotebookExporter.Input(title: "sample", pages: [page], inMemoryInk: [page.id: PKDrawing()],
+                                             package: package, recordings: recordings)
+        var filters = OwlExportOptions()
+        var options = NotebookExporter.Options()
+        options.area = .everything
+        let visible = filters.applied(to: original)
+        XCTAssertEqual(NotebookHTML.estimate(visible, area: .everything).mediaBytes, shared.count)
+        let file = try await NotebookHTML.export(visible, options: options) { _ in }
+        defer { ExportFolder.discard([file]) }
+        let html = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertEqual(html.components(separatedBy: shared.base64EncodedString()).count, 2)
+        XCTAssertTrue(html.contains("data-ref=\"audio-"))
+        XCTAssertFalse(html.contains(unreferenced.base64EncodedString()))
+        XCTAssertFalse(html.contains(recordings[2].id.uuidString))
+        filters.shareEntireMediaLibrary = true
+        let entire = filters.applied(to: original)
+        XCTAssertEqual(NotebookHTML.estimate(entire, area: .everything).mediaBytes, shared.count + unreferenced.count)
+        XCTAssertEqual(NotebookHTML.estimate(entire, area: .pageOnly).mediaBytes, shared.count)
+        let small = try await NotebookHTML.export(entire, options: options, choice: .excludeMedia) { _ in }
+        defer { ExportFolder.discard([small]) }
+        let text = try String(contentsOf: small, encoding: .utf8)
+        XCTAssertFalse(text.contains("<template id="))
+        XCTAssertFalse(text.contains(shared.base64EncodedString()))
+        filters.includeMedia = false
+        var photo = PageItem(content: .image(file: "screen.png"), center: CGPoint(x: 120, y: 120),
+                             size: CGSize(width: 100, height: 80))
+        photo.raw["owlTimeAnchors"] = .array([])
+        var poster = PageItem(content: .image(file: "poster.png"), center: CGPoint(x: 100, y: 100),
+                              size: CGSize(width: 40, height: 40))
+        poster.localVideoFile = "movie.mp4"
+        var sample = original
+        sample.pages[0].items += [photo, poster]
+        let redacted = filters.applied(to: sample)
+        XCTAssertEqual(redacted.pages[0].items.map(\.id), [photo.id])
+        XCTAssertNil(redacted.pages[0].items.first?.raw["owlTimeAnchors"])
+        XCTAssertTrue(redacted.recordings.isEmpty)
+        XCTAssertEqual(NotebookHTML.estimate(redacted, area: .everything).mediaBytes, 0)
+        XCTAssertEqual(sample.pages[0].items.count, 4)
+    }
+
+    @MainActor
     func testVisibleVideoTimesInExport() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())

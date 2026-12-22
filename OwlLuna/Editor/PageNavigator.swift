@@ -432,8 +432,18 @@ struct PageNavigator: View {
     private func exportPicked(_ format: ExportJob.Format) {
         let ids = Set(picked())
         guard !ids.isEmpty else { return }
-        exportJob = ExportJob(document: document, format: format,
-                              pages: document.pages.filter { ids.contains($0.id) })
+        if format == .html {
+            // Keep the ticks from the page list, and give large notebooks
+            // the same media and budget choices as the main export panel.
+            let job = ExportJob(document: document, format: .html, choosing: true)
+            job.selectedIndices = Set(document.pages.indices.filter { ids.contains(document.pages[$0].id) })
+            guard !job.selectedIndices.isEmpty else { return }
+            job.extra.expandSubdocuments = false
+            exportJob = job
+        } else {
+            exportJob = ExportJob(document: document, format: format,
+                                  pages: document.pages.filter { ids.contains($0.id) })
+        }
     }
 
     private func insertBesidePicked(before: Bool) {
