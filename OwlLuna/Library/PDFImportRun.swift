@@ -16,6 +16,7 @@ final class PDFImportRun: ObservableObject {
         var wasSkipped: Bool { (error as? ImportError) == .locked }
 
         var reason: String {
+            if error is CancellationError { return "已取消。未完成的笔记已清理，已导入的笔记仍保留。" }
             if error is AddPagesError || error as? PackageError == .readOnly { return String(localized: "The notebook can't take it") }
             if let failure = error as? OwlDocumentError { return failure.message }
             if let failure = error as? ZoomNotesImportError { return failure.localizedDescription }
@@ -46,7 +47,10 @@ final class PDFImportRun: ObservableObject {
     let password = PDFPasswordRequest()
     @Published private(set) var missed: [Missed] = []
     @Published private(set) var isFinished = false
-    private var waiting: [(url: URL, bring: Bring)] = []
+    @Published private(set) var canCancel = false
+    @Published private(set) var cancelling = false
+    private var active: Task<Void, Error>?
+    private var waiting: [(url: URL, cancellable: Bool, bring: Bring)] = []
     private var running: Task<Void, Never>?
 
     var asking: Asking? { password.asking }
@@ -63,8 +67,8 @@ final class PDFImportRun: ObservableObject {
     }
 
     /// Brings in each of `urls` with `bring`, after any still waiting.
-    func add(_ urls: [URL], bring: @escaping Bring) {
-        waiting += urls.map { ($0, bring) }
+    func add(_ urls: [URL], cancellable: Bool = false, bring: @escaping Bring) {
+        waiting += urls.map { ($0, cancellable, bring) }
         names += urls.map { $0.deletingPathExtension().lastPathComponent }
         isFinished = false
         if running == nil { running = Task { await work() } }
@@ -78,16 +82,37 @@ final class PDFImportRun: ObservableObject {
     /// The password typed for the locked PDF, or nil to skip it.
     func answer(_ typed: String?) { password.answer(typed) }
 
+    func cancelCurrent() {
+        guard canCancel, !cancelling else { return }
+        cancelling = true
+        active?.cancel()
+        password.answer(nil)
+    }
+
     private func work() async {
         while done < waiting.count {
             let index = done, item = waiting[index], name = names[index]
             current = 0
-            do {
-                try await item.bring(item.url, { [weak self] wrong in await self?.password.ask(name, wrong: wrong) },
-                                     { [weak self] value in Task { @MainActor in self?.advance(index, to: value) } })
-            } catch {
-                missed.append(Missed(name: name, error: error))
+            canCancel = item.cancellable
+            let task = Task<Void, Error> { @MainActor [weak self] in
+                try await item.bring(item.url, { [weak self] wrong in
+                    guard !Task.isCancelled else { return nil }
+                    return await self?.password.ask(name, wrong: wrong)
+                }, { [weak self] value in Task { @MainActor in self?.advance(index, to: value) } })
             }
+            active = task
+            do {
+                try await task.value
+            } catch {
+                if cancelling {
+                    missed.append(Missed(name: name, error: CancellationError()))
+                } else {
+                    missed.append(Missed(name: name, error: error))
+                }
+            }
+            active = nil
+            canCancel = false
+            cancelling = false
             done = index + 1
         }
         current = 0
@@ -96,8 +121,8 @@ final class PDFImportRun: ObservableObject {
     }
 
     private func advance(_ index: Int, to value: Double) {
-        guard index == done, value > current else { return }
-        current = value
+        guard index == done, value.isFinite, value > current else { return }
+        current = min(1, value)
     }
 }
 
@@ -117,10 +142,18 @@ struct PDFImportStatus: View {
             Color.clear.frame(width: 0, height: 0)
             if shown, !run.isFinished, let name = run.name {
                 ProgressView(value: run.fraction) {
-                    Text("Importing “\(name)”")
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    HStack {
+                        Text("正在导入「\(name)」")
+                            .foregroundStyle(Color.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if run.canCancel {
+                            Spacer()
+                            Button(run.cancelling ? "正在取消…" : "取消当前文件") { run.cancelCurrent() }
+                                .disabled(run.cancelling)
+                                .accessibilityIdentifier("owl.import.cancel")
+                        }
+                    }
                 } currentValueLabel: {
                     if run.names.count > 1 {
                         Text("\(run.done + 1) of \(run.names.count)")
@@ -151,13 +184,18 @@ struct PDFImportStatus: View {
     }
 
     private var missedTitle: Text {
+        if run.names.count == 1, let missed = run.missed.first, missed.error is CancellationError {
+            return Text("已取消导入「\(missed.name)」")
+        }
         if run.names.count == 1, let missed = run.missed.first { return Text("“\(missed.name)” wasn't imported") }
         let came = run.names.count - run.missed.count
         return run.noun == .files ? Text("\(came) of \(run.names.count) files imported") : Text("\(came) of \(run.names.count) PDFs imported")
     }
 
     private var missedMessage: Text {
-        if run.names.count == 1, let missed = run.missed.first { return Text(missed.error.localizedDescription) }
+        if run.names.count == 1, let missed = run.missed.first {
+            return Text(missed.error is CancellationError ? missed.reason : missed.error.localizedDescription)
+        }
         return Text("These didn't come in:")
     }
 

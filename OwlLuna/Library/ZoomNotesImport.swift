@@ -77,6 +77,7 @@ enum ZipArchive {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var files: [String] = []
         for (index, entry) in entries.enumerated() {
+            try Task.checkCancellation()
             progress?(Double(index) / Double(max(entries.count, 1)))
             guard let relative = safePath(entry.name) else { continue }
             let destination = directory.appending(path: relative)

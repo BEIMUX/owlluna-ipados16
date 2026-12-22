@@ -64,7 +64,7 @@ final class OwlNotebookVideo: ObservableObject {
     /// True while the 手工输入时间点 alert should show (F08): either the
     /// player clock could not be read, or the user long-pressed 记时间点.
     @Published var manualTimePrompt = false
-    private var manualTimeContext: (sourceID: UUID, episode: Int?, pageID: UUID, capture: Bool)?
+    private var manualTimeContext: (sourceID: UUID, episode: Int?, pageID: UUID, capture: Bool, videoID: String?)?
     /// True fullscreen: the editor presents the player over everything.
     @Published var fullscreen = false
 
@@ -140,7 +140,14 @@ final class OwlNotebookVideo: ObservableObject {
     func open(_ source: OwlVideoSource, document: NotebookDocument,
               episode requested: Int? = nil, time: Double? = nil, fetchMetadata: Bool = true,
               startAtLinkOffset: Bool = false, actualYouTubeVideoID: String? = nil) {
-        let selected = requested ?? source.initialEpisode
+        let lastLesson: OwlYouTubeResume?
+        if case .youtube(_, .some, _) = source.location, requested == nil, time == nil,
+           actualYouTubeVideoID == nil, !startAtLinkOffset {
+            lastLesson = OwlYouTubeResume.read(UserDefaults.standard.data(forKey: Self.lessonKey(source.id)))
+        } else {
+            lastLesson = nil
+        }
+        let selected = requested ?? lastLesson?.episode ?? source.initialEpisode
         let target: OwlPlaybackTarget
         switch source.location {
         case .direct(let url) where source.isWebCard == true:
@@ -160,8 +167,10 @@ final class OwlNotebookVideo: ObservableObject {
         case .bilibili(let videoID, _):
             target = .bilibili(bvid: videoID, episode: selected ?? 1)
         case .youtube(let videoID, let playlistID, let initial):
-            target = .youtube(videoID: actualYouTubeVideoID.flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? videoID, playlistID: playlistID,
-                              index: selected ?? initial)
+            target = .youtube(videoID: (actualYouTubeVideoID ?? lastLesson?.videoID).flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? videoID, playlistID: playlistID,
+                              index: selected ?? initial,
+                              byIndex: playlistID != nil && actualYouTubeVideoID == nil
+                                  && requested != nil && (requested != initial || time == nil))
         }
         if sourceID != source.id {
             metadataError = nil
@@ -177,10 +186,10 @@ final class OwlNotebookVideo: ObservableObject {
         // the same source/episode resumes where 关闭浮窗 left it.
         let resume = (time == nil && !startAtLinkOffset)
             ? Self.resumePoint(sourceID: source.id, episode: target.episode) : nil
-        let start = time ?? (startAtLinkOffset ? source.initialSeconds : resume?.seconds)
+        let start = time ?? (startAtLinkOffset ? source.initialSeconds : (lastLesson?.seconds ?? resume?.seconds))
         playback.presentation = .floating
         playback.open(target: target, title: source.displayTitle, at: start,
-                      initialRate: resume?.rate)
+                      initialRate: lastLesson?.rate ?? resume?.rate)
         wireCaptions(source: source, document: document)
         if fetchMetadata, needsMetadata(source) {
             Task { await self.fetchMetadata(for: source, document: document) }
@@ -204,10 +213,24 @@ final class OwlNotebookVideo: ObservableObject {
         "owlVideo.resume.\(sourceID.uuidString).\(episode ?? 0)"
     }
 
+    private static func lessonKey(_ sourceID: UUID) -> String {
+        "owlVideo.lastLesson.\(sourceID.uuidString)"
+    }
+
     private func saveResumePoint() {
         guard let sourceID else { return }
         let key = Self.resumeKey(sourceID: sourceID, episode: episode)
-        if let snapshot = playback.resumeSnapshot() {
+        let snapshot = playback.resumeSnapshot()
+        if currentSource?.isYouTube == true, let episode {
+            let lessonKey = Self.lessonKey(sourceID)
+            if let snapshot, let id = playback.markVideoID {
+                let lesson = OwlYouTubeResume(videoID: id, episode: episode, seconds: snapshot.seconds, rate: snapshot.rate)
+                if let data = try? JSONEncoder().encode(lesson) { UserDefaults.standard.set(data, forKey: lessonKey) }
+            } else if playback.ready {
+                UserDefaults.standard.removeObject(forKey: lessonKey)
+            }
+        }
+        if let snapshot {
             UserDefaults.standard.set([snapshot.seconds, snapshot.rate], forKey: key)
         } else {
             UserDefaults.standard.removeObject(forKey: key)
@@ -757,6 +780,8 @@ final class OwlNotebookVideo: ObservableObject {
               let source = sourceID else { return }
         let page = document.pages[session.currentPage].id
         let selected = episode
+        let markSession = playback.markSession
+        let videoID = playback.markVideoID
         // F07: while a seek is still landing, marking is disabled —
         // the target is not yet the picture on screen.
         guard !playback.isSeeking, !playback.isScrubbing else {
@@ -772,13 +797,17 @@ final class OwlNotebookVideo: ObservableObject {
         } else {
             current = await playback.currentTime()
         }
+        guard playback.markSession == markSession, playback.markVideoID == videoID else {
+            issue = "课程已切换，请在当前画面重新记录。"
+            return
+        }
         guard let current, current.isFinite, current >= 0,
               current < 100_000_000, sourceID == source, episode == selected else {
             // No readable clock (Bilibili original page not ready,
             // direct/Safari-style modes, ...): open 手工输入 instead of
             // failing or inventing a time (F08/F09).
             if sourceID == source, episode == selected {
-                manualTimeContext = (source, selected, page, capture)
+                manualTimeContext = (source, selected, page, capture, videoID)
                 manualTimePrompt = true
             }
             return
@@ -799,12 +828,16 @@ final class OwlNotebookVideo: ObservableObject {
                 captureFailure = "截图没成功\(detail)。"
             }
         }
-        guard sourceID == source, episode == selected else { return }
+        guard sourceID == source, episode == selected, playback.markSession == markSession,
+              playback.markVideoID == videoID, !playback.isSeeking, !playback.isScrubbing else {
+            issue = "画面或分集已切换，请重新记录时间点。"
+            return
+        }
         let placed = await placeBookmark(
             session: session, sourceID: source, episode: selected, pageID: page,
             milliseconds: OwlVideoTime.milliseconds(seconds: current),
             frameMilliseconds: frameMilliseconds, origin: "auto", picture: picture,
-            cmTime: frozenCM)
+            videoID: videoID, cmTime: frozenCM)
         if placed, let captureFailure {
             issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
         }
@@ -815,7 +848,7 @@ final class OwlNotebookVideo: ObservableObject {
         let document = session.document
         guard !document.isReadOnly, document.pages.indices.contains(session.currentPage),
               let source = sourceID else { return }
-        manualTimeContext = (source, episode, document.pages[session.currentPage].id, capture)
+        manualTimeContext = (source, episode, document.pages[session.currentPage].id, capture, playback.markVideoID)
         manualTimePrompt = true
     }
 
@@ -832,7 +865,7 @@ final class OwlNotebookVideo: ObservableObject {
         let placed = await placeBookmark(
             session: session, sourceID: context.sourceID, episode: context.episode,
             pageID: context.pageID, milliseconds: milliseconds,
-            frameMilliseconds: nil, origin: "manual", picture: nil)
+            frameMilliseconds: nil, origin: "manual", picture: nil, videoID: context.videoID)
         if placed, context.capture {
             issue = "已按手工输入的时间记录时间点（没有截图）。点页面上的时间标签可以跳回这一刻。"
         }
@@ -842,7 +875,7 @@ final class OwlNotebookVideo: ObservableObject {
     private func placeBookmark(session: EditorSession, sourceID: UUID, episode: Int?,
                                pageID: UUID, milliseconds: Int64,
                                frameMilliseconds: Int64?, origin: String,
-                               picture: UIImage?, cmTime: CMTime? = nil) async -> Bool {
+                               picture: UIImage?, videoID: String?, cmTime: CMTime? = nil) async -> Bool {
         let document = session.document
         guard document.index(of: pageID) != nil else {
             issue = "原页面已不在笔记里，没能保存这个时间点。"
@@ -851,19 +884,18 @@ final class OwlNotebookVideo: ObservableObject {
         let time = OwlVideoBookmark(
             sourceID: sourceID, episode: episode, milliseconds: milliseconds,
             pageID: pageID,
-            videoID: self.sourceID == sourceID
-                ? playback.webVideoID ?? (currentSource?.hasEpisodes == false ? currentSource?.youtubeIDs?.videoID : nil)
-                : nil,
+            videoID: videoID,
             frameMilliseconds: frameMilliseconds, origin: origin,
             cmValue: cmTime.map { Int64($0.value) },
             cmTimescale: cmTime.map { Int32($0.timescale) })
         guard change(document, { $0.bookmarks.append(time) }) else { return false }
         let link = PageLink.owlVideo(time.id, label: time.chipLabel)
+        let drop = nextDropPoint.flatMap { $0.pageID == pageID ? $0.point : nil }
         let placed: Bool
         do {
-            placed = try await session.addVideoMark(picture: picture, link: link, pageID: pageID)
+            placed = try await session.addVideoMark(picture: picture, link: link, pageID: pageID, drop: drop, inViewport: placeInViewport)
         } catch {
-            placed = (try? await session.addVideoMark(picture: nil, link: link, pageID: pageID)) ?? false
+            placed = (try? await session.addVideoMark(picture: nil, link: link, pageID: pageID, drop: drop, inViewport: placeInViewport)) ?? false
             if placed { issue = "没能插入截图：\(error.localizedDescription)。时间点已记录。" }
         }
         guard placed else {
@@ -871,72 +903,8 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "原页面已不可写，没能保存这个时间点。"
             return false
         }
-        attachChipAndPlace(session: session, pageID: pageID, bookmarkID: time.id)
+        if drop != nil { nextDropPoint = nil }
         return true
-    }
-
-    /// F06 标签附着 + 落点: the time label sits inside the
-    /// screenshot's lower-left corner (6 pt inset), not above it;
-    /// the block then moves to the armed next-drop point or into
-    /// the current viewport when asked. One coalesced undo run with
-    /// the placement, so one undo removes the whole mark.
-    private func attachChipAndPlace(session: EditorSession, pageID: UUID,
-                                    bookmarkID: UUID) {
-        let document = session.document
-        guard let index = document.index(of: pageID) else { return }
-        let items = document.pages[index].items
-        guard let chip = items.last(where: {
-            $0.link?.owlVideoID == bookmarkID
-        }) else { return }
-        let shot = chip.owlVideoShotID.flatMap { id in
-            items.first { $0.id == id }
-        }
-        var block = shot.map {
-            CGRect(x: $0.center.x - $0.size.width / 2,
-                   y: $0.center.y - $0.size.height / 2,
-                   width: $0.size.width, height: $0.size.height)
-        } ?? CGRect(x: chip.center.x - chip.size.width / 2,
-                    y: chip.center.y - chip.size.height / 2,
-                    width: chip.size.width, height: chip.size.height)
-        // Destination origin for the block.
-        var origin = block.origin
-        if let drop = nextDropPoint, drop.pageID == pageID {
-            origin = drop.point
-            nextDropPoint = nil
-        } else if placeInViewport,
-                  let visible = session.canvas?.visibleRect(ofPage: index) {
-            origin = CGPoint(
-                x: visible.midX - block.width / 2,
-                y: visible.midY - block.height / 2)
-        }
-        let sheet = document.pages[index].sheetSize
-        origin.x = min(max(origin.x, 0), max(0, sheet.width - block.width))
-        origin.y = min(max(origin.y, 0), max(0, sheet.height - block.height))
-        let dx = origin.x - block.minX, dy = origin.y - block.minY
-        block.origin = origin
-        document.updateItems(onPage: pageID, actionName: "添加视频时间点") { items in
-            for i in items.indices {
-                if items[i].id == shot?.id {
-                    items[i].center.x += dx
-                    items[i].center.y += dy
-                } else if items[i].id == chip.id {
-                    if let shot {
-                        // Lower-left inset 6 pt; hot area grows to
-                        // 44 pt tall without moving the visual anchor
-                        // (chip art centres in its frame).
-                        let height = max(items[i].size.height, 44)
-                        items[i].size.height = height
-                        items[i].center = CGPoint(
-                            x: block.minX + 6 + items[i].size.width / 2,
-                            y: block.maxY - 6 - height / 2)
-                        _ = shot
-                    } else {
-                        items[i].center.x += dx
-                        items[i].center.y += dy
-                    }
-                }
-            }
-        }
     }
 
     // MARK: F06 bind existing notes to a time
@@ -948,6 +916,7 @@ final class OwlNotebookVideo: ObservableObject {
         var episode: Int?
         var milliseconds: Int64
         var origin: String
+        var videoID: String? = nil
     }
 
     static func anchors(of item: PageItem) -> [TimeAnchor] {
@@ -955,12 +924,12 @@ final class OwlNotebookVideo: ObservableObject {
             guard let object = value.objectValue,
                   let source = object["source"]?.stringValue
                       .flatMap(UUID.init(uuidString:)),
-                  let ms = object["ms"]?.doubleValue else { return nil }
+                  let ms = object["ms"]?.doubleValue, ms.isFinite, (0...315_360_000_000).contains(ms) else { return nil }
             return TimeAnchor(
                 sourceID: source,
                 episode: object["episode"]?.intValue,
                 milliseconds: Int64(ms),
-                origin: object["origin"]?.stringValue ?? "auto")
+                origin: object["origin"]?.stringValue ?? "auto", videoID: object["videoID"]?.stringValue)
         }
     }
 
@@ -972,6 +941,13 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "先打开一个视频，再选要关联时间的笔记。"
             return
         }
+        let token = playback.markSession
+        let videoID = playback.markVideoID
+        let part = episode
+        guard !playback.isSeeking, !playback.isScrubbing else {
+            issue = "请等待播放定位完成再关联。"
+            return
+        }
         let frozen = playback.immediateTime()
         let current: Double?
         if let frozen { current = frozen }
@@ -980,10 +956,15 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "读不到播放器时间，可用手工输入时间点后再关联。"
             return
         }
+        guard token == playback.markSession, videoID == playback.markVideoID,
+              part == episode, source == sourceID else {
+            issue = "课程已切换，请重新关联。"
+            return
+        }
         let anchor = TimeAnchor(
-            sourceID: source, episode: episode,
+            sourceID: source, episode: part,
             milliseconds: OwlVideoTime.milliseconds(seconds: current),
-            origin: "auto")
+            origin: "auto", videoID: videoID)
         appendAnchor(anchor, itemIDs: itemIDs, pageID: pageID,
                      document: session.document)
     }
@@ -995,6 +976,7 @@ final class OwlNotebookVideo: ObservableObject {
             "ms": .number(Double(anchor.milliseconds)),
             "origin": .string(anchor.origin),
         ]
+        if let videoID = anchor.videoID { entry["videoID"] = .string(videoID) }
         if let episode = anchor.episode {
             entry["episode"] = .number(Double(episode))
         }
@@ -1028,7 +1010,7 @@ final class OwlNotebookVideo: ObservableObject {
             return false
         }
         open(source, document: document, episode: anchor.episode,
-             time: Double(anchor.milliseconds) / 1_000)
+             time: Double(anchor.milliseconds) / 1_000, actualYouTubeVideoID: anchor.videoID)
         return true
     }
 

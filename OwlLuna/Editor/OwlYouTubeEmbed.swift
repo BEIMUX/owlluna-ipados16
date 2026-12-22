@@ -75,6 +75,7 @@ enum OwlYouTubeEmbed {
     static func errorText(_ code: Int) -> String {
         switch code {
         case 101, 150: return "视频作者禁止在其他网站或 App 内嵌播放（\(code)）。请在 YouTube 打开。"
+        case 2: return "YouTube 未识别视频参数（2）。请检查单集链接，或在原站播放。"
         case 100: return "YouTube 视频已删除、设为私密或无法访问（100）。"
         case 153: return "YouTube 未接受内嵌页面身份（153）。"
         case -1: return "无法连接 YouTube 播放器。请检查网络，或在 YouTube 打开。"
@@ -84,16 +85,16 @@ enum OwlYouTubeEmbed {
     }
 
     static func page(videoID: String, playlistID: String?, index: Int,
-                     start: Int, origin: URL, token: UUID, autoplay: Bool = true) -> String? {
+                     start: Int, origin: URL, token: UUID, autoplay: Bool = true, byIndex: Bool = false) -> String? {
         guard let address = embedURL(videoID: videoID, playlistID: playlistID,
                                      start: start, origin: origin, javascript: true,
-                                     autoplay: autoplay) else { return nil }
+                                     autoplay: autoplay, playlistIndex: byIndex ? index : nil) else { return nil }
         let source = address.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
         let safeIndex = max(1, min(index, 10_000)) - 1
         let params: [String: Any] = [
             "videoID": videoID, "playlistID": playlistID ?? "", "index": safeIndex,
             "start": max(0, start), "origin": origin.absoluteString, "token": token.uuidString,
-            "autoplay": autoplay
+            "autoplay": autoplay, "byIndex": byIndex && playlistID != nil
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject: params) else { return nil }
         let config = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
@@ -140,7 +141,9 @@ enum OwlYouTubeEmbed {
             events:{
               onReady:function(e){
                 try {
-                  if(config.playlistID) {
+                  if(config.playlistID && config.byIndex) {
+                    // Only explicit episode changes use an ordinal. A watch link or
+                    // saved video ID remains authoritative if a list is reordered.
                     // loadPlaylist (not cue + playVideo, which races)
                     // when playback is wanted; cue otherwise.
                     const list = {listType:'playlist', list:config.playlistID,
@@ -174,7 +177,7 @@ enum OwlYouTubeEmbed {
     /// The official embedded URL is also the alternative rendering path
     /// when WKWebView fails to attach the enclosing document's referrer.
     static func embedURL(videoID: String, playlistID: String?, start: Int,
-                         origin: URL, javascript: Bool, autoplay: Bool = true) -> URL? {
+                         origin: URL, javascript: Bool, autoplay: Bool = true, playlistIndex: Int? = nil) -> URL? {
         guard OwlVideoSource.validYouTubeID(videoID),
               playlistID.map(OwlVideoSource.validPlaylistID) ?? true else { return nil }
         var url = URLComponents()
@@ -197,7 +200,15 @@ enum OwlYouTubeEmbed {
         ]
         if javascript { query.append(.init(name: "enablejsapi", value: "1")) }
         if start > 0 { query.append(.init(name: "start", value: String(min(start, 315_360_000)))) }
-        if let playlistID { query.append(.init(name: "list", value: playlistID)) }
+        if let playlistID {
+            query.append(.init(name: "list", value: playlistID))
+            query.append(.init(name: "listType", value: "playlist"))
+            if let playlistIndex {
+                // Never start the original lesson while waiting for a new index.
+                url.path = "/embed/videoseries"
+                query.append(.init(name: "index", value: String(max(1, min(10_000, playlistIndex)) - 1)))
+            }
+        }
         url.queryItems = query
         return url.url
     }

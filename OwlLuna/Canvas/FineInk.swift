@@ -15,39 +15,6 @@ extension PKStroke {
     }
 }
 
-/// One sample of a fine pen's live line, in the canvas's drawing coordinates.
-struct FineInkSample {
-    var location: CGPoint
-    /// Half the line's breadth here, in page points.
-    var radius: CGFloat
-
-    /// Sample the real (never predicted) ribbon by distance. PencilKit resamples
-    /// touches, so its point index is not the index in the touch array.
-    static func diameters(_ samples: [FineInkSample], along distance: [CGFloat]) -> [CGFloat] {
-        let real = samples.filter { $0.radius.isFinite && $0.radius > 0 &&
-            $0.location.x.isFinite && $0.location.y.isFinite }
-        guard let first = real.first, let total = distance.last else { return [] }
-        var lengths: [CGFloat] = [0]
-        var length: CGFloat = 0
-        for (a, b) in zip(real, real.dropFirst()) {
-            length += hypot(b.location.x - a.location.x, b.location.y - a.location.y)
-            lengths.append(length)
-        }
-        guard length.isFinite, length > 0.01, total.isFinite, total > 0.01 else {
-            return Array(repeating: first.radius * 2, count: distance.count)
-        }
-        var index = 1
-        return distance.map { mark in
-            let target = length * mark / total
-            while index + 1 < real.count && lengths[index] < target { index += 1 }
-            let low = lengths[index - 1]
-            let fraction = min(1, max(0, (target - low) / max(0.0001, lengths[index] - low)))
-            let start = real[index - 1].radius
-            return 2 * (start + (real[index].radius - start) * fraction)
-        }
-    }
-}
-
 /// The live line of a pen set finer than PencilKit's native floor.
 ///
 /// PencilKit records such a stroke in clear ink at its floor (see
@@ -120,14 +87,7 @@ enum FineInk {
     /// (`zoom` layer points to a page point). Ends are round; a finished
     /// line retains its live radii. One sample is a dot of its radius.
     static func path(through samples: [FineInkSample], zoom: CGFloat, finished: Bool) -> CGPath? {
-        var points: [FineInkSample] = []
-        for sample in samples where sample.location.x.isFinite && sample.location.y.isFinite {
-            if let last = points.last, hypot(sample.location.x - last.location.x, sample.location.y - last.location.y) < 0.01 {
-                points[points.count - 1].radius = sample.radius
-            } else {
-                points.append(sample)
-            }
-        }
+        let points = FineInkSample.coalesced(samples)
         guard let first = points.first, zoom > 0 else { return nil }
         let path = CGMutablePath()
         if points.count == 1 {
@@ -186,8 +146,8 @@ struct FineActive {
     var samples: [FineInkSample]
     var predicted: [FineInkSample]
     /// Last real sample's time/place, for the pen kind's speed term.
+    var predictionTime: TimeInterval?
     var lastTime: TimeInterval?
-    var lastLocation: CGPoint?
 }
 
 /// A landed fine line's ribbon, kept up until the canvas is given the stroke.
@@ -274,6 +234,7 @@ extension PageCanvasView {
             guard fineActive?.touch == ObjectIdentifier(touch) else { return }
             appendFineSamples(of: touch, event: event, predicted: false)
             fineActive?.predicted = []
+            fineActive?.predictionTime = nil
             if let predicted = event.predictedTouches(for: touch) {
                 for part in predicted { appendFineSamples(of: part, event: event, predicted: true) }
             }
@@ -308,13 +269,15 @@ extension PageCanvasView {
             // ribbon can be redrawn at another zoom.
             let at = part.location(in: canvas)
             let location = CGPoint(x: at.x / canvas.zoomScale, y: at.y / canvas.zoomScale)
+            guard location.x.isFinite, location.y.isFinite else { continue }
             let last = (predicted ? active.predicted.last : active.samples.last) ?? active.samples.last
             var direction: CGFloat?
             if let last, hypot(location.x - last.location.x, location.y - last.location.y) > 0.01 {
                 direction = atan2(location.y - last.location.y, location.x - last.location.x)
             }
             var speed: CGFloat = 0
-            if !predicted, let lastTime = active.lastTime, let lastLocation = active.lastLocation,
+            let priorTime = predicted ? (active.predictionTime ?? active.lastTime) : active.lastTime
+            if let lastTime = priorTime, let lastLocation = last?.location,
                part.timestamp > lastTime {
                 speed = hypot(location.x - lastLocation.x, location.y - lastLocation.y)
                     / CGFloat(part.timestamp - lastTime)
@@ -326,10 +289,12 @@ extension PageCanvasView {
             let sample = FineInkSample(location: location,
                                        radius: FineInk.radius(of: active.pen, touch: part,
                                                               direction: direction, speed: speed))
-            if predicted { active.predicted.append(sample) } else {
+            if predicted {
+                active.predicted.append(sample)
+                active.predictionTime = part.timestamp
+            } else {
                 active.samples.append(sample)
                 active.lastTime = part.timestamp
-                active.lastLocation = location
             }
         }
         fineActive = active

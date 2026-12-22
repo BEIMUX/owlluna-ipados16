@@ -65,7 +65,12 @@ with TemporaryDirectory() as temp:
                                                          route.fulfill(body="<p>fixture</p>", content_type="text/html")))
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(path.as_uri())
+        # Managed browsers can block file: navigation. Still exercise the same
+        # self-contained HTML and CSP without ever serving it over the network.
+        if os.environ.get("OWL_INLINE_FIXTURE") == "1":
+            page.set_content(path.read_text(encoding="utf-8"))
+        else:
+            page.goto(path.as_uri())
         assert not page.evaluate("window.untrustedCodeRan")
         assert not remote
         page.get_by_role("link", name="跳到下一页").click()
@@ -99,4 +104,4 @@ with TemporaryDirectory() as temp:
         expect(page.get_by_role("link", name="YouTube 标签")).to_have_attribute("href", re.compile("t=62s$"))
         assert not errors, errors
         browser.close()
-print("PASS: offline file, CSP, page links, real H.264/AAC video and AAC recording, blob reuse, seeking, cleanup, and original-site timed links")
+print("PASS: offline HTML, CSP, page links, real H.264/AAC video and AAC recording, blob reuse, seeking, cleanup, and original-site timed links")

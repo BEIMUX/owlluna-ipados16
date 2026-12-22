@@ -116,9 +116,11 @@ import Darwin
         // 保存回调只确认快照版本：确认旧版后仍未保存。
         _ = try! await store.apply(label: "又一笔", dirtyPageIDs: [], expectedRevision: 1)
         await store.confirmSaved(snapshotRevision: 1)
-        precondition(await store.hasUnsavedChanges)
+        let dirtyAfterOldSave = await store.hasUnsavedChanges
+        precondition(dirtyAfterOldSave)
         await store.confirmSaved(snapshotRevision: 2)
-        precondition(!(await store.hasUnsavedChanges))
+        let dirtyAfterCurrentSave = await store.hasUnsavedChanges
+        precondition(!dirtyAfterCurrentSave)
         // 后台核对：文档/修订/请求号三者。
         let gate = OwlBackgroundGate()
         let doc = UUID()
@@ -145,6 +147,13 @@ import Darwin
         let stack = OwlUndoStack<Int>()
         for i in 0..<130 { stack.record(label: "步\(i)", entry: i) }
         precondition(stack.undoSteps.count == 100)
+        precondition(stack.undoSteps.first?.entry == 30)
+        let large = OwlUndoStack<Int>()
+        var evicted: [Int] = []
+        large.onEvict = { evicted.append($0.entry) }
+        large.record(label: "大图", entry: 1, byteEstimate: Int.max)
+        large.record(label: "新笔", entry: 2, byteEstimate: 4)
+        precondition(evicted == [1] && large.totalBytes == 4)
         precondition(stack.undo()?.entry == 129)
         precondition(stack.canRedo)
         stack.record(label: "新编辑", entry: 999)

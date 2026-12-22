@@ -285,11 +285,14 @@ struct OwlVideoSource: Codable, Equatable, Identifiable, Sendable {
     /// t=96, t=1m30s, t=1h2m3s (Bilibili/YouTube) or start=96 (YouTube).
     static func secondsParam(_ info: URLComponents) -> Double? {
         let query = info.queryItems ?? []
-        for name in ["t", "start"] {
+        for name in ["t", "start", "time_continue"] {
             if let raw = query.first(where: { $0.name == name })?.value,
                let seconds = parseTimeOffset(raw) {
                 return seconds
             }
+        }
+        if let fragment = info.fragment, fragment.hasPrefix("t=") {
+            return parseTimeOffset(String(fragment.dropFirst(2)))
         }
         return nil
     }
@@ -696,7 +699,7 @@ struct OwlBilibiliPlayURLResponse: Decodable, Equatable, Sendable {
     /// The segment containing `seconds`, and the offset inside it.
     func segment(at seconds: Double) -> (url: URL, offset: Double)? {
         let all = segments
-        guard let first = all.first else { return nil }
+        guard !all.isEmpty else { return nil }
         var start = 0.0
         for segment in all {
             if segment.seconds <= 0 || seconds < start + segment.seconds {
@@ -1001,5 +1004,21 @@ enum OwlBilibiliEmbed {
         if start > 0 { items.append(URLQueryItem(name: "t", value: String(start))) }
         url.queryItems = items
         return url.url
+    }
+}
+
+/// The last closed YouTube lesson, scoped to a single source. A stable video
+/// ID keeps a resume point on the right lesson when the playlist is reordered.
+struct OwlYouTubeResume: Codable, Equatable {
+    let videoID: String
+    let episode: Int
+    let seconds: Double
+    let rate: Double
+
+    static func read(_ data: Data?) -> Self? {
+        guard let data, let item = try? JSONDecoder().decode(Self.self, from: data),
+              OwlVideoSource.validYouTubeID(item.videoID), (1...10_000).contains(item.episode),
+              item.seconds > 1, item.seconds <= 315_360_000, (0.1...8).contains(item.rate) else { return nil }
+        return item
     }
 }

@@ -1,0 +1,19 @@
+workflows:
+  ipad16-review:
+    name: OwlLuna iPadOS 16.6 unsigned review
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        OWL_RUN_EDITOR_SMOKE: "1"
+    scripts:
+      - name: Record source revision and build unsigned IPA
+        script: |
+          set -eu
+          git rev-parse HEAD > source-revision.txt
+          bash Build-Legacy.sh
+    artifacts:
+      - OwlLuna-original16-unsigned.ipa
+      - legacy-build.log
+      - source-revision.txt

@@ -75,7 +75,7 @@ struct OwlVideoItemPairs {
 
     /// A single-item gesture edits the anchor and companion together. Moving
     /// either moves both; resizing/cropping/rotating the shot tracks its rotated
-    /// lower-left bounds (the chip hangs under that corner) while keeping the
+    /// upper-left bounds while keeping the
     /// time label at a readable, fixed size.
     func arranging(_ changed: PageItem, in items: [PageItem]) -> [PageItem] {
         guard let previous = items.first(where: { $0.id == changed.id }), previous != changed else { return [] }
@@ -83,17 +83,43 @@ struct OwlVideoItemPairs {
         guard let otherID = companion(of: changed.id), let original = items.first(where: { $0.id == otherID }) else { return result }
         var other = retargeted(original)
         if chip(forScreenshot: changed.id) != nil {
-            // F06: the time label anchors to the screenshot's lower-left
-            // corner, inset 6pt, following move/resize/rotate/crop.
-            let corner = Self.lowerLeft(changed)
-            other.center = CGPoint(x: corner.x + 6 + other.size.width / 2,
-                                   y: corner.y - 6 - other.size.height / 2)
+            other.center = Self.labelCenter(shot: changed, label: other.size)
         } else {
             other.center = CGPoint(x: other.center.x + changed.center.x - previous.center.x,
                                    y: other.center.y + changed.center.y - previous.center.y)
         }
         result.append(other)
         return result
+    }
+
+    /// Apply an edit-menu transform to a pair exactly once. The label is
+    /// always readable, even after rotating or scaling the whole selection.
+    func reconcileGeometry(_ items: inout [PageItem], before: [PageItem], selected: Set<UUID>) {
+        guard !shotsByChip.isEmpty, items.count == before.count else { return }
+        var indices: [UUID: Int] = [:]
+        for i in items.indices { indices[items[i].id] = i }
+        for (chipID, shotID) in shotsByChip where selected.contains(chipID) || selected.contains(shotID) {
+            guard let c = indices[chipID], let s = indices[shotID],
+                  before[c].id == chipID, before[s].id == shotID else { continue }
+            let old = before[s], label = before[c]
+            var shot = items[s], chip = items[c]
+            if selected.contains(shotID) {
+                chip.size = label.size
+                chip.rotation = label.rotation
+                if old.size != shot.size || old.rotation != shot.rotation {
+                    chip.center = Self.labelCenter(shot: shot, label: chip.size)
+                } else {
+                    chip.center = CGPoint(x: label.center.x + (shot.center.x - old.center.x),
+                                          y: label.center.y + (shot.center.y - old.center.y))
+                }
+            } else {
+                shot.center = CGPoint(x: old.center.x + (chip.center.x - label.center.x),
+                                      y: old.center.y + (chip.center.y - label.center.y))
+            }
+            chip.owlVideoShotID = shotID
+            items[c] = chip
+            items[s] = shot
+        }
     }
 
     static func apply(_ replacements: [PageItem], to items: inout [PageItem]) {
@@ -110,12 +136,11 @@ struct OwlVideoItemPairs {
         item.source == markSource && item.assetFile != nil
     }
 
-    /// Rotated bounds' lower-left corner: the anchor the time chip follows
-    /// when the screenshot is resized or cropped.
-    private static func lowerLeft(_ item: PageItem) -> CGPoint {
-        let c = abs(cos(item.rotation)), s = abs(sin(item.rotation))
-        return CGPoint(x: item.center.x - (item.size.width * c + item.size.height * s) / 2,
-                       y: item.center.y + (item.size.width * s + item.size.height * c) / 2)
+    /// Shared between insertion and later resize/rotate/crop, in page points.
+    static func labelCenter(shot: PageItem, label: CGSize) -> CGPoint {
+        let corner = upperLeft(shot)
+        return CGPoint(x: corner.x + 6 + label.width / 2,
+                       y: corner.y + 6 + label.height / 2)
     }
 
     private static func upperLeft(_ item: PageItem) -> CGPoint {

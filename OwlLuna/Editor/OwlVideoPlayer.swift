@@ -11,7 +11,7 @@ enum OwlPlaybackTarget: Equatable, Sendable {
     case direct(URL)
     case bilibili(bvid: String, episode: Int)
     /// index is the 1-based playlist position.
-    case youtube(videoID: String, playlistID: String?, index: Int)
+    case youtube(videoID: String, playlistID: String?, index: Int, byIndex: Bool = false)
     /// F09 普通网页课程卡: the page itself in the floating window.
     /// No clock is claimed unless the page exposes a plain <video>.
     case web(URL)
@@ -19,7 +19,7 @@ enum OwlPlaybackTarget: Equatable, Sendable {
     var episode: Int? {
         switch self {
         case .bilibili(_, let episode): return episode
-        case .youtube(_, let playlist, let index): return playlist == nil ? nil : index
+        case .youtube(_, let playlist, let index, _): return playlist == nil ? nil : index
         case .local, .direct, .web: return nil
         }
     }
@@ -56,6 +56,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     fileprivate var webView: WKWebView?
     fileprivate var isYouTube: Bool { kind == .youtube }
     fileprivate var gestureSession: UUID { loadToken }
+    // A pending screenshot must never be attached to a replacement player.
+    var markSession: UUID { loadToken }
+    var markVideoID: String? {
+        guard case .youtube(let id, _, _, let byIndex)? = target else { return nil }
+        return webVideoID ?? (byIndex ? nil : id)
+    }
     @Published private(set) var showsBilibiliOriginal = false
     /// F08 官方外链播放器 (player.bilibili.com), distinct from the
     /// full watch page and from the app's own native stream. The
@@ -143,12 +149,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         return Self.bilibiliPageURL(bvid: id, episode: episode, start: linkSeconds)
     }
     private var linkSeconds: Int {
-        let value = pendingSeek ?? ((isYouTube && position == 0 && !everReady) ? youtubeRequestedStart : position)
+        let value = pendingSeek ?? seekFailure ?? ((isYouTube && position == 0 && !everReady) ? youtubeRequestedStart : position)
         // Floor (F08): a 201.8 s mark requests t=201, not t=202.
         return OwlVideoTime.startSecond(seconds: value)
     }
     fileprivate var youTubeLink: URL? {
-        guard case .youtube(let id, let list, let index)? = target else { return nil }
+        guard case .youtube(let id, let list, let index, _)? = target else { return nil }
         return Self.youtubeWatchURL(videoID: webVideoID ?? id, playlistID: list, index: episode ?? index,
                                     start: linkSeconds)
     }
@@ -306,6 +312,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         } else {
             close()
         }
+        seekGeneration += 1
+        seekReadySince = nil
+        seekRetried = false
         self.target = target
         showsBilibiliOriginal = original
         showsBilibiliEmbed = embed
@@ -772,22 +781,20 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             biliFocusTask?.cancel()
             view.scrollView.isScrollEnabled = true
             view.load(URLRequest(url: url))
-        case .youtube(let videoID, let playlistID, let index):
+        case .youtube(let videoID, let playlistID, let index, let byIndex):
             youtubePageToken = UUID()
             youtubeRouteSince = .now
             view.scrollView.isScrollEnabled = youtubeRoute == .watch
             if youtubeRoute == .watch {
                 // Fallback only (author disabled embedding, or the user
                 // asked): the watch page in the persistent cookie jar.
-                // Deterministic iPad Safari identity so m.youtube.com
-                // serves the same layout every time.
-                view.customUserAgent = Self.safariUA
+                view.customUserAgent = nil
                 youtubeNavigation = view.load(URLRequest(url: Self.youtubeWatchURL(
                     videoID: webVideoID ?? videoID, playlistID: playlistID, index: episode ?? index, start: start)))
             } else if let origin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
                       let html = OwlYouTubeEmbed.page(videoID: videoID, playlistID: playlistID,
                                                       index: index, start: start, origin: origin,
-                                                      token: youtubePageToken, autoplay: playIntent) {
+                                                      token: youtubePageToken, autoplay: playIntent, byIndex: byIndex) {
                 // Main route: IFrame API in a local page whose baseURL
                 // is the bundle-ID origin, matching the embed origin /
                 // widget_referrer so YouTube accepts the client identity
@@ -809,16 +816,20 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// connection/client-identity issues, never a content-owner restriction.
     fileprivate func tryDirectYouTube() {
         guard isOpen, isYouTube, youtubeCanTryDirect, !youtubeDirect, let view = webView,
-              case .youtube(let id, let list, _)? = target,
+              case .youtube(let id, let list, let index, let byIndex)? = target,
               let origin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
               let url = OwlYouTubeEmbed.embedURL(videoID: webVideoID ?? id, playlistID: list,
-                                               start: linkSeconds, origin: origin, javascript: false)
+                                               start: linkSeconds, origin: origin, javascript: false,
+                                               playlistIndex: byIndex && webVideoID == nil ? index : nil)
         else { return }
         var request = URLRequest(url: url)
         request.setValue(origin.absoluteString, forHTTPHeaderField: "Referer")
         view.customUserAgent = nil
         view.scrollView.isScrollEnabled = false
         youtubeRouteSince = .now
+        youtubeRequestedStart = Double(linkSeconds)
+        youtubePageToken = UUID()
+        seekGeneration += 1
         youtubeRoute = .direct
         youtubeCanTryDirect = false
         pendingSeek = nil
@@ -834,7 +845,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// the Safari sheet / external app.
     fileprivate func tryWatchYouTube(reason: String? = nil) {
         guard isOpen, isYouTube, youtubeRoute != .watch, webView != nil else { return }
-        let requested = pendingSeek ?? (position > 0 ? position : youtubeRequestedStart)
+        let requested = pendingSeek ?? seekFailure ?? (everReady ? position : youtubeRequestedStart)
         youtubeRoute = .watch
         youtubeNeedsSafari = false
         youtubeCanTryDirect = false
@@ -883,7 +894,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     fileprivate func retryPublicPlayer() {
         guard isOpen, let target else { return }
-        open(target: target, title: title, at: pendingSeek ?? position,
+        var retry = target
+        if case .youtube(_, let list, let index, _) = target, let video = markVideoID {
+            retry = .youtube(videoID: video, playlistID: list, index: episode ?? index)
+        }
+        open(target: retry, title: title, at: pendingSeek ?? seekFailure ?? (isYouTube && !everReady ? youtubeRequestedStart : position),
              autoplay: playing || playIntent || isYouTube,
              bilibiliOriginal: showsBilibiliOriginal)
     }
@@ -950,11 +965,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         info.scheme = "https"
         info.host = "m.youtube.com"
         info.path = "/watch"
-        // m.youtube.com + a mobile UA on purpose: the desktop watch
-        // page is the one that answers LOGIN_REQUIRED to an
-        // unrecognised session (verified from a datacentre egress;
-        // the iPad's own network may differ). hl keeps the UI and
-        // caption menus in Chinese.
+        // Keep the native WebKit identity and the original playlist context.
         var items = [URLQueryItem(name: "v", value: videoID),
                      URLQueryItem(name: "hl", value: "zh-Hans")]
         if let playlistID {
@@ -2112,8 +2123,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             // player surface the transport code already speaks.
             let script = """
             (() => {
-              const v = document.querySelector('video');
-              if (!v) return null;
+              if (location.pathname !== '/watch' || !location.hostname.endsWith('.youtube.com')
+                  && location.hostname !== 'youtube.com') return null;
+              const v = document.querySelector('#movie_player video, #player video') || document.querySelector('video');
+              if (!v || document.querySelector('#movie_player.ad-showing')) return null;
               v.setAttribute('playsinline', '');
               v.setAttribute('webkit-playsinline', '');
               const p = {
@@ -2278,9 +2291,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     """) as? [String: Any]
                 guard isOpen, loadToken == expectedLoad, youtubeRoute == .iframe,
                       youtubePageToken == pageToken else { return }
+                if let total = (object?["total"] as? NSNumber)?.intValue, (1...10_000).contains(total),
+                   total != playlistTotal { playlistTotal = total }
                 if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id),
                    id != webVideoID { webVideoID = id }
-                if let index = (object?["index"] as? NSNumber)?.intValue, (0..<10_000).contains(index),
+                if episode != nil, let index = (object?["index"] as? NSNumber)?.intValue, (0..<10_000).contains(index),
                    index + 1 != episode { episode = index + 1 }
                 if let code = (object?["error"] as? NSNumber)?.intValue, code != 0 {
                     if code == 101 || code == 150 {
@@ -2288,7 +2303,16 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                         tryWatchYouTube(reason: "作者禁止内嵌播放（\(code)），卡片与笔记已保留；已切到 YouTube 原网页试播，也可点顶区「在 YouTube 打开」去原站，或手工记录时间。")
                         return
                     }
-                    if code == 153 || code == 5 || code == -1 {
+                    if code == 153 {
+                        // A missing referrer is an integration failure, not a content ban.
+                        youtubeCanTryDirect = true
+                        tryDirectYouTube()
+                        if youtubeDirect {
+                            setCaptionHint("内嵌身份校验失败（153），已切换官方播放器。可手工记时间。")
+                            return
+                        }
+                    }
+                    if code == 5 || code == -1 {
                         tryWatchYouTube(reason: "内嵌播放失败（\(code)），已转到原网页并保留时间点")
                         return
                     }
@@ -2366,7 +2390,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   duration: Number.isFinite(v.duration) ? v.duration : 0,
                   playing: !v.paused && !v.ended, ended: v.ended, wall: wall,
                   rate: v.playbackRate || 1, ready: v.readyState >= 1,
-                  total: 0, index: -1, caption: caption,
+                  total: 0, index: Number(new URLSearchParams(location.search).get('index')) - 1, caption: caption,
                   videoID: new URLSearchParams(location.search).get('v'),
                   tapRequired: v.paused && v.readyState >= 1};
                 """) as? [String: Any]
@@ -2384,7 +2408,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.needsTapToPlay, true)
             }
             if let total = object?["total"] as? Int, total > 0, total != playlistTotal { playlistTotal = total }
-            if let index = object?["index"] as? Int, index >= 0, index + 1 != episode { episode = index + 1 }
+            if episode != nil, let index = object?["index"] as? Int, (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
             if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id), id != webVideoID {
                 webVideoID = id
             }
@@ -2529,7 +2553,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 return
             }
         }
-        guard ready else { return }
+        // Do not re-issue seekTo on each tick. Let the clock converge before
+        // the single timed retry above, especially on slow web players.
+        guard ready, !seekApplied else { return }
         applyingSeek = true
         defer { applyingSeek = false }
         let token = loadToken
@@ -2716,6 +2742,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             openOfficialPage(watch)
         }
         return nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView, isOpen else { return }
+        loadToken = UUID()
+        youtubePageToken = UUID()
+        ready = false
+        playing = false
+        playIntent = false
+        isSeeking = false
+        error = "网页播放器已停止。位置已保留，请重试播放或在原站打开。"
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -3717,6 +3754,11 @@ struct OwlVideoFloatingPlayer: View {
                         Button("原站播放") { playback.openOfficialPage(url) }
                             .font(.caption.weight(.semibold))
                             .accessibilityIdentifier("editor.youtube.openAtTime")
+                    }
+                    if playback.isYouTube, playback.error != nil, playback.seekFailure == nil {
+                        Button("重试播放") { playback.retryPublicPlayer() }
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityIdentifier("editor.youtube.retry")
                     }
                     if playback.seekFailure != nil {
                         Button("重试定位") { playback.retrySeek() }

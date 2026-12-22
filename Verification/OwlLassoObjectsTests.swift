@@ -146,9 +146,22 @@ enum InkLasso {
         changedShot.size.height = 30
         var arranged = items
         OwlVideoItemPairs.apply(explicit.arranging(changedShot, in: items), to: &arranged)
-        precondition(arranged[2].center == CGPoint(x: 73, y: 39)) // F06 lower-left anchor, inset 6
+        precondition(arranged[2].center == CGPoint(x: 73, y: 41)) // Upper left, inset 6
+        changedShot.rotation = .pi / 2
+        let rotated = OwlVideoItemPairs.labelCenter(shot: changedShot, label: chip.size)
+        precondition(abs(rotated.x - 78) < 0.001 && abs(rotated.y - 36) < 0.001)
         precondition(arranged[2].size == chip.size)
         precondition(arranged[2].link?.owlVideoID == bookmark && arranged[0].assetFile == "screen-image")
+        var group = items
+        group[0] = changedShot
+        group[2].rotation = .pi / 2
+        group[2].size.width *= 3
+        explicit.reconcileGeometry(&group, before: items, selected: [shot.id, chip.id])
+        precondition(group[2].center == rotated && group[2].rotation == 0 && group[2].size == chip.size)
+        var nudged = items
+        nudged[2].center.x += 1
+        explicit.reconcileGeometry(&nudged, before: items, selected: [chip.id])
+        precondition(nudged[0].center.x == shot.center.x + 1)
         precondition(explicit.arranging(shot, in: items).isEmpty) // no-op doesn't update stored data
 
         let mixed = [first: [chip, shot, audio], next: []]

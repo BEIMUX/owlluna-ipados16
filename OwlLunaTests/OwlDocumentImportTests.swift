@@ -59,3 +59,71 @@ final class OwlDocumentImportTests: XCTestCase {
         }
     }
 }
+
+extension OwlDocumentImportTests {
+    @MainActor
+    func testCancellingOneFileDoesNotCancelFollowingFiles() async {
+        let run = PDFImportRun(noun: .files)
+        let files = ["one.pdf", "two.pdf"].map { URL(fileURLWithPath: $0) }
+        var completed: [URL] = []
+        run.add(files, cancellable: true) { url, _, report in
+            if url == files[0] {
+                report(0.2)
+                run.cancelCurrent()
+                run.cancelCurrent()
+                try Task.checkCancellation()
+            }
+            completed.append(url)
+            report(1)
+        }
+        await run.finish()
+        XCTAssertEqual(completed, [files[1]])
+        XCTAssertEqual(run.done, 2)
+        XCTAssertEqual(run.missed.count, 1)
+        XCTAssertTrue(run.missed.first?.error is CancellationError)
+        XCTAssertEqual(run.fraction, 1)
+        XCTAssertFalse(run.canCancel)
+        XCTAssertFalse(run.cancelling)
+    }
+
+    @MainActor
+    func testCancellingPasswordRequestResumesQueue() async {
+        let run = PDFImportRun()
+        run.add([URL(fileURLWithPath: "locked.pdf")], cancellable: true) { _, password, _ in
+            Task { @MainActor in
+                XCTAssertNotNil(run.asking)
+                run.cancelCurrent()
+            }
+            let value = await password(false)
+            XCTAssertNil(value)
+            try Task.checkCancellation()
+        }
+        await run.finish()
+        XCTAssertNil(run.asking)
+        XCTAssertTrue(run.isFinished)
+        XCTAssertTrue(run.missed.first?.error is CancellationError)
+    }
+}
+
+extension OwlDocumentImportTests {
+    func testIncomingCleanupProtectsOriginalsAndSiblingFolders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let holding = root.appendingPathComponent("Incoming")
+        let copies = holding.appendingPathComponent("drop")
+        let originals = root.appendingPathComponent("Incoming-Originals")
+        for directory in [copies, originals] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let original = originals.appendingPathComponent("test.pdf")
+        let copy = copies.appendingPathComponent("test.pdf")
+        let data = Data([1, 2, 3])
+        for url in [original, copy] {
+            try data.write(to: url)
+            IncomingPDFs.discard(url, inboxes: [], holding: holding)
+        }
+        XCTAssertEqual(try Data(contentsOf: original), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copies.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: holding.path))
+    }
+}

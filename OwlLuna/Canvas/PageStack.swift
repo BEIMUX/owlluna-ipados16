@@ -948,6 +948,29 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         return fit == .width ? width : min(width, area.height / ((frame.height + margin * 2) * fitScale))
     }
 
+    // Keep the double-tap fit strictly paper-based. This command also includes
+    // writing and rotated objects outside the current sheet.
+    func fitAllContent() {
+        catchUpWithWidth()
+        let index = pendingPage ?? currentPage
+        guard pages.indices.contains(index), layout.frames.indices.contains(index), fitScale > 0 else { return }
+        guard layout.solo != index else { return fit(.page) }
+        let page = pages[index], frame = layout.frames[index], area = readableArea
+        let ink = document.loadedInk(page.id) ?? PKDrawing()
+        guard let content = Whiteboard.contentBounds(of: page, ink: ink) else { return fit(.page) }
+        let rect = frame.union(content.offsetBy(dx: frame.minX, dy: frame.minY))
+        guard rect.midX.isFinite, rect.midY.isFinite, rect != frame else { return fit(.page) }
+        let padded = rect.insetBy(dx: -PageStackLayout.margin, dy: -PageStackLayout.margin)
+        let target = min(area.width / padded.width, area.height / padded.height) / fitScale
+        guard target.isFinite, target > 0 else { return }
+        pendingPage = nil
+        minimumZoom = max(OwlReadingFlow.minimumZoom, min(minimumZoom, target))
+        bake(zoom: min(target, maximumZoom))
+        center(on: CGPoint(x: rect.midX, y: rect.midY), in: area)
+        updateWindow(force: true)
+        session.pageDidChange(index)
+    }
+
     func fit(_ fit: PageFit) {
         catchUpWithWidth()
         guard !pages.isEmpty, fitScale > 0 else { return }
@@ -3310,11 +3333,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         var keysByPage: [UUID: [String]] = [:]
         var count = 0
         for (pageID, indices) in inkSelection {
-            guard let ink = document.loadedInk(pageID) else { continue }
+            guard let ink = document.loadedInk(pageID), let index = document.index(of: pageID) else { return 0 }
+            let page = document.pages[index]
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let map = OwlLayers.inkLayerMap(of: page)
             let keys = indices.compactMap { ink.strokes.indices.contains($0) ? OwlLayers.strokeKey(ink.strokes[$0]) : nil }
+            guard keys.count == indices.count,
+                  layers.contains(where: { $0.id == layerID && $0.visible && !$0.locked }),
+                  keys.allSatisfy({ !OwlLayerLogic.isProtected(tagged: map[$0], in: layers) }) else { return 0 }
             if !keys.isEmpty { keysByPage[pageID] = keys; count += keys.count }
         }
-        guard count > 0 else { return 0 }
+        guard count > 0, count == session.inkSelectionCount else { return 0 }
         document.setInkLayer(keysByPage: keysByPage, to: layerID, actionName: String(localized: "移到图层"))
         applyLayerState()
         return count
@@ -3572,8 +3601,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let index = index(of: page) else { continue }
             let all = pages[index].items
             let visible = Set(all.filter { ids.contains($0.id) && LassoObjects.isSelectable($0, notebook: document.id) }.map(\.id))
-            let bound = OwlVideoItemPairs(all).expanded(visible).intersection(ids)
-            let items = all.filter { bound.contains($0.id) }
+            let layers = OwlLayers.layers(forPage: pages[index], notebook: document.id)
+            let items = all.filter {
+                visible.contains($0.id) && !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }
             if !items.isEmpty { result[page] = items }
         }
         return result
@@ -3609,6 +3640,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if !session.owlMultiIDs.isEmpty { session.owlClearMulti() }
             if session.selection != nil { select(nil) }
         }
+        session.owlInkPageIDs = Set(inkSelection.keys)
         if session.owlLassoObjects != objectSelection { session.owlLassoObjects = objectSelection }
         if session.lassoObjectCount != items { session.lassoObjectCount = items }
         let count = inkSelection.values.reduce(0) { $0 + $1.count }
@@ -4181,7 +4213,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Commits a drag, or a copy, as one undo step across every page it touched.
     private func moveInkSelection(by delta: CGSize, copying: Bool) {
-        guard copying || abs(delta.width) + abs(delta.height) >= 1 else { return restoreLiftedInk() }
+        guard copying || delta != .zero else { return restoreLiftedInk() }
         if !objectSelection.isEmpty { return moveLassoObjects(by: delta, copying: copying) }
         changeInkSelection(by: CGAffineTransform(translationX: delta.width, y: delta.height), copying: copying,
                            actionName: copying ? String(localized: "Duplicate Ink") : String(localized: "Move Ink"))
@@ -4191,21 +4223,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let pickedAll = boundLassoObjects
         guard !document.isReadOnly, pickedAll.mapValues({ Set($0.map(\.id)) }) == objectSelection
         else { return restoreLiftedInk() }
-        // D02 混合锁定： movable members move, locked ones are skipped and
-        // counted in the summary; only an all-locked pick refuses the drag
-        // (copying is allowed, copies come unlocked).
-        var picked = pickedAll
-        if !copying {
-            let counts = OwlLockCounts.count(locked: picked.values.flatMap { $0.map { (item: PageItem) in item.owlLocked } })
-            if counts.skipped > 0 {
-                session.owlNotice(counts.summary)
-                if counts.movable == 0 {
-                    restoreLiftedInk()
-                    return
-                }
-                picked = picked.mapValues { $0.filter { !$0.owlLocked } }
-                    .filter { !$0.value.isEmpty }
-            }
+        let picked = pickedAll
+        if !copying, picked.values.contains(where: { $0.contains(where: \.owlLocked) }) {
+            session.owlNotice("选区包含锁定对象，未移动。请先解锁或移出选区")
+            return restoreLiftedInk()
         }
         let ink = liveInk
         let frames = stackFrames.filter { id, _ in
@@ -4281,6 +4302,54 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         moveInkSelection(by: .zero, copying: true)
     }
 
+    var displayPixelInPage: CGFloat {
+        1 / max(0.001, effectiveScale * traitCollection.displayScale)
+    }
+
+    func selectPageContents(pageID: UUID, invert: Bool, previous: Set<UUID>) {
+        guard !document.isReadOnly, let index = index(of: pageID),
+              let drawing = document.loadedInk(pageID), !holdsInk else {
+            session.owlNotice("请先回到可编辑的页面，等笔迹载入后再选择")
+            return
+        }
+        settleInkTrial()
+        let page = pages[index], layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let current = OwlLayers.currentLayerID(notebook: document.id)
+        let kinds = session.owlTypeFilter
+        func accepts(_ tag: String?, kind: String) -> Bool {
+            (kinds.isEmpty || kinds.contains(kind))
+                && !OwlLayerLogic.isProtected(tagged: tag, in: layers)
+                && (!session.owlSelectCurrentLayerOnly || OwlLayerLogic.resolve(tagged: tag, in: layers)?.id == current)
+        }
+        let previousInk = Set(inkSelection[pageID] ?? [])
+        let map = OwlLayers.inkLayerMap(of: page)
+        let indices = drawing.strokes.indices.filter { i in
+            (!invert || !previousInk.contains(i))
+                && accepts(map[OwlLayers.strokeKey(drawing.strokes[i])], kind: "ink")
+        }
+        let items = page.items
+        let pairs = OwlVideoItemPairs(items)
+        let allowed = Set(items.filter {
+            $0.content != .unknown && !$0.isPDFLink && !$0.isOverInk
+                && (session.owlSelectLocked || !$0.owlLocked)
+                && accepts($0.raw["layer"]?.stringValue, kind: $0.owlKindKey)
+        }.map(\.id))
+        let ids = allowed.filter { id in
+            (!invert || !previous.contains(id)) && (pairs.companion(of: id).map {
+                allowed.contains($0) && (!invert || !previous.contains($0))
+            } ?? true)
+        }
+        if indices.isEmpty && ids.isEmpty {
+            if invert { clearInkSelection(); session.owlClearMulti(); select(nil) }
+            session.owlNotice(invert ? "反选后没有剩余内容" : "当前筛选条件下没有可选内容")
+            return
+        }
+        if inkLasso == nil { toolbox.take(.lasso); updateInkLasso() }
+        guard inkLasso != nil else { session.owlNotice("请先开启套索工具"); return }
+        setInkSelection([pageID: indices], objects: [pageID: ids])
+        session.owlNotice("已选中 \(indices.count) 笔、\(ids.count) 个对象")
+    }
+
     func nudgeLasso(dx: CGFloat, dy: CGFloat) {
         guard !document.isReadOnly, !holdsInk else { return }
         settleInkTrial()
@@ -4314,6 +4383,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             items[i].center = CGPoint(x: next.x - frame.minX, y: next.y - frame.minY)
             items[i].rotation += radians
         }
+        let original = pages[pageIndex].items
+        OwlVideoItemPairs(original).reconcileGeometry(&items, before: original, selected: selected)
         let moved = InkLasso.changed(inkSelection, by: rotation, drawings: liveInk,
                                      frames: [pageID: frame], workspaces: [pageID: room])
         guard inkSelection.isEmpty || moved.drawings[pageID] != nil else {
@@ -4564,10 +4635,20 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func removeInkSelection(actionName: String) {
         guard !document.isReadOnly, !holdsInk, hasLassoSelection else { return }
-        let removed = InkLasso.removing(inkSelection, from: liveInk)
+        let drawings = liveInk
+        guard inkSelection.allSatisfy({ entry in
+            guard let drawing = drawings[entry.key], let index = index(of: entry.key) else { return false }
+            let page = pages[index], layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let map = OwlLayers.inkLayerMap(of: page)
+            return entry.value.allSatisfy { i in
+                drawing.strokes.indices.contains(i) && !OwlLayerLogic.isProtected(
+                    tagged: map[OwlLayers.strokeKey(drawing.strokes[i])], in: layers)
+            }
+        }) else { session.owlNotice("笔迹已变化或受保护，未删除"); return }
+        let removed = InkLasso.removing(inkSelection, from: drawings)
         let bound = boundLassoObjects
         let items = bound.mapValues { Set($0.map(\.id)) }
-        guard items == objectSelection else { return clearInkSelection() }
+        guard items == objectSelection else { session.owlNotice("对象已变化或受保护，未删除"); return }
         if bound.values.contains(where: { $0.contains(where: \.owlLocked) }) {
             session.owlNotice(String(localized: "对象已锁定，先解锁再删除"))
             return

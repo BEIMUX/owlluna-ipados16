@@ -39,6 +39,8 @@ enum OwlZNDPackage {
 /// What a package import recovered, for the report page it appends.
 struct OwlZNDReport {
     var pages = 0
+    var missingPages = 0
+    var repeatedPages = 0
     var titledPages = 0
     var templatePages = 0
     var templates = 0
@@ -75,6 +77,7 @@ struct OwlZNDReport {
             : unknownObjects.sorted { $0.key < $1.key }.map { "类 \($0.key) × \($0.value)" }.joined(separator: "、")
         return """
         已按 ZoomNotes 文档包（.znd/.zndpz）的可识别结构导入，请逐项核对。
+        原目录中找不到页面文件的条目 \(missingPages) 个，重复标识 \(repeatedPages) 个。请保留原始文件。
         恢复了：\(pages) 页（其中 \(titledPages) 页有标题、\(templatePages) 页带纸张模板背景，共 \(templates) 个模板\(unreferencedTemplates > 0 ? "，另有 \(unreferencedTemplates) 个未被页面引用的模板未导入" : "")）、\(textItems) 个文字对象（\(linkedTextItems) 个带链接）、\(polygonLinks) 个多边形链接、\(pageLinks) 个页内跳转链接、\(webLinks) 个网页链接、\(images) 张图片、\(videos) 个视频、\(sounds) 个录音、\(shapes) 个小形状、\(groups) 个组合\(pdfSubdocumentPages > 0 ? "，内嵌 PDF 子文档 \(pdfSubdocumentPages) 页作为子页面附在第一页下" : "")。
         已读取 \(pdfDocuments) 份 PDF，按原始引用匹配 \(pdfBackgrounds) 个笔记页。底图或文件无法匹配 \(pdfFailures) 处。另有 \(placedTemplates) 个复用图像。
         已生成 \(inkPages) 页手写内容，共 \(inkStrokes) 条轨迹、\(inkSamples) 个采样点。\(outsideStrokes) 条轨迹包含纸外坐标，保留原位置。笔刷、压感和图层叠放可能有差异。
@@ -355,7 +358,7 @@ final class OwlZNDPackageBuilder {
     }
 
     private func data(_ relative: String) -> Data? {
-        try? Data(contentsOf: base.appending(path: relative))
+        try? Data(contentsOf: base.appending(path: relative), options: .mappedIfSafe)
     }
 
     private func file(_ suffix: String) -> String? {
@@ -385,14 +388,21 @@ final class OwlZNDPackageBuilder {
             cover = doctlData.subdata(in: (coverField + 4)..<(coverField + 4 + coverLength))
         }
         // Page order: one class-106 stub per page, its UUID at stub+61.
-        let order = doctl.nodes().filter { $0.cls == 106 }.compactMap { doctl.uuid($0.offset + 61) }
+        let directoryNodes = doctl.nodes()
+        let order = directoryNodes.filter { $0.cls == 106 }.compactMap { doctl.uuid($0.offset + 61) }
         let pageFiles = files(withExtension: "pge")
         var fileByID: [UUID: String] = [:]
         for relative in pageFiles {
-            if let id = Self.stemID(relative) { fileByID[id] = relative }
+            if let id = Self.stemID(relative) {
+                guard fileByID[id] == nil else { throw ZoomNotesImportError.zndUnrecoverable("页面文件标识重复，无法安全匹配") }
+                fileByID[id] = relative
+            }
         }
         let orderedIDs = order.filter { fileByID[$0] != nil }
-        let restIDs = pageFiles.compactMap(Self.stemID).filter { !orderedIDs.contains($0) }
+        let registered = Set(orderedIDs)
+        report.missingPages = order.count - orderedIDs.count
+        report.repeatedPages = orderedIDs.count - registered.count
+        let restIDs = pageFiles.compactMap(Self.stemID).filter { !registered.contains($0) }
         var seenIDs: Set<UUID> = []
         let pageIDs = (orderedIDs + restIDs).filter { seenIDs.insert($0).inserted }
         guard !pageIDs.isEmpty else { throw ZoomNotesImportError.emptyPackage }
@@ -402,9 +412,11 @@ final class OwlZNDPackageBuilder {
 
         // ZIP enumeration is not a page or document order. Preserve missing
         // slots rather than shifting every later page onto the wrong PDF.
-        let stubs = doctl.nodes().filter { $0.cls == 131 }
+        let stubs = directoryNodes.filter { $0.cls == 131 }
         let resources = files(withExtension: "pdfdoc")
         for (slot, stub) in stubs.enumerated() {
+            try Task.checkCancellation()
+            await Task.yield()
             guard stub.offset + 77 <= stub.end, let key = doctl.uuid(stub.offset + 61),
                   let relative = resources.first(where: { Self.stemID($0) == key }),
                   let raw = data(relative), let span = ZNDReader(raw).pdfSpan() else {
@@ -421,7 +433,7 @@ final class OwlZNDPackageBuilder {
         }
         if resources.count > stubs.count { report.pdfFailures += resources.count - stubs.count }
         // The default paper record lives after the top-level page stubs.
-        let lastStub = doctl.nodes().last(where: { $0.cls == 106 })?.end ?? 0
+        let lastStub = directoryNodes.last(where: { $0.cls == 106 })?.end ?? 0
         if let offset = doctl.find([100,0,0,0,252,0,0,0], from: lastStub) {
             let w = doctl.f32(offset + 60), h = doctl.f32(offset + 64)
             if (32...32768).contains(w), (32...32768).contains(h) {
@@ -436,6 +448,8 @@ final class OwlZNDPackageBuilder {
         var placedIDs = Set<UUID>()
         var pageHeaders: [Data] = []
         for id in pageIDs {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let name = fileByID[id], let raw = data(name) else { continue }
             let reader = ZNDReader(raw)
             let nodes = reader.nodes()
@@ -446,6 +460,8 @@ final class OwlZNDPackageBuilder {
             }
         }
         for relative in files(withExtension: "pdfpge") {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let id = Self.stemID(relative), let raw = data(relative) else { continue }
             let reader = ZNDReader(raw)
             let marker = Data(Self.uuidBytes(id))
@@ -478,6 +494,8 @@ final class OwlZNDPackageBuilder {
         movieCount = movies.count
         soundCount = sounds.count
         for relative in movies {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let raw = data(relative), let span = ZNDReader(raw).mp4Span() else {
                 report.unreadableMedia += 1
                 continue
@@ -485,6 +503,8 @@ final class OwlZNDPackageBuilder {
             movieFiles[relative] = try await package.writeAsset(raw.subdata(in: span), ext: "mp4")
         }
         for relative in sounds {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let raw = data(relative), let span = ZNDReader(raw).cafSpan() else {
                 report.unreadableMedia += 1
                 continue
@@ -494,6 +514,8 @@ final class OwlZNDPackageBuilder {
 
         var pages: [NotebookPage] = []
         for (index, pageID) in pageIDs.enumerated() {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let relative = fileByID[pageID], let raw = data(relative), let mapped = pageMap[pageID] else {
                 throw ZoomNotesImportError.zndUnrecoverable("页面文件无法读取")
             }
@@ -519,6 +541,8 @@ final class OwlZNDPackageBuilder {
         // Read links only after the complete source-to-notebook page map
         // exists. Reused sheets must remain separate annotated pages.
         for slot in pdfs.keys.sorted() {
+            try Task.checkCancellation()
+            await Task.yield()
             guard let source = pdfs[slot] else { continue }
             let file = source.file, url = package.assetURL(file)
             if usedSlots.contains(slot) {
@@ -628,7 +652,8 @@ final class OwlZNDPackageBuilder {
         var strokes: [PKStroke] = []
         var unknown: [JSONValue] = []
         var unknownBytes = 0
-        for node in nodes {
+        for (ordinal, node) in nodes.enumerated() {
+            if ordinal.isMultiple(of: 128) { try Task.checkCancellation(); await Task.yield() }
             if (node.cls == 10 || node.cls == 12), let stroke = reader.ink(node) {
                 strokes.append(stroke)
                 report.inkSamples += stroke.path.count

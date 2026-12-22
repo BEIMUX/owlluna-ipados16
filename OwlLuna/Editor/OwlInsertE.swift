@@ -495,7 +495,7 @@ extension EditorSession {
     }
 
     func owlRecordClip() {
-        guard let (_, items) = owlTargets(), !items.isEmpty else { return }
+        guard let (_, items) = owlTransferTargets(), !items.isEmpty else { return }
         OwlSymbolPacks.addClip(owlMakePack(name: "剪辑 \(items.count) 个对象", items: items))
     }
 

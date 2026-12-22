@@ -21,8 +21,12 @@ enum IncomingPDFs {
 
     /// Whether `url` is a copy made for the app, in an inbox or in `holding`.
     static func isCopy(_ url: URL, inboxes: [URL] = inboxes, holding: URL = holding) -> Bool {
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        return (inboxes + [holding]).contains { path.hasPrefix($0.standardizedFileURL.path(percentEncoded: false)) }
+        guard url.isFileURL else { return false }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        return (inboxes + [holding]).contains {
+            let root = $0.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+            return root.count > 1 && path.count > root.count && path.starts(with: root)
+        }
     }
 
     /// Removes the copy once it is in or has been missed, with the folder it was dropped in; a file anywhere else is left alone.
@@ -30,8 +34,7 @@ enum IncomingPDFs {
         guard isCopy(url, inboxes: inboxes, holding: holding) else { return }
         try? FileManager.default.removeItem(at: url)
         let parent = url.deletingLastPathComponent()
-        if parent.standardizedFileURL.path(percentEncoded: false).hasPrefix(holding.standardizedFileURL.path(percentEncoded: false)),
-           parent.standardizedFileURL != holding.standardizedFileURL,
+        if isCopy(parent, inboxes: [], holding: holding),
            (try? FileManager.default.contentsOfDirectory(atPath: parent.path(percentEncoded: false)))?.isEmpty == true {
             try? FileManager.default.removeItem(at: parent)
         }

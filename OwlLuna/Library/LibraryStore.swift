@@ -153,6 +153,7 @@ final class LibraryStore: ObservableObject {
         try fileManager.createDirectory(at: staging.library, withIntermediateDirectories: true)
         let package = NotebookPackage(root: staging, id: id)
         let manifest = try await build(package)
+        try Task.checkCancellation()
         guard fileManager.fileExists(atPath: package.manifestURL.path(percentEncoded: false)) else { throw PackageError.missing }
         try fileManager.createDirectory(at: root.library, withIntermediateDirectories: true)
         try fileManager.moveItem(at: package.url, to: root.package(id))
@@ -331,18 +332,24 @@ final class LibraryStore: ObservableObject {
             .appending(path: "ZoomNotesImport-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let unpacking = progress.map { report in { @Sendable (value: Double) in report(value * 0.3) } }
-        let files = try await Task.detached(priority: .userInitiated) { () throws -> [String] in
+        let extraction = Task.detached(priority: .userInitiated) { () throws -> [String] in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try ZipArchive.extract(url, to: directory, progress: unpacking)
-        }.value
+        }
+        let files = try await withTaskCancellationHandler {
+            try await extraction.value
+        } onCancel: { extraction.cancel() }
+        try Task.checkCancellation()
         // A ZoomNotes document package (.zndpz, or a .znd with the same zip
         // container) is one document, not an archive of documents: parse its
         // real structure — page order, templates, text, links, media.
         let roots = OwlZNDPackage.roots(files: files)
         if !roots.isEmpty {
             var imported: [UUID] = []
-            for root in roots {
+            let count = Double(roots.count)
+            for (offset, root) in roots.enumerated() {
+                try Task.checkCancellation()
                 let path = root.isEmpty ? directory : directory.appending(path: root, directoryHint: .isDirectory)
                 // A child notebook owns its media even when the outer archive also has pages.
                 let children = roots.filter { $0 != root && $0.hasPrefix(root) }
@@ -353,7 +360,9 @@ final class LibraryStore: ObservableObject {
                 let title = (root.isEmpty ? url : path).deletingPathExtension().lastPathComponent
                 let id = try await importPages(folder: folder) { package in
                     let builder = OwlZNDPackageBuilder(package: package, base: path,
-                                                       files: members, progress: progress)
+                                                       files: members, progress: { fraction in
+                        progress?(0.3 + 0.7 * (Double(offset) + fraction) / count)
+                    })
                     return try await builder.build(fallbackTitle: title)
                 }
                 imported.append(id)
@@ -469,7 +478,9 @@ final class LibraryStore: ObservableObject {
         let folderID = folder?.id
         let id = UUID()
         let manifest = try await assemble(id) { package in
+            try Task.checkCancellation()
             let brought = try await bring(package)
+            try Task.checkCancellation()
             var cover = CoverSpec.defaultCloth(for: id)
             cover.style = .firstPage
             var manifest = NotebookManifest(id: id, title: brought.title, cover: cover,
@@ -1527,6 +1538,7 @@ enum PDFImport {
         var pages: [NotebookPage] = []
         var skipped: [Int] = []
         for index in indices {
+            try Task.checkCancellation()
             guard let page = document.page(at: index) else {
                 skipped.append(index + 1)
                 continue
@@ -1550,9 +1562,12 @@ enum PDFImport {
         let url = package.assetURL(file), opening = part(of: progress, from: 0, to: 0.5)
         let unlocked = try await self.password(for: url, asking: password) { try unlock(url, with: $0, progress: opening) } != nil
         let reading = part(of: progress, from: unlocked ? 0.5 : 0, to: 1)
-        return try await Task.detached(priority: .userInitiated) {
+        let readingPages = Task.detached(priority: .userInitiated) {
             try pages(at: url, file: file, selectedPages: selectedPages, progress: reading)
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await readingPages.value
+        } onCancel: { readingPages.cancel() }
     }
 
     /// The password `opens` takes for a locked PDF, asked for until one works; nil for a PDF that isn't locked.

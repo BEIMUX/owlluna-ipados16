@@ -1559,8 +1559,9 @@ struct ShelfView: View {
             let noun: PDFImportRun.Noun = urls.allSatisfy { $0.pathExtension.lowercased() == "pdf" } ? .pdfs : .files
             let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun(noun: noun)
             pdfImport = run
-            run.add(urls) { url, password, progress in
+            run.add(urls, cancellable: true) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
+                try Task.checkCancellation()
                 if OwlDocumentImport.accepts(url) {
                     try await store.importOfficeDocument(from: url, folder: folder, progress: progress)
                 } else if !zoomNotes && url.pathExtension.lowercased() == "pdf" {

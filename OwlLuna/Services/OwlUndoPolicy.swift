@@ -72,7 +72,12 @@ final class OwlUndoStack<Entry> {
     var canUndo: Bool { !undoSteps.isEmpty }
     var canRedo: Bool { !redoSteps.isEmpty }
     var undoLabel: String? { undoSteps.last?.label }
-    var totalBytes: Int { undoSteps.reduce(0) { $0 + $1.byteEstimate } }
+    var totalBytes: Int {
+        undoSteps.reduce(0) { sum, step in
+            let result = sum.addingReportingOverflow(step.byteEstimate)
+            return result.overflow ? Int.max : result.partialValue
+        }
+    }
 
     /// 新编辑：清重做，超上限从最旧一端裁（较早历史可落盘，裁掉前回调）。
     var onEvict: ((Step) -> Void)?
@@ -82,7 +87,10 @@ final class OwlUndoStack<Entry> {
         undoSteps.append(Step(label: label, entry: entry, byteEstimate: max(0, byteEstimate)))
         while undoSteps.count > Self.maxSteps || totalBytes > Self.maxBytes {
             guard undoSteps.count > 1 else { break }
-            onEvict?(undoSteps.removeFirst())
+            // Optional chaining skips evaluation of arguments when there
+            // is no observer. The stack must shrink in either case.
+            let removed = undoSteps.removeFirst()
+            onEvict?(removed)
         }
     }
 

@@ -6,6 +6,13 @@ struct OwlVideoModelsTests {
         func checkpoint(_ n: Int) { let s="checkpoint \(n)\n"; if let h=FileHandle(forWritingAtPath:"legacy-build.log") { h.seekToEndOfFile(); h.write(Data(s.utf8)); try? h.close() } else { try? s.write(toFile:"legacy-build.log",atomically:true,encoding:.utf8) } }
         let base = URL(fileURLWithPath: "/tmp/media", isDirectory: true)
 
+        let lesson = OwlYouTubeResume(videoID: "xHLFdWDxDhA", episode: 7, seconds: 123.45, rate: 1.5)
+        let storedLesson = try JSONEncoder().encode(lesson)
+        precondition(OwlYouTubeResume.read(storedLesson) == lesson)
+        let badLesson = try JSONEncoder().encode(OwlYouTubeResume(videoID: "?", episode: -1, seconds: 10, rate: 1))
+        precondition(OwlYouTubeResume.read(badLesson) == nil)
+        precondition(OwlYouTubeResume.read(Data()) == nil)
+
         // Bilibili canonical link, remembered part, start offset.
         let clip = try OwlVideoSource.fromLink("https://m.bilibili.com/video/BV1qW4y1a7fU/?p=7&t=96&share_source=copy_web#share")
         precondition(clip.initialEpisode == 7 && clip.isBilibili)
@@ -41,6 +48,8 @@ struct OwlVideoModelsTests {
         }
         precondition(aid == 170001 && avEpisode == 2)
 
+        let course = try OwlVideoSource.fromLink("https://www.youtube.com/watch?v=xHLFdWDxDhA&list=PLBKwx9iS-Lun2CjFOlSDek5ra73qja0n0#t=3m21s")
+        precondition(course.youtubeIDs?.videoID == "xHLFdWDxDhA" && course.initialSeconds == 201)
         // YouTube: watch, youtu.be, shorts, playlist + index + t.
         let yt = try OwlVideoSource.fromLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf&index=3&t=45")
         precondition(yt.isYouTube && yt.initialEpisode == 3 && yt.initialSeconds == 45)

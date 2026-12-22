@@ -43,6 +43,17 @@ enum OwlYouTubeEmbedTests {
         if let i = CommandLine.arguments.firstIndex(of: "--write-html"), i + 1 < CommandLine.arguments.count {
             try! html.write(toFile: CommandLine.arguments[i + 1], atomically: true, encoding: .utf8)
         }
+        precondition(config["byIndex"] as? Bool == false)
+        let list = "PLBKwx9iS-Lun2CjFOlSDek5ra73qja0n0"
+        let lesson = OwlYouTubeEmbed.embedURL(videoID: "xHLFdWDxDhA", playlistID: list,
+                                              start: 201, origin: origin, javascript: true)!
+        precondition(lesson.path == "/embed/xHLFdWDxDhA")
+        let next = OwlYouTubeEmbed.embedURL(videoID: "xHLFdWDxDhA", playlistID: list,
+                                            start: 201, origin: origin, javascript: true, playlistIndex: 4)!
+        let parts = URLComponents(url: next, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(next.path == "/embed/videoseries")
+        precondition(parts.contains(.init(name: "index", value: "3")))
+        precondition(parts.contains(.init(name: "start", value: "201")))
         // Caption picker chooses a real track (zh first, then ASR).
         precondition(html.contains("pickCaptions"))
         precondition(html.contains("t.kind === 'asr'"))

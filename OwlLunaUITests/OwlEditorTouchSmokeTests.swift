@@ -11,20 +11,30 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         func control(_ id: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: id).firstMatch
         }
-        for id in ["notebook.Studio Notes 2", "editor.more", "editor.more.editMenu"] {
+        func tapControl(_ id: String) {
             let button = control(id)
             XCTAssertTrue(button.waitForExistence(timeout: 10), id)
             XCTAssertTrue(button.isHittable, id)
             button.tap()
         }
-        let panel = control("editor.editMenu.panel")
-        XCTAssertTrue(panel.waitForExistence(timeout: 10))
-        XCTAssertTrue(control("editor.editMenu.eHub").waitForExistence(timeout: 5))
-        for _ in 0..<6 {
-            panel.swipeUp()
-            XCTAssertEqual(app.state, .runningForeground)
-            XCTAssertTrue(panel.exists)
+        tapControl("notebook.Studio Notes 2")
+        for turn in 0..<3 {
+            tapControl("editor.more")
+            tapControl("editor.more.editMenu")
+            let panel = control("editor.editMenu.panel")
+            XCTAssertTrue(panel.waitForExistence(timeout: 10))
+            XCTAssertTrue(control("editor.editMenu.eHub").waitForExistence(timeout: 5))
+            for _ in 0..<(turn == 0 ? 6 : 1) {
+                panel.swipeUp()
+                XCTAssertEqual(app.state, .runningForeground)
+                XCTAssertTrue(panel.exists)
+            }
+            tapControl("panel.done")
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: panel)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
         }
+        tapControl("editor.tools.eraser")
+        tapControl("editor.tools.1")
     }
 
     @MainActor

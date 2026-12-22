@@ -431,7 +431,7 @@ final class NotebookDocument: ObservableObject {
             guard let index = index(of: id) else { return false }
             var page = manifest.pages[index]
             before.items.updateValue(page.extra["items"], forKey: id)
-            page.items = replacement
+            page.items = OwlConnectorLayout.reconciled(replacement)
             after.items.updateValue(page.extra["items"], forKey: id)
         }
         applyLasso(after, restoring: before, actionName: actionName)
@@ -738,6 +738,19 @@ final class NotebookDocument: ObservableObject {
         }
     }
 
+    /// A turn of the paper is not a request to transform the drawing.
+    /// Never load or rewrite the ink file for this operation.
+    func orientTemplate(landscape: Bool, forPage id: UUID) {
+        guard !isReadOnly, let index = index(of: id) else { return }
+        let page = manifest.pages[index]
+        guard !page.isBoard, page.template != nil, page.notebookPaper == nil,
+              page.size.width != page.size.height,
+              landscape != (page.size.width > page.size.height) else { return }
+        updatePage(id, actionName: "切换纸张方向") { current in
+            current.size = CGSize(width: page.size.height, height: page.size.width)
+        }
+    }
+
     /// Resizes a template page to `size` exactly. A page on the user's own paper keeps that
     /// paper's proportions: `size` sets its width and the height follows, so a PDF or picture
     /// background is never stretched. Whiteboards and imported PDF/photo pages are left alone.
@@ -748,7 +761,7 @@ final class NotebookDocument: ObservableObject {
     /// undo step. Ink not yet in memory is loaded first, so no page is
     /// left with old-coordinate strokes on new-size paper.
     func setPageSize(_ size: CGSize, forPage pageID: UUID) {
-        guard let index = index(of: pageID), size.width >= 1, size.height >= 1 else { return }
+        guard !isReadOnly, let index = index(of: pageID), size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1 else { return }
         let page = manifest.pages[index]
         guard !page.isBoard, page.template != nil || page.notebookPaper != nil else { return }
         let target = page.notebookPaper == nil ? size
@@ -758,6 +771,9 @@ final class NotebookDocument: ObservableObject {
             Task { [weak self] in
                 guard let self else { return }
                 _ = await self.ink(pageID)
+                guard !self.isReadOnly, let current = self.index(of: pageID),
+                      self.manifest.pages[current].size == page.size,
+                      self.manifest.pages[current].paperID == page.paperID else { return }
                 self.applyPageSize(target, forPage: pageID)
             }
             return

@@ -3364,6 +3364,7 @@ fileprivate struct EditorContent: View {
         if session.openBoard == nil {
             Button { session.canvas?.fit(.width) } label: { Label("Fit Width", systemImage: "arrow.left.and.right") }
             Button { session.canvas?.fit(.page) } label: { Label("Fit Page", systemImage: "arrow.up.and.down") }
+            Button { session.canvas?.fitAllContent() } label: { Label("适合全部内容", systemImage: "arrow.up.left.and.arrow.down.right") }
         }
         if !document.isReadOnly {
             Button { session.setZoomWindow(!session.isZoomWindowOpen) } label: {

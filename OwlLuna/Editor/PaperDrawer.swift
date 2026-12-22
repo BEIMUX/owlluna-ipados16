@@ -203,9 +203,10 @@ struct PaperDrawer: View {
                 } label: {
                     Text("方向").foregroundStyle(Color.ink)
                 }
+                .disabled(keepsOwnColours)
                 Text(mode.isAdding ? "选模板或自备纸张后按上面的大小和方向新增一页。"
-                     : keepsOwnColours ? "大小和方向立即生效；自备纸张保持原比例，只按所选宽度缩放，不拉伸。"
-                     : "模板、颜色、大小和方向都立即作用于当前页，可撤销。")
+                     : keepsOwnColours ? "自备纸张保持原方向和比例，仅按所选宽度缩放。"
+                     : "修改大小会等比缩放内容。切换方向只交换当前页宽高，笔迹和对象保持原位。纸外内容可用「适合全部内容」查看。")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -693,21 +694,28 @@ struct PaperDrawer: View {
     }
 
     private var orientationBinding: Binding<Bool> {
-        Binding(get: { landscape }, set: { landscape = $0; applySize() })
+        Binding(get: { landscape }, set: { desired in
+            guard !keepsOwnColours, !isBoard else { return }
+            if case .change(let id) = mode {
+                guard let page = changing, page.template != nil, !document.isReadOnly,
+                      page.size.width != page.size.height else { return }
+                document.orientTemplate(landscape: desired, forPage: id)
+            }
+            landscape = desired
+            customWidth = sizeUnit.text(points: previewSize.width)
+            customHeight = sizeUnit.text(points: previewSize.height)
+        })
     }
 
-    /// Changing the current page's size or orientation takes effect at once, like its template.
+    /// Only an explicit preset size change scales content.
     private func applySize() {
         defer {
             customWidth = sizeUnit.text(points: previewSize.width)
             customHeight = sizeUnit.text(points: previewSize.height)
         }
-        guard case .change(let pageID) = mode, !isBoard, let changing else { return }
+        guard case .change(let pageID) = mode, !isBoard, changing != nil else { return }
         if let pageSize {
             document.setPageSize(pageSize.points(landscape: landscape), forPage: pageID)
-        } else if changing.template != nil, landscape != (changing.size.width > changing.size.height) {
-            // A custom size turned on its side.
-            document.setPageSize(CGSize(width: changing.size.height, height: changing.size.width), forPage: pageID)
         }
     }
 

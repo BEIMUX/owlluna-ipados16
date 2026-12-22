@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Runs Foundation-only tests on Linux or macOS. No files in the source tree are rewritten.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+run_suite() {
+    local suite=$1
+    shift
+    local input sources=()
+    for input in "$@" "Verification/${suite}Tests.swift"; do
+        local copy="$scratch/$(basename "$input")"
+        # Swift Foundation exposes CGRect, CGPoint, etc. on Linux.
+        sed 's/^import CoreGraphics$/import Foundation/' "$input" > "$copy"
+        sources+=("$copy")
+    done
+    swiftc "${sources[@]}" -o "$scratch/$suite"
+    (cd "$scratch" && "./$suite")
+}
+run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
+run_suite OwlVideoModels OwlLuna/Editor/OwlVideoModels.swift
+run_suite OwlYouTubeEmbed OwlLuna/Editor/OwlVideoModels.swift OwlLuna/Editor/OwlYouTubeEmbed.swift
+"$scratch/OwlYouTubeEmbed" --write-html "$scratch/youtube.html"
+node Verification/OwlYouTubeIFrameTests.cjs "$scratch/youtube.html"
+for test in OwlBilibiliPlayer OwlHTMLPlayer OwlVideoTimePrecision OwlYouTubeRoutes; do
+    node "Verification/${test}Tests.cjs"
+done
+run_suite OwlPageSelection OwlLuna/Editor/PageSelection.swift
+run_suite OwlJEngineering OwlLuna/Services/{OwlMediaAdapter,OwlCommandRouter,OwlDocumentStore,OwlUndoPolicy,OwlGestureArbiter,OwlOperationLog,OwlPerformance}.swift
+run_suite OwlVideoGesture OwlLuna/Editor/OwlVideoGestureRules.swift
+run_suite OwlLayerLogic OwlLuna/Editor/OwlLayerLogic.swift
+run_suite OwlTrayPlacement OwlLuna/Editor/OwlTrayPlacement.swift
+run_suite OwlWorkspace OwlLuna/Canvas/PageStackLayout.swift
+run_suite OwlViewHistory OwlLuna/Editor/EditorPlace.swift
+run_suite OwlTextAndPhotoGeometry OwlLuna/Editor/TextPlacement.swift OwlLuna/Editor/PhotoRun.swift
+run_suite OwlPenPreferences "$(find OwlLuna -name OwlPenPreferences.swift -print -quit)"
+# Exclude only the PageItem adaptor. This suite tests cell geometry and numbers.
+mkdir "$scratch/input"
+sed '/^extension PageItem/,$d' OwlLuna/Models/OwlTableE.swift > "$scratch/input/TableGeometry.swift"
+run_suite OwlTable OwlLuna/Models/OwlTable.swift "$scratch/input/TableGeometry.swift"
+python3 Verification/check_interaction.py
+python3 Verification/check_document_reader.py --model

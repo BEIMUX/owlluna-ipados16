@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const src = readFileSync(process.argv[2], 'utf8');
 const script = src.match(/<script>([\s\S]*?)<\/script>/)[1];
 const config = JSON.parse(script.match(/const config = (.+);/)[1]);
-let options, cue;
-const api = {cuePlaylist: x => { cue = {...x}; }, loadPlaylist: x => { cue = {...x}; }, playVideo: () => {}};
+let options, cue, plays = 0;
+const api = {cuePlaylist: x => { cue = {...x}; }, loadPlaylist: x => { cue = {...x}; }, playVideo: () => { plays++; }};
 const context = {window:{}, YT:{Player:function(id, params) {
   assert.equal(id, 'owl-player'); options = params; return api;
 }}};
@@ -24,7 +24,21 @@ assert.equal(address.searchParams.get('enablejsapi'), '1');
 assert.equal(address.searchParams.get('playsinline'), '1');
 options.events.onReady({target:api});
 assert.equal(context.window.owlYT.ready, true);
-assert.deepEqual(cue, {listType:'playlist',list:config.playlistID,index:config.index,startSeconds:config.start});
+assert.equal(cue, undefined, 'a specific watch ID must not be replaced by the playlist default');
+assert.equal(plays, Number(config.autoplay));
+for (const autoplay of [true, false]) {
+  let indexedEvents, method, payload;
+  const indexed = {window:{}, YT:{Player:function(id, options) { indexedEvents = options.events; }}};
+  vm.runInNewContext(script.replace(/const config = (.+);/, 'const config = ' +
+      JSON.stringify({...config, byIndex:true, autoplay}) + ';'), indexed);
+  indexed.window.onYouTubeIframeAPIReady();
+  indexedEvents.onReady({target:{
+    loadPlaylist(v) { method = 'load'; payload = {...v}; },
+    cuePlaylist(v) { method = 'cue'; payload = {...v}; }
+  }});
+  assert.equal(method, autoplay ? 'load' : 'cue');
+  assert.deepEqual(payload, {listType:'playlist',list:config.playlistID,index:config.index,startSeconds:config.start});
+}
 options.events.onAutoplayBlocked();
 assert.equal(context.window.owlYT.userGestureRequired, true);
 options.events.onStateChange({data:1});

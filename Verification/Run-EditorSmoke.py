@@ -53,11 +53,12 @@ if device is not None:
         print("SIM_EDITOR_SMOKE=BLOCKED (simulator run timed out; no touch pass)", flush=True)
     else:
         print(output[-180000:], flush=True)
-        ran_and_passed = re.search(r"testDockedEditorKeepsNormalTapTargets.*\bpassed\b", output)
+        required = ("testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll")
+        ran_and_passed = all(re.search(name + r".*\bpassed\b", output) for name in required)
         if job.returncode == 0 and ran_and_passed:
             print("SIM_EDITOR_SMOKE=PASS", flush=True)
         elif job.returncode == 0:
-            print("SIM_EDITOR_SMOKE=BLOCKED (no passing editor test case in the output)", flush=True)
+            print("SIM_EDITOR_SMOKE=BLOCKED (missing required passing editor test case in the output)", flush=True)
         elif "produced no further output" in output and not re.search(r"XCTAssert.*failed|Assertion Failure|Test Case .* failed", output):
             print("SIM_EDITOR_SMOKE=BLOCKED (simulator compiler stopped before UI tests; no touch pass)", flush=True)
         elif "Failed to get background assertion" in output and not os.environ.get("OWL_SMOKE_RETRIED"):

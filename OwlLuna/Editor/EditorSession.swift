@@ -11,6 +11,7 @@ protocol EditorCanvasControlling: AnyObject {
     /// Takes the keys back when something over a sheet has let them go.
     func reclaimKeys()
     func setDrawingPolicy(_ policy: PKCanvasViewDrawingPolicy)
+    func fitAllContent()
     func fit(_ fit: PageFit)
     func setPresenting(_ presenting: Bool)
     func present(page index: Int)
@@ -44,6 +45,8 @@ protocol EditorCanvasControlling: AnyObject {
     func duplicateInkSelection()
     func duplicateLassoInPlace()
     func nudgeLasso(dx: CGFloat, dy: CGFloat)
+    var displayPixelInPage: CGFloat { get }
+    func selectPageContents(pageID: UUID, invert: Bool, previous: Set<UUID>)
     func rotateLasso(radians: CGFloat)
     func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>)
     /// Gives the caught ink a colour, as one undo step. Each stroke stays as faint as it was.
@@ -179,6 +182,8 @@ final class EditorSession: ObservableObject {
     @Published var inkSelectionCount = 0
     @Published var lassoObjectCount = 0
     // The same count can refer to completely different objects on the next loop.
+    var owlInkPageIDs = Set<UUID>()
+    var owlSelectionPages: Set<UUID> { owlInkPageIDs.union(owlLassoObjects.keys) }
     @Published var owlLassoObjects: [UUID: Set<UUID>] = [:]
     var owlHasLasso: Bool { !owlLassoObjects.isEmpty || inkSelectionCount > 0 }
     /// Objects picked together by the Edit Menu (select all / type filter / a group), on one page.
@@ -620,11 +625,27 @@ final class EditorSession: ObservableObject {
     @discardableResult
     func setSelectedLayer(_ layerID: UUID) -> Int {
         guard !document.isReadOnly else { return 0 }
-        let objects = owlTargets()
-        guard owlLassoObjects.isEmpty || objects != nil else { return 0 }
-        var moved = canvas?.moveInkSelectionToLayer(layerID) ?? 0
+        let objects = owlTransferTargets()
+        guard (owlLassoObjects.isEmpty && owlMultiIDs.isEmpty && selection == nil) || objects != nil else {
+            owlNotice("选区跨页或包含受保护内容，请分页面操作")
+            return 0
+        }
         if let (pageID, targets) = objects {
-            let ids = Set(targets.filter { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }.map(\.id))
+            guard let index = document.index(of: pageID), !targets.contains(where: { $0.owlLocked }),
+                  OwlLayers.layers(forPage: document.pages[index], notebook: document.id)
+                    .contains(where: { $0.id == layerID && $0.visible && !$0.locked }) else {
+                owlNotice("选区已锁定或目标图层不可写，未移动")
+                return 0
+            }
+        }
+        let expected = inkSelectionCount
+        guard expected > 0 || objects != nil else { owlNotice("请先选择对象或笔迹"); return 0 }
+        document.undoManager.beginUndoGrouping()
+        defer { document.undoManager.endUndoGrouping() }
+        var moved = expected > 0 ? (canvas?.moveInkSelectionToLayer(layerID) ?? 0) : 0
+        guard moved == expected else { owlNotice("笔迹选区已变化或图层不可写，未移动"); return 0 }
+        if let (pageID, targets) = objects {
+            let ids = Set(targets.map(\.id))
             if !ids.isEmpty {
                 document.updateItems(onPage: pageID, actionName: String(localized: "移到图层")) { items in
                     for index in items.indices where ids.contains(items[index].id) {
@@ -941,6 +962,7 @@ final class EditorSession: ObservableObject {
 
     @discardableResult
     func addVideoMark(picture: UIImage?, link: PageLink, pageID: UUID,
+                      drop: CGPoint? = nil, inViewport: Bool = false,
                       actionName: String = "添加视频时间点") async throws -> Bool {
         guard !document.isReadOnly, document.index(of: pageID) != nil else { return false }
         var savedImage: (file: String, size: CGSize)?
@@ -962,7 +984,7 @@ final class EditorSession: ObservableObject {
         }
         let chipSize = PageLinkArt.compactSize(for: link.label, recording: link.owlRecordingLink)
         let blockWidth = max(chipSize.width, image?.size.width ?? 0)
-        let blockHeight = chipSize.height + (image.map { 2 + $0.size.height } ?? 0)
+        let blockHeight = max(chipSize.height, image?.size.height ?? 0)
         let margin: CGFloat = 44, gap: CGFloat = 18
         // Append after the last thing on THIS page, whatever it was:
         // handwriting, something she added, or the previous screenshot.
@@ -1001,6 +1023,15 @@ final class EditorSession: ObservableObject {
                 y = max(margin, sheet.height - margin - blockHeight)
             }
         }
+        if let drop {
+            x = drop.x
+            y = drop.y
+        } else if inViewport, let visible = canvas?.visibleRect(ofPage: index) {
+            x = visible.midX - blockWidth / 2
+            y = visible.midY - blockHeight / 2
+        }
+        x = min(max(0, x), max(0, sheet.width - blockWidth))
+        y = min(max(0, y), max(0, sheet.height - blockHeight))
         var chip = PageItem(content: .link(link),
                             center: CGPoint(x: x + chipSize.width / 2, y: y + chipSize.height / 2),
                             size: chipSize)
@@ -1009,11 +1040,14 @@ final class EditorSession: ObservableObject {
         if let image {
             var shot = PageItem(content: .image(file: image.file),
                                 center: CGPoint(x: x + image.size.width / 2,
-                                                y: y + chipSize.height + 2 + image.size.height / 2),
+                                                y: y + image.size.height / 2),
                                 size: image.size)
             shot.source = OwlVideoItemPairs.markSource
             chip.owlVideoShotID = shot.id
-            placed = [chip, shot]
+            chip.size.height = max(44, chip.size.height)
+            chip.center = OwlVideoItemPairs.labelCenter(shot: shot, label: chip.size)
+            // Last item draws above the screenshot and receives the tap.
+            placed = [shot, chip]
         } else {
             placed = [chip]
         }

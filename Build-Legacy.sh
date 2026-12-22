@@ -6,7 +6,14 @@ set -x
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 xcodebuild -version
+# The distributed source snapshot stores fonts and artwork in this archive.
+# Preserve any newer artwork already present in the working tree.
+/usr/bin/unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
 bash Verification/Verify-PenCollections.sh
+swiftc OwlLuna/Canvas/FineInkSample.swift Verification/FineInkSampleTests.swift -o "$scratch/fine-tests"
+"$scratch/fine-tests"
+swiftc OwlLuna/Editor/OwlVideoModels.swift Verification/OwlVideoModelsTests.swift -o "$scratch/video-tests"
+(cd "$scratch" && ./video-tests)
 swiftc OwlLuna/Editor/OwlTrayPlacement.swift Verification/OwlTrayPlacementTests.swift \
   -o "$scratch/owl-tray-placement-tests"
 "$scratch/owl-tray-placement-tests"
@@ -38,14 +45,13 @@ xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
     -resultBundlePath "$scratch/LegacyBuild.xcresult" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_VERSION=5.0 build 2>&1 | tee "$PWD/legacy-build.log"
-build_status=${PIPESTATUS[0]}
+    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_VERSION=5.0 build 2>&1
+build_status=$?
 set -e
 {
   echo "=== error summary (xcodebuild exit $build_status) ==="
   grep -E "error:|fatal error|Stack dump|While emitting|While compiling|Command .* failed|report_at_maximum" "$PWD/legacy-build.log" | head -80 || true
-} >> "$PWD/legacy-build.log"
-tail -90 "$PWD/legacy-build.log"
+}
 test "$build_status" -eq 0
 app="$scratch/build/Build/Products/Release-iphoneos/OwlLuna.app"
 p="$app/Info.plist"
@@ -56,7 +62,7 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto "$app" "$scratch/package/Payload/OwlLuna.app"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
-python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 19
+python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 20
 if [[ "${CI:-false}" == true || "${OWL_RUN_EDITOR_SMOKE:-0}" == 1 ]]; then
-    python3 -u Verification/Run-EditorSmoke.py 2>&1 | tee -a "$PWD/legacy-build.log"
+    python3 -u Verification/Run-EditorSmoke.py 2>&1
 fi

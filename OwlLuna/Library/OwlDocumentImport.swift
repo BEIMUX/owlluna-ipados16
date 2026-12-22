@@ -86,7 +86,11 @@ enum OwlDocumentImport {
             }
             return Rendered(pdf: pdf, titles: ["原件与笔记"], notes: "旧版文档仅附原件，未转换正文。")
         }
-        let parts = try await Task.detached(priority: .userInitiated) { try read(url, kind: kind) }.value
+        let reading = Task.detached(priority: .userInitiated) { try read(url, kind: kind) }
+        let parts = try await withTaskCancellationHandler {
+            try await reading.value
+        } onCancel: { reading.cancel() }
+        try Task.checkCancellation()
         progress?(0.12)
         guard let asset = Bundle.main.url(forResource: "OwlDocumentReader", withExtension: "html") else {
             throw OwlDocumentError("未找到内置的文档排版器")

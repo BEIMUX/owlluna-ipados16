@@ -40,7 +40,7 @@ jobs:
       - name: Extract binary assets from source zip
         run: |
           set -euo pipefail
-          unzip -o owlluna-video16-cn-source.zip '*.png' '*.ttf'
+          unzip -n owlluna-video16-cn-source.zip '*.png' '*.ttf'
           png_count="$(find OwlLuna/Assets.xcassets -name '*.png' | wc -l | tr -d ' ')"
           ttf_count="$(find OwlLuna/Resources/Fonts -name '*.ttf' | wc -l | tr -d ' ')"
           echo "Extracted $png_count PNGs, $ttf_count TTFs"
