@@ -48,6 +48,23 @@ extension EditorPlace: Codable {
 extension EditorPlace.Board: Codable {}
 
 extension EditorPlace {
+    /// Jump to the current object location, including off-paper notes.
+    /// A whiteboard has its own zoom, distinct from the stack of pages.
+    func focusingVideoNote(page: UUID, center: CGPoint, board: Bool) -> Self? {
+        guard center.x.isFinite, center.y.isFinite else { return nil }
+        var result = self
+        result.pageID = page
+        result.point = center
+        result.share = CGPoint(x: 0.5, y: 0.5)
+        result.isAtPageTop = false
+        result.isBoardOpen = board
+        if !isBoardOpen { result.stackZoom = zoom }
+        result.zoom = board ? (boards[page]?.zoom ?? result.stackZoom) : result.stackZoom
+        guard result.zoom.isFinite, result.zoom > 0 else { return nil }
+        if board { result.boards[page] = Board(middle: center, zoom: result.zoom) }
+        return result
+    }
+
     /// Two places a reader would call the same view: same page, near enough the same point and zoom.
     /// View history and bookmarks use it so settling twice doesn't stack duplicates.
     func isSameView(as other: EditorPlace) -> Bool {

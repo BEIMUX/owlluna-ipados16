@@ -265,6 +265,74 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testVideoPanelCopiesAndSingleAnchorUndo() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        let layer = OwlLayer(name: "练习")
+        var first = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 500, height: 600))
+        var next = NotebookPage(background: .template(.blank), paperColor: .white, size: first.size)
+        first.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue([layer]))
+        next.extra["owlPageLayers"] = first.extra["owlPageLayers"]
+        let source = try OwlVideoSource.fromLink("https://youtu.be/BBBBBBBBBBB")
+        let mark = OwlVideoBookmark(sourceID: source.id, milliseconds: 201800, pageID: first.id)
+        var shot = PageItem(content: .image(file: "lesson.png"), center: CGPoint(x: 180, y: 170),
+                            size: CGSize(width: 240, height: 160))
+        shot.source = OwlVideoItemPairs.markSource
+        var chip = PageItem(content: .link(.owlVideo(mark.id, label: mark.chipLabel)),
+                            center: CGPoint(x: 130, y: 118), size: CGSize(width: 96, height: 44))
+        chip.source = OwlVideoItemPairs.markSource
+        chip.owlVideoShotID = shot.id
+        first.items = [shot, chip]
+        let copies = NotebookDocument.layerCopies(of: first.items, layerID: layer.id)
+        let copy = try XCTUnwrap(copies.last)
+        var note = PageItem(content: .text(TextBox(string: "和弦")), center: CGPoint(x: 140, y: 350),
+                            size: CGSize(width: 120, height: 40))
+        let a: JSONValue = .object(["source": .string(source.id.uuidString), "ms": .number(1000)])
+        let b: JSONValue = .object(["source": .string(source.id.uuidString), "ms": .number(2000)])
+        note.raw["owlTimeAnchors"] = .array([a, b])
+        next.items = copies + [note]
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        var manifest = NotebookManifest(id: package.id, title: "练习", defaults: defaults, pages: [first, next])
+        let library = OwlVideoLibrary(sources: [source], bookmarks: [mark])
+        manifest.extra[NotebookManifest.owlVideoKey] = try JSONValue.parse(JSONEncoder().encode(library))
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let controller = OwlNotebookVideo()
+        let panel = controller.panelIndex(document: document)
+        XCTAssertEqual(panel.rows.count, 4)
+        let row = try XCTUnwrap(panel.rows.first { $0.id.item == copy.id })
+        let bound = try XCTUnwrap(panel.rows.first { $0.id.item == note.id && $0.id.anchorSlot == 0 })
+        XCTAssertEqual(row.id.page, next.id)
+        XCTAssertEqual(row.chip?.id, mark.id)
+        let undo = document.undoManager
+        undo.groupsByEvent = false
+        defer { OwlUserReadOnly.set(false, for: package.id) }
+        OwlUserReadOnly.set(true, for: package.id)
+        XCTAssertFalse(controller.removeTime(row, document: document))
+        OwlUserReadOnly.set(false, for: package.id)
+        undo.beginUndoGrouping()
+        XCTAssertTrue(controller.removeTime(row, document: document))
+        undo.endUndoGrouping()
+        XCTAssertFalse(controller.removeTime(row, document: document))
+        XCTAssertEqual(document.pages[0].items.map(\.id), [shot.id, chip.id])
+        XCTAssertEqual(document.pages[1].items.map(\.id), [copies[0].id, note.id])
+        XCTAssertEqual(document.manifest.owlVideoLibrary?.bookmarks, [mark])
+        undo.undo()
+        XCTAssertEqual(controller.panelIndex(document: document).rows, panel.rows)
+        undo.redo()
+        XCTAssertEqual(controller.panelIndex(document: document).rows.count, 3)
+        undo.beginUndoGrouping()
+        XCTAssertTrue(controller.removeTime(bound, document: document))
+        undo.endUndoGrouping()
+        XCTAssertFalse(controller.removeTime(bound, document: document))
+        let retained = try XCTUnwrap(document.pages[1].items.last)
+        XCTAssertEqual(retained.id, note.id)
+        XCTAssertEqual(retained.raw["owlTimeAnchors"], .array([b]))
+        undo.undo()
+        undo.undo()
+        XCTAssertEqual(controller.panelIndex(document: document).rows, panel.rows)
+    }
+
+    @MainActor
     func testManualPlaylistLessonSurvivesExport() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())

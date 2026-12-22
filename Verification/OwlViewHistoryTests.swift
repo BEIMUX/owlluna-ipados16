@@ -28,6 +28,23 @@ struct OwlViewHistoryTests {
         precondition(!history.canForward && history.places.count == 3)
         precondition(history.current?.point.x == 500)
 
+        var original = place(pageA, 300, zoom: 2)
+        original.isAtPageTop = true
+        original.boards[pageB] = EditorPlace.Board(middle: .zero, zoom: 4.5)
+        let offPaper = CGPoint(x: -140, y: 720)
+        let focused = original.focusingVideoNote(page: pageB, center: offPaper, board: true)!
+        precondition(focused.pageID == pageB && focused.point == offPaper && focused.isBoardOpen)
+        precondition(focused.stackZoom == 2 && focused.zoom == 4.5 && !focused.isAtPageTop)
+        precondition(focused.boards[pageB]?.middle == offPaper && original.boards[pageB]?.middle == .zero)
+        let backToPaper = focused.focusingVideoNote(page: pageA, center: .zero, board: false)!
+        precondition(!backToPaper.isBoardOpen && backToPaper.zoom == 2)
+        precondition(backToPaper.share == CGPoint(x: 0.5, y: 0.5))
+        precondition(original.focusingVideoNote(page: pageB, center: CGPoint(x: CGFloat.nan, y: 0), board: true) == nil)
+        var jumps = OwlViewHistory()
+        jumps.record(original)
+        jumps.record(focused)
+        precondition(jumps.back() == original && jumps.forward() == focused)
+
         // Bookmarks persist page, point and zoom.
         let bookmark = OwlViewBookmark(name: "重点", place: place(pageB, 42, zoom: 1.5))
         let notebook = UUID()

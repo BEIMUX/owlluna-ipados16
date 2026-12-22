@@ -54,6 +54,7 @@ run_suite OwlViewHistory OwlLuna/Editor/EditorPlace.swift
 run_suite OwlTextAndPhotoGeometry OwlLuna/Editor/TextPlacement.swift OwlLuna/Editor/PhotoRun.swift
 bash Verification/Verify-PenCollections.sh
 python3 Verification/Verify-VideoExport.py
+python3 Verification/Verify-VideoPanel.py
 python3 Verification/Verify-HTMLBudget.py
 python3 Verification/Verify-Recording.py
 python3 Verification/Verify-BookmarkPlayback.py

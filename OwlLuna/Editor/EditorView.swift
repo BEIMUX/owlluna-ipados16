@@ -1568,7 +1568,7 @@ fileprivate struct EditorContent: View {
             Text("视频")
         } content: {
                 OwlNotebookVideoList(
-                    library: owlVideos.libraryForPanel(document: document),
+                    panel: owlVideos.panelIndex(document: document),
                     canEdit: !document.isReadOnly,
                     currentSourceID: owlVideos.sourceID,
                     anchored: true,
@@ -1576,9 +1576,17 @@ fileprivate struct EditorContent: View {
                         showingOwlVideos = false
                         owlVideos.open(source, document: document)
                     },
-                    onFollow: { id in
+                    onFollow: { row in
                         showingOwlVideos = false
-                        owlVideos.follow(id, document: document)
+                        if let chip = row.chip {
+                            owlVideos.follow(chip.id, document: document)
+                        } else {
+                            owlVideos.playAnchor(row.moment, document: document)
+                        }
+                    },
+                    onLocate: { row in
+                        showingOwlVideos = false
+                        owlVideos.locateTime(row, session: session)
                     },
                     onImport: { owlVideoInput = .file; showingOwlVideos = false },
                     onLink: { owlVideoInput = .link; showingOwlVideos = false },
@@ -1586,7 +1594,11 @@ fileprivate struct EditorContent: View {
                     onToggleFavorite: { owlVideos.toggleFavorite($0, document: document) },
                     onRename: { owlVideos.rename($0, to: $1, document: document) },
                     onDeleteSource: { owlVideos.deleteSource($0, document: document) },
-                    onDeleteBookmark: { owlVideos.deleteBookmark($0, document: document) },
+                    onRemoveTime: { row in
+                        let removed = owlVideos.removeTime(row, document: document)
+                        if removed { session.canvas?.refreshItemViews() }
+                        return removed
+                    },
                     onUpdateWebCard: { source, title, note, manual in
                         owlVideos.updateWebCard(source, title: title, note: note,
                                                 manualText: manual, document: document)

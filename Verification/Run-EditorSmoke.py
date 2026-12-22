@@ -92,6 +92,8 @@ if device is not None:
                     "testHeaderReservesBothControlGroups",
                     "testMediaScopeAndSharedPayload",
                     "testVisibleVideoTimesInExport",
+                    "testManualPlaylistLessonSurvivesExport",
+                    "testVideoPanelCopiesAndSingleAnchorUndo",
                     "testMixedReplacementUndoAndRedo",
                     "testInterruptedRecordingRetainsPartsWhenMergeFails",
                     "testExpandedPaperExportAndSparseRefresh",

@@ -499,6 +499,11 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     func deleteSource(_ source: OwlVideoSource, document: NotebookDocument) {
+        let panel = panelIndex(document: document)
+        guard !document.isReadOnly, !document.isSetAside, panel.canRemoveSource(source) else {
+            issue = "该视频有关联内容受保护，或页面已变化。未删除视频。"
+            return
+        }
         guard change(document, { library in
             library.sources.removeAll { $0.id == source.id }
             library.bookmarks.removeAll { $0.sourceID == source.id }
@@ -512,42 +517,57 @@ final class OwlNotebookVideo: ObservableObject {
             forKey: Self.resumeKey(sourceID: source.id, episode: wasEpisode))
     }
 
-    func deleteBookmark(_ id: UUID, document: NotebookDocument) {
-        guard !document.isReadOnly, let references = Self.chipReferences(in: document) else {
-            issue = "部分页面无法读取，未删除视频时间点。"
-            return
-        }
-        // A library deletion removes the timestamp(s), not the images. The
-        // nested library record is retained to make the page undo seek again.
-        var items: [UUID: [PageItem]] = [:]
-        for page in document.pages where references[id]?.contains(page.id) == true {
-            items[page.id] = page.items.filter { $0.link?.owlVideoID != id }
-        }
-        if !items.isEmpty { _ = document.updateLasso(ink: [:], items: items, actionName: "删除视频时间点") }
-    }
-
-    /// Opening a panel must not erase a bookmark the user can still restore
-    /// with Undo. Hide unreferenced entries in the panel only. Do not guess
-    /// when the document has unknown page or item data.
-    func libraryForPanel(document: NotebookDocument) -> OwlVideoLibrary {
-        guard var library = document.manifest.owlVideoLibrary else { return OwlVideoLibrary() }
-        guard !library.bookmarks.isEmpty, let references = Self.chipReferences(in: document) else { return library }
-        library.bookmarks.removeAll { references[$0.id] == nil }
-        return library
-    }
-
-    private static func chipReferences(in document: NotebookDocument) -> [UUID: Set<UUID>]? {
-        guard document.manifest.opaquePages.isEmpty else { return nil }
-        var result: [UUID: Set<UUID>] = [:]
-        for page in document.pages {
-            let rawCount = page.extra["items"]?.arrayValue?.count ?? 0
+    func panelIndex(document: NotebookDocument) -> OwlVideoPanelIndex {
+        let library = document.manifest.owlVideoLibrary
+        var panel = OwlVideoPanelIndex(library: library ?? OwlVideoLibrary(),
+            complete: library != nil && document.manifest.opaquePages.isEmpty)
+        for (offset, page) in document.pages.enumerated() {
             let items = page.items
-            guard items.count == rawCount else { return nil }
-            for item in items {
-                if let id = item.link?.owlVideoID { result[id, default: []].insert(page.id) }
+            let count = page.extra["items"].map { $0.arrayValue?.count ?? -1 } ?? 0
+            panel.append(page: page.id, number: offset + 1, items: items, rawCount: count) {
+                PageItem.owlPageEditIDs(items, layers: OwlLayers.layers(forPage: page, notebook: document.id))
             }
         }
-        return result
+        return panel
+    }
+
+    /// A copied label can still use the same immutable playback record.
+    /// Removing just the placement keeps the other copies and restores
+    /// playback immediately on undo. Never remove the underlying picture.
+    @discardableResult
+    func removeTime(_ row: OwlVideoPanelIndex.Row, document: NotebookDocument) -> Bool {
+        guard !document.isReadOnly, !document.isSetAside,
+              let offset = document.index(of: row.id.page) else { return false }
+        let page = document.pages[offset], items = page.items
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let panel = panelIndex(document: document)
+        guard let updated = panel.removing(row, from: page.id, items: items,
+                                          editable: PageItem.owlPageEditIDs(items, layers: layers))
+        else { return false }
+        let name = row.chip == nil ? "解除一个视频时间关联" : "移除一张时间卡"
+        return document.updateLasso(ink: [:], items: [page.id: updated], actionName: name)
+    }
+
+    func locateTime(_ row: OwlVideoPanelIndex.Row, session: EditorSession) {
+        let document = session.document
+        guard let offset = document.index(of: row.id.page),
+              let library = document.manifest.owlVideoLibrary else {
+            session.owlNotice("没有找到原页面")
+            return
+        }
+        let page = document.pages[offset], items = page.items
+        let lookup = OwlVideoPanelIndex(library: library, complete: true)
+        guard let index = lookup.current(row, in: items) else {
+            session.owlNotice("时间点已变化，请重新打开视频列表")
+            return
+        }
+        let item = items[index]
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        guard !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else {
+            session.owlNotice("时间点在隐藏图层中，请先显示该图层")
+            return
+        }
+        session.showVideoNote(on: page, at: item.center)
     }
 
     // MARK: Adding videos
@@ -984,25 +1004,27 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     nonisolated static func anchors(of item: PageItem) -> [TimeAnchor] {
-        (item.raw["owlTimeAnchors"]?.arrayValue ?? []).compactMap { value in
-            guard let object = value.objectValue,
-                  let source = object["source"]?.stringValue
-                      .flatMap(UUID.init(uuidString:)),
-                  let ms = object["ms"]?.doubleValue, ms.isFinite, (0...315_360_000_000).contains(ms) else { return nil }
-            var part: Int?
-            if let field = object["episode"] {
-                guard let value = field.doubleValue, (1...10_000).contains(value),
-                      let number = Int(exactly: value) else { return nil }
-                part = number
-            }
-            guard let milliseconds = Int64(exactly: ms) else { return nil }
-            let videoID = object["videoID"]?.stringValue
-            if object["videoID"] != nil {
-                guard let videoID, OwlVideoSource.readableStoredYouTubeID(videoID) else { return nil }
-            }
-            return TimeAnchor(sourceID: source, episode: part, milliseconds: milliseconds,
-                origin: object["origin"]?.stringValue ?? "auto", videoID: videoID)
+        (item.raw["owlTimeAnchors"]?.arrayValue ?? []).compactMap { anchor(from: $0) }
+    }
+
+    nonisolated static func anchor(from value: JSONValue) -> TimeAnchor? {
+        guard let object = value.objectValue,
+              let source = object["source"]?.stringValue
+                  .flatMap(UUID.init(uuidString:)),
+              let ms = object["ms"]?.doubleValue, ms.isFinite, (0...315_360_000_000).contains(ms) else { return nil }
+        var part: Int?
+        if let field = object["episode"] {
+            guard let value = field.doubleValue, (1...10_000).contains(value),
+                  let number = Int(exactly: value) else { return nil }
+            part = number
         }
+        guard let milliseconds = Int64(exactly: ms) else { return nil }
+        let videoID = object["videoID"]?.stringValue
+        if object["videoID"] != nil {
+            guard let videoID, OwlVideoSource.readableStoredYouTubeID(videoID) else { return nil }
+        }
+        return TimeAnchor(sourceID: source, episode: part, milliseconds: milliseconds,
+            origin: object["origin"]?.stringValue ?? "auto", videoID: videoID)
     }
 
     func anchorLabel(_ anchor: TimeAnchor, document: NotebookDocument) -> String {
@@ -1139,28 +1161,143 @@ struct OwlPickedMovie: Transferable {
     }
 }
 
+/// A timestamp describes playback. Its placements are independent objects,
+/// including when a page or layer was duplicated in an older version.
+struct OwlVideoPanelIndex {
+    struct Row: Identifiable, Equatable {
+        struct ID: Hashable {
+            let page: UUID
+            let item: UUID
+            // Original JSON offset. A malformed neighbour must not shift it.
+            let anchorSlot: Int?
+        }
+        let id: ID
+        let pageNumber: Int
+        let numberOnPage: Int
+        let moment: OwlNotebookVideo.TimeAnchor
+        let chip: OwlVideoBookmark?
+        let anchors: [JSONValue]?
+        let protected: Bool
+
+        var label: String {
+            chip?.chipLabel ?? OwlVideoTime.preciseLabel(milliseconds: moment.milliseconds)
+        }
+
+        var location: String {
+            let kind = chip == nil ? "对象关联" : "时间卡"
+            return "第\(pageNumber)页 · \(kind) · \(numberOnPage)"
+        }
+    }
+
+    let library: OwlVideoLibrary
+    private let marks: [UUID: OwlVideoBookmark]
+    private(set) var rows: [Row] = []
+    private(set) var complete: Bool
+    private var pages = Set<UUID>()
+
+    init(library: OwlVideoLibrary, complete: Bool) {
+        let grouped = Dictionary(grouping: library.bookmarks, by: \.id)
+        self.library = library
+        marks = grouped.compactMapValues { $0.count == 1 ? $0.first : nil }
+        self.complete = complete && marks.count == library.bookmarks.count
+            && Set(library.sources.map(\.id)).count == library.sources.count
+    }
+
+    mutating func append(page: UUID, number: Int, items: [PageItem], rawCount: Int,
+                         editable: () -> Set<UUID>) {
+        guard pages.insert(page).inserted, items.count == rawCount,
+              Set(items.map(\.id)).count == items.count else {
+            complete = false
+            return
+        }
+        var ordinal = 0
+        var writable: Set<UUID>?
+        for item in items {
+            let chip = item.link?.owlVideoID.flatMap { marks[$0] }
+            let stored = item.raw["owlTimeAnchors"]?.arrayValue
+            guard chip != nil || stored != nil else { continue }
+            if writable == nil { writable = editable() }
+            let blocked = writable?.contains(item.id) != true
+            if let chip {
+                ordinal += 1
+                let point = OwlNotebookVideo.TimeAnchor(sourceID: chip.sourceID, episode: chip.episode,
+                    milliseconds: chip.milliseconds, origin: chip.origin ?? "auto", videoID: chip.videoID)
+                rows.append(Row(id: .init(page: page, item: item.id, anchorSlot: nil),
+                    pageNumber: number, numberOnPage: ordinal, moment: point, chip: chip,
+                    anchors: stored, protected: blocked || stored != nil))
+            }
+            for (slot, raw) in (stored ?? []).enumerated() {
+                guard let point = OwlNotebookVideo.anchor(from: raw) else { continue }
+                ordinal += 1
+                rows.append(Row(id: .init(page: page, item: item.id, anchorSlot: slot),
+                    pageNumber: number, numberOnPage: ordinal, moment: point, chip: nil,
+                    anchors: stored, protected: blocked))
+            }
+        }
+    }
+
+    func canRemoveSource(_ source: OwlVideoSource) -> Bool {
+        complete && library.source(source.id) == source
+            && !rows.contains { $0.moment.sourceID == source.id && $0.protected }
+    }
+
+    /// Re-resolve against the latest page. Never use the mark's creation
+    /// page or a list offset as a deletion target.
+    func current(_ row: Row, in items: [PageItem]) -> Int? {
+        guard let index = items.firstIndex(where: { $0.id == row.id.item }),
+              !items[(index + 1)...].contains(where: { $0.id == row.id.item }) else { return nil }
+        let item = items[index]
+        if let chip = row.chip {
+            guard item.link?.owlVideoID == chip.id, marks[chip.id] == chip else { return nil }
+        } else {
+            guard let slot = row.id.anchorSlot, let values = row.anchors,
+                  values.indices.contains(slot), item.raw["owlTimeAnchors"]?.arrayValue == values,
+                  OwlNotebookVideo.anchor(from: values[slot]) == row.moment else { return nil }
+        }
+        return index
+    }
+
+    func removing(_ row: Row, from page: UUID, items: [PageItem], editable: Set<UUID>) -> [PageItem]? {
+        guard complete, row.id.page == page, !row.protected, editable.contains(row.id.item),
+              let index = current(row, in: items) else { return nil }
+        var result = items
+        if let slot = row.id.anchorSlot, var values = row.anchors {
+            values.remove(at: slot)
+            result[index].raw["owlTimeAnchors"] = values.isEmpty ? nil : .array(values)
+        } else {
+            guard row.chip != nil, result[index].raw["owlTimeAnchors"] == nil else { return nil }
+            result.remove(at: index)
+        }
+        return result
+    }
+}
+
 // MARK: - Video panel (all added videos)
 
 struct OwlNotebookVideoList: View {
-    let library: OwlVideoLibrary
+    let panel: OwlVideoPanelIndex
+    private var library: OwlVideoLibrary { panel.library }
     let canEdit: Bool
     let currentSourceID: UUID?
     var anchored = false
     let onOpen: (OwlVideoSource) -> Void
-    let onFollow: (UUID) -> Void
+    let onFollow: (OwlVideoPanelIndex.Row) -> Void
+    let onLocate: (OwlVideoPanelIndex.Row) -> Void
     let onImport: () -> Void
     let onLink: () -> Void
     let onDone: () -> Void
     let onToggleFavorite: (OwlVideoSource) -> Void
     let onRename: (OwlVideoSource, String) -> Void
     let onDeleteSource: (OwlVideoSource) -> Void
-    let onDeleteBookmark: (UUID) -> Void
+    let onRemoveTime: (OwlVideoPanelIndex.Row) -> Bool
     /// F09 网页卡编辑 (title/note/manual time); nil hides the row.
     var onUpdateWebCard: ((OwlVideoSource, String, String, String) -> Void)?
 
     @State private var renameTarget: OwlVideoSource?
     @State private var renameText = ""
     @State private var deleteTarget: OwlVideoSource?
+    @State private var removeTarget: OwlVideoPanelIndex.Row?
+    @State private var failedRemoval = false
     @State private var webEditTarget: OwlVideoSource?
     @State private var webTitle = ""
     @State private var webNote = ""
@@ -1177,7 +1314,7 @@ struct OwlNotebookVideoList: View {
     }
 
     /// The name of the part the mark is in, not the whole video's title.
-    private func episodeTitle(for mark: OwlVideoBookmark) -> String {
+    private func episodeTitle(for mark: OwlNotebookVideo.TimeAnchor) -> String {
         guard let source = library.sources.first(where: { $0.id == mark.sourceID }) else { return "视频" }
         if let episode = mark.episode {
             if let title = source.episodeTitle(episode), !title.isEmpty { return title }
@@ -1187,9 +1324,59 @@ struct OwlNotebookVideoList: View {
         return source.displayTitle
     }
 
+    private func timeRow(_ row: OwlVideoPanelIndex.Row) -> some View {
+        HStack(spacing: 8) {
+            Button { onFollow(row) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(row.label).monospacedDigit().lineLimit(1)
+                        if row.moment.origin == "manual" {
+                            Text("手工").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Text(episodeTitle(for: row.moment)).lineLimit(1).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 4) {
+                        if row.protected { Image(systemName: "lock.fill").accessibilityLabel("已保护") }
+                        Text(row.location)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("从这个时间播放")
+            Button { onLocate(row) } label: {
+                Image(systemName: "scope").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("在笔记中定位，" + row.location)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canEdit && panel.complete && !row.protected {
+                Button(role: .destructive) { removeTarget = row } label: {
+                    Label(row.chip == nil ? "解除关联" : "移除时间卡", systemImage: "trash")
+                }
+            }
+        }
+        .contextMenu {
+            Button { onFollow(row) } label: { Label("从这里播放", systemImage: "play") }
+            Button { onLocate(row) } label: { Label("在笔记中定位", systemImage: "scope") }
+            if canEdit && panel.complete && !row.protected {
+                Button(role: .destructive) { removeTarget = row } label: {
+                    Label(row.chip == nil ? "解除这一条关联" : "移除这一张时间卡", systemImage: "trash")
+                }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                if !panel.complete {
+                    Text("部分页面或时间点无法辨认，仅列出可读取的记录。已暂停删除。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if canEdit {
                     Section {
                         Button(action: onLink) { Label("添加链接（B 站 / YouTube / 网页课程）", systemImage: "plus.circle") }
@@ -1203,35 +1390,25 @@ struct OwlNotebookVideoList: View {
                     }
                     ForEach(sortedSources) { source in
                         sourceRow(source)
+                            .deleteDisabled(!canEdit || !panel.canRemoveSource(source))
                     }
                     .onDelete { offsets in
-                        for offset in offsets { onDeleteSource(sortedSources[offset]) }
+                        let sources = sortedSources
+                        guard canEdit, offsets.count == 1, let offset = offsets.first,
+                              sources.indices.contains(offset), panel.canRemoveSource(sources[offset]) else { return }
+                        deleteTarget = sources[offset]
                     }
                 }
-                if !library.bookmarks.isEmpty {
+                if !panel.rows.isEmpty {
                     Section("时间点") {
-                        ForEach(library.bookmarks) { mark in
-                            Button { onFollow(mark.id) } label: {
-                                HStack(spacing: 8) {
-                                    Text(mark.chipLabel).monospacedDigit()
-                                    if mark.isManual {
-                                        Text("手工").font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(episodeTitle(for: mark))
-                                        .lineLimit(1).foregroundStyle(.secondary)
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                if canEdit {
-                                    Button(role: .destructive) { onDeleteBookmark(mark.id) } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
-                                }
-                            }
+                        ForEach(panel.rows) { row in
+                            timeRow(row)
+                                .deleteDisabled(!canEdit || !panel.complete || row.protected)
                         }
                         .onDelete { offsets in
-                            for offset in offsets { onDeleteBookmark(library.bookmarks[offset].id) }
+                            guard canEdit, panel.complete, offsets.count == 1, let offset = offsets.first,
+                                  panel.rows.indices.contains(offset), !panel.rows[offset].protected else { return }
+                            removeTarget = panel.rows[offset]
                         }
                     }
                 }
@@ -1281,6 +1458,23 @@ struct OwlNotebookVideoList: View {
             } message: {
                 Text("普通网页没有可靠进度接口，时间按你填的保存；原站入口和笔记一直保留。")
             }
+            .alert("移除这个时间点？", isPresented: Binding(
+                get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } }),
+                presenting: removeTarget) { row in
+                Button("取消", role: .cancel) {}
+                Button(row.chip == nil ? "解除关联" : "移除时间卡", role: .destructive) {
+                    failedRemoval = !onRemoveTime(row)
+                }
+            } message: { row in
+                Text(row.location + " · " + row.label + (row.chip == nil
+                    ? "。仅解除这一条时间关联，保留原对象和其他时间点。"
+                    : "。仅移除这张时间卡，保留截图、视频和其他副本。"))
+            }
+            .alert("未移除时间点", isPresented: $failedRemoval) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("对象已变化或受保护。请重新打开视频面板查看。")
+            }
             .alert("删除这个视频？", isPresented: Binding(
                 get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
                 Button("取消", role: .cancel) { deleteTarget = nil }
@@ -1288,8 +1482,13 @@ struct OwlNotebookVideoList: View {
                     if let target = deleteTarget { onDeleteSource(target) }
                     deleteTarget = nil
                 }
+                .disabled(deleteTarget.map { !panel.canRemoveSource($0) } ?? true)
             } message: {
-                Text("它记下的时间点会一起删除，页面上的时间标签将失效。")
+                if let source = deleteTarget, !panel.canRemoveSource(source) {
+                    Text("有时间点受保护或页面无法读取。请先检查关联对象和图层。")
+                } else {
+                    Text("这个视频在所有页面上的时间卡和对象关联都将无法播放。仅移除一张卡，请在「时间点」中左滑。")
+                }
             }
         }
     }

@@ -575,6 +575,22 @@ final class EditorSession: ObservableObject {
         viewHistory = history
     }
 
+    /// Return to a timestamp in the note, preserving the reader's zoom
+    /// and giving View Back a destination even across pages and boards.
+    func showVideoNote(on page: NotebookPage, at point: CGPoint) {
+        guard let current = canvas?.place(),
+              let place = current.focusingVideoNote(page: page.id, center: point, board: page.isBoard) else {
+            owlNotice("暂时无法定位这个时间点")
+            return
+        }
+        bookmarkViewTask?.cancel()
+        noteViewSettled()
+        restoreView(place)
+        var history = viewHistory
+        history.record(place)
+        viewHistory = history
+    }
+
     private func restoreView(_ place: EditorPlace) {
         guard let index = document.index(of: place.pageID) else {
             LegacyAccessibility.Announcement(String(localized: "这一页已被删除")).post()
