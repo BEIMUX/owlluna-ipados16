@@ -27,7 +27,7 @@ extension EditorSession {
 
     func startBookmarkPlayback(_ bookmarks: [OwlViewBookmark], holdSeconds: Double,
                                loops: Bool, fitPageFirst: Bool) {
-        let ordered = OwlBookmarkPlayback.ordered(bookmarks)
+        let ordered = OwlBookmarkPlayback.ordered(bookmarks, hold: holdSeconds)
             .filter { document.index(of: $0.place.pageID) != nil }
         guard !ordered.isEmpty else {
             owlEditNotice = "没有可播放的书签（书签的页面可能已被删除）"
@@ -51,18 +51,20 @@ extension EditorSession {
         bookmarkPlaybackTask?.cancel()
         bookmarkPlaybackTask = nil
         bookmarkPlaybackGeneration += 1
+        bookmarkViewTask?.cancel()
+        bookmarkViewTask = nil
         bookmarkPlayback = nil
         if leavingPresenting, mode == .presenting { enter(.writing) }
         if restoring {
             applyLayerVisibility(playback.restoreLayers)
             if let restorePlace = playback.restorePlace {
                 // Let the presenting exit settle its own scroll first.
-                Task { @MainActor [weak self] in
+                bookmarkViewTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(120))
-                    self?.canvas?.restore(place: restorePlace)
-                    if let index = self?.document.index(of: restorePlace.pageID) {
-                        self?.pageDidChange(index)
-                    }
+                    guard !Task.isCancelled, let self, self.bookmarkPlayback == nil,
+                          let index = self.document.index(of: restorePlace.pageID) else { return }
+                    self.canvas?.restore(place: restorePlace)
+                    self.pageDidChange(index)
                 }
             }
             LegacyAccessibility.Announcement("演示停止，已恢复演示前的视图和图层").post()
@@ -95,14 +97,17 @@ extension EditorSession {
 
     private func showBookmarkPlayback(at index: Int) {
         guard let playback = bookmarkPlayback, playback.bookmarks.indices.contains(index) else { return }
+        // The timer is rearmed immediately after a slide is shown. It
+        // must never invalidate the pending view restore for that slide.
+        bookmarkViewTask?.cancel()
         let bookmark = playback.bookmarks[index]
         if playback.fitPageFirst, let pageIndex = document.index(of: bookmark.place.pageID) {
             canvas?.present(page: pageIndex)
-            let generation = bookmarkPlaybackGeneration
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(450))
-                guard let self, self.bookmarkPlaybackGeneration == generation,
-                      self.bookmarkPlayback?.index == index else { return }
+            let delay = min(0.45, max(0, playback.stay(for: index) * 0.5))
+            bookmarkViewTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.bookmarkPlayback?.current?.id == bookmark.id,
+                      self.document.index(of: bookmark.place.pageID) != nil else { return }
                 self.applyLayerVisibility(bookmark.layerVisibility)
                 self.canvas?.restore(place: bookmark.place)
                 if let pageIndex = self.document.index(of: bookmark.place.pageID) {

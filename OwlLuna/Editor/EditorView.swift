@@ -186,6 +186,7 @@ fileprivate struct EditorContent: View {
     @State private var renamingLink = false
     @State private var linkLabel = ""
     @State private var namingBookmark: UUID?
+    @State private var bookmarkHoldGate = TrayHoldGate()
     @State private var bookmarkName = ""
     @State private var editingNotes: NotesTarget?
     @State private var presenterPanel: Bool?
@@ -2348,7 +2349,9 @@ fileprivate struct EditorContent: View {
     /// A slim ribbon beside the page number: mustard once the page is bookmarked.
     private var bookmarkRibbon: some View {
         let page = session.shownPage, marked = page?.bookmark != nil
-        return Button(action: toggleBookmark) {
+        return Button {
+            if !bookmarkHoldGate.tapSuppressed && namingBookmark == nil { toggleBookmark() }
+        } label: {
             Image(systemName: marked ? "bookmark.fill" : "bookmark")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(marked ? Color.onMustard : Color.textSecondary)
@@ -2365,7 +2368,14 @@ fileprivate struct EditorContent: View {
         .buttonStyle(.plain)
         .disabled(document.isReadOnly)
         .keyboardShortcut(shortcut("d"))
-        .toolHold { if let page { nameBookmark(page) } }
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.43, maximumDistance: 10).onEnded { _ in
+            guard let page, page.id == session.shownPage?.id, !document.isReadOnly else { return }
+            bookmarkHoldGate.holdEnded()
+            nameBookmark(page)
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { toggleBookmark() }
         .accessibilityAction(named: Text("Name Bookmark…")) { if let page { nameBookmark(page) } }
         .animation(Motion.adaptive(Motion.ribbon, reduceMotion: reduceMotion), value: marked)
         .accessibilityLabel(Text(marked ? "Remove Bookmark" : "Bookmark Page"))

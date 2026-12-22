@@ -135,10 +135,16 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         tap("editor.type.topDone")
         XCTAssertFalse(inlineEditor.exists)
 
-        let bookmark = element("editor.bookmark")
-        XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
-        bookmark.press(forDuration: 0.65)
-        XCTAssertTrue(element("editor.bookmark.name").waitForExistence(timeout: 5),
-                      "Long-holding the unmarked page must open the name field")
+        let bookmark = app.buttons["editor.bookmark"]
+        assertPresent(bookmark, in: app, id: "editor.bookmark")
+        let canPress = NSPredicate { _, _ in bookmark.exists && bookmark.isHittable }
+        let visible = XCTNSPredicateExpectation(predicate: canPress, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 12), .completed, "Bookmark must be hittable after editing")
+        XCTAssertTrue(app.frame.contains(bookmark.frame), bookmark.debugDescription)
+        XCTAssertGreaterThanOrEqual(bookmark.frame.width, 44)
+        bookmark.press(forDuration: 0.75)
+        let field = element("editor.bookmark.name")
+        assertPresent(field, in: app, id: "editor.bookmark.name")
+        XCTAssertTrue(field.isHittable, "Long-holding the unmarked page must open the name field")
     }
 }

@@ -157,12 +157,64 @@ struct OwlBookmarkPlayback: Equatable {
         return bookmark.holdSeconds ?? holdSeconds
     }
 
-    /// Play order: timeline start when placed, else list order.
-    static func ordered(_ bookmarks: [OwlViewBookmark]) -> [OwlViewBookmark] {
+    /// One clock for the preview and player. Unplaced views follow the
+    /// preceding view's own duration, even when only some have start times.
+    static func placed(_ list: [OwlViewBookmark], hold: Double) -> [OwlViewBookmark] {
+        var next = 0.0
+        return list.map { original in
+            var item = original
+            let start = max(0, item.timelineStart ?? next)
+            item.timelineStart = start
+            next = start + (item.holdSeconds ?? hold)
+            return item
+        }
+    }
+
+    static func ordered(_ bookmarks: [OwlViewBookmark], hold: Double = 4) -> [OwlViewBookmark] {
         guard bookmarks.contains(where: { $0.timelineStart != nil }) else { return bookmarks }
-        return bookmarks.enumerated().sorted {
-            ($0.element.timelineStart ?? Double($0.offset) * 4, $0.offset)
-                < ($1.element.timelineStart ?? Double($1.offset) * 4, $1.offset)
-        }.map(\.element)
+        return placed(bookmarks, hold: hold).sorted { ($0.timelineStart ?? 0) < ($1.timelineStart ?? 0) }
+    }
+
+    /// Build a proposed edit separately. A rejected edit must not assign
+    /// timeline times to unrelated entries or change the next playback.
+    static func edit(_ list: inout [OwlViewBookmark], id: UUID, hold: Double,
+                     start: Double? = nil, duration: Double? = nil) -> String? {
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return "找不到这条书签。" }
+        guard list[index].timelineLocked != true else { return "请先解锁这条书签。" }
+        if let start, !start.isFinite || start < 0 { return "请检查开始时间。" }
+        if let duration, !(1...60).contains(duration) { return "停留时间应为 1 到 60 秒。" }
+        var proposal = list
+        if let duration { proposal[index].holdSeconds = duration }
+        if let start {
+            proposal = placed(proposal, hold: hold)
+            proposal[index].timelineStart = start
+        }
+        if let message = conflict(before: list, after: proposal, hold: hold, newHold: hold) {
+            return message
+        }
+        if start != nil { proposal.sort { ($0.timelineStart ?? 0) < ($1.timelineStart ?? 0) } }
+        list = proposal
+        return nil
+    }
+
+    /// Also validate neighbours whose automatic start changes after a
+    /// preceding duration is edited. Existing unrelated overlaps are kept.
+    static func conflict(before: [OwlViewBookmark], after: [OwlViewBookmark],
+                         hold: Double, newHold: Double) -> String? {
+        let old = placed(before, hold: hold)
+        let next = placed(after, hold: newHold)
+        let locks = next.filter { $0.timelineLocked == true }
+        for (prior, item) in zip(old, next) {
+            let from = item.timelineStart ?? 0
+            let length = item.holdSeconds ?? newHold
+            guard prior.timelineStart != item.timelineStart || (prior.holdSeconds ?? hold) != length else { continue }
+            for other in locks where other.id != item.id {
+                let time = other.timelineStart ?? 0
+                if from < time + (other.holdSeconds ?? newHold), from + length > time {
+                    return "「\(other.name)」已锁定，不能挤占它的位置。"
+                }
+            }
+        }
+        return nil
     }
 }

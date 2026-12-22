@@ -80,11 +80,17 @@ struct OwlViewBookmarksPanel: View {
             fitPageFirst = config.fitPageFirst; transitionSeconds = config.transition
             autoPlay = config.autoPlay
             // 打开即播放 (spec G05): start at once when configured.
-            if config.autoPlay, !bookmarks.isEmpty, session.bookmarkPlayback == nil {
+            let firstOpen = !session.bookmarkAutoPlayChecked
+            session.bookmarkAutoPlayChecked = true
+            if firstOpen, config.autoPlay, !bookmarks.isEmpty, session.bookmarkPlayback == nil {
                 session.startBookmarkPlayback(bookmarks, holdSeconds: holdSeconds,
                                               loops: loops, fitPageFirst: fitPageFirst)
                 dismiss()
             }
+        }
+        .onDisappear {
+            OwlPresentationConfig(hold: holdSeconds, transition: transitionSeconds, loops: loops,
+                                  autoPlay: autoPlay, fitPageFirst: fitPageFirst).save()
         }
         .alert("书签名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $draft)
@@ -128,31 +134,35 @@ struct OwlViewBookmarksPanel: View {
                     .accessibilityIdentifier("editor.bookmarks.status")
             }
             if !bookmarks.isEmpty {
-                HStack(spacing: Space.x2) {
-                    Stepper("停留 \(Int(holdSeconds)) 秒", value: $holdSeconds, in: 1...60, step: 1)
-                        .font(.caption)
-                        .fixedSize()
-                    Toggle("循环", isOn: $loops).font(.caption).fixedSize()
-                    Toggle("先缩整页", isOn: $fitPageFirst).font(.caption).fixedSize()
-                    Stepper("转场 \(Int(transitionSeconds)) 秒", value: $transitionSeconds, in: 0...10, step: 1)
-                        .font(.caption).fixedSize()
-                    Toggle("打开即播", isOn: $autoPlay).font(.caption).fixedSize()
-                    Button(showingTimeline ? "收起时间轴" : "时间轴") { showingTimeline.toggle() }
-                        .font(.caption)
-                        .accessibilityIdentifier("editor.bookmarks.timeline.toggle")
-                    Spacer(minLength: 0)
-                    Button {
-                        OwlPresentationConfig(hold: holdSeconds, transition: transitionSeconds,
-                                              loops: loops, autoPlay: autoPlay,
-                                              fitPageFirst: fitPageFirst).save()
-                        session.startBookmarkPlayback(bookmarks, holdSeconds: holdSeconds,
-                                                      loops: loops, fitPageFirst: fitPageFirst)
-                        dismiss()
-                    } label: {
-                        Label("按书签演示", systemImage: "play.rectangle.fill")
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(spacing: Space.x2) {
+                        Stepper("停留 \(Int(holdSeconds)) 秒", value: Binding(get: { holdSeconds }, set: changeDefaultHold),
+                                in: 1...60, step: 1)
+                            .font(.caption)
+                            .fixedSize()
+                        Toggle("循环", isOn: $loops).font(.caption).fixedSize()
+                        Toggle("先缩整页", isOn: $fitPageFirst).font(.caption).fixedSize()
+                        Stepper("转场 \(Int(transitionSeconds)) 秒", value: $transitionSeconds, in: 0...10, step: 1)
+                            .font(.caption).fixedSize()
+                        Toggle("打开即播", isOn: $autoPlay).font(.caption).fixedSize()
+                        Button(showingTimeline ? "收起时间轴" : "时间轴") { showingTimeline.toggle() }
+                            .font(.caption)
+                            .accessibilityIdentifier("editor.bookmarks.timeline.toggle")
+                        Spacer(minLength: 0)
+                        Button {
+                            OwlPresentationConfig(hold: holdSeconds, transition: transitionSeconds,
+                                                  loops: loops, autoPlay: autoPlay,
+                                                  fitPageFirst: fitPageFirst).save()
+                            session.startBookmarkPlayback(bookmarks, holdSeconds: holdSeconds,
+                                                          loops: loops, fitPageFirst: fitPageFirst)
+                            dismiss()
+                        } label: {
+                            Label("按书签演示", systemImage: "play.rectangle.fill")
+                        }
+                        .buttonStyle(.owlLuna(.primary, compact: true))
+                        .accessibilityIdentifier("editor.bookmarks.play")
                     }
-                    .buttonStyle(.owlLuna(.primary, compact: true))
-                    .accessibilityIdentifier("editor.bookmarks.play")
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.vertical, Space.x2)
             }
@@ -200,6 +210,7 @@ struct OwlViewBookmarksPanel: View {
     private func row(_ bookmark: OwlViewBookmark) -> some View {
         let page = session.document.index(of: bookmark.place.pageID)
         return Button {
+            guard renaming == nil, !managing else { return }
             session.jump(to: bookmark)
             dismiss()
         } label: {
@@ -223,7 +234,7 @@ struct OwlViewBookmarksPanel: View {
         // Long-press the name to rename in place (spec G05); updating the
         // saved view is the separate swipe action above.
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            beginRename(bookmark)
+            if !managing { beginRename(bookmark) }
         })
         .accessibilityHint(Text(page == nil ? "这一页已被删除" : "回到保存的视图，长按改名"))
         .accessibilityActions {
@@ -335,8 +346,9 @@ struct OwlViewBookmarksPanel: View {
     /// neighbours. Playback follows this order when any block is placed.
     private var timeline: some View {
         let scale: CGFloat = 26 // points per second
-        let placed = bookmarks.enumerated().map { offset, bookmark in
-            (bookmark: bookmark, start: bookmark.timelineStart ?? Double(offset) * holdSeconds,
+        let placed = OwlBookmarkPlayback.placed(bookmarks, hold: holdSeconds)
+            .sorted { ($0.timelineStart ?? 0) < ($1.timelineStart ?? 0) }.map { bookmark in
+            (bookmark: bookmark, start: bookmark.timelineStart ?? 0,
              hold: bookmark.holdSeconds ?? holdSeconds)
         }
         let total = max(placed.map { $0.start + $0.hold }.max() ?? holdSeconds, holdSeconds)
@@ -372,22 +384,28 @@ struct OwlViewBookmarksPanel: View {
             }
             Text("色段：深色为转场，浅色为停留。")
                 .font(.caption2).foregroundStyle(Color.textSecondary)
-            ForEach(bookmarks) { bookmark in
-                HStack(spacing: Space.x2) {
-                    Text(bookmark.name).font(.caption).lineLimit(1)
-                    Spacer()
-                    Stepper("旋转 \(Int(OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees))°",
-                            value: Binding(get: { OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees },
-                                           set: { setExtras(bookmark, rotation: $0) }),
-                            in: 0...270, step: 90)
-                        .font(.caption).fixedSize()
-                    Stepper("停留 \(Int(bookmark.holdSeconds ?? holdSeconds)) 秒",
-                            value: Binding(get: { bookmark.holdSeconds ?? holdSeconds },
-                                           set: { value in setHold(bookmark, seconds: value) }),
-                            in: 1...60, step: 1)
-                        .font(.caption).fixedSize()
+            ScrollView {
+                LazyVStack {
+                    ForEach(bookmarks) { bookmark in
+                        HStack(spacing: Space.x2) {
+                            Text(bookmark.name).font(.caption).lineLimit(1)
+                            Spacer()
+                            Stepper("旋转 \(Int(OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees))°",
+                                    value: Binding(get: { OwlBookmarkExtrasStore.get(bookmark.id).rotationDegrees },
+                                                   set: { setExtras(bookmark, rotation: $0) }),
+                                    in: 0...270, step: 90)
+                                .font(.caption).fixedSize()
+                            Stepper("停留 \(Int(bookmark.holdSeconds ?? holdSeconds)) 秒",
+                                    value: Binding(get: { bookmark.holdSeconds ?? holdSeconds },
+                                                   set: { value in setHold(bookmark, seconds: value) }),
+                                    in: 1...60, step: 1)
+                                .font(.caption).fixedSize()
+                                .disabled(bookmark.timelineLocked == true)
+                        }
+                    }
                 }
             }
+            .frame(minHeight: 46, maxHeight: 116)
         }
         .padding(.horizontal, Space.x3)
         .padding(.vertical, Space.x2)
@@ -434,17 +452,25 @@ struct OwlViewBookmarksPanel: View {
         .accessibilityLabel(Text("\(bookmark.name)，\(Int(start)) 秒开始，停留 \(Int(hold)) 秒\(locked ? "，已锁定" : "")"))
     }
 
-    private func setHold(_ bookmark: OwlViewBookmark, seconds: Double) {
-        guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
-        // A locked neighbour must not be squeezed/pushed by a longer hold.
-        if let start = bookmarks[index].timelineStart,
-           let next = bookmarks.dropFirst(index + 1).first(where: { $0.timelineLocked == true }),
-           let nextStart = next.timelineStart, start + seconds > nextStart {
-            status = "「\(next.name)」已锁定，停留不能挤占它的位置。"
+    private func changeDefaultHold(_ seconds: Double) {
+        if let reason = OwlBookmarkPlayback.conflict(before: bookmarks, after: bookmarks,
+                                                     hold: holdSeconds, newHold: seconds) {
+            status = reason
             return
         }
-        bookmarks[index].holdSeconds = seconds
+        holdSeconds = seconds
+        status = nil
+    }
+
+    private func setHold(_ bookmark: OwlViewBookmark, seconds: Double) {
+        var proposal = bookmarks
+        if let reason = OwlBookmarkPlayback.edit(&proposal, id: bookmark.id, hold: holdSeconds, duration: seconds) {
+            status = reason
+            return
+        }
+        bookmarks = proposal
         persist()
+        status = nil
     }
 
     /// Per-bookmark override （单书签覆盖）: rotation + transition, separate
@@ -458,29 +484,25 @@ struct OwlViewBookmarksPanel: View {
     }
 
     private func setTimelineStart(_ bookmark: OwlViewBookmark, seconds: Double) {
-        guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
-        // First drag places every block, so unplaced ones keep their order.
-        for offset in bookmarks.indices where bookmarks[offset].timelineStart == nil {
-            bookmarks[offset].timelineStart = Double(offset) * holdSeconds
+        var proposal = bookmarks
+        if let reason = OwlBookmarkPlayback.edit(&proposal, id: bookmark.id, hold: holdSeconds, start: seconds) {
+            status = reason
+            return
         }
-        // Locked entries keep their place: a drag that would overlap one
-        // stops at its edge instead of pushing it.
-        let hold = bookmarks[index].holdSeconds ?? holdSeconds
-        for other in bookmarks where other.id != bookmark.id && other.timelineLocked == true {
-            if let otherStart = other.timelineStart,
-               seconds < otherStart + (other.holdSeconds ?? holdSeconds), seconds + hold > otherStart {
-                status = "「\(other.name)」已锁定，不能把它挤走。"
-                return
-            }
-        }
-        bookmarks[index].timelineStart = seconds
-        bookmarks.sort { ($0.timelineStart ?? 0) < ($1.timelineStart ?? 0) }
+        bookmarks = proposal
         persist()
         status = "「\(bookmark.name)」移到 \(seconds.formatted()) 秒开始，播放按时间轴顺序。"
     }
 
     private func setLocked(_ bookmark: OwlViewBookmark, locked: Bool) {
         guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        if locked {
+            // Pin both the current position and the effective duration even
+            // before the first drag or a later change to the global stay.
+            let placement = OwlBookmarkPlayback.placed(bookmarks, hold: holdSeconds)[index]
+            bookmarks[index].timelineStart = placement.timelineStart
+            bookmarks[index].holdSeconds = placement.holdSeconds ?? holdSeconds
+        }
         bookmarks[index].timelineLocked = locked
         persist()
     }

@@ -177,6 +177,8 @@ final class EditorSession: ObservableObject {
     @Published var bookmarkPlayback: OwlBookmarkPlayback?
     var bookmarkPlaybackTask: Task<Void, Never>?
     var bookmarkPlaybackGeneration = 0
+    var bookmarkViewTask: Task<Void, Never>?
+    var bookmarkAutoPlayChecked = false
     /// A restore is under way; the settling it causes must not record itself as a new view.
     private var restoringView = false
     /// The eyedropper is armed: the next tap on the pages picks its colour for `eyedropperApply`.
@@ -562,6 +564,7 @@ final class EditorSession: ObservableObject {
     /// Goes to a saved view, with the layers it saved showing. Where the
     /// reader was is recorded first, so view-back returns there.
     func jump(to bookmark: OwlViewBookmark) {
+        bookmarkViewTask?.cancel()
         noteViewSettled()
         applyLayerVisibility(bookmark.layerVisibility)
         restoreView(bookmark.place)

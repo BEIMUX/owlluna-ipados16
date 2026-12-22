@@ -38,6 +38,29 @@ struct OwlViewHistoryTests {
         precondition(loaded == [bookmark])
         precondition(OwlViewBookmarks.all(notebook: UUID(), defaults: defaults).isEmpty)
         defaults.removePersistentDomain(forName: "owlViewHistoryTests")
-        print("View history and view bookmarks passed.")
+        var a = OwlViewBookmark(name: "A", place: place(pageA, 10))
+        a.holdSeconds = 2
+        let b = OwlViewBookmark(name: "B", place: place(pageB, 10, zoom: 2.5))
+        var lock = OwlViewBookmark(name: "Locked", place: place(pageB, 300))
+        lock.timelineStart = 9
+        lock.holdSeconds = 3
+        lock.timelineLocked = true
+        var list = [a, b, lock]
+        let preview = OwlBookmarkPlayback.ordered(list, hold: 7)
+        precondition(preview.map { $0.timelineStart } == [0, 2, 9])
+        let play = OwlBookmarkPlayback(bookmarks: preview, holdSeconds: 7)
+        precondition(play.stay(for: 0) == 2 && play.stay(for: 1) == 7 && play.stay(for: 2) == 3)
+        precondition(OwlBookmarkPlayback.edit(&list, id: b.id, hold: 7, duration: 8) != nil)
+        precondition(OwlBookmarkPlayback.edit(&list, id: b.id, hold: 7, start: 5) != nil)
+        precondition(OwlBookmarkPlayback.edit(&list, id: lock.id, hold: 7, start: 0) != nil)
+        precondition(OwlBookmarkPlayback.edit(&list, id: b.id, hold: 7, start: .infinity) != nil)
+        precondition(OwlBookmarkPlayback.edit(&list, id: a.id, hold: 7, duration: 3) != nil)
+        precondition(OwlBookmarkPlayback.conflict(before: list, after: list, hold: 7, newHold: 8) != nil)
+        precondition(OwlBookmarkPlayback.conflict(before: list, after: list, hold: 7, newHold: 6) == nil)
+        precondition(list == [a, b, lock])
+        precondition(OwlBookmarkPlayback.edit(&list, id: b.id, hold: 7, start: 12) == nil)
+        precondition(list.map { $0.id } == [a.id, lock.id, b.id])
+        precondition(list[2].place.zoom == 2.5 && list[1] == lock)
+        print("View history, bookmark order, zoom and locked durations passed.")
     }
 }
