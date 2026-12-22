@@ -100,10 +100,51 @@ enum OwlLayerLogic {
     }
 
     /// The identity a stroke keeps across moves, restyles and eraser masks: when its path was
-    /// created and the seed PencilKit gave it. Copies share a key and therefore a layer, which
-    /// is what a duplicated stroke should do.
+    /// created and the seed PencilKit gave it. A copy starts on the same layer
+    /// but must be able to move to another layer without changing its source.
     static func strokeKey(creationDate: Double, randomSeed: UInt32) -> String {
         "\(creationDate.bitPattern)|\(randomSeed)"
+    }
+
+    struct CopyClock {
+        private var occupied: Set<String>
+        private var nextTime: Double
+
+        init(occupied: Set<String>, now: Date = Date()) {
+            self.occupied = occupied
+            nextTime = now.timeIntervalSinceReferenceDate
+        }
+
+        // Keep the texture seed. Distinct creation dates also distinguish
+        // the copies for handwriting timelines, layer moves and erasing.
+        mutating func date(seed: UInt32) -> Date {
+            while !occupied.insert(OwlLayerLogic.strokeKey(creationDate: nextTime, randomSeed: seed)).inserted {
+                nextTime += 0.001
+            }
+            let date = Date(timeIntervalSinceReferenceDate: nextTime)
+            nextTime += 0.000001
+            return date
+        }
+    }
+
+    /// Resolve a batch with at most one visit per page. Old notebooks can
+    /// contain the same key on several pages, so the first known tag wins.
+    static func arrivalLayers<Maps: Sequence>(keys: Set<String>, sources: [String: String],
+                                            existing: [String: String], otherMaps: Maps,
+                                            current: String) -> [String: String] where Maps.Element == [String: String] {
+        var result = existing
+        var missing = Set(keys.map { sources[$0] ?? $0 })
+        var known = [String: String]()
+        for key in missing where existing[key] != nil { known[key] = existing[key] }
+        missing.subtract(known.keys)
+        if !missing.isEmpty {
+            for map in otherMaps {
+                for (key, value) in map where missing.remove(key) != nil { known[key] = value }
+                if missing.isEmpty { break }
+            }
+        }
+        for key in keys where existing[key] == nil { result[key] = known[sources[key] ?? key] ?? current }
+        return result
     }
 
     /// The order strokes end in after a canvas commit, as keys: the incoming order, with any

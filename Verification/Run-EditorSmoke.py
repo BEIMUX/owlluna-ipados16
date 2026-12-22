@@ -31,6 +31,10 @@ if device is not None:
         "xcodebuild", "test", "-project", "OwlLuna.xcodeproj", "-scheme", "OwlLunaEditorSmoke",
         "-configuration", "Debug", "-destination", f"platform=iOS Simulator,id={device['udid']}",
         "-parallel-testing-enabled", "NO", "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests",
+        "-only-testing:OwlLunaTests/OwlSelectionEditingTests",
+        "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingOneFileDoesNotCancelFollowingFiles",
+        "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingPasswordRequestResumesQueue",
+        "-only-testing:OwlLunaTests/OwlDocumentImportTests/testIncomingCleanupProtectsOriginalsAndSiblingFolders",
         "-jobs", "4", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
         "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-O",
         "COMPILER_INDEX_STORE_ENABLE=NO", "IPHONEOS_DEPLOYMENT_TARGET=16.6",
@@ -53,7 +57,14 @@ if device is not None:
         print("SIM_EDITOR_SMOKE=BLOCKED (simulator run timed out; no touch pass)", flush=True)
     else:
         print(output[-180000:], flush=True)
-        required = ("testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll")
+        required = ("testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll",
+                    "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
+                    "testNonDestructiveImageAttributesRoundTrip",
+                    "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
+                    "testProtectedLayerRetainsEntireScreenshotAndGroup",
+                    "testCancellingOneFileDoesNotCancelFollowingFiles",
+                    "testCancellingPasswordRequestResumesQueue",
+                    "testIncomingCleanupProtectsOriginalsAndSiblingFolders")
         ran_and_passed = all(re.search(name + r".*\bpassed\b", output) for name in required)
         if job.returncode == 0 and ran_and_passed:
             print("SIM_EDITOR_SMOKE=PASS", flush=True)

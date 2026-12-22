@@ -46,7 +46,12 @@ assert paste.index("if replacing {") < paste.index("if pasted.isEmpty")
 filtered = between(edit, "func owlFilterSelection(", "func owlStorageSize()")
 assert "pageID = selected.pageID" in filtered and "owlReselect(pageID: pageID" in filtered
 assert filtered.index("else if owlHasLasso") < filtered.index("else if let page = shownPage")
-assert filtered.index("if items.isEmpty") < filtered.index("owlTypeFilter =")
+objects = filtered.split("let items = pool.filter", 1)[1]
+assert objects.index("if items.isEmpty") < objects.index("owlTypeFilter =")
+assert 'if kind == "ink"' in filtered and "keepOnlySelectedInk()" in filtered
+assert "objects: [:]" in between(stack, "func keepOnlySelectedInk()", "func selectPageContents(")
+assert "owlImageOpacity" in edit and "owlBakeImage" not in between(edit, "func owlSetOpacity(", "/// Trim edges")
+assert "owlImageScale" in read("Canvas/PageItemRenderer") and "owlImageScale" in read("Services/PageSVG")
 assert "owlClipboardItems()" not in edit
 assert "defer { self.toolbox.finishEraserRub() }" in stack
 assert stack.count("preferred: UIPencilInteraction.preferredTapAction, doubleTap: true") == 2

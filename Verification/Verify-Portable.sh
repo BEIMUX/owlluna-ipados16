@@ -17,6 +17,7 @@ run_suite() {
     swiftc "${sources[@]}" -o "$scratch/$suite"
     (cd "$scratch" && "./$suite")
 }
+run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 run_suite OwlVideoModels OwlLuna/Editor/OwlVideoModels.swift
 run_suite OwlYouTubeEmbed OwlLuna/Editor/OwlVideoModels.swift OwlLuna/Editor/OwlYouTubeEmbed.swift

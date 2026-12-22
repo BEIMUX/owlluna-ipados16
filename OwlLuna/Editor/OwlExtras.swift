@@ -894,6 +894,7 @@ enum OwlLayers {
         if let notebook {
             return OwlLayerLogic.opacity(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
         }
+        if let resolved = item.raw["owlExportLayerOpacity"]?.doubleValue { return min(max(resolved, 0), 1) }
         guard let layer = item.raw["layer"]?.stringValue else { return 1 }
         cacheLock.lock()
         if opacityCache == nil {
@@ -973,7 +974,6 @@ enum OwlLayers {
         // E05: detached pages export by their own definitions; the
         // notebook definitions only supply master sources.
         let layers = layers(forPage: page, notebook: notebook)
-        let notebookLayers = self.layers(notebook: notebook)
         page.items = displayedItems(of: page, masterItems: masterItems(in: allPages, notebook: notebook), notebook: notebook)
             .filter { !OwlLayerLogic.isHidden(tagged: $0.raw["layer"]?.stringValue, in: layers) }
             .map { item in
@@ -982,15 +982,9 @@ enum OwlLayers {
                 var item = item
                 if let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers) {
                     item.raw["layer"] = .string(layer.id.uuidString)
-                    // Fold the page-definition opacity ratio into the
-                    // object, so a detached page's fading survives a
-                    // renderer that reads the notebook registry. (Asset
-                    // items read the registry only; see wiring report.)
-                    let notebookOpacity = OwlLayerLogic.opacity(
-                        tagged: item.raw["layer"]?.stringValue, in: notebookLayers)
-                    if notebookOpacity > 0, abs(layer.opacity - notebookOpacity) > 0.001 {
-                        item.owlOpacity = min(max(item.owlOpacity * layer.opacity / notebookOpacity, 0), 1)
-                    }
+                    // Carry the actual page opacity only in the export copy.
+                    // Ratios lose information at zero or when this page is brighter.
+                    item.raw["owlExportLayerOpacity"] = .number(layer.opacity)
                 }
                 return item
             }
@@ -1067,18 +1061,18 @@ enum OwlLayers {
     /// Tags strokes arriving on a page (lasso move/copy, paste, shape, highlight) that have
     /// no layer yet: a stroke known on another page keeps its layer, a genuinely new one
     /// lands on the current layer. Returns the updated map, or nil when nothing changed.
-    static func taggingArrivals(_ ink: PKDrawing, page: NotebookPage, allPages: [NotebookPage], notebook: UUID)
-        -> [String: String]? {
-        var map = inkLayerMap(of: page)
-        var changed = false
-        for stroke in ink.strokes {
-            let key = strokeKey(stroke)
-            guard map[key] == nil else { continue }
-            let known = allPages.lazy.compactMap { inkLayerMap(of: $0)[key] }.first
-            map[key] = known ?? currentLayerID(notebook: notebook).uuidString
-            changed = true
-        }
-        return changed ? map : nil
+    static func taggingArrivals(_ ink: PKDrawing, previous: PKDrawing, page: NotebookPage, allPages: [NotebookPage], notebook: UUID,
+                                copiedFrom: [String: String] = [:]) -> [String: String]? {
+        let map = inkLayerMap(of: page)
+        // A legacy untagged stroke already on the page belongs to the base
+        // layer. Clearing or transforming other content must not retag it.
+        var keys = Set(ink.strokes.lazy.map(strokeKey).filter { map[$0] == nil })
+        if !keys.isEmpty { keys.subtract(previous.strokes.lazy.map(strokeKey)) }
+        guard !keys.isEmpty else { return nil }
+        let active = currentID(notebook: notebook, layers: layers(forPage: page, notebook: notebook))
+        return OwlLayerLogic.arrivalLayers(keys: keys, sources: copiedFrom, existing: map,
+                                           otherMaps: allPages.lazy.map { inkLayerMap(of: $0) },
+                                           current: active.uuidString)
     }
 
     /// The stroke at another alpha, as a stroke PencilKit has not met (it keeps the picture of

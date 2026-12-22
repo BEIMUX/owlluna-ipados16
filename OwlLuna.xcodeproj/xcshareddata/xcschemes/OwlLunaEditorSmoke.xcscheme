@@ -14,6 +14,9 @@
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="96D9BDC82C13E3B100726199" BuildableName="OwlLunaUITests.xctest" BlueprintName="OwlLunaUITests" ReferencedContainer="container:OwlLuna.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference skipped="NO" parallelizable="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="96D9BDBE2C13E3B100726199" BuildableName="OwlLunaTests.xctest" BlueprintName="OwlLunaTests" ReferencedContainer="container:OwlLuna.xcodeproj"/>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">

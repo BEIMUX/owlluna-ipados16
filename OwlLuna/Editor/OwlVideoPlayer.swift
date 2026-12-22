@@ -831,6 +831,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         youtubePageToken = UUID()
         seekGeneration += 1
         youtubeRoute = .direct
+        // This route has no clock bridge. Keep the requested position for
+        // the original-site button and leave transport to the embedded UI.
+        playIntent = false
+        everReady = false
+        needsTapToPlay = false
+        seekFailure = nil
         youtubeCanTryDirect = false
         pendingSeek = nil
         isSeeking = false
@@ -873,7 +879,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     /// Pause whatever is playing (recording start, F04).
     func pause() {
-        guard isOpen, playing else { return }
+        guard isOpen else { return }
+        if youtubeDirect { webView?.pauseAllMediaPlayback(completionHandler: nil); return }
+        guard playing || playIntent else { return }
         playIntent = false
         if isWeb {
             Task { _ = await run(bili: "v.pause(); return true",
@@ -980,7 +988,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     // MARK: Transport controls
 
     func togglePlay() {
-        guard isOpen else { return }
+        guard isOpen, !youtubeDirect else { return }
         if playing {
             playIntent = false
             needsTapToPlay = false
@@ -1010,6 +1018,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     private func attemptPlay() async {
+        guard isOpen, isWeb, playIntent, !youtubeDirect else { return }
         if isYouTube, youtubeRoute == .iframe {
             playAttempts += 1
             lastPlayAttempt = .now
@@ -1027,21 +1036,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                       v.setAttribute('playsinline', '');
                       v.setAttribute('webkit-playsinline', '');
                       if (!v.paused && !v.ended) return true;
-                      // The watch page's own big play control: clicking it
-                      // is what a tap on the picture does, and it also
-                      // dismisses the page's tap-to-play overlay state
-                      // that a bare v.play() sometimes leaves behind.
-                      const selectors = ['.ytp-large-play-button', '.ytp-play-button',
-                        'button[aria-label^="播放"]', 'button[aria-label^="Play"]',
-                        '.player-control-play-pause-icon', '[class*="large-play"]'];
-                      let button = null;
-                      for (const selector of selectors) {
-                        button = document.querySelector(selector);
-                        if (button) break;
-                      }
-                      if (button) button.click();
-                      const promise = v.play();
-                      if (promise) promise.catch(() => { if (button) button.click(); });
+                      // A click plus play() could toggle a page already starting
+                      // back into pause. Leave a denied gesture to the user.
+                      const result = v.play();
+                      if (result) result.catch(() => {});
                       return true;
                       """)
     }
@@ -1619,7 +1617,32 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return await run(bili: "return v.readyState >= 1 && Number.isFinite(v.currentTime) ? v.currentTime : null",
                              yt: "return null") as? Double
         }
-        if isYouTube, pendingSeek != nil { return nil }
+        if isYouTube {
+            guard pendingSeek == nil, !youtubeDirect else { return nil }
+            let expected = loadToken, page = youtubePageToken
+            let sample: [String: Any]?
+            if youtubeRoute == .iframe {
+                sample = await youtubeJS("return s.snapshot ? s.snapshot() : null") as? [String: Any]
+            } else {
+                sample = await run(bili: "return null", yt: """
+                    const query = new URLSearchParams(location.search);
+                    return {ready:v.readyState >= 1 && !v.seeking, time:v.currentTime,
+                            videoID:query.get('v'), index:Number(query.get('index')) - 1};
+                    """) as? [String: Any]
+            }
+            guard isOpen, loadToken == expected, youtubePageToken == page, pendingSeek == nil,
+                  let sample, sample["ready"] as? Bool == true,
+                  let seconds = sample["time"] as? Double, seconds.isFinite, seconds >= 0 else { return nil }
+            if let index = (sample["index"] as? NSNumber)?.intValue, episode != nil,
+               (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
+            if let id = sample["videoID"] as? String, OwlVideoSource.validYouTubeID(id) {
+                if webVideoID != id { webVideoID = id }
+            } else if episode != nil {
+                // Never stamp a playlist time against an unidentified lesson.
+                return nil
+            }
+            return seconds
+        }
         if isWebCard || showsBilibiliEmbed {
             // Only a plain <video> the page itself exposes counts as
             // a clock; otherwise nil -> 手工输入 (F08/F09).
@@ -2143,8 +2166,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
               try { \(yt) } catch (e) { return null; }
             })()
             """
+            let page = youtubePageToken
             let result = try? await view.evaluateJavaScript(script)
-            guard token == loadToken, isOpen else { return nil }
+            guard token == loadToken, page == youtubePageToken, isOpen, youtubeRoute == .watch else { return nil }
             return result
         }
         guard case .bilibili(let bvid, let part)? = target,
@@ -2267,27 +2291,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if youtubeRoute == .iframe {
                 let pageToken = youtubePageToken
                 object = await youtubeJS("""
-                    if (!p || !s.ready) return {ready: false, error: s.error || 0,
-                      tapRequired: !!s.userGestureRequired, time: 0, duration: 0,
-                      playing: false, ended: false, rate: 1, total: 0, index: -1,
-                      state: -1, caption: -1, videoID: null};
-                    const state = p.getPlayerState();
-                    let caption = -1;
-                    try {
-                      const track = p.getOption('captions', 'track');
-                      caption = track && track.languageCode ? 1 : 0;
-                    } catch (_) {}
-                    const playlist = p.getPlaylist ? p.getPlaylist() : null;
-                    const data = p.getVideoData ? p.getVideoData() : null;
-                    return {ready: true, error: s.error || 0,
-                      time: p.getCurrentTime() || 0, duration: p.getDuration() || 0,
-                      playing: state === 1, ended: state === 0,
-                      rate: p.getPlaybackRate() || 1,
-                      total: playlist ? playlist.length : 0,
-                      index: p.getPlaylistIndex ? p.getPlaylistIndex() : -1,
-                      caption: caption, state: state,
-                      videoID: data && data.video_id ? data.video_id : null,
-                      tapRequired: !!s.userGestureRequired && state !== 1};
+                    return s.snapshot ? s.snapshot() :
+                      {ready:false, error:s.error || 0, playing:false, state:-1, duration:0};
                     """) as? [String: Any]
                 guard isOpen, loadToken == expectedLoad, youtubeRoute == .iframe,
                       youtubePageToken == pageToken else { return }
@@ -2350,7 +2355,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     tryWatchYouTube(reason: "内嵌播放器一直没开始播放（可能是登录墙），已切到 YouTube 原网页试播；可点画面内「登录」登录一次，或用 Safari 打开。")
                     return
                 }
-                if let total = (object?["total"] as? NSNumber)?.intValue, total > 0, total != playlistTotal { playlistTotal = total }
                 break
             }
             // Consent / sign-in interstitial: navigation policy lets it
@@ -2624,7 +2628,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         // YouTube included: its watch page often needs a few tries while
         // the player boots. Once playback is observed, refreshWeb clears
         // playIntent, so a later in-page pause is never fought.
-        guard isWeb, playIntent, !playing, !ended, pendingSeek == nil else { return }
+        guard isWeb, playIntent, !youtubeDirect, !playing, !ended, pendingSeek == nil else { return }
         // Before the video element reports ready, only YouTube gets early
         // tries (its big play button exists before readyState does), and
         // only after the page has had a few seconds to load.
@@ -2760,7 +2764,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         if isYouTube {
             // Page finished: try play (and the page's big play button)
             // right away instead of waiting for the next upkeep poll.
-            if playIntent, !playing { Task { await attemptPlay() } }
+            if navigation === youtubeNavigation, youtubeRoute == .watch, playIntent, !playing {
+                let token = youtubePageToken
+                Task { [weak self] in
+                    guard let self, token == self.youtubePageToken else { return }
+                    await self.attemptPlay()
+                }
+            }
             return
         }
         if isWebCard || showsBilibiliEmbed {
@@ -3241,15 +3251,15 @@ struct OwlVideoFloatingPlayer: View {
         playback.seekFailure != nil || playback.canRestorePrevious
             || ((playback.error != nil || playback.biliFocusHint != nil) && showStatus)
             || playback.captionHint != nil || playback.youtubeDirect
-            || (controlsVisible && (playback.isSeeking || playback.isYouTube && playback.needsTapToPlay))
+            || (playback.isYouTube && playback.needsTapToPlay) || (controlsVisible && playback.isSeeking)
     }
 
     private var statusText: String {
         if let error = playback.error, showStatus { return error }
         if let hint = playback.biliFocusHint, showStatus { return hint }
         if let hint = playback.captionHint { return hint }
-        if playback.youtubeDirect { return "用画面内的 YouTube 控件播放。此模式不能记录时间点。" }
-        if playback.isYouTube, playback.needsTapToPlay, !playback.isSeeking {
+        if playback.youtubeDirect { return "用画面内的 YouTube 控件播放。可手工记录时间点。" }
+        if playback.isYouTube, playback.needsTapToPlay {
             return "自动播放没开始，点画面内的播放键即可。"
         }
         return "正在定位…"

@@ -373,22 +373,8 @@ final class NotebookDocument: ObservableObject {
     /// Replaces the ink of several pages as one undo step, for ink moved between pages. Every page named must have
     /// its ink in memory; one that hasn't leaves the whole change undone.
     @discardableResult
-    func updateInk(_ changes: [UUID: PKDrawing], actionName: String) -> Bool {
-        guard !isReadOnly, !changes.isEmpty, changes.keys.allSatisfy({ inks[$0] != nil && index(of: $0) != nil }) else { return false }
-        tagArrivals(changes)
-        applyInk(changes, actionName: actionName)
-        return true
-    }
-
-    /// Strokes arriving on a page by lasso, paste, shape or highlight keep the layer they
-    /// had elsewhere; genuinely new ones land on the current layer.
-    private func tagArrivals(_ changes: [UUID: PKDrawing]) {
-        for (pageID, drawing) in changes {
-            guard let index = index(of: pageID),
-                  let map = OwlLayers.taggingArrivals(drawing, page: manifest.pages[index],
-                                                      allPages: manifest.pages, notebook: id) else { continue }
-            writeInkLayerMap(map, pageID: pageID)
-        }
+    func updateInk(_ changes: [UUID: PKDrawing], actionName: String, copiedFrom: [String: String] = [:]) -> Bool {
+        updateLasso(ink: changes, items: [:], actionName: actionName, copiedFrom: copiedFrom)
     }
 
     private func writeInkLayerMap(_ map: [String: String], pageID: UUID) {
@@ -400,33 +386,36 @@ final class NotebookDocument: ObservableObject {
         scheduleSave()
     }
 
-    private func applyInk(_ changes: [UUID: PKDrawing], actionName: String) {
-        guard !isReadOnly else { return }
-        var before: [UUID: PKDrawing] = [:]
-        for (pageID, drawing) in changes {
-            before[pageID] = inks[pageID]?.drawing ?? PKDrawing()
-            replaceInk(pageID, with: drawing)
-        }
-        undoManager.registerUndo(withTarget: self) { $0.applyInk(before, actionName: actionName) }
-        undoManager.setActionName(actionName)
-    }
-
     /// A mixed lasso action is one save and one undo. Store exact manifest entries (including
     /// fields from newer builds) and both directions of the ink change, even after cache eviction.
     private struct LassoContent {
         var ink: [UUID: PKDrawing]
         var items: [UUID: JSONValue?]
+        // Store only the changed keys. A long page's entire layer map
+        // should not be retained for every edit in its undo history.
+        var tags: [UUID: [String: JSONValue?]] = [:]
     }
 
     @discardableResult
-    func updateLasso(ink: [UUID: PKDrawing], items: [UUID: [PageItem]], actionName: String) -> Bool {
+    func updateLasso(ink: [UUID: PKDrawing], items: [UUID: [PageItem]], actionName: String, copiedFrom: [String: String] = [:]) -> Bool {
         let touched = Set(ink.keys).union(items.keys)
         guard !isReadOnly, !touched.isEmpty, touched.allSatisfy({ index(of: $0) != nil }) else { return false }
         let oldInk = ink.keys.compactMap { id in inks[id].map { (id, $0.drawing) } }
         guard oldInk.count == ink.count else { return false }
-        tagArrivals(ink)
         var before = LassoContent(ink: Dictionary(uniqueKeysWithValues: oldInk), items: [:])
         var after = LassoContent(ink: ink, items: [:])
+        for (pageID, drawing) in ink {
+            guard let i = index(of: pageID) else { return false }
+            let page = manifest.pages[i]
+            guard let previous = before.ink[pageID],
+                  let map = OwlLayers.taggingArrivals(drawing, previous: previous, page: page, allPages: manifest.pages,
+                                                       notebook: id, copiedFrom: copiedFrom) else { continue }
+            let old = page.extra["owlInkLayers"]?.objectValue ?? [:]
+            for (key, layer) in map where old[key]?.stringValue != layer {
+                before.tags[pageID, default: [:]].updateValue(old[key], forKey: key)
+                after.tags[pageID, default: [:]].updateValue(.string(layer), forKey: key)
+            }
+        }
         for (id, replacement) in items {
             guard let index = index(of: id) else { return false }
             var page = manifest.pages[index]
@@ -442,8 +431,14 @@ final class NotebookDocument: ObservableObject {
         guard !isReadOnly else { return }
         guard Set(next.ink.keys).union(next.items.keys).allSatisfy({ index(of: $0) != nil }) else { return }
         for (id, drawing) in next.ink { setInk(id, PKDrawing(strokes: drawing.strokes)) }
-        if !next.items.isEmpty {
+        if !next.items.isEmpty || !next.tags.isEmpty {
             var revised = manifest
+            for (id, tags) in next.tags {
+                guard let i = index(of: id) else { continue }
+                var map = revised.pages[i].extra["owlInkLayers"]?.objectValue ?? [:]
+                for (key, value) in tags { map[key] = value }
+                revised.pages[i].extra["owlInkLayers"] = map.isEmpty ? nil : .object(map)
+            }
             for (id, items) in next.items {
                 if let index = index(of: id) { revised.pages[index].extra["items"] = items }
             }
@@ -453,7 +448,7 @@ final class NotebookDocument: ObservableObject {
         undoManager.setActionName(actionName)
         for id in next.ink.keys { inkObserver?.document(self, didReplaceInkOf: id) }
         if !next.ink.isEmpty { inkChanged() }
-        if !next.items.isEmpty { structureChanged() }
+        if !next.items.isEmpty || !next.tags.isEmpty { structureChanged() }
     }
 
     // MARK: Pages
@@ -942,6 +937,67 @@ final class NotebookDocument: ObservableObject {
         undoManager.setActionName(actionName)
     }
 
+    /// Copy groups, video labels and connectors as a unit. Never let a
+    /// new page or layer share the original's group or endpoint IDs.
+    static func layerCopies(of items: [PageItem], layerID: UUID, master: Bool = false) -> [PageItem] {
+        let pairs = OwlVideoItemPairs(items)
+        var ids: [UUID: UUID] = [:], groups: [UUID: UUID] = [:]
+        for item in items {
+            guard ids[item.id] == nil else { return [] }
+            ids[item.id] = UUID()
+            if let group = item.owlGroupID, groups[group] == nil { groups[group] = UUID() }
+        }
+        return items.map { original in
+            var copy = pairs.retargeted(original, copyIDs: ids)
+            copy.owlGroupID = original.owlGroupID.flatMap { groups[$0] }
+            copy.raw["layer"] = .string(layerID.uuidString)
+            copy.raw["masterCopy"] = master ? .bool(true) : nil
+            return OwlConnectorLayout.retargeted(copy, copyIDs: ids, offset: .zero)
+        }
+    }
+
+    /// Only add/remove this one definition on redo/undo. Do not restore
+    /// an old snapshot over unrelated layer renames or visibility changes.
+    private func setDuplicateLayer(_ layer: OwlLayer, present: Bool) {
+        var layers = OwlLayers.layers(notebook: id)
+        if present {
+            guard !layers.contains(where: { $0.id == layer.id }) else { return }
+            layers.append(layer)
+        } else {
+            guard layers.count > 1, layers.contains(where: { $0.id == layer.id }) else { return }
+            layers.removeAll { $0.id == layer.id }
+        }
+        OwlLayers.save(layers, notebook: id)
+        undoManager.registerUndo(withTarget: self) { document in
+            document.setDuplicateLayer(layer, present: !present)
+        }
+    }
+
+    func duplicateLayer(_ copy: OwlLayer, on pageID: UUID, source: [PageItem], strokes: [PKStroke]) -> Bool {
+        guard !isReadOnly, let index = index(of: pageID),
+              !source.isEmpty || !strokes.isEmpty else { return false }
+        let page = manifest.pages[index]
+        guard OwlLayers.pageLayers(of: page) == nil else { return false }
+        let items = Self.layerCopies(of: source, layerID: copy.id)
+        guard items.count == source.count else { return false }
+        var ink: [UUID: PKDrawing] = [:]
+        var newKeys: [String] = []
+        if !strokes.isEmpty {
+            guard let existing = loadedInk(pageID) else { return false }
+            let copies = InkLasso.independentCopies(strokes, avoiding: existing.strokes)
+            newKeys = copies.map(OwlLayers.strokeKey)
+            ink[pageID] = PKDrawing(strokes: existing.strokes + copies)
+        }
+        let action = String(localized: "复制当前图层")
+        undoManager.beginUndoGrouping()
+        defer { undoManager.endUndoGrouping(); undoManager.setActionName(action) }
+        guard updateLasso(ink: ink, items: items.isEmpty ? [:] : [pageID: page.items + items],
+                          actionName: action) else { return false }
+        setDuplicateLayer(copy, present: true)
+        if !newKeys.isEmpty { setInkLayer(keysByPage: [pageID: newKeys], to: copy.id, actionName: action) }
+        return true
+    }
+
     /// Copies every object on `layerID` to each of `pageIDs`, as one undo step. The copies are
     /// new objects on those pages; when the layer is a master layer they are marked as copies,
     /// so they stay on their own page instead of becoming new cross-page sources. Objects with
@@ -960,23 +1016,14 @@ final class NotebookDocument: ObservableObject {
                 source.append(item)
             }
         }
-        let targets = pageIDs.filter { index(of: $0) != nil }
+        let targets = Set(pageIDs.filter { index(of: $0) != nil })
         guard !source.isEmpty, !targets.isEmpty else { return 0 }
         var before: [UUID: [PageItem]] = [:]
         for pageID in targets {
             guard let index = index(of: pageID) else { continue }
             before[pageID] = manifest.pages[index].items
-            var items = manifest.pages[index].items
-            for item in source {
-                var copy = item
-                copy.id = UUID()
-                copy.raw["layer"] = .string(layerID.uuidString)
-                copy.raw["masterCopy"] = master ? .bool(true) : nil
-                // A copied video chip must not claim the original's screenshot pairing.
-                copy.raw["owlVideoShotID"] = nil
-                items.append(copy)
-            }
-            manifest.pages[index].items = items
+            let copies = Self.layerCopies(of: source, layerID: layerID, master: master)
+            manifest.pages[index].items += copies
         }
         guard !before.isEmpty else { return 0 }
         structureChanged()

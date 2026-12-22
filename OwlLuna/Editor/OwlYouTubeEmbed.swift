@@ -88,7 +88,8 @@ enum OwlYouTubeEmbed {
                      start: Int, origin: URL, token: UUID, autoplay: Bool = true, byIndex: Bool = false) -> String? {
         guard let address = embedURL(videoID: videoID, playlistID: playlistID,
                                      start: start, origin: origin, javascript: true,
-                                     autoplay: autoplay, playlistIndex: byIndex ? index : nil) else { return nil }
+                                     autoplay: autoplay && !(byIndex && playlistID != nil),
+                                     playlistIndex: byIndex ? index : nil) else { return nil }
         let source = address.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
         let safeIndex = max(1, min(index, 10_000)) - 1
         let params: [String: Any] = [
@@ -136,6 +137,44 @@ enum OwlYouTubeEmbed {
               state.player.setOption('captions', 'track', {languageCode: code});
               return true;
             } catch (_) { return false; }
+          };
+          // Read identity, status and clock in one JS turn. Optional getters
+          // can throw during a playlist change without breaking the player.
+          state.snapshot = function () {
+            const p = state.player;
+            function read(name, fallback, ...args) {
+              try {
+                const v = p && typeof p[name] === 'function' ? p[name](...args) : null;
+                return v == null ? fallback : v;
+              } catch (_) { return fallback; }
+            }
+            const status = read('getPlayerState', -1);
+            const list = read('getPlaylist', null);
+            const total = Array.isArray(list) && list.length <= 10000 ? list.length : 0;
+            const index = read('getPlaylistIndex', -1);
+            const slot = Number.isInteger(index) && index >= 0 && index < 10000 ? index : -1;
+            const data = read('getVideoData', {});
+            let id = data.video_id || null;
+            const fromList = slot >= 0 && slot < total ? list[slot] : null;
+            if (!id) id = fromList;
+            const duration = read('getDuration', 0), time = read('getCurrentTime', null);
+            // A newly cued list may briefly report the previous episode's
+            // clock and the new index. Keep the pending seek until they agree.
+            const agrees = !fromList || !id || id === fromList;
+            const requested = !config.byIndex || state.indexConfirmed ||
+                              (slot === config.index && !!id);
+            const loaded = state.ready && !state.error && agrees && requested &&
+                           Number.isFinite(time) && time >= 0 &&
+                           (duration > 0 || status === 1 || status === 2 || status === 5);
+            if (loaded && config.byIndex) state.indexConfirmed = true;
+            const track = read('getOption', null, 'captions', 'track');
+            return {ready:!!loaded, error:state.error || 0, state:status,
+                    tapRequired:!!state.userGestureRequired && status !== 1,
+                    time:loaded ? time : 0, duration:Number.isFinite(duration) ? duration : 0,
+                    playing:!!loaded && status === 1, ended:!!loaded && status === 0,
+                    rate:read('getPlaybackRate', 1), total:total,
+                    index:agrees && requested ? slot : -1, caption:track && track.languageCode ? 1 : 0,
+                    videoID:agrees && requested ? id : null};
           };
           state.player = new YT.Player('owl-player', {
             events:{

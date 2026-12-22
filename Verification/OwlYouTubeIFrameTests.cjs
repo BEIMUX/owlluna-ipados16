@@ -68,3 +68,54 @@ context.window.owlYT.captionAttempts = 0;
 options.events.onApiChange();
 assert.equal(chosen, 'zh-Hans');
 console.log('PASS: official IFrame configuration and callbacks (mock, no real playback)');
+
+// A metadata getter may be unavailable before ready or denied by the player.
+// The clock and user controls still work when an optional API fails.
+let phase = 1, seconds = 69.75;
+Object.assign(api, {
+  getPlayerState: () => phase, getCurrentTime: () => seconds,
+  getDuration: () => 120, getPlaybackRate: () => 1.25,
+  getPlaylist: () => { throw Error("list not ready"); },
+  getVideoData: () => ({video_id: config.videoID}),
+  getOption: () => { throw Error("no captions"); }
+});
+const snapshot = () => context.window.owlYT.snapshot();
+assert.equal(snapshot().ready,true);
+assert.equal(snapshot().time,69.75);
+assert.equal(snapshot().videoID,config.videoID);
+assert.equal(snapshot().rate,1.25);
+seconds = NaN;
+assert.equal(snapshot().ready,false);
+seconds = 99;
+options.events.onError({data:150});
+assert.equal(snapshot().ready,false);
+assert.equal(snapshot().error,150);
+options.events.onStateChange({data:1});
+assert.equal(snapshot().ready,true);
+
+let part = 0, videoID = '11111111111', via;
+const videos = ['11111111111','22222222222','33333333333'];
+const byIndex = {window:{}, YT:{Player:function(id, args) {
+  via = args.events;
+  return {...api, getVideoData:() => ({video_id:videoID}),
+    getPlaylist:() => videos, getPlaylistIndex:() => part, cuePlaylist:()=>{}};
+}}};
+vm.runInNewContext(script.replace(/const config = (.+);/, 'const config = ' +
+    JSON.stringify({...config, index:2, byIndex:true, autoplay:false}) + ';'), byIndex);
+byIndex.window.onYouTubeIframeAPIReady();
+const session = byIndex.window.owlYT;
+via.onReady({target:session.player});
+assert.equal(session.snapshot().ready,false, 'ignore the previous episode while the cue takes effect');
+part = 2;
+assert.equal(session.snapshot().videoID,null, 'a stale video ID must not claim the new index');
+videoID = videos[part];
+assert.equal(session.snapshot().ready,true);
+assert.equal(session.snapshot().videoID,videos[2]);
+part = 1;
+assert.equal(session.snapshot().ready,false);
+videoID = videos[part];
+assert.equal(session.snapshot().videoID,videos[1], 'accept the next explicit in-player change');
+phase = 2;
+via.onAutoplayBlocked();
+assert.equal(session.snapshot().tapRequired,true);
+console.log('PASS: coherent playlist clocks, gesture blocks, stale IDs and optional getter exceptions');

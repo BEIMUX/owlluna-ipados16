@@ -40,6 +40,7 @@ protocol EditorCanvasControlling: AnyObject {
     func paneBecameActive()
     func setSelectingInk(_ selecting: Bool)
     func catchInk(inside outline: [CGPoint])
+    func keepOnlySelectedInk()
     func clearInkSelection()
     func keepHeldLoop()
     func duplicateInkSelection()
@@ -47,6 +48,9 @@ protocol EditorCanvasControlling: AnyObject {
     func nudgeLasso(dx: CGFloat, dy: CGFloat)
     var displayPixelInPage: CGFloat { get }
     func selectPageContents(pageID: UUID, invert: Bool, previous: Set<UUID>)
+    var lassoSize: CGSize? { get }
+    func scaleLasso(_ factors: CGSize)
+    func mirrorLasso(horizontal: Bool)
     func rotateLasso(radians: CGFloat)
     func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>)
     /// Gives the caught ink a colour, as one undo step. Each stroke stays as faint as it was.

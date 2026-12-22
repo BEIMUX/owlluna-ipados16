@@ -128,7 +128,7 @@ enum OwlFavorite: String, CaseIterable, Identifiable {
     func perform(in session: EditorSession) {
         if needsTargets, session.owlTargets() == nil, session.owlHasLasso {
             switch self {
-            case .duplicate, .delete, .rotate: break
+            case .duplicate, .delete, .rotate, .flipHorizontal, .size: break
             case .copy, .cut, .moveToCurrentLayer:
                 guard session.owlLassoObjects.isEmpty else { session.owlNotice("请分页面操作"); return }
             default:

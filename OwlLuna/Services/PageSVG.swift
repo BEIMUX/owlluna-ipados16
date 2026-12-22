@@ -80,8 +80,15 @@ enum PageSVG {
                 if let url { out.add("<a xlink:href=\"\(SVGText.escaped(url.absoluteString))\">") }
                 var transform = "translate(\(SVGText.number(item.center.x)) \(SVGText.number(item.center.y)))"
                 if item.rotation != 0 { transform += " rotate(\(SVGText.number(item.rotation * 180 / .pi)))" }
+                var attributes = ""
+                if item.assetFile != nil {
+                    let mirror = item.owlImageScale
+                    transform += " scale(\(SVGText.number(mirror.width)) \(SVGText.number(mirror.height)))"
+                    let alpha = CGFloat(OwlLayers.opacity(of: item) * item.owlOpacity)
+                    attributes = "opacity=\"\(SVGText.number(alpha))\" "
+                }
                 let w = item.size.width, h = item.size.height, words = item.text?.string
-                out.image("id=\"item-\(number)\" x=\"\(SVGText.number(-w / 2))\" y=\"\(SVGText.number(-h / 2))\" width=\"\(SVGText.number(w))\" "
+                out.image(attributes + "id=\"item-\(number)\" x=\"\(SVGText.number(-w / 2))\" y=\"\(SVGText.number(-h / 2))\" width=\"\(SVGText.number(w))\" "
                     + "height=\"\(SVGText.number(h))\" transform=\"\(transform)\"", picture,
                           desc: words?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? words : nil, closing: url != nil ? "</a>" : "")
             }

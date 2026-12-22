@@ -9,6 +9,22 @@ typealias InkSelection = [UUID: [Int]]
 /// its own canvas, so this works on the pages' drawings instead. Everything here is in "stack points": page points,
 /// offset by where the page sits in the page stack.
 enum InkLasso {
+    static func key(_ stroke: PKStroke) -> String {
+        OwlLayerLogic.strokeKey(creationDate: stroke.path.creationDate.timeIntervalSinceReferenceDate,
+                                randomSeed: stroke.randomSeed)
+    }
+
+    static func independent(_ stroke: PKStroke, clock: inout OwlLayerLogic.CopyClock) -> PKStroke {
+        let path = PKStrokePath(controlPoints: Array(stroke.path), creationDate: clock.date(seed: stroke.randomSeed))
+        return PKStroke(ink: stroke.ink, path: path, transform: stroke.transform,
+                        mask: stroke.mask, randomSeed: stroke.randomSeed)
+    }
+
+    static func independentCopies(_ strokes: [PKStroke], avoiding existing: [PKStroke]) -> [PKStroke] {
+        var clock = OwlLayerLogic.CopyClock(occupied: Set(existing.map(key)).union(strokes.map(key)))
+        return strokes.map { independent($0, clock: &clock) }
+    }
+
     /// Even-odd test for a point inside a closed outline.
     static func contains(_ polygon: [CGPoint], _ point: CGPoint) -> Bool {
         guard polygon.count >= 3 else { return false }
@@ -99,7 +115,7 @@ enum InkLasso {
 
     /// Moves, or copies, the selected strokes by `delta`.
     static func moved(_ selection: InkSelection, by delta: CGSize, copying: Bool = false,
-                      drawings: [UUID: PKDrawing], frames: [UUID: CGRect], workspaces: [UUID: CGRect]? = nil) -> (drawings: [UUID: PKDrawing], selection: InkSelection) {
+                      drawings: [UUID: PKDrawing], frames: [UUID: CGRect], workspaces: [UUID: CGRect]? = nil) -> (drawings: [UUID: PKDrawing], selection: InkSelection, copiedFrom: [String: String]) {
         changed(selection, by: CGAffineTransform(translationX: delta.width, y: delta.height), copying: copying,
                 drawings: drawings, frames: frames, workspaces: workspaces)
     }
@@ -108,12 +124,15 @@ enum InkLasso {
     /// lands on another page becomes that page's ink; on a page whose drawing isn't given it stays where it came from.
     /// Returns the drawings that changed and where the strokes are now.
     static func changed(_ selection: InkSelection, by change: CGAffineTransform, copying: Bool = false,
-                        drawings: [UUID: PKDrawing], frames: [UUID: CGRect], workspaces: [UUID: CGRect]? = nil) -> (drawings: [UUID: PKDrawing], selection: InkSelection) {
+                        drawings: [UUID: PKDrawing], frames: [UUID: CGRect], workspaces: [UUID: CGRect]? = nil) -> (drawings: [UUID: PKDrawing], selection: InkSelection, copiedFrom: [String: String]) {
         var strokes: [UUID: [PKStroke]] = [:]
         var arrivals: [UUID: [PKStroke]] = [:]
+        var copiedFrom: [String: String] = [:]
+        var clock = OwlLayerLogic.CopyClock(occupied: copying ? Set(drawings.values.flatMap { $0.strokes.map(key) }) : [])
         var result: InkSelection = [:]
         for (page, indices) in selection {
-            guard let drawing = drawings[page], let frame = frames[page] else { continue }
+            guard let drawing = drawings[page], let frame = frames[page],
+                  indices.allSatisfy(drawing.strokes.indices.contains) else { return ([:], selection, [:]) }
             let chosen = Set(indices)
             var kept: [PKStroke] = []
             for (index, stroke) in drawing.strokes.enumerated() {
@@ -125,7 +144,7 @@ enum InkLasso {
                     // Abort a drag into the non-editable seam or beyond the
                     // board rather than storing a newly unreachable stroke.
                     guard let hit = workspaces.first(where: { $0.value.contains(middle) })?.key,
-                          drawings[hit] != nil else { return ([:], selection) }
+                          drawings[hit] != nil else { return ([:], selection, [:]) }
                     target = hit
                 } else {
                     target = Self.page(at: middle, frames: frames) ?? page
@@ -138,7 +157,9 @@ enum InkLasso {
                 if copying {
                     kept.append(stroke)
                     // A copy is a stroke of its own, or a canvas would take it for the one it was copied from.
-                    arrivals[target, default: []].append(PKStroke(ink: moved.ink, path: moved.path, transform: moved.transform, mask: moved.mask, randomSeed: moved.randomSeed))
+                    let copy = independent(moved, clock: &clock)
+                    copiedFrom[key(copy)] = key(stroke)
+                    arrivals[target, default: []].append(copy)
                 } else if target == page {
                     result[page, default: []].append(kept.count)
                     kept.append(moved)
@@ -154,7 +175,7 @@ enum InkLasso {
             all += arriving
             strokes[page] = all
         }
-        return (strokes.mapValues { PKDrawing(strokes: $0) }, result)
+        return (strokes.mapValues { PKDrawing(strokes: $0) }, result, copiedFrom)
     }
 
     /// A stroke changed by `change`, in its page's points. Moved, turned or resized evenly, it keeps its path and its

@@ -12,8 +12,7 @@ enum PageItemRenderer {
             // Layer opacity (hidden items are filtered before rendering; exportPage writes
             // the resolved layer into untagged items so this registry read is exact).
             ctx.saveGState()
-            ctx.setAlpha(CGFloat(OwlLayers.opacity(of: item)
-                                 * (item.assetFile == nil ? item.owlOpacity : 1)))
+            ctx.setAlpha(CGFloat(OwlLayers.opacity(of: item) * item.owlOpacity))
             ctx.translateBy(x: item.center.x * scale, y: item.center.y * scale)
             ctx.rotate(by: item.rotation)
             let rect = CGRect(x: -item.size.width * scale / 2, y: -item.size.height * scale / 2, width: item.size.width * scale, height: item.size.height * scale)
@@ -23,8 +22,9 @@ enum PageItemRenderer {
             case .image(let file):
                 if let image = image(file, assets: assets, crop: item.crop) {
                     ctx.saveGState()
+                    let mirror = item.owlImageScale
                     ctx.translateBy(x: 0, y: rect.maxY + rect.minY)
-                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.scaleBy(x: mirror.width, y: -mirror.height)
                     ctx.interpolationQuality = .high
                     ctx.draw(PageRenderer.limited(image, for: rect.size), in: rect)
                     ctx.restoreGState()

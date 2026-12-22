@@ -52,6 +52,19 @@ import Foundation
         check(key != OwlLayerLogic.strokeKey(creationDate: 123.456, randomSeed: 8), "key seed matters")
         check(key != OwlLayerLogic.strokeKey(creationDate: 123.457, randomSeed: 7), "key date matters")
 
+        var clock = OwlLayerLogic.CopyClock(occupied: [key], now: Date(timeIntervalSinceReferenceDate: 123.456))
+        let stamp = clock.date(seed: 7)
+        let fresh = OwlLayerLogic.strokeKey(creationDate: stamp.timeIntervalSinceReferenceDate, randomSeed: 7)
+        check(fresh != key && clock.date(seed: 7) != stamp, "copy keys independent even at identical clock times")
+        var visits = 0
+        let maps = [[key: "first"], [key: "stale", "moved": "second"]].lazy.map { map in
+            visits += 1
+            return map
+        }
+        let tags = OwlLayerLogic.arrivalLayers(keys: [fresh, "moved", "new"], sources: [fresh:key],
+            existing: ["kept":"untouched"], otherMaps: maps, current: "active")
+        check(tags == [fresh:"first", "moved":"second", "kept":"untouched", "new":"active"], "copy keeps source layer")
+        check(visits == 2, "inspect each page only once across a batch")
         // Protected strokes dropped by the canvas come back where they were.
         check(OwlLayerLogic.reconciledKeys(before: ["a", "b", "c"], incoming: ["a", "c"],
                                            protected: ["b"]) == ["a", "b", "c"], "protected restored in place")

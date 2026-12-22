@@ -55,10 +55,11 @@ final class PageItemView: UIView {
             || (newItem.connector != nil && (newItem.center != item.center || newItem.size != item.size))
         item = newItem
         isHidden = OwlLayers.isHidden(newItem, notebook: notebook)
-        // Edit Menu opacity: pictures bake it into their file, every other
-        // kind carries it in owlOpacity and is faded here.
-        alpha = CGFloat(OwlLayers.opacity(of: newItem, notebook: notebook)
-                        * (newItem.assetFile == nil ? newItem.owlOpacity : 1))
+        alpha = CGFloat(OwlLayers.opacity(of: newItem, notebook: notebook) * newItem.owlOpacity)
+        let mirror = newItem.owlImageScale
+        CATransaction.withoutActions {
+            picture.setAffineTransform(CGAffineTransform(scaleX: mirror.width, y: mirror.height))
+        }
         self.onDark = onDark
         linkTitle = title
         linkResolved = resolved
@@ -73,7 +74,9 @@ final class PageItemView: UIView {
         placeTurned(bounds: CGRect(x: 0, y: 0, width: item.size.width * scale, height: item.size.height * scale),
                     center: CGPoint(x: item.center.x * scale, y: item.center.y * scale), transform: CGAffineTransform(rotationAngle: item.rotation))
         CATransaction.withoutActions {
-            picture.frame = bounds
+            // A transformed CALayer's frame is derived from bounds and position.
+            picture.bounds = CGRect(origin: .zero, size: bounds.size)
+            picture.position = CGPoint(x: bounds.midX, y: bounds.midY)
             picture.contentsRect = item.crop ?? PageItem.wholePicture
         }
         art?.frame = bounds

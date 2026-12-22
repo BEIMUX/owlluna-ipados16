@@ -50,6 +50,11 @@ enum OwlYouTubeEmbedTests {
         precondition(lesson.path == "/embed/xHLFdWDxDhA")
         let next = OwlYouTubeEmbed.embedURL(videoID: "xHLFdWDxDhA", playlistID: list,
                                             start: 201, origin: origin, javascript: true, playlistIndex: 4)!
+        let indexed = OwlYouTubeEmbed.page(videoID: "xHLFdWDxDhA", playlistID: list, index: 4,
+                                             start: 201, origin: origin, token: token, autoplay: true, byIndex: true)!
+        precondition(indexed.contains("autoplay=0"))
+        precondition(indexed.contains("videoseries"))
+        precondition(indexed.contains("state.snapshot"))
         let parts = URLComponents(url: next, resolvingAgainstBaseURL: false)!.queryItems!
         precondition(next.path == "/embed/videoseries")
         precondition(parts.contains(.init(name: "index", value: "3")))

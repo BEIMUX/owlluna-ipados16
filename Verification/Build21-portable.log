@@ -1,0 +1,36 @@
+Selection sizing: last edited axis, aspect ratio, partial fields and invalid input passed
+Fine ink tap, stationary pressure, malformed input and resampling passed
+PASS: Bilibili/YouTube/b23.tv/av parsing, share-text extraction, API + oEmbed decoding, chip labels, persistence + back-compat, screenshot frame sources
+PASS: app origin, embed configuration, playlist index, start time, and validation
+PASS: app origin, embed configuration, playlist index, start time, and validation
+PASS: official IFrame configuration and callbacks (mock, no real playback)
+PASS: coherent playlist clocks, gesture blocks, stale IDs and optional getter exceptions
+PASS: official player capture uses visible cue text and exact clock; cross-origin video does not expose pixels
+PASS: official watch-page web fullscreen uses only site's public mode toggle; MP4 frame composite for black-layer captures
+PASS: production player script; chunked binary round trip, deferred seeks, media reuse, fallback and disposal.
+PASS: F05-F08 freeze/floor/manual/resume/chrome wiring + spec arithmetic
+PASS: corner hot zones invisible, embed URL/identity, navigation whitelist, stall degrade chain
+OwlPageSelectionTests passed
+PASS: J engineering (router/media/store/undo/gesture/log/perf)
+PASS: hidden video moves, revealed video swipes, official control zones preserved
+OwlLayerLogicTests PASS
+OwlLuna tray placement keeps release position, reaches left edge, and clamps at corners
+Workspace: paper/board separation, stacked ownership and geometry round trips passed
+View history and view bookmarks passed.
+Text placement, eight resize anchors, toolbar docking and keyboard/pen clearance, centred still photos and photo-run geometry tests passed
+Exact pen numeric entry, locale parsing, palette edits and colour math passed.
+Table logic passed.
+PASS: official IFrame configuration and callbacks (mock, no real playback)
+PASS: coherent playlist clocks, gesture blocks, stale IDs and optional getter exceptions
+PASS: official IFrame configuration and callbacks (mock, no real playback)
+PASS: coherent playlist clocks, gesture blocks, stale IDs and optional getter exceptions
+PASS: catalogue 27 commands; lasso, paste, eraser, fit, ink and import source contracts
+PASS document model docx 0 links 1 images
+PASS document model pptx 3 links 3 images
+PASS document model xlsx 1 links 0 images
+PASS document model md 2 links 0 images
+PASS document model csv 0 links 0 images
+PASS document model tsv 0 links 0 images
+PASS document model md 1 links 0 images
+PASS malformed/empty documents rejected. Synthetic DOM only, no PDF capture or device layout.
+PASS Swift source and plist wiring (static only)
