@@ -4,6 +4,7 @@ import os
 import re
 import signal
 import subprocess
+import time
 
 
 def simulator():
@@ -27,6 +28,9 @@ def simulator():
 device = simulator()
 if device is not None:
     print(f"SIM_EDITOR_SMOKE=RUN ({device['name']})", flush=True)
+    if os.environ.get("CM_BUILD_ID") and device["state"] == "Shutdown":
+        # Start boot concurrently with a cold compilation on the CI machine.
+        subprocess.run(["xcrun", "simctl", "boot", device["udid"]], timeout=60, check=True)
     command = [
         "xcodebuild", "test", "-project", "OwlLuna.xcodeproj", "-scheme", "OwlLunaEditorSmoke",
         "-configuration", "Debug", "-destination", f"platform=iOS Simulator,id={device['udid']}",
@@ -37,13 +41,27 @@ if device is not None:
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingPasswordRequestResumesQueue",
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testIncomingCleanupProtectsOriginalsAndSiblingFolders",
         "-jobs", "4", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
-        "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-O",
+        "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-Onone",
         "COMPILER_INDEX_STORE_ENABLE=NO", "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
     job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            text=True, start_new_session=True)
+    start = time.monotonic()
+    deadline = start + 660
     try:
-        output, _ = job.communicate(timeout=245)
+        while True:
+            try:
+                output, _ = job.communicate(timeout=min(45, max(0, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired as pending:
+                if time.monotonic() >= deadline:
+                    raise
+                elapsed = int(time.monotonic() - start)
+                progress = (pending.stdout or b"").decode(errors="replace")
+                lines = [line for line in progress.splitlines() if line.startswith(
+                    ("SwiftCompile ", "Test Case ", "Test Suite ", "Testing started", "Touch ", "Ld "))]
+                last = lines[-1][:180] if lines else "Preparing simulator"
+                print(f"Editor tests at {elapsed}s: {last}", flush=True)
     except subprocess.TimeoutExpired:
         # Only this disposable simulator test's new process group. Do not
         # leave a grandchild holding CI's log pipe open after a timeout.
@@ -75,7 +93,8 @@ if device is not None:
             print("SIM_EDITOR_SMOKE=BLOCKED (missing required passing editor test case in the output)", flush=True)
         elif "produced no further output" in output and not re.search(r"XCTAssert.*failed|Assertion Failure|Test Case .* failed", output):
             print("SIM_EDITOR_SMOKE=BLOCKED (simulator compiler stopped before UI tests; no touch pass)", flush=True)
-        elif "Failed to get background assertion" in output and not os.environ.get("OWL_SMOKE_RETRIED"):
+        elif ("Failed to get background assertion" in output and not os.environ.get("OWL_SMOKE_RETRIED")
+              and time.monotonic() - start < 115 and not re.search(r"XCTAssert.*failed|Test Case .* failed", output)):
             # Simulator flake: app process never got a background assertion.
             # Retry the whole smoke run once before calling it a failure.
             print("SIM_EDITOR_SMOKE=RETRY (background assertion flake)", flush=True)

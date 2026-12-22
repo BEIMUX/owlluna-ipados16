@@ -19,3 +19,20 @@ workflows:
       - release/*.json
       - legacy-build.log
       - source-revision.txt
+  ipad-editor-tests:
+    name: OwlLuna iPad simulator tests
+    instance_type: mac_mini_m2
+    max_build_duration: 16
+    environment:
+      xcode: latest
+    scripts:
+      - name: Run editor tests on a disposable iPad simulator
+        script: |
+          set -euo pipefail
+          git rev-parse HEAD > source-revision.txt
+          /usr/bin/unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
+          python3 -u Verification/Run-EditorSmoke.py 2>&1 | tee editor-tests.log
+          grep -qx 'SIM_EDITOR_SMOKE=PASS' editor-tests.log
+    artifacts:
+      - editor-tests.log
+      - source-revision.txt
