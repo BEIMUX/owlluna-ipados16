@@ -214,7 +214,10 @@ enum NotebookExporter {
                             }
                             notePages.append((index, shifted, page.size))
                         }
-                        if input.includeObjectLinks, case .pdf(let file, let sourceIndex) = exported.background {
+                        // After import the editable items own the links. Reading
+                        // the PDF again would undo a deletion, move or hidden layer.
+                        if input.includeObjectLinks, page.paperID == nil, !exported.hasPDFLinksRead,
+                           case .pdf(let file, let sourceIndex) = exported.background {
                             originalPages.append((index, file, sourceIndex, page.size, hotspotBoxes))
                         }
                     }
@@ -261,9 +264,14 @@ enum NotebookExporter {
         // page (hidden/named ones included) is carried over, deduped
         // against hotspots already drawn from imported link items.
         var sourceDocuments: [String: PDFDocument] = [:]
+        var originalTargets: [String: OwlPDFPageMap] = [:]
+        var checkedJumps = keptJumps
         for entry in originalPages {
             guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
             guard let outputPage = pdf.page(at: entry.index) else { continue }
+            if originalTargets[entry.file] == nil {
+                originalTargets[entry.file] = OwlPDFPageMap(pages: input.allPages, file: entry.file)
+            }
             let source: PDFDocument?
             if let cached = sourceDocuments[entry.file] {
                 source = cached
@@ -293,13 +301,10 @@ enum NotebookExporter {
                 if let url = link.url {
                     annotation.action = PDFActionURL(url: url)
                 } else if let targetIndex = link.targetIndex,
-                          let target = input.pages.enumerated().first(where: { _, candidate in
-                              if case .pdf(let file, let index) = candidate.background {
-                                  return file == entry.file && index == targetIndex
-                              }
-                              return false
-                          }),
-                          let targetPage = pdf.page(at: target.offset) {
+                          let mapping = originalTargets[entry.file],
+                          case .page(let id) = mapping.resolve(targetIndex, from: entry.sourceIndex, pageID: sheet.id),
+                          let offset = outputIndex[id], let targetPage = pdf.page(at: offset) {
+                    checkedJumps.append((entry.index, area, id, nil))
                     let point = ExportLinks.pdfDestinationPoint(
                         viewport: nil, targetPageSize: targetPage.bounds(for: .mediaBox).size)
                     annotation.action = PDFActionGoTo(
@@ -320,7 +325,7 @@ enum NotebookExporter {
         // Ensure these annotations survive serialization rather than shipping
         // a file that looks right yet doesn't contain the actual jump actions.
         // Match source position and destination index for all actual jumps.
-        let wanted = Dictionary(grouping: keptJumps, by: { $0.source })
+        let wanted = Dictionary(grouping: checkedJumps, by: { $0.source })
         for (source, group) in wanted {
             guard let page = checked.page(at: source) else { throw ImportError.unreadable }
             let actual = page.annotations.compactMap { annotation -> (CGRect, Int)? in

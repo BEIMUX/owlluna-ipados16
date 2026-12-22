@@ -75,3 +75,40 @@ enum PageOrder {
         return first < target ? target + 1 : target
     }
 }
+
+/// Keep the sequence of individual taps even while notebook order is selected.
+/// Batch selections (e.g. from the page navigator) have no tap history.
+struct OwlExportPageOrder {
+    private(set) var picked: [Int] = []
+
+    mutating func update(_ selection: Set<Int>) {
+        picked.removeAll { !selection.contains($0) }
+        picked.append(contentsOf: selection.subtracting(picked).sorted())
+    }
+
+    func indices(inTapOrder: Bool) -> [Int] {
+        inTapOrder ? picked : picked.sorted()
+    }
+}
+
+/// One map per original PDF, built from the entire notebook before selecting pages.
+/// A repeated background is not an identity. Only a self-link can safely pick
+/// one of several copies without an explicit notebook page ID.
+struct OwlPDFPageMap {
+    enum Target: Equatable { case page(UUID), ambiguous, missing }
+    private var targets: [Int: Target] = [:]
+
+    mutating func add(_ id: UUID, sheet: Int) {
+        guard sheet >= 0 else { return }
+        if let old = targets[sheet], old != .page(id) {
+            targets[sheet] = .ambiguous
+        } else {
+            targets[sheet] = .page(id)
+        }
+    }
+
+    func resolve(_ sheet: Int, from source: Int, pageID: UUID) -> Target {
+        if sheet == source, targets[sheet] != nil { return .page(pageID) }
+        return targets[sheet] ?? .missing
+    }
+}

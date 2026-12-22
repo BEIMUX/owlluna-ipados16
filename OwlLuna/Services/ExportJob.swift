@@ -28,7 +28,14 @@ final class ExportJob: Identifiable, ObservableObject {
     }
     /// Non-contiguous page selection (spec H01 选 2、4 页）; empty means the
     /// continuous range above is used.
+    private var pageOrder = OwlExportPageOrder()
     @Published var selectedIndices: Set<Int> = [] {
+        didSet {
+            pageOrder.update(selectedIndices)
+            scheduleOutsideLinkCount()
+        }
+    }
+    @Published var useTapOrder = false {
         didSet { scheduleOutsideLinkCount() }
     }
     /// Scope beyond pages: current viewport / selection rectangle, in page
@@ -161,6 +168,16 @@ final class ExportJob: Identifiable, ObservableObject {
     }
 
     var readyToStart: Bool {
+        if state == .choosing, inputs.count == 1 {
+            // Check identifiers only. Rebuilding master objects and subdocuments
+            // here on every SwiftUI update is costly for large notebooks.
+            let all = inputs[0].allPages
+            let hasPage = all.indices.contains { index in
+                let chosen = selectedIndices.isEmpty ? range.contains(index) : selectedIndices.contains(index)
+                return chosen && (extra.includeSubpages || all[index].owlParentID == nil)
+            }
+            if !hasPage { return false }
+        }
         guard format == .html, inputs.count == 1 else { return true }
         guard let htmlEstimate else { return false }
         return !htmlEstimate.overBudget || htmlChoice != .ask
@@ -171,7 +188,7 @@ final class ExportJob: Identifiable, ObservableObject {
         let narrowed: NotebookExporter.Input
         if !choosesPages { narrowed = input }
         else if selectedIndices.isEmpty { narrowed = input.narrowed(to: range) }
-        else { narrowed = input.narrowed(toIndices: selectedIndices.sorted()) }
+        else { narrowed = input.narrowed(toIndices: pageOrder.indices(inTapOrder: useTapOrder)) }
         var filters = extra
         filters.scopeRect = scopeRect
         return filters.applied(to: narrowed)
@@ -588,11 +605,12 @@ extension NotebookExporter.Input {
         return narrowed(toIndices: indices)
     }
 
-    /// Narrow to non-contiguous page indices, keeping notebook order.
+    /// Indices are already in the requested output order.
     func narrowed(toIndices indices: [Int]) -> Self {
         let all = allPages
         var copy = self
-        copy.pages = indices.filter { all.indices.contains($0) }.map { all[$0] }
+        var seen = Set<Int>()
+        copy.pages = indices.filter { all.indices.contains($0) && seen.insert($0).inserted }.map { all[$0] }
         copy.notebook = all
         copy.inMemoryInk = inMemoryInk.filter { id, _ in copy.pages.contains { $0.id == id } }
         return copy

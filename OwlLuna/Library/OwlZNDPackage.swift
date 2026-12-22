@@ -41,6 +41,7 @@ struct OwlZNDReport {
     var pages = 0
     var missingPages = 0
     var repeatedPages = 0
+    var repeatedPDFLinks = 0
     var titledPages = 0
     var templatePages = 0
     var templates = 0
@@ -82,6 +83,7 @@ struct OwlZNDReport {
         已读取 \(pdfDocuments) 份 PDF，按原始引用匹配 \(pdfBackgrounds) 个笔记页。底图或文件无法匹配 \(pdfFailures) 处。另有 \(placedTemplates) 个复用图像。
         已生成 \(inkPages) 页手写内容，共 \(inkStrokes) 条轨迹、\(inkSamples) 个采样点。\(outsideStrokes) 条轨迹包含纸外坐标，保留原位置。笔刷、压感和图层叠放可能有差异。
         无法确定对应关系的媒体已独立保留在视频和录音列表中，视频 \(separateVideos) 个，录音 \(separateSounds) 个。未能匹配或显示的媒体位置 \(unmatchedObjects) 个，无法读取的媒体文件 \(unreadableMedia) 个。请对照原件核验，不要删除原件。
+        有 \(repeatedPDFLinks) 个 PDF 链接的目标页有多个副本，已保留位置，请编辑链接指定目标页。
         未能定位的链接：\(unresolvedLinks) 个（已保留为文字）。另有 \(missingTargets) 个区域未找到可识别的目标，未生成跳转。
         未识别的对象类：\(unknown)。未识别对象仅在容量限制内保留原始数据，画面上不显示。
         部分手写笔迹可能无法还原，请核对原文件。文字颜色与字体未完全还原（字号与位置按原值），链接形状以其外接矩形为可点区域。
@@ -568,6 +570,9 @@ final class OwlZNDPackageBuilder {
             pages.append(contentsOf: subpages)
         }
 
+        report.repeatedPDFLinks = pages.reduce(0) { total, page in
+            total + page.items.filter { $0.link?.repeatedSourcePage != nil }.count
+        }
         // The import report, as a last page the reader can delete.
         var reportPage = NotebookPage(background: .template(.blank), paperColor: .white, size: Self.canvas)
         reportPage.bookmark = "导入报告"

@@ -35,6 +35,7 @@ struct ExportLinks {
             guard let target = target ?? input.allPages.first?.id else { return .unavailable("找不到链接所指的页面。") }
             return page(target)
         case .web(let url):
+            if link.repeatedSourcePage != nil { return .unavailable("原 PDF 目标页有多个副本，请在笔记中重新指定目标。") }
             if link.owlRecordingLink {
                 guard let id = link.owlRecordingID, let recording = recordings[id] else { return .unavailable("找不到这段录音。") }
                 return .recording(recording)
@@ -101,7 +102,7 @@ struct ExportLinks {
         }
     }
 
-    /// Hotspots on the exported pages whose target page is not in this export.
+    /// Visible links with an omitted, missing or ambiguous target page.
     /// Those degrade to their drawn appearance with no jump (never a jump to
     /// the first/last exported page, which would land on the wrong page);
     /// the count lets the export sheet warn before and after generating.
@@ -115,10 +116,13 @@ struct ExportLinks {
             let output = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: area == .everything)
             let size = output.size
             for item in output.items {
-                guard let link = hotspotLink(for: item), let target = pageTarget(of: link),
-                      !pageIDs.contains(target),
+                guard let link = hotspotLink(for: item),
                       Self.rect(item, link: link, pageSize: size, title: link.label) != nil else { continue }
-                count += 1
+                if let target = pageTarget(of: link) {
+                    if !pageIDs.contains(target) { count += 1 }
+                } else if link.repeatedSourcePage != nil || link.owlMissingSourcePage != nil {
+                    count += 1
+                }
             }
         }
         return count
@@ -242,27 +246,31 @@ extension ExportLinks {
     /// (area=.everything), instead of being clipped to the paper.
     static func pdfRect(_ hotspot: CGRect, crop: CGRect, rotationDegrees: Int = 0,
                         scale: CGFloat = 1) -> CGRect? {
-        guard crop.width > 0, crop.height > 0, scale > 0 else { return nil }
+        guard [hotspot.minX, hotspot.minY, hotspot.width, hotspot.height, crop.minX, crop.minY,
+               crop.width, crop.height, scale].allSatisfy(\.isFinite), !hotspot.isEmpty,
+              !crop.isEmpty, scale > 0, rotationDegrees % 90 == 0 else { return nil }
         let local = CGRect(x: (hotspot.minX - crop.minX) * scale,
                            y: (hotspot.minY - crop.minY) * scale,
                            width: hotspot.width * scale, height: hotspot.height * scale)
         let outW = crop.width * scale, outH = crop.height * scale
+        guard [outW, outH, local.minX, local.maxX, local.minY, local.maxY].allSatisfy(\.isFinite) else { return nil }
         let corners = [CGPoint(x: local.minX, y: local.minY), CGPoint(x: local.maxX, y: local.minY),
                        CGPoint(x: local.minX, y: local.maxY), CGPoint(x: local.maxX, y: local.maxY)]
         let rotated: [CGPoint]
         switch ((rotationDegrees % 360) + 360) % 360 {
-        case 90: rotated = corners.map { CGPoint(x: $0.y, y: $0.x) }
+        // Clockwise quarter-turns in top-left-origin paper coordinates.
+        case 90: rotated = corners.map { CGPoint(x: outH - $0.y, y: $0.x) }
         case 180: rotated = corners.map { CGPoint(x: outW - $0.x, y: outH - $0.y) }
-        case 270: rotated = corners.map { CGPoint(x: outH - $0.y, y: outW - $0.x) }
+        case 270: rotated = corners.map { CGPoint(x: $0.y, y: outW - $0.x) }
         default: rotated = corners
         }
         let xs = rotated.map(\.x), ys = rotated.map(\.y)
         guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max()
         else { return nil }
         // Flip to PDF bottom-left origin.
-        let flipped = CGRect(x: minX, y: outH - maxY, width: maxX - minX, height: maxY - minY)
         let bounds = CGRect(x: 0, y: 0, width: rotationDegrees % 180 == 0 ? outW : outH,
                             height: rotationDegrees % 180 == 0 ? outH : outW)
+        let flipped = CGRect(x: minX, y: bounds.height - maxY, width: maxX - minX, height: maxY - minY)
         let clipped = flipped.intersection(bounds)
         return clipped.isNull || clipped.isEmpty ? nil : clipped
     }
@@ -284,6 +292,7 @@ extension ExportLinks {
             guard annotation.type == "Link" else { return nil }
             let url = (annotation.action as? PDFActionURL)?.url
                 ?? (annotation.action as? PDFActionRemoteGoTo)?.url
+            if let url, !isWebURL(url) { return nil }
             let target = (annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination)?.page
             let index = target.flatMap { page.document?.index(for: $0) }
             return (annotation.bounds, url, index)

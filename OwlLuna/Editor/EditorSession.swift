@@ -514,7 +514,9 @@ final class EditorSession: ObservableObject {
             linkReturn = document.index(of: origin) == index ? nil : origin
         case .web(let url):
             canvas?.select(nil)
-            if let missing = link.owlMissingSourcePage {
+            if let number = link.repeatedSourcePage {
+                owlNotice("原 PDF 第 \(number) 页有多个副本。请编辑链接，选择要跳转的笔记页。")
+            } else if let missing = link.owlMissingSourcePage {
                 // B03 选页留下的缺失目标：说明去向，不打开假网址。
                 owlNotice(String(localized: "链接目标缺失：原第 \(missing) 页未导入"))
             }

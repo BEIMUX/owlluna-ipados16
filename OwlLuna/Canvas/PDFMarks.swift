@@ -96,6 +96,19 @@ extension PageLink {
     /// page 3 linking to the unselected source page 2). Kept on the page
     /// and marked, instead of dropped or left pointing at a page that
     /// does not exist; following it says the target is missing.
+    private static let duplicateHost = "owl-repeated-page.invalid"
+
+    static func repeatedPage(_ number: Int, label: String = "") -> PageLink {
+        let note = "原 PDF 第 \(number) 页有多个副本，请重新指定目标页"
+        return PageLink(.web(URL(string: "https://\(duplicateHost)/\(number)")!),
+                        label: label.isEmpty ? note : "\(label)（\(note)）")
+    }
+
+    var repeatedSourcePage: Int? {
+        guard case .web(let url) = destination, url.host?.lowercased() == Self.duplicateHost else { return nil }
+        return Int(url.lastPathComponent)
+    }
+
     static let owlMissingHost = "owl-missing-page.invalid"
 
     static func owlMissingPage(sourcePage: Int, label: String) -> PageLink {
@@ -112,17 +125,23 @@ extension PageLink {
     }
 }
 
+extension OwlPDFPageMap {
+    init(pages: [NotebookPage], file: String) {
+        self.init()
+        for page in pages where page.paperID == nil {
+            if case .pdf(file, let index) = page.background { add(page.id, sheet: index) }
+        }
+    }
+}
+
 extension PDFImport {
     /// Adds the links of the PDF at `url`, kept as `file`, to those of `pages` standing on it that haven't had them read.
-    /// A link to another page of the PDF opens the first of `pages` standing on that page — with a selected-pages
+    /// A link to another page of the PDF requires a unique target among `pages` standing on that page — with a selected-pages
     /// import that is the target's new position (source 1 -> 3 becomes new 1 -> new 2). A link to a page of the
     /// PDF that isn't among `pages` is kept marked as a missing target (B03); one to anything but a web address
     /// or a page of this PDF is left out. They go behind what is on the page already.
     static func addLinks(to pages: inout [NotebookPage], from url: URL, file: String, progress: Progress? = nil) {
-        var shown: [Int: UUID] = [:]
-        for page in pages.reversed() where page.paperID == nil {
-            if case .pdf(file, let index) = page.background { shown[index] = page.id }
-        }
+        let shown = OwlPDFPageMap(pages: pages, file: file)
         let document = CGPDFDocument(url as CFURL)
         var kit: PDFDocument?
         for position in pages.indices {
@@ -144,14 +163,16 @@ extension PDFImport {
             // would lose the navigation the export was made for. Identical repeats — a hidden copy
             // under a shown one — come in once.
             var seen: Set<String> = []
+            let sourceID = pages[position].id
             let links = page.annotations.compactMap { annotation -> PageItem? in
-                guard annotation.type == "Link", let link = link(of: annotation, in: kit, shown: shown) else { return nil }
+                guard annotation.type == "Link", let link = link(of: annotation, in: kit, shown: shown, source: index, id: sourceID) else { return nil }
                 let area = annotation.bounds.applying(toPage).intersection(CGRect(origin: .zero, size: size))
                 guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
                 let key = "\(Int(area.minX.rounded()))/\(Int(area.minY.rounded()))/\(Int(area.width.rounded()))/\(Int(area.height.rounded()))/\(link.destination)"
                 guard seen.insert(key).inserted else { return nil }
                 let label = annotation.contents?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let placed = link.owlMissingSourcePage.map { PageLink.owlMissingPage(sourcePage: $0, label: label) }
+                    ?? link.repeatedSourcePage.map { PageLink.repeatedPage($0, label: label) }
                     ?? PageLink(link.destination, label: label)
                 var item = PageItem(content: .link(placed),
                                     center: CGPoint(x: area.midX, y: area.midY), size: area.size)
@@ -163,13 +184,18 @@ extension PDFImport {
         }
     }
 
-    private static func link(of link: PDFAnnotation, in document: PDFDocument, shown: [Int: UUID]) -> PageLink? {
+    private static func link(of link: PDFAnnotation, in document: PDFDocument, shown: OwlPDFPageMap, source: Int, id: UUID) -> PageLink? {
         if let url = (link.action as? PDFActionURL)?.url, let web = webDestination(url) { return PageLink(web) }
         // A link into another file: a web address still opens; a file on disk isn't in this notebook.
         if let url = (link.action as? PDFActionRemoteGoTo)?.url, let web = webDestination(url) { return PageLink(web) }
         guard let page = (link.destination ?? (link.action as? PDFActionGoTo)?.destination)?.page, page.document === document else { return nil }
         let sourceIndex = document.index(for: page)
-        if let target = shown[sourceIndex] { return PageLink(.page(target)) }
+        guard (0..<document.pageCount).contains(sourceIndex) else { return nil }
+        switch shown.resolve(sourceIndex, from: source, pageID: id) {
+        case .page(let target): return PageLink(.page(target))
+        case .ambiguous: return PageLink.repeatedPage(sourceIndex + 1)
+        case .missing: break
+        }
         // The target page exists in the PDF but was not imported (选页
         // left it out): keep the link, marked with where it meant to go.
         return PageLink.owlMissingPage(sourcePage: sourceIndex + 1, label: "")

@@ -1120,18 +1120,15 @@ enum OwlSVGImport {
 enum OwlPDFLinkSupplement {
     static func supplement(pages: inout [NotebookPage], pdfURL: URL, file: String) {
         guard let document = CGPDFDocument(pdfURL as CFURL) else { return }
-        var shown: [Int: UUID] = [:]
-        for page in pages.reversed() where page.paperID == nil {
-            if case .pdf(file, let index) = page.background { shown[index] = page.id }
-        }
-        guard !shown.isEmpty else { return }
+        let shown = OwlPDFPageMap(pages: pages, file: file)
         let reader = Reader(document: document, shown: shown)
         for position in pages.indices {
-            guard case .pdf(file, let index) = pages[position].background,
-                  let sheet = document.page(at: index + 1),
+            guard pages[position].paperID == nil, case .pdf(file, let index) = pages[position].background,
+                  (0..<document.numberOfPages).contains(index), let sheet = document.page(at: index + 1),
                   let dictionary = sheet.dictionary else { continue }
             var annots: CGPDFArrayRef?
             guard CGPDFDictionaryGetArray(dictionary, "Annots", &annots), let annots else { continue }
+            reader.source = (index, pages[position].id)
             let display = PageRenderer.displaySize(of: sheet)
             guard display.width > 0, display.height > 0 else { continue }
             let size = pages[position].size
@@ -1158,7 +1155,9 @@ enum OwlPDFLinkSupplement {
                 case .destination(let destination):
                     let itemKey = key(rect: rect, target: String(describing: destination))
                     guard existing.insert(itemKey).inserted else { continue }
-                    var item = PageItem(content: .link(PageLink(destination, label: label)),
+                    let link = PageLink(destination, label: label)
+                    let placed = link.repeatedSourcePage.map { PageLink.repeatedPage($0, label: label) } ?? link
+                    var item = PageItem(content: .link(placed),
                                         center: CGPoint(x: rect.midX, y: rect.midY), size: rect.size)
                     item.isPDFLink = true
                     added.append(item)
@@ -1190,12 +1189,22 @@ enum OwlPDFLinkSupplement {
 
     private final class Reader {
         let document: CGPDFDocument
-        let shown: [Int: UUID]
+        let shown: OwlPDFPageMap
+        var source: (sheet: Int, id: UUID)?
+
+        private func localPage(_ index: Int) -> Target? {
+            guard let source, (0..<document.numberOfPages).contains(index) else { return nil }
+            switch shown.resolve(index, from: source.sheet, pageID: source.id) {
+            case .page(let id): return .destination(.page(id))
+            case .ambiguous: return .destination(PageLink.repeatedPage(index + 1).destination)
+            case .missing: return nil
+            }
+        }
         /// Page dictionary → page index, for destinations that name a page object.
         private var pageIndexByDictionary: [CGPDFDictionaryRef: Int] = [:]
         private var namedDestinations: [String: CGPDFObjectRef]?
 
-        init(document: CGPDFDocument, shown: [Int: UUID]) {
+        init(document: CGPDFDocument, shown: OwlPDFPageMap) {
             self.document = document
             self.shown = shown
             for index in 0..<document.numberOfPages {
@@ -1262,8 +1271,8 @@ enum OwlPDFLinkSupplement {
                 case "LastPage": document.numberOfPages - 1
                 default: nil
                 }
-                guard let page, let id = shown[page] else { return nil }
-                return .destination(.page(id))
+                guard let page else { return nil }
+                return localPage(page)
             case "SubmitForm":
                 guard let file = fileName(action) else { return nil }
                 return webTarget(file) ?? .unopenable("提交到 \(file)")
@@ -1289,7 +1298,7 @@ enum OwlPDFLinkSupplement {
                 let query = URLComponents(string: trimmed)?.queryItems ?? []
                 if let page = query.first(where: { ["page", "p"].contains($0.name.lowercased()) })?.value.flatMap({ Int($0) }) {
                     let index = (1...document.numberOfPages).contains(page) ? page - 1 : (page == 0 ? 0 : nil)
-                    if let index, let id = shown[index] { return .destination(.page(id)) }
+                    if let index, let target = localPage(index) { return target }
                 }
                 return .unopenable("ZoomNotes 链接 \(trimmed)")
             }
@@ -1324,28 +1333,29 @@ enum OwlPDFLinkSupplement {
         // MARK: Destinations
 
         /// The destination under `key`: an explicit array, a name, or a string naming one.
-        private func destinationTarget(_ dict: CGPDFDictionaryRef, key: String) -> Target? {
+        private func destinationTarget(_ dict: CGPDFDictionaryRef, key: String, depth: Int = 0) -> Target? {
             var object: CGPDFObjectRef?
             guard CGPDFDictionaryGetObject(dict, key, &object), let object else { return nil }
-            return destinationTarget(object)
+            return destinationTarget(object, depth: depth)
         }
 
-        private func destinationTarget(_ object: CGPDFObjectRef) -> Target? {
+        private func destinationTarget(_ object: CGPDFObjectRef, depth: Int) -> Target? {
+            // Named destinations may refer back to themselves in damaged files.
+            guard depth < 32 else { return nil }
             switch CGPDFObjectGetType(object) {
             case .array:
                 var array: CGPDFArrayRef?
                 guard CGPDFObjectGetValue(object, .array, &array), let array,
-                      let index = pageIndex(ofDestinationArray: array),
-                      let id = shown[index] else { return nil }
-                return .destination(.page(id))
+                      let index = pageIndex(ofDestinationArray: array) else { return nil }
+                return localPage(index)
             case .name, .string:
                 guard let named = objectNameOrString(object),
                       let resolved = namedDestination(named) else { return nil }
-                return destinationTarget(resolved)
+                return destinationTarget(resolved, depth: depth + 1)
             case .dictionary:
                 var dict: CGPDFDictionaryRef?
                 guard CGPDFObjectGetValue(object, .dictionary, &dict), let dict else { return nil }
-                return destinationTarget(dict, key: "D")
+                return destinationTarget(dict, key: "D", depth: depth + 1)
             default:
                 return nil
             }

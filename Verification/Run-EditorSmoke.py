@@ -95,6 +95,7 @@ if device is not None:
                     "testMixedReplacementUndoAndRedo",
                     "testInterruptedRecordingRetainsPartsWhenMergeFails",
                     "testExpandedPaperExportAndSparseRefresh",
+                    "testPDFSelectionOrderAndRepeatedBackground",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
                     "testProtectedLayerRetainsEntireScreenshotAndGroup",

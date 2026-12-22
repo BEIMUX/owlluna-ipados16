@@ -78,7 +78,7 @@ struct ExportSheet: View {
                     Label(readyText(urls.count), systemImage: "checkmark.circle").font(.headline)
                         .accessibilityIdentifier("export.ready")
                     if job.outsideLinkCount > 0 {
-                        Label("有 \(job.outsideLinkCount) 条链接指向未包含的页面，已保留外观、不能跳转。需要跳转时把目标页一起导出。",
+                        Label("有 \(job.outsideLinkCount) 条页链接无法跳转。请检查目标页是否已选中、缺失或有多个副本。",
                               systemImage: "link.badge.plus")
                             .font(.footnote)
                             .foregroundStyle(Color.textSecondary)

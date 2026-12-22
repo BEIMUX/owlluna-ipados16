@@ -16,7 +16,7 @@ struct ExportChoices: View {
                     }
                     if job.choosesPages {
                         VStack(alignment: .leading, spacing: Space.x2) {
-                            Text("不连续选页（点页号开关；不选则用上方连续范围）")
+                            Text("点按页码可选取或取消。全部取消后使用上方的连续范围。")
                                 .font(.footnote).foregroundStyle(Color.textSecondary)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: Space.x2) {
@@ -32,6 +32,17 @@ struct ExportChoices: View {
                                         .accessibilityIdentifier("export.pick.\(index)")
                                     }
                                 }
+                            }
+                            if !job.selectedIndices.isEmpty {
+                                HStack {
+                                    Toggle("按点选顺序导出", isOn: $job.useTapOrder)
+                                        .toggleStyle(.owlLuna)
+                                        .accessibilityIdentifier("export.tapOrder")
+                                    Button("清空选页") { job.selectedIndices.removeAll() }
+                                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                                        .accessibilityIdentifier("export.resetPages")
+                                }
+                                .font(.subheadline)
                             }
                             Text(job.preview.summary)
                                 .font(.footnote).foregroundStyle(Color.textSecondary)
@@ -82,7 +93,7 @@ struct ExportChoices: View {
                             .font(.subheadline).toggleStyle(.owlLuna)
                     }
                     if job.outsideLinkCount > 0 {
-                        Label("有 \(job.outsideLinkCount) 条链接指向未选中的页面：导出后保留外观但不能跳转，也不会跳到别的页面。把目标页一起选进来即可保留跳转。",
+                        Label("有 \(job.outsideLinkCount) 条页链接无法跳转。请将目标页一起导出。若原 PDF 页缺失或有多个副本，请先在笔记里重新指定目标页。",
                               systemImage: "link.badge.plus")
                             .font(.footnote)
                             .foregroundStyle(Color.textSecondary)

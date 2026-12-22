@@ -429,4 +429,49 @@ final class OwlSelectionEditingTests: XCTestCase {
         fresh.pages = [page, b]
         XCTAssertNil(fresh.matchingPages(of: selection))
     }
+
+    @MainActor
+    func testPDFSelectionOrderAndRepeatedBackground() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        let size = CGSize(width: 600, height: 800)
+        func blank() -> NotebookPage {
+            NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        }
+        let first = blank(), second = blank()
+        var third = blank()
+        let item = PageItem(content: .link(PageLink(target: first.id, label: "返回")),
+                            center: CGPoint(x: 90, y: 110), size: CGSize(width: 80, height: 20))
+        third.items = [item]
+        let input = NotebookExporter.Input(title: "order", pages: [first, second, third], inMemoryInk: [:], package: package)
+        let job = ExportJob(inputs: [input], format: .pdf, choosing: true)
+        job.selectedIndices.insert(2)
+        job.selectedIndices.insert(0)
+        XCTAssertEqual(job.preview.order, [1, 3])
+        job.useTapOrder = true
+        XCTAssertEqual(job.preview.order, [3, 1])
+        job.close()
+        let arranged = input.narrowed(toIndices: [2, 0, 2])
+        XCTAssertEqual(arranged.pages.map(\.id), [third.id, first.id])
+        XCTAssertEqual(ExportLinks(input.narrowed(toIndices: [2])).outsideLinkCount, 1)
+        var options = NotebookExporter.Options()
+        options.searchable = false
+        let url = try await NotebookExporter.export(arranged, options: options) { _ in }
+        defer { ExportFolder.discard([url]) }
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(pdf.pageCount, 2)
+        let source = try XCTUnwrap(pdf.page(at: 0))
+        let jump = try XCTUnwrap(source.annotations.first { $0.type == "Link" })
+        let dest = try XCTUnwrap((jump.destination ?? (jump.action as? PDFActionGoTo)?.destination)?.page)
+        XCTAssertEqual(pdf.index(for: dest), 1)
+        XCTAssertEqual(jump.bounds.minY, 680, accuracy: 0.5)
+        let file = "repeated.pdf"
+        var pages = [0,1,1].map { NotebookPage(background: .pdf(file: file, index: $0), paperColor: .white, size: size) }
+        PDFImport.addLinks(to: &pages, from: url, file: file)
+        OwlPDFLinkSupplement.supplement(pages: &pages, pdfURL: url, file: file)
+        let unresolved = pages[0].items.compactMap { $0.link }
+        XCTAssertEqual(unresolved.count, 1)
+        XCTAssertEqual(unresolved.first?.repeatedSourcePage, 2)
+        XCTAssertNil(unresolved.first?.target)
+    }
 }

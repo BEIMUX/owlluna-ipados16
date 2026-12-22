@@ -11,6 +11,7 @@ xcodebuild -version
 /usr/bin/unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
 bash Verification/Verify-PenCollections.sh
 python3 Verification/Verify-VideoExport.py
+python3 Verification/Verify-PDFNavigation.py
 swiftc OwlLuna/Canvas/OwlPressureProfile.swift Verification/OwlPressureProfileTests.swift -o "$scratch/pressure"
 "$scratch/pressure"
 swiftc OwlLuna/Editor/OwlSelectionGeometry.swift Verification/OwlSelectionGeometryTests.swift -o "$scratch/selection-geometry"
@@ -68,10 +69,12 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
 if [[ "${OWL_STAGE_IPA:-0}" == 1 || "${GITHUB_ACTIONS:-}" == true ]]; then
-    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 34
+    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 35
 else
-    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 34
+    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 35
 fi
-if [[ "${CI:-false}" == true || "${OWL_RUN_EDITOR_SMOKE:-0}" == 1 ]]; then
+if [[ "${OWL_DEVICE_ONLY:-0}" == 1 ]]; then
+    echo 'SIM_EDITOR_SMOKE=SKIP (device-only workflow)'
+elif [[ "${CI:-false}" == true || "${OWL_RUN_EDITOR_SMOKE:-0}" == 1 ]]; then
     python3 -u Verification/Run-EditorSmoke.py 2>&1
 fi
