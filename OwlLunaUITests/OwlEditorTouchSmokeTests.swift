@@ -1,6 +1,19 @@
 import XCTest
 
 final class OwlEditorTouchSmokeTests: XCTestCase {
+    // All UI runs use a fresh, seeded test library. Record the exposed
+    // controls on failure to distinguish overflow from a missing identifier.
+    @MainActor
+    private func assertPresent(_ item: XCUIElement, in app: XCUIApplication, id: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        guard !item.waitForExistence(timeout: 12) else { return }
+        let controls = app.debugDescription.split(separator: "\n").filter {
+            $0.contains("Button") || $0.contains("NavigationBar") || $0.contains("MenuItem")
+        }.prefix(60)
+        print("Missing UI control: " + id + "\n" + controls.joined(separator: "\n"))
+        XCTFail("Missing control: " + id, file: file, line: line)
+    }
+
     @MainActor
     func testEditMenuCanOpenAndScroll() {
         continueAfterFailure = false
@@ -13,7 +26,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         }
         func tapControl(_ id: String) {
             let button = control(id)
-            XCTAssertTrue(button.waitForExistence(timeout: 10), id)
+            assertPresent(button, in: app, id: id)
             XCTAssertTrue(button.isHittable, id)
             button.tap()
         }
@@ -54,7 +67,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         }
         func tap(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
             let control = element(identifier)
-            XCTAssertTrue(control.waitForExistence(timeout: 12), identifier, file: file, line: line)
+            assertPresent(control, in: app, id: identifier, file: file, line: line)
             XCTAssertTrue(control.isHittable, "Not hittable: \(identifier)", file: file, line: line)
             control.tap()
         }
@@ -85,7 +98,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         // Finite screen space: the dock and original header must not overlap
         // even when the tab strip is present above the notebook.
         let more = element("editor.more")
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        assertPresent(more, in: app, id: "editor.more")
         XCTAssertTrue(more.isHittable)
         let pencil = element("editor.tools.1")
         XCTAssertFalse(pencil.frame.intersects(more.frame))

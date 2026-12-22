@@ -41,13 +41,13 @@ if device is not None:
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingPasswordRequestResumesQueue",
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testIncomingCleanupProtectsOriginalsAndSiblingFolders",
         "-jobs", "4", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
-        "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-Onone",
+        "SWIFT_VERSION=5.0", "SWIFT_COMPILATION_MODE=incremental", "SWIFT_OPTIMIZATION_LEVEL=-O",
         "COMPILER_INDEX_STORE_ENABLE=NO", "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
     job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            text=True, start_new_session=True)
     start = time.monotonic()
-    deadline = start + 660
+    deadline = start + 810
     try:
         while True:
             try:
@@ -80,6 +80,7 @@ if device is not None:
                     "testTemporaryRubAndManualChoice",
                     "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
+                    "testHeaderReservesBothControlGroups",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
                     "testProtectedLayerRetainsEntireScreenshotAndGroup",

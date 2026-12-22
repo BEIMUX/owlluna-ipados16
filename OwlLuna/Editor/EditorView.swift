@@ -39,7 +39,8 @@ struct EditorView: View {
 /// What the bar's buttons measure. Only the title reads it, in a view of its own, so a new measure redraws the title alone.
 @MainActor
 private final class BarWidths: ObservableObject {
-    @Published var undo: CGFloat = 96
+    @Published var leadingGroup: CGFloat = 456
+    @Published var more: CGFloat = 44
     @Published var buttons: CGFloat = 232
     @Published var leaveBoard: CGFloat = 150
 }
@@ -53,7 +54,7 @@ private struct TitleRoom<Title: View>: View {
 
     var body: some View {
         if let room = room(bar, lights) {
-            title.frame(maxWidth: room).fixedSize(horizontal: true, vertical: false)
+            title.frame(maxWidth: room).clipped()
         } else {
             title.frame(width: 0).clipped().hidden()
         }
@@ -65,8 +66,8 @@ enum BarRoom {
     /// any other leading button, and the traffic lights' gap. Under the lights, nil when not even the chip fits.
     static func title(pane: CGFloat, trailing: CGFloat, leading: CGFloat = 0, lights: CGFloat = 0) -> CGFloat? {
         let room = pane - trailing - 90 - leading - (lights > 0 ? lights + Space.x2 : 0)
-        guard room < 44 else { return room }
-        return lights > 0 ? nil : 44
+        guard room >= 44 else { return nil }
+        return room
     }
 }
 
@@ -316,13 +317,16 @@ fileprivate struct EditorContent: View {
     /// Whether the bar's buttons and the tools are in the system's column or band, in place of the app's bar and tray.
     private var inStrip: Bool { railBar != nil || bandBar != nil }
     /// The bar's buttons that a narrow bar, the rail or the band has no room for are rows of More.
-    private var barInMore: Bool { isNarrow || inStrip }
+    private var compactHeader: Bool {
+        isNarrow || paneWidth < (dynamicTypeSize > .large ? 940 : 884)
+    }
+    private var barInMore: Bool { compactHeader || inStrip }
 
     /// An open whiteboard has its own button in the bar, where there is room for one; otherwise its rows are in More.
-    private var showsBoardMenu: Bool { session.openBoard != nil && !isNarrow && !inStrip }
+    private var showsBoardMenu: Bool { session.openBoard != nil && !compactHeader && !inStrip }
     private var showsLeaveBoard: Bool { showsBoardMenu && session.pageBehindBoard != nil }
     /// Where the whiteboard guide finds each control: the column, the band, a narrow pane's More, or the bar and tray.
-    private var guideLayout: WhiteboardGuide.Layout { railBar != nil ? .rail : bandBar != nil ? .band : isNarrow ? .narrow : .bar }
+    private var guideLayout: WhiteboardGuide.Layout { railBar != nil ? .rail : bandBar != nil ? .band : compactHeader ? .narrow : .bar }
 
     /// With two notebooks in the window, keyboard shortcuts go to the one last touched.
     private var isActivePane: Bool { pane == .single || window?.active == nil || window?.active == document.id }
@@ -1918,7 +1922,7 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        if !isNarrow {
+        if !compactHeader {
             ToolbarItem(placement: .navigationBarLeading) {
                 BarGroup {
                     // Spec E05/A01: layers first in the function group, always present
@@ -1934,13 +1938,15 @@ fileprivate struct EditorContent: View {
                     toolsButton
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.leadingGroup = $0 }
             }
             .boardBackground()
         }
-        if isNarrow {
+        if compactHeader {
             ToolbarItem(placement: .navigationBarLeading) {
                 BarGroup { layersButton }
                     .environment(\.panelTopInset, dockedChromeBottom)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.leadingGroup = $0 }
             }
             .boardBackground()
         }
@@ -1952,7 +1958,7 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        if isNarrow {
+        if compactHeader {
             // A06 窄栏精简保留集： 返回（leading) / 图层 / 显隐工具 /
             // 撤销 / 更多. Delete, add and favourites live in More.
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -1960,7 +1966,6 @@ fileprivate struct EditorContent: View {
                     toolsButton
                     undoButtons
                     if session.recorder.isRecording { recordButton }
-                    AnyView(moreMenu)
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
@@ -1980,13 +1985,23 @@ fileprivate struct EditorContent: View {
                     tabsToggleButton
                     favoritesBlockButton(showsTitle: true)
                     AnyView(exportMenu)
-                    AnyView(moreMenu)
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
             }
             .boardBackground()
         }
+        // Keep the system menu outside the variadic button group. It owns
+        // a separate navigation item even when the title has no space.
+        ToolbarItem(placement: .navigationBarTrailing) {
+            AnyView(moreMenu)
+                .buttonStyle(.barIcon)
+                .background { Color.clear.plate(in: RoundedRectangle.plate).padding(.vertical, BarMetrics.inset) }
+                .fixedSize()
+                .environment(\.panelTopInset, dockedChromeBottom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.more = $0 }
+        }
+        .boardBackground()
     }
 
     @ViewBuilder
@@ -2011,11 +2026,11 @@ fileprivate struct EditorContent: View {
 
     private var deleteSelectedButton: some View {
         Button(role: .destructive) {
-            if session.selection != nil { session.deleteSelection() }
-            else { session.canvas?.deleteInkSelection() }
+            guard !document.isReadOnly, !session.isEditingText, session.crop == nil else { return }
+            session.owlDeleteTargets()
         } label: { Label("删除所选", systemImage: "trash") }
         .disabled(document.isReadOnly || session.isEditingText || session.crop != nil ||
-                  (session.selection == nil && session.inkSelectionCount + session.lassoObjectCount == 0))
+                  (session.selection == nil && session.owlMultiIDs.isEmpty && !session.owlHasLasso))
         .accessibilityIdentifier("editor.delete.selected")
     }
 
@@ -2090,11 +2105,13 @@ fileprivate struct EditorContent: View {
     /// the buttons' widths, so measuring them doesn't redraw the editor.
     private var titleRoom: (BarWidths, CGFloat) -> CGFloat? {
         let paneWidth = paneWidth, inStrip = inStrip, column = showsPagesColumn ? PagesColumn.width : 0
-        let isNarrow = isNarrow, boardMenu = showsBoardMenu, leaveBoard = showsLeaveBoard
+        let boardMenu = showsBoardMenu, leaveBoard = showsLeaveBoard, editing = session.isEditingText
         return { bar, lights in
             if inStrip { return max(paneWidth - column - 150, 44) }
-            let buttons = isNarrow ? bar.buttons : bar.undo + bar.buttons + Space.x4 + (boardMenu ? 52 + Space.x4 : 0)
-            return BarRoom.title(pane: paneWidth, trailing: buttons, leading: leaveBoard ? bar.leaveBoard + Space.x2 : 0, lights: lights)
+            let leading = bar.leadingGroup + (leaveBoard ? bar.leaveBoard + Space.x2 : 0)
+            let trailing = bar.buttons + bar.more + Space.x4 + (boardMenu ? 52 + Space.x4 : 0)
+            return BarRoom.title(pane: paneWidth, trailing: trailing + (editing ? 72 : 0),
+                                 leading: leading, lights: lights)
         }
     }
 
@@ -3220,17 +3237,22 @@ fileprivate struct EditorContent: View {
     /// catcher over the editor. Keep custom panel styles for actual tools.
     private var moreMenu: some View {
         Menu {
-            if isNarrow {
+            Button { session.owlPanelRequest = .editMenu } label: {
+                Label("编辑菜单", systemImage: "list.bullet.rectangle")
+            }
+            .keyboardShortcut(shortcut("e", [.command, .shift]))
+            .accessibilityIdentifier("editor.more.editMenu")
+            if compactHeader {
                 // A06: what the slim bar put away stays reachable here.
                 Button { showingLayers = true } label: { Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol) }
                 Button { showingMediaInsert = true } label: { Label("添加…", systemImage: "plus") }
                     .disabled(document.isReadOnly)
-                if session.selection != nil || session.lassoObjectCount > 0 {
-                    Button(role: .destructive) { session.deleteSelection() } label: {
-                        Label("删除所选", systemImage: "trash")
-                    }
+                if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
+                    deleteSelectedButton
                 }
                 Button { showingFavoritesBar.toggle() } label: { Label("常用功能", systemImage: "star") }
+                Button { showingProperties = true } label: { Label("文档属性…", systemImage: "info.circle") }
+                focusButton
                 Divider()
             }
             if barInMore {
@@ -3261,12 +3283,6 @@ fileprivate struct EditorContent: View {
                 } label: { Label("Whiteboard", systemImage: "scribble.variable") }
             }
             selectRows
-            // The favourites collection lives as its own block in the top
-            // bar (favoritesBlockButton); it is not hidden in here.
-            Button { session.owlPanelRequest = .editMenu } label: {
-                Label("编辑菜单", systemImage: "list.bullet.rectangle")
-            }
-            .accessibilityIdentifier("editor.more.editMenu")
             // Workspaces live in this existing menu, not a new bar (A05):
             // tap a name to switch tool set, gestures and bar layout at once.
             Menu {
@@ -3298,11 +3314,14 @@ fileprivate struct EditorContent: View {
                 .labelStyle(.iconOnly)
                 .font(.body.weight(.medium))
                 .foregroundStyle(Color.ink)
-                .frame(minWidth: 42, minHeight: 42)
+                .frame(minWidth: 24, minHeight: 44)
                 .contentShape(Rectangle())
+                .accessibilityLabel(Text("More"))
+                .accessibilityIdentifier("editor.more")
         }
-        .recordsPanelTrigger()
+        .accessibilityLabel(Text("More"))
         .accessibilityIdentifier("editor.more")
+        .recordsPanelTrigger()
         .sheet(item: Binding(get: { paperMode?.isAdding == false ? paperMode : nil }, set: { paperMode = $0 })) { mode in
             PaperDrawer(session: session, mode: mode)
                 .presentationBackground(Color.surface)

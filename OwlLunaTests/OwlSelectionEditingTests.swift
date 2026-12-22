@@ -4,6 +4,14 @@ import PencilKit
 
 final class OwlSelectionEditingTests: XCTestCase {
     @MainActor
+    func testHeaderReservesBothControlGroups() {
+        XCTAssertEqual(BarRoom.title(pane: 1024, trailing: 270, leading: 460), 204)
+        XCTAssertEqual(BarRoom.title(pane: 390, trailing: 206, leading: 50), 44)
+        XCTAssertNil(BarRoom.title(pane: 389, trailing: 206, leading: 50))
+        XCTAssertNil(BarRoom.title(pane: 390, trailing: 206, leading: 50, lights: 40))
+    }
+
+    @MainActor
     func testLayerCopiesKeepTheRightVideoAndSeparateTheGroup() async throws {
         let bookmark = UUID(), group = UUID(), layer = UUID()
         var image = PageItem(content: .image(file: "shot.png"), center: .zero, size: CGSize(width: 300, height: 200))
