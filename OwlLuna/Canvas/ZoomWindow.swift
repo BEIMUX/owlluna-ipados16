@@ -6,17 +6,10 @@ import PencilKit
 struct ZoomWindow: Equatable {
     /// How much of the page's width the window shows, from closest in to furthest out.
     static let widths: [CGFloat] = [0.3, 0.42, 0.6]
-    /// The 接写区 is the last 20% of the window (C07): writing into it
-    /// shows the band; the window itself moves only when the *next*
-    /// stroke starts in the band, after the pen has lifted — never
-    /// mid-stroke and never just for pausing.
+    /// The right fifth arms a continuation. The next downstroke in the
+    /// highlighted strip is the only gesture that consumes it.
     static let advanceZone: CGFloat = 0.8
-    /// How far it moves on, as a fraction of its width: what was just written stays in view on the left.
     static let stride: CGFloat = 0.55
-    /// How long the pen rests before the window moves on.
-    static let rest: TimeInterval = 0.8
-    /// Auto-advance (ZoomNotes): writing into the band moves the window along the line,
-    /// and at the line's end down to the next. On unless turned off in the panel.
     static let autoAdvanceKey = "owlZoomAutoAdvance"
     static var autoAdvance: Bool {
         get { UserDefaults.standard.object(forKey: autoAdvanceKey) as? Bool ?? true }
@@ -55,10 +48,29 @@ struct ZoomWindow: Equatable {
             }
         }
 
-        /// Whether the margins leave a usable writing width on a page.
-        func isUsable(pageWidth: CGFloat) -> Bool {
-            leftMargin >= 0 && rightMargin >= 0
-                && leftMargin + rightMargin < pageWidth - 40
+        static func parse(left: String, right: String, top: String, bottom: String, spacing: String) -> Settings? {
+            func read(_ raw: String) -> CGFloat? {
+                let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "。", with: ".")
+                guard let value = Double(text), value.isFinite, (0...2000).contains(value) else { return nil }
+                return CGFloat(value)
+            }
+            guard let l = read(left), let r = read(right), let t = read(top),
+                  let b = read(bottom), let gap = read(spacing) else { return nil }
+            return Settings(leftMargin: l, rightMargin: r, topMargin: t, bottomMargin: b, lineSpacing: gap)
+        }
+
+        func isUsable(on page: CGSize) -> Bool {
+            [leftMargin, rightMargin, topMargin, bottomMargin, lineSpacing]
+                .allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 2000 }
+                && leftMargin + rightMargin < page.width - 40
+                && topMargin + bottomMargin < page.height - 10
+        }
+
+        // Settings are shared. A narrow page must not destroy preferences
+        // saved for a larger sheet, or leave its own writing surface empty.
+        func fitted(to page: CGSize) -> Settings {
+            isUsable(on: page) ? self : Settings()
         }
     }
 
@@ -69,124 +81,135 @@ struct ZoomWindow: Equatable {
 
     let pageID: UUID
     private(set) var pageSize: CGSize
-    private(set) var settings = Settings.current
-    /// The magnified area, in page points.
-    private(set) var rect: CGRect
-    /// Where lines start: the left edge the window goes back to for a new line.
-    private(set) var lineStart: CGFloat
-    private(set) var lineHeight: CGFloat
+    private(set) var settings: Settings
+    private(set) var rect = CGRect.zero
+    private var requestedSize: CGSize
+    private var paperSpacing: CGFloat
+    var lineStart: CGFloat { settings.leftMargin }
+    var rightEdge: CGFloat { pageSize.width - settings.rightMargin }
+    var bottomEdge: CGFloat { pageSize.height - settings.bottomMargin }
+    var lineHeight: CGFloat {
+        if settings.lineSpacing > 0 { return max(8, settings.lineSpacing) }
+        return paperSpacing > 0 ? paperSpacing : rect.height
+    }
 
-    init(pageID: UUID, pageSize: CGSize, center: CGPoint, size: CGSize, lineHeight: CGFloat) {
+    init(pageID: UUID, pageSize: CGSize, center: CGPoint, size: CGSize,
+         lineHeight: CGFloat, settings: Settings = .current) {
         self.pageID = pageID
         self.pageSize = pageSize
-        self.lineHeight = max(lineHeight, 8)
-        rect = .zero
-        lineStart = 0
+        self.settings = settings.fitted(to: pageSize)
+        self.requestedSize = size
+        self.paperSpacing = lineHeight
         resize(to: size)
         move(to: CGPoint(x: center.x - rect.width / 2, y: center.y - rect.height / 2))
     }
 
-    /// The gap between the lines of ruled, squared and dotted paper; half the window's height on anything else.
-    static func lineHeight(for page: NotebookPage, windowHeight: CGFloat) -> CGFloat {
-        let gap = page.template?.lineGap ?? 0
-        guard gap > 0 else { return windowHeight * 0.5 }
-        // The page's own line spacing, where the reader set one, is the line.
-        if let spacing = page.owlPageStyle.lineSpacing { return max(CGFloat(spacing), 8) }
-        return gap * page.sheetSize.width / 800
-    }
-
     private func clamped(_ origin: CGPoint) -> CGPoint {
-        CGPoint(x: min(max(origin.x, 0), max(pageSize.width - rect.width, 0)), y: min(max(origin.y, 0), max(pageSize.height - rect.height, 0)))
+        CGPoint(x: max(lineStart, min(origin.x, rightEdge - rect.width)),
+                y: max(settings.topMargin, min(origin.y, bottomEdge - rect.height)))
     }
 
-    /// Applies panel settings: line start follows the left margin, the
-    /// line height follows the set spacing when there is one.
     mutating func applySettings(_ new: Settings) {
+        guard new.isUsable(on: pageSize) else { return }
         settings = new
-        if new.lineSpacing > 0 { lineHeight = max(new.lineSpacing, 8) }
-        lineStart = min(max(new.leftMargin, 0), max(pageSize.width - rect.width, 0))
+        resize(to: requestedSize)
     }
 
-    /// The x lines wrap at: the right margin, which may be mid-page.
-    var rightEdge: CGFloat { pageSize.width - max(settings.rightMargin, 0) }
-    /// The y writing stops at before the page-end hint.
-    var bottomEdge: CGFloat { pageSize.height - max(settings.bottomMargin, 0) }
-
-    /// Placed by hand: lines now start here.
     mutating func move(to origin: CGPoint) {
         rect.origin = clamped(origin)
-        lineStart = rect.minX
     }
 
-    /// A new size about the same top-left corner, never larger than the page.
     mutating func resize(to size: CGSize) {
-        rect.size = CGSize(width: min(max(size.width, 20), pageSize.width), height: min(max(size.height, 10), pageSize.height))
-        rect.origin = clamped(rect.origin)
-        lineStart = min(lineStart, rect.minX)
+        requestedSize = size
+        // Keep the viewport aspect ratio: PageStack uses a single scale for
+        // paper, ink and the main-page outline, including on narrow columns.
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let factor = min(1, max(1, rightEdge - lineStart) / w,
+                         max(1, bottomEdge - settings.topMargin) / h)
+        rect.size = CGSize(width: w * factor, height: h * factor)
+        move(to: rect.origin)
     }
 
-    mutating func fit(pageSize size: CGSize) {
+    mutating func fit(pageSize size: CGSize, lineHeight: CGFloat, settings new: Settings = .current) {
         pageSize = size
-        resize(to: rect.size)
+        paperSpacing = lineHeight
+        settings = new.fitted(to: size)
+        resize(to: requestedSize)
     }
 
-    var isAtLineEnd: Bool { rect.maxX >= rightEdge - 0.5 }
-    var isAtPageEnd: Bool { rect.maxY >= bottomEdge - 0.5 }
-
-    /// The last page's bottom is reached: the panel shows
-    /// 继续写到纸外或新建页 instead of silently stopping (C07 末页提示）.
+    var isAtLineEnd: Bool { rect.maxX >= rightEdge - 0.001 }
+    var isAtPageEnd: Bool { rect.maxY + lineHeight > bottomEdge + 0.001 }
     var pageEndHint: String? {
-        isAtPageEnd && isAtLineEnd ? "已到页尾：可继续写到纸外，或新建一页" : nil
+        isAtPageEnd && isAtLineEnd ? "已到页尾，可继续写到纸外或新建一页" : nil
     }
 
-    /// The band on the right of the window: ink that reaches it moves the window on.
     var advanceBand: CGRect {
-        CGRect(x: rect.minX + rect.width * Self.advanceZone, y: rect.minY, width: rect.width * (1 - Self.advanceZone), height: rect.height)
+        CGRect(x: rect.minX + rect.width * Self.advanceZone, y: rect.minY,
+               width: rect.width * (1 - Self.advanceZone), height: rect.height)
     }
 
     func reachesAdvanceBand(_ bounds: CGRect) -> Bool {
-        !bounds.isNull && bounds.maxX > advanceBand.minX && bounds.intersects(rect.insetBy(dx: 0, dy: -rect.height))
+        !bounds.isNull && !bounds.isEmpty && bounds.intersects(advanceBand)
     }
 
-    /// Whether a new stroke starting at `point` (page points) begins in
-    /// the 接写区 — the only moment the window advances (C07): the pen
-    /// lifted after reaching the band, and the next stroke starts there.
-    func startsInAdvanceBand(_ point: CGPoint) -> Bool {
-        advanceBand.contains(point)
+    /// The next viewport and where the continuation can land. On the last
+    /// short horizontal step, shift the blue strip by the overlap so a
+    /// stroke never jumps back into the previous word. Both views use
+    /// page points until the panel converts the strip to screen fractions.
+    func continuation(after stroke: CGRect) -> (origin: CGPoint, band: CGRect)? {
+        guard reachesAdvanceBand(stroke) else { return nil }
+        var next = self
+        let bandX: CGFloat
+        if isAtLineEnd {
+            guard next.newLine() else { return nil }
+            bandX = rect.minX
+        } else {
+            let end = min(stroke.maxX, rect.maxX)
+            next.move(to: CGPoint(x: end, y: rect.minY))
+            bandX = rect.minX + max(0, end - next.rect.minX)
+        }
+        let band = CGRect(x: bandX, y: rect.minY, width: min(advanceBand.width, rect.maxX - bandX), height: rect.height)
+        return (next.rect.origin, band)
     }
 
-    /// Advance for the next stroke if it starts in the band; returns
-    /// whether the window moved, so the caller remaps the stroke's
-    /// landing point after the move.
     @discardableResult
-    mutating func advanceForNextStroke(startingAt point: CGPoint) -> Bool {
-        guard startsInAdvanceBand(point) else { return false }
-        return advance()
-    }
-
-    /// Along the line; at the end of it, down to the start of the next. Returns whether it moved.
-    @discardableResult
-    mutating func advance() -> Bool {
-        if isAtLineEnd { return newLine() }
-        rect.origin.x = clamped(CGPoint(x: rect.minX + rect.width * Self.stride, y: rect.minY)).x
+    mutating func advanceForNextStroke(startingAt point: CGPoint, after stroke: CGRect) -> Bool {
+        guard let next = continuation(after: stroke), next.band.contains(point) else { return false }
+        rect.origin = next.origin
         return true
     }
 
     @discardableResult
+    mutating func advance() -> Bool {
+        if isAtLineEnd { return newLine() }
+        let old = rect.origin
+        move(to: CGPoint(x: rect.minX + rect.width * Self.stride, y: rect.minY))
+        return old != rect.origin
+    }
+
+    @discardableResult
     mutating func back() -> Bool {
-        let x = clamped(CGPoint(x: rect.minX - rect.width * Self.stride, y: rect.minY)).x
-        defer { rect.origin.x = x }
-        return x != rect.minX
+        let old = rect.origin
+        move(to: CGPoint(x: rect.minX - rect.width * Self.stride, y: rect.minY))
+        return old != rect.origin
     }
 
     @discardableResult
     mutating func newLine() -> Bool {
-        // Back to the left margin, down one line (the set spacing, or
-        // the paper's line height it was opened with).
-        let start = min(max(settings.leftMargin, 0), max(pageSize.width - rect.width, 0))
-        let origin = clamped(CGPoint(x: start, y: rect.minY + lineHeight))
-        defer { rect.origin = origin }
-        return origin != rect.origin
+        // Never shift left on the same baseline when there is no space.
+        guard !isAtPageEnd else { return false }
+        move(to: CGPoint(x: lineStart, y: rect.minY + lineHeight))
+        return true
+    }
+}
+
+extension ZoomWindow {
+    /// Zero means follow the visible window height, including after a pinch.
+    static func paperLineHeight(for page: NotebookPage) -> CGFloat {
+        let gap = page.template?.lineGap ?? 0
+        guard gap > 0 else { return 0 }
+        if let spacing = page.owlPageStyle.lineSpacing, spacing > 0 { return CGFloat(spacing) }
+        return gap * page.sheetSize.width / 800
     }
 }
 
@@ -203,6 +226,9 @@ final class ZoomTargetView: UIView {
     }
 
     private let outline = CAShapeLayer()
+    var showsTrigger = ZoomWindow.autoAdvance {
+        didSet { band.isHidden = !showsTrigger }
+    }
     private let band = CALayer()
     private let tab = Tab()
     let pan = UIPanGestureRecognizer()
@@ -216,6 +242,7 @@ final class ZoomTargetView: UIView {
         backgroundColor = .clear
         isAccessibilityElement = false
         band.backgroundColor = UIColor.tintColor.withAlphaComponent(0.08).cgColor
+        band.isHidden = !showsTrigger
         layer.addSublayer(band)
         outline.fillColor = nil
         outline.lineWidth = 2
@@ -344,6 +371,21 @@ final class ZoomWindowPanel: UIView {
     /// Holds the page's paper, drawn by the page stack and placed where the window is.
     let paper = UIView()
     private let band = UIView()
+    private var bandRange: CGRect?
+    private var pageSize: CGSize = .zero
+
+    func updateContinuation(_ window: ZoomWindow, stroke: CGRect?) {
+        pageSize = window.pageSize
+        if let stroke, window.rect.width > 0, let next = window.continuation(after: stroke) {
+            bandRange = CGRect(x: (next.band.minX - window.rect.minX) / window.rect.width, y: 0,
+                               width: next.band.width / window.rect.width, height: 1)
+            bandLabel.text = window.isAtLineEnd ? "下一行" : "接写区"
+        } else {
+            bandRange = nil
+        }
+        band.isHidden = !autoAdvanceOn || bandRange == nil
+        setNeedsLayout()
+    }
     private let bar = UIStackView()
     private let title = UILabel()
     private let rule = UIView()
@@ -440,6 +482,8 @@ final class ZoomWindowPanel: UIView {
         refreshAutoAdvance()
 
         bandLabel.text = "接写区"
+        bandLabel.accessibilityIdentifier = "zoom.continuation"
+        bandLabel.adjustsFontSizeToFitWidth = true
         bandLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         bandLabel.textColor = .tintColor
         bandLabel.textAlignment = .center
@@ -452,7 +496,7 @@ final class ZoomWindowPanel: UIView {
         pageEndLabel.clipsToBounds = true
         pageEndLabel.isHidden = true
         pageEndLabel.accessibilityIdentifier = "zoom.pageEndHint"
-        canvasArea.addSubview(pageEndLabel)
+        pageEndLabel.isUserInteractionEnabled = false
 
         grip.backgroundColor = .hairline
         grip.layer.cornerRadius = 2.5
@@ -477,6 +521,7 @@ final class ZoomWindowPanel: UIView {
         band.isUserInteractionEnabled = false
         band.backgroundColor = UIColor.tintColor.withAlphaComponent(0.08)
         canvasArea.addSubview(band)
+        canvasArea.addSubview(pageEndLabel)
 
         // The row of buttons is as tall as its title needs; the paper takes the rest.
         for view in [bar, canvasArea, rule] {
@@ -579,7 +624,8 @@ final class ZoomWindowPanel: UIView {
     }
 
     private func showSettings() {
-        let host = UIHostingController(rootView: ZoomWindowSettingsView())
+        guard pageSize.width > 0, pageSize.height > 0 else { return }
+        let host = UIHostingController(rootView: ZoomWindowSettingsView(pageSize: pageSize))
         host.modalPresentationStyle = .popover
         host.preferredContentSize = CGSize(width: 320, height: 380)
         if let popover = host.popoverPresentationController {
@@ -602,11 +648,11 @@ final class ZoomWindowPanel: UIView {
     func setEnabled(_ enabled: Bool, for action: Action) { buttons[action]?.isEnabled = enabled }
 
     private func refreshAutoAdvance() {
-        band.isHidden = !autoAdvanceOn
+        band.isHidden = !autoAdvanceOn || bandRange == nil
         guard let button = buttons[.autoAdvance] else { return }
         button.isSelected = autoAdvanceOn
         button.accessibilityValue = autoAdvanceOn ? String(localized: "开") : String(localized: "关")
-        button.accessibilityHint = String(localized: "写到右侧区域时自动沿行推进，行尾换行")
+        button.accessibilityHint = String(localized: "写到末端后，从蓝色接写区落笔继续，行尾换行")
         button.setNeedsUpdateConfiguration()
     }
 
@@ -618,12 +664,13 @@ final class ZoomWindowPanel: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         paper.frame = canvasArea.bounds
-        band.frame = CGRect(x: canvasArea.bounds.width * ZoomWindow.advanceZone, y: 0, width: canvasArea.bounds.width * (1 - ZoomWindow.advanceZone),
-                            height: canvasArea.bounds.height)
+        let range = bandRange ?? .zero
+        band.frame = CGRect(x: canvasArea.bounds.width * range.minX, y: 0,
+                            width: canvasArea.bounds.width * range.width, height: canvasArea.bounds.height)
         bandLabel.frame = CGRect(x: 0, y: 2, width: band.bounds.width, height: 16)
         pageEndLabel.sizeToFit()
         pageEndLabel.frame = CGRect(x: Space.x2, y: Space.x2,
-                                    width: min(pageEndLabel.frame.width + 12, canvasArea.bounds.width - Space.x4),
+                                    width: max(0, min(pageEndLabel.frame.width + 12, canvasArea.bounds.width - Space.x4)),
                                     height: 28)
         let gripY = Self.dockEdge == "top" ? bounds.height - 9 : 4
         grip.frame = CGRect(x: bounds.midX - 32, y: gripY, width: 64, height: 5)
@@ -647,57 +694,77 @@ private extension UIFont {
 /// in page points. The right margin may sit mid-page; reversed margins
 /// are refused with a notice and the old values kept.
 struct ZoomWindowSettingsView: View {
-    @State private var settings = ZoomWindow.Settings.current
+    let pageSize: CGSize
+    @Environment(\.dismiss) private var dismiss
+    @State private var left: String
+    @State private var right: String
+    @State private var top: String
+    @State private var bottom: String
+    @State private var spacing: String
     @State private var notice: String?
 
+    init(pageSize: CGSize) {
+        self.pageSize = pageSize
+        let saved = ZoomWindow.Settings.current.fitted(to: pageSize)
+        func text(_ value: CGFloat) -> String { String(format: "%.12g", Double(value)) }
+        _left = State(initialValue: text(saved.leftMargin))
+        _right = State(initialValue: text(saved.rightMargin))
+        _top = State(initialValue: text(saved.topMargin))
+        _bottom = State(initialValue: text(saved.bottomMargin))
+        _spacing = State(initialValue: text(saved.lineSpacing))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x2) {
-            Text("放大窗边距与行距").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-            field("左边距", keyPath: \.leftMargin)
-            field("右边距", keyPath: \.rightMargin)
-            field("上边距", keyPath: \.topMargin)
-            field("下边距", keyPath: \.bottomMargin)
-            field("行距（0 跟随纸线）", keyPath: \.lineSpacing)
-            if let notice {
-                Text(notice).font(.footnote).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: Space.x2) {
+            HStack {
+                Button("取消") { dismiss() }
+                Spacer()
+                Text("边距与行距").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Spacer()
+                Button("应用") { apply() }.accessibilityIdentifier("zoom.apply")
             }
-            Text("右边距可以设在页面中间，写到那里就换行；接写区是窗口末端 20%，抬笔后下一笔从那里开始才推进。")
-                .font(.footnote).foregroundStyle(Color.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x2) {
+                    if let notice {
+                        Text(notice).font(.footnote).foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    field("左边距", value: $left)
+                    field("右边距", value: $right)
+                    field("上边距", value: $top)
+                    field("下边距", value: $bottom)
+                    field("行距（0 跟随纸线）", value: $spacing)
+                    Text("写到窗口右侧 20% 后，抬笔从蓝区接写。到右边距时，蓝区会提示换行。空白纸默认下移一个窗高。")
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(Space.x3)
-        .frame(width: 320)
+        .frame(maxWidth: 320)
         .background(Color.board)
     }
 
-    private func field(_ title: String, keyPath: WritableKeyPath<ZoomWindow.Settings, CGFloat>) -> some View {
+    private func apply() {
+        guard let next = ZoomWindow.Settings.parse(left: left, right: right, top: top,
+                                                   bottom: bottom, spacing: spacing) else {
+            notice = "边距与行距应在 0 到 2000 点之间，请检查空白和小数。"
+            return
+        }
+        guard next.isUsable(on: pageSize) else {
+            notice = "边距过大，请为当前纸张留出超过 40 点宽、10 点高的书写区。已保留原值。"
+            return
+        }
+        ZoomWindow.Settings.current = next
+        NotificationCenter.default.post(name: ZoomWindow.settingsChanged, object: nil)
+        dismiss()
+    }
+
+    private func field(_ title: String, value: Binding<String>) -> some View {
         HStack(spacing: Space.x2) {
             Text(title).font(.subheadline).foregroundStyle(Color.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            TextField(title, text: Binding(
-                get: {
-                    let value = settings[keyPath: keyPath]
-                    return value == 0 ? "0" : String(format: "%g", value)
-                },
-                set: { text in
-                    guard let number = Double(text), number.isFinite, number >= 0, number <= 2000 else {
-                        notice = "边距/行距要在 0–2000 之间。"
-                        return
-                    }
-                    var next = settings
-                    next[keyPath: keyPath] = CGFloat(number)
-                    guard next.leftMargin + next.rightMargin < 1200 else {
-                        notice = "左右边距反了或太宽，留不出书写宽度，已保留原值。"
-                        return
-                    }
-                    notice = nil
-                    settings = next
-                    ZoomWindow.Settings.current = next
-                    NotificationCenter.default.post(name: ZoomWindow.settingsChanged, object: nil)
-                }
-            ))
+            TextField(title, text: value)
             .keyboardType(.numbersAndPunctuation)
             .multilineTextAlignment(.trailing)
             .font(.subheadline.monospacedDigit())

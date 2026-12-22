@@ -5,6 +5,28 @@ import PDFKit
 
 final class OwlSelectionEditingTests: XCTestCase {
     @MainActor
+    func testZoomWindowContinuationAndMargins() throws {
+        let settings = ZoomWindow.Settings(leftMargin: 20, rightMargin: 400, topMargin: 10, bottomMargin: 20)
+        var window = ZoomWindow(pageID: UUID(), pageSize: CGSize(width: 800, height: 1000),
+                                center: .zero, size: CGSize(width: 200, height: 60),
+                                lineHeight: 28, settings: settings)
+        let stroke = CGRect(x: 184, y: 26, width: 6, height: 2)
+        let start = try XCTUnwrap(window.continuation(after: stroke))
+        XCTAssertEqual(start.band.minX, 20)
+        XCTAssertFalse(window.advanceForNextStroke(startingAt: CGPoint(x: 190, y: 26), after: stroke))
+        XCTAssertTrue(window.advanceForNextStroke(startingAt: CGPoint(x: 22, y: 26), after: stroke))
+        XCTAssertEqual(window.rect.minX, stroke.maxX)
+        window.move(to: CGPoint(x: 600, y: 10))
+        XCTAssertEqual(window.rect.maxX, 400)
+        XCTAssertTrue(window.newLine())
+        XCTAssertEqual(window.rect.origin, CGPoint(x: 20, y: 38))
+        window.move(to: CGPoint(x: 600, y: 1000))
+        let last = window
+        XCTAssertFalse(window.newLine())
+        XCTAssertEqual(window, last)
+    }
+
+    @MainActor
     func testHeaderReservesBothControlGroups() {
         XCTAssertEqual(BarRoom.title(pane: 1024, trailing: 270, leading: 460), 204)
         XCTAssertEqual(BarRoom.title(pane: 390, trailing: 206, leading: 50), 44)

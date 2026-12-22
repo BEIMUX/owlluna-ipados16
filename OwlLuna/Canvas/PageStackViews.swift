@@ -135,7 +135,15 @@ final class PageCanvasView: PKCanvasView {
         addGestureRecognizer(holdGuard)
         fineTrail.onTouch = { [weak self] touch, phase, event in
             guard let self else { return }
-            if phase == .began { owner.onTouchDown?(touch.location(in: self)) }
+            // Only a writing contact can accept the continuation. Ignore
+            // palm rests, pinch gestures and fingers in Pencil-only mode.
+            if phase == .began, let down = owner.onTouchDown,
+               drawingGestureRecognizer.isEnabled, tool is PKInkingTool,
+               owner.fineActive == nil,
+               touch.type == .pencil || (touch.type == .direct && drawingPolicy == .anyInput
+                    && touch.majorRadius < 22 && event.allTouches?.count == 1) {
+                down(touch.location(in: self))
+            }
             owner.fineTouch(touch, phase: phase, event: event, on: self)
         }
         addGestureRecognizer(fineTrail)

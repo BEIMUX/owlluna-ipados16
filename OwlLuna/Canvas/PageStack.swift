@@ -175,8 +175,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var zoomTarget: ZoomTargetView?
     private var zoomLevel = 1
     private var zoomDragOrigin: CGPoint?
-    private var zoomAdvance: DispatchWorkItem?
-    private var zoomReachedBand = false
+    private var zoomContinuationStroke: CGRect? {
+        didSet {
+            if let window = zoomWindow {
+                zoomPanel?.updateContinuation(window, stroke: zoomContinuationStroke)
+            }
+        }
+    }
     /// C07 双指倍率 / 拖分隔调窗高， applied on top of the level's size.
     private var zoomPinch: CGFloat = 1
     private var zoomPanelExtraHeight: CGFloat = 0
@@ -1747,6 +1752,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func mirrorInk(from canvas: PageCanvasView, pageID: UUID) {
         let other = canvas === zoomCanvas ? canvases[pageID] : zoomWindow?.pageID == pageID ? zoomCanvas : nil
         guard let other, other.isLoaded else { return }
+        if other === zoomCanvas { zoomContinuationStroke = nil }
         applyingDrawing {
             other.ink = canvas.ink
             other.strokeCount = nil
@@ -1870,7 +1876,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if session.selection != nil { select(nil) }
         if !unreadWriting.isEmpty { typingTimer?.cancel() }
         guard let canvas, canvas === zoomCanvas else { return }
-        zoomAdvance?.cancel()
         session.onTouchDown?()
     }
 
@@ -5069,13 +5074,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         panel.onAction = { [weak self] in self?.zoomAction($0) }
         panel.onDockEdgeChange = { [weak self] in self?.layoutZoomPanel() }
         panel.onPinch = { [weak self] scale in
-            guard let self else { return }
+            guard let self, zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
             zoomPinch = min(max(zoomPinch * scale, 0.4), 2.5)
             resizeZoomWindow()
             revealZoomTarget()
         }
         panel.onHeight = { [weak self] delta in
-            guard let self else { return }
+            guard let self, zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
             zoomPanelExtraHeight = min(max(zoomPanelExtraHeight + delta, -80), 240)
             layoutZoomPanel()
         }
@@ -5106,7 +5111,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func closeZoomWindow() {
         guard zoomPanel != nil else { return }
-        zoomAdvance?.cancel()
         if let canvas = zoomCanvas {
             if canvas.both.contains(where: \.isFirstResponder) { anchor.becomeFirstResponder() }
             for canvas in canvas.both { canvas.delegate = nil }
@@ -5155,8 +5159,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard let size = zoomSize(onPage: index) else { return }
         let page = pages[index]
         zoomWindow = ZoomWindow(pageID: page.id, pageSize: page.size, center: center ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2),
-                                size: size, lineHeight: ZoomWindow.lineHeight(for: page, windowHeight: size.height))
-        zoomReachedBand = false
+                                size: size, lineHeight: ZoomWindow.paperLineHeight(for: page))
+        zoomContinuationStroke = nil
         pinInk()
         showZoomWindow()
     }
@@ -5165,6 +5169,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func resizeZoomWindow() {
         guard var window = zoomWindow, let index = index(of: window.pageID), let size = zoomSize(onPage: index) else { return }
         window.resize(to: size)
+        if window != zoomWindow { zoomContinuationStroke = nil }
         zoomWindow = window
         showZoomWindow()
     }
@@ -5176,7 +5181,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             closeZoomWindow()
             return session.zoomWindowDidClose()
         }
-        window.fit(pageSize: pages[index].size)
+        window.fit(pageSize: pages[index].size, lineHeight: ZoomWindow.paperLineHeight(for: pages[index]))
+        if window != zoomWindow { zoomContinuationStroke = nil }
         zoomWindow = window
         showZoomWindow()
     }
@@ -5194,7 +5200,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         canvas.accessibilityLabel = String(localized: "Zoom window, page \(index + 1)")
         if canvas.pageID != page.id { loadZoomInk(page.id, into: canvas) }
         panel.setTitle(String(localized: "Zoom Window · Page \(index + 1)"))
-        panel.setPageEndHint(window.pageEndHint)
+        panel.updateContinuation(window, stroke: zoomContinuationStroke)
+        let hasNext = !isSolo && pages.indices.contains(index + 1) && !pages[index + 1].isBoard
+        panel.setPageEndHint(window.isAtPageEnd && window.isAtLineEnd && hasNext
+                             ? "已到页尾，点换行转到下一页" : window.pageEndHint)
         panel.setEnabled(zoomLevel > 0, for: .closer)
         panel.setEnabled(zoomLevel < ZoomWindow.widths.count - 1, for: .further)
 
@@ -5243,6 +5252,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func showZoomInk(_ ink: PKDrawing, in canvas: PageCanvasView) {
+        zoomContinuationStroke = nil
         applyingDrawing {
             canvas.ink = layerShown(ink, on: canvas.pageID)
             canvas.strokeCount = nil
@@ -5270,7 +5280,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func zoomAction(_ action: ZoomWindowPanel.Action) {
-        zoomAdvance?.cancel()
+        guard zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
         switch action {
         case .back: moveZoomWindow { $0.back() }
         case .forward: moveZoomWindow(orTurnPage: true) { $0.advance() }
@@ -5278,9 +5288,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         case .autoAdvance:
             ZoomWindow.autoAdvance.toggle()
             zoomPanel?.autoAdvanceOn = ZoomWindow.autoAdvance
-            if !ZoomWindow.autoAdvance { zoomReachedBand = false }
+            zoomTarget?.showsTrigger = ZoomWindow.autoAdvance
+            if !ZoomWindow.autoAdvance { zoomContinuationStroke = nil }
             LegacyAccessibility.Announcement(ZoomWindow.autoAdvance
-                ? String(localized: "自动推进开：写到右侧区域自动沿行前进")
+                ? String(localized: "自动推进已开启，写到末端后从蓝区接写")
                 : String(localized: "自动推进关")).post()
         case .here:
             let index = pendingPage ?? currentPage
@@ -5298,14 +5309,15 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Moves the window. One that can go no further down its page starts at the top of the next, if it is asked to.
     private func moveZoomWindow(orTurnPage: Bool = false, _ change: (inout ZoomWindow) -> Bool) {
         guard var window = zoomWindow else { return }
-        zoomReachedBand = false
+        zoomContinuationStroke = nil
         if change(&window) {
             zoomWindow = window
             showZoomWindow()
         } else if orTurnPage, window.isAtPageEnd, let index = index(of: window.pageID), !isSolo, pages.indices.contains(index + 1), !pages[index + 1].isBoard {
-            let size = window.rect.size
             bring(index + 1)
-            placeZoomWindow(onPage: index + 1, center: CGPoint(x: window.lineStart + size.width / 2, y: size.height / 2 + window.lineHeight))
+            // The new page may have a different size and ruling. Its own
+            // margins clamp this corner to the first writable position.
+            placeZoomWindow(onPage: index + 1, center: .zero)
         } else {
             return
         }
@@ -5317,45 +5329,49 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// in the band — never mid-stroke, never for pausing.
     private func zoomStrokeEnded(_ canvas: PageCanvasView, before: PKDrawing?) {
         guard ZoomWindow.autoAdvance, let window = zoomWindow, canvas.tool is PKInkingTool,
-              let stroke = addedStroke(on: canvas, since: before) else { return }
-        if window.reachesAdvanceBand(stroke.renderBounds) { zoomReachedBand = true }
+              let stroke = addedStroke(on: canvas, since: before),
+              window.continuation(after: stroke.renderBounds) != nil else {
+            zoomContinuationStroke = nil
+            return
+        }
+        zoomContinuationStroke = stroke.renderBounds
     }
 
     private func zoomStrokeBegan(at point: CGPoint, on canvas: PageCanvasView) {
-        guard ZoomWindow.autoAdvance, zoomReachedBand, var window = zoomWindow,
+        guard ZoomWindow.autoAdvance, let stroke = zoomContinuationStroke, var window = zoomWindow,
+              canvas.isLoaded, canvas.pageID == window.pageID, canvas.tool is PKInkingTool,
               canvas.zoomScale > 0 else { return }
-        zoomReachedBand = false
+        zoomContinuationStroke = nil
         let pagePoint = CGPoint(x: point.x / canvas.zoomScale - canvas.paperOrigin.x,
                                 y: point.y / canvas.zoomScale - canvas.paperOrigin.y)
-        if window.advanceForNextStroke(startingAt: pagePoint) {
+        if window.advanceForNextStroke(startingAt: pagePoint, after: stroke) {
             zoomWindow = window
             showZoomWindow()
             revealZoomTarget()
-        } else if window.isAtPageEnd, window.startsInAdvanceBand(pagePoint) {
-            moveZoomWindow(orTurnPage: true) { $0.advance() }
         }
     }
 
     /// C07 边距/行距： panel settings apply to the open window at once.
     @objc private func zoomSettingsChanged() {
         guard var window = zoomWindow else { return }
+        zoomContinuationStroke = nil
         window.applySettings(.current)
         zoomWindow = window
         showZoomWindow()
     }
 
     @objc private func zoomTargetPanned(_ gesture: UIPanGestureRecognizer) {
-        guard var window = zoomWindow, bakedScale > 0 else { return }
+        guard var window = zoomWindow, bakedScale > 0,
+              zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
         switch gesture.state {
         case .began:
-            zoomAdvance?.cancel()
             zoomDragOrigin = window.rect.origin
         case .changed, .ended:
             guard let origin = zoomDragOrigin else { return }
             let moved = gesture.translation(in: contentView)
             window.move(to: CGPoint(x: origin.x + moved.x / bakedScale, y: origin.y + moved.y / bakedScale))
             zoomWindow = window
-            zoomReachedBand = false
+            zoomContinuationStroke = nil
             showZoomWindow()
             if gesture.state == .ended { zoomDragOrigin = nil }
         default:

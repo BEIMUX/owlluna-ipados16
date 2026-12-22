@@ -23,6 +23,13 @@ run_suite() {
 }
 run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
+# Compile the production geometry without the UIKit views or NotebookPage adapter.
+mkdir -p "$scratch/zoom"
+{
+    printf 'import Foundation\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n'
+    sed -n '/^struct ZoomWindow: Equatable {/,/^}/p' OwlLuna/Canvas/ZoomWindow.swift
+} > "$scratch/zoom/ZoomWindow.swift"
+run_suite OwlZoomWindow "$scratch/zoom/ZoomWindow.swift"
 run_suite OwlVideoModels OwlLuna/Editor/OwlVideoModels.swift
 run_suite OwlYouTubeEmbed OwlLuna/Editor/OwlVideoModels.swift OwlLuna/Editor/OwlYouTubeEmbed.swift
 "$scratch/OwlYouTubeEmbed" --write-html "$scratch/youtube.html"
