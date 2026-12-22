@@ -172,8 +172,9 @@ final class PageCanvasView: PKCanvasView {
             guard let self else { return }
             pressureRing.removeFromSuperlayer()
             if owner.pressureLive {
+                // A cancelled gesture did not commit a rub. Do not consume
+                // another canvas's pending temporary eraser on reset.
                 owner.clearPressurePreview()
-                Toolbox.shared.finishTemporaryEraser()
             }
         }
     }

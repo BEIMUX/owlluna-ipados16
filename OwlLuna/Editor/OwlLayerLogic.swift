@@ -71,6 +71,11 @@ enum OwlLayerLogic {
     }
 
     /// Hidden or locked: the content must not be selected, erased, moved or restyled.
+    static func mayErase(tagged: String?, in layers: [OwlLayer], restrictedTo current: UUID?) -> Bool {
+        guard let layer = resolve(tagged: tagged, in: layers), layer.visible, !layer.locked else { return false }
+        return current == nil || current == layer.id
+    }
+
     static func isProtected(tagged: String?, in layers: [OwlLayer]) -> Bool {
         guard let layer = resolve(tagged: tagged, in: layers) else { return false }
         return !layer.visible || layer.locked

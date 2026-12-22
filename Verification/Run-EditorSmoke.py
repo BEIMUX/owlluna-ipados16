@@ -32,6 +32,7 @@ if device is not None:
         "-configuration", "Debug", "-destination", f"platform=iOS Simulator,id={device['udid']}",
         "-parallel-testing-enabled", "NO", "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests",
         "-only-testing:OwlLunaTests/OwlSelectionEditingTests",
+        "-only-testing:OwlLunaTests/OwlEraserTests",
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingOneFileDoesNotCancelFollowingFiles",
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testCancellingPasswordRequestResumesQueue",
         "-only-testing:OwlLunaTests/OwlDocumentImportTests/testIncomingCleanupProtectsOriginalsAndSiblingFolders",
@@ -58,6 +59,8 @@ if device is not None:
     else:
         print(output[-180000:], flush=True)
         required = ("testDockedEditorKeepsNormalTapTargets", "testEditMenuCanOpenAndScroll",
+                    "testTemporaryRubAndManualChoice",
+                    "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",

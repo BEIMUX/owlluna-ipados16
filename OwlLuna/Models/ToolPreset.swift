@@ -796,6 +796,16 @@ struct Eraser: Codable, Hashable, Sendable {
     var widths: ClosedRange<Double> { usesPressure ? 0.1...max(240, Self.nativeWidths.upperBound) : Self.nativeWidths }
     var pressureWidth: Double { min(max(width, widths.lowerBound), widths.upperBound) }
 
+    var validated: Eraser {
+        var result = self
+        let limits = OwlPressureProfile.bounds(width: width, minimum: minimumWidth, gamma: gamma,
+                                               ceiling: max(240, Self.nativeWidths.upperBound))
+        result.minimumWidth = limits.minimum
+        result.width = limits.width
+        result.gamma = limits.gamma
+        return result
+    }
+
     var tool: PKEraserTool {
         switch kind {
         case .strokes: PKEraserTool(.vector)
@@ -962,7 +972,7 @@ final class Toolbox: ObservableObject {
         shelf = ToolShelf(defaults: store)
         shelf.restock()
         let saved = store?.data(forKey: SettingsKey.toolbox).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-        eraser = saved?.eraser ?? Eraser()
+        eraser = saved?.eraser?.validated ?? Eraser()
         var configured = saved?.extras.map { Set($0.compactMap(ToolExtra.init(rawValue:))) } ?? Set(ToolExtra.starters)
         if saved?.layersMovedToHeader != true { configured.insert(.layers) }
         #if DEBUG
@@ -977,6 +987,15 @@ final class Toolbox: ObservableObject {
         let pens = shelf.usable
         switch saved?.choice {
         case .pen(let id)? where pens.contains { $0.id == id }: choice = .pen(id)
+        case .pen(let id)?:
+            // Collection pens live outside the shelf. Rehydrate by stable ID,
+            // using the same store as this toolbox, never a stale style copy.
+            if let store, let pen = PenCollections(defaults: store).preset(id), pen.inkType != nil {
+                choice = .pen(id)
+                externalPens[id] = pen.withDrawableWidth
+            } else {
+                choice = pens.first.map { .pen($0.id) } ?? .eraser
+            }
         case .eraser?: choice = .eraser
         case .lasso?: choice = .lasso
         default: choice = pens.first.map { .pen($0.id) } ?? .eraser
@@ -1054,7 +1073,7 @@ final class Toolbox: ObservableObject {
 
     /// The pen to go back to when a temporary eraser is done: set only while the eraser was taken up by the
     /// double-tap gesture, never by picking it in the tray.
-    private(set) var temporaryEraserReturn: ToolChoice?
+    @Published private(set) var temporaryEraserReturn: ToolChoice?
 
     var isTemporaryEraser: Bool { temporaryEraserReturn != nil && choice == .eraser }
 
@@ -1066,7 +1085,10 @@ final class Toolbox: ObservableObject {
             finishTemporaryEraser()
             return false
         }
-        guard choice != .eraser else { return false }
+        if choice == .eraser {
+            switchEraser()
+            return false
+        }
         temporaryEraserReturn = choice
         take(.eraser)
         return isTemporaryEraser
@@ -1076,7 +1098,10 @@ final class Toolbox: ObservableObject {
     func finishTemporaryEraser() {
         guard let back = temporaryEraserReturn else { return }
         temporaryEraserReturn = nil
-        if choice == .eraser { take(back) }
+        guard choice == .eraser else { return }
+        take(back)
+        // The previous pen may have been removed by a shelf edit or sync.
+        if choice == .eraser { takePen() }
     }
 
     func gestureEraser() {
@@ -1094,7 +1119,10 @@ final class Toolbox: ObservableObject {
         if case .pen(let id) = new, !shelf.usable.contains(where: { $0.id == id }), externalPens[id] == nil { return }
         guard new != choice else {
             // Picking the eraser in the tray while it is only temporary makes it stay.
-            if new == .eraser { temporaryEraserReturn = nil }
+            if new == .eraser, isTemporaryEraser {
+                temporaryEraserReturn = nil
+                save()
+            }
             return
         }
         // Any deliberate tool change ends a temporary eraser; `toggleTemporaryEraser` sets its return first.
@@ -1164,7 +1192,8 @@ final class Toolbox: ObservableObject {
         post()
     }
 
-    func setEraser(_ new: Eraser) {
+    func setEraser(_ candidate: Eraser) {
+        let new = candidate.validated
         guard new != eraser else { return }
         eraser = new
         save()
@@ -1273,7 +1302,9 @@ final class Toolbox: ObservableObject {
 
     /// The Pencil's eraser switch: to the eraser, or from it back to what was in hand before.
     func switchEraser() {
+        let wasErasing = choice == .eraser
         if let tool = memory.eraserSwitch(eraser: .eraser) { take(tool) }
+        if wasErasing && choice == .eraser { takePen() }
     }
 
     /// The Pencil's switch to the tool that was in hand before this one.
@@ -1294,7 +1325,9 @@ final class Toolbox: ObservableObject {
     }
 
     private func save() {
-        let saved = Saved(choice: choice, eraser: eraser,
+        // A system interruption during a one-rub gesture must not turn
+        // a temporary eraser into the persistent startup tool.
+        let saved = Saved(choice: temporaryEraserReturn ?? choice, eraser: eraser,
                           extras: ToolExtra.allCases.filter(extras.contains).map(\.rawValue) + unknownExtras,
                           lastUsedPen: lastUsedPen, layersMovedToHeader: true,
                           shortcutOrder: shortcutOrder.map(\.rawValue))

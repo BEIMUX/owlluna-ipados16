@@ -65,6 +65,18 @@ import Foundation
             existing: ["kept":"untouched"], otherMaps: maps, current: "active")
         check(tags == [fresh:"first", "moved":"second", "kept":"untouched", "new":"active"], "copy keeps source layer")
         check(visits == 2, "inspect each page only once across a batch")
+        let bottom = OwlLayer(name: "base")
+        let above = OwlLayer(name: "second")
+        let fixed = OwlLayer(name: "locked", locked: true)
+        let invisible = OwlLayer(name: "hidden", visible: false)
+        let sheet = [bottom, above, fixed, invisible]
+        check(OwlLayerLogic.mayErase(tagged: nil, in: sheet, restrictedTo: bottom.id), "untagged base")
+        check(!OwlLayerLogic.mayErase(tagged: nil, in: sheet, restrictedTo: above.id), "base protected")
+        check(OwlLayerLogic.mayErase(tagged: above.id.uuidString, in: sheet, restrictedTo: nil), "unrestricted")
+        for layer in [fixed, invisible] {
+            check(!OwlLayerLogic.mayErase(tagged: layer.id.uuidString, in: sheet, restrictedTo: layer.id), "protected current")
+            check(!OwlLayerLogic.mayErase(tagged: layer.id.uuidString, in: sheet, restrictedTo: nil), "protected all")
+        }
         // Protected strokes dropped by the canvas come back where they were.
         check(OwlLayerLogic.reconciledKeys(before: ["a", "b", "c"], incoming: ["a", "c"],
                                            protected: ["b"]) == ["a", "b", "c"], "protected restored in place")

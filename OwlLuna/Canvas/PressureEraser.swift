@@ -77,9 +77,9 @@ enum PressureEraser {
         guard !contacts.isEmpty, !drawing.strokes.isEmpty else { return nil }
         let sweepBounds = contacts.reduce(CGRect.null) { $0.union($1.bounds) }
         let strokes = drawing.strokes
-        let eligible = strokes.filter { $0.renderBounds.intersects(sweepBounds)
+        let hasCandidate = strokes.contains { $0.renderBounds.intersects(sweepBounds)
             && (!highlightsOnly || $0.ink.inkType == .marker) && (eligibleStroke?($0) ?? true) }
-        guard !eligible.isEmpty else { return nil }
+        guard hasCandidate else { return nil }
         // A long path is broken into bounded local chunks. An individual
         // stroke only clips with nearby chunks rather than the entire gesture.
         let chunks = stride(from: 0, to: contacts.count, by: chunkCount).map { offset in
@@ -245,6 +245,9 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
     private var contacts: [PressureEraser.Contact] = []
     private var followed: UITouch?
     private var pageID: UUID?
+    private var usingSpeed = false
+    private var minimum = 0.1
+    private var gamma = 1.0
     private var width: CGFloat = 0
     private var lastSample: (point: CGPoint, time: TimeInterval)?
 
@@ -261,15 +264,18 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         guard followed == nil else { return }
         let eraser = Toolbox.shared.eraser
         guard let touch = touches.first, let base = currentWidth?(), base.isFinite, base > 0,
-              let id = (view as? PageCanvasView)?.owner.pageID,
-              touch.type == .pencil
-                ? (touch.maximumPossibleForce.isFinite && touch.maximumPossibleForce > 1
-                   && (touch.force > 0 || touch.estimatedPropertiesExpectingUpdates.contains(.force)
-                       || eraser.speedMode))
-                : eraser.speedMode else {
+              let canvas = view as? PageCanvasView, let id = canvas.owner.pageID else {
             state = .failed
             return
         }
+        let input = OwlPressureProfile.input(pencil: touch.type == .pencil,
+            fingersDraw: canvas.drawingPolicy == .anyInput, speedMode: eraser.speedMode,
+            force: touch.force, limit: touch.maximumPossibleForce,
+            estimating: touch.estimatedPropertiesExpectingUpdates.contains(.force))
+        guard input != .native else { state = .failed; return }
+        usingSpeed = input == .speed
+        minimum = eraser.minimumWidth
+        gamma = eraser.gamma
         lastSample = nil
         width = base
         pageID = id
@@ -295,8 +301,10 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         capture(followed, atLift: true)
         let sweep = contacts
         onSweep?(sweep)
-        onFinished?(sweep)
+        // Committing a temporary eraser can synchronously disable this
+        // recognizer. Complete its state transition before changing tools.
         state = .ended
+        onFinished?(sweep)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
@@ -315,7 +323,7 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         let shown = touch.preciseLocation(in: canvas)
         let scale = max(canvas.zoomScale, 0.01)
         let applied: CGFloat
-        if Toolbox.shared.eraser.speedMode, touch.type != .pencil || touch.maximumPossibleForce <= 1 {
+        if usingSpeed {
             // Speed mode (C06): page points a second between samples.
             let point = CGPoint(x: shown.x / scale, y: shown.y / scale)
             var speed: CGFloat = 0
@@ -326,9 +334,9 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
                 }
             }
             lastSample = (point, touch.timestamp)
-            applied = OwlPressureProfile.width(base: width, speed: speed, minimumWidth: Toolbox.shared.eraser.minimumWidth, gamma: Toolbox.shared.eraser.gamma)
+            applied = OwlPressureProfile.width(base: width, speed: speed, minimumWidth: minimum, gamma: gamma)
         } else {
-            applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce, minimumWidth: Toolbox.shared.eraser.minimumWidth, gamma: Toolbox.shared.eraser.gamma)
+            applied = OwlPressureProfile.width(base: width, force: touch.force, limit: touch.maximumPossibleForce, minimumWidth: minimum, gamma: gamma)
         }
         let last = contacts.last
         let radius = atLift && touch.force <= 0 ? last?.radius ?? applied / 2 : applied / 2

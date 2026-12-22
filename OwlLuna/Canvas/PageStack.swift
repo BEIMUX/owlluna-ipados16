@@ -1299,13 +1299,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             defer { self.toolbox.finishEraserRub() }
             guard let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
-                  let erased = PressureEraser.erasing(course, from: before, highlightsOnly: toolbox.eraser.highlighterOnly),
                   let page = document.pages.first(where: { $0.id == id }) else { return false }
-            // The eraser must not take hidden/locked-layer ink with it.
-            let kept = OwlLayers.reconciled(before: before, incoming: erased, page: page, notebook: document.id,
-                                            onlyCurrentLayer: toolbox.eraser.onlyCurrentLayer).ink
-            let done = document.updateInk([id: kept], actionName: String(localized: "橡皮擦"))
-            return done
+            // Work on the document's unfaded strokes. Exclude protected ink
+            // before clipping, so a miss on a locked layer has no undo entry.
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let map = OwlLayers.inkLayerMap(of: page)
+            let current = toolbox.eraser.onlyCurrentLayer
+                ? OwlLayers.currentID(notebook: document.id, layers: layers) : nil
+            guard let erased = PressureEraser.erasing(course, from: before,
+                highlightsOnly: toolbox.eraser.highlighterOnly, eligibleStroke: { stroke in
+                    OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey(stroke)],
+                                           in: layers, restrictedTo: current)
+                }) else { return false }
+            return document.updateInk([id: erased], actionName: String(localized: "橡皮擦"))
         }
         return canvas
     }

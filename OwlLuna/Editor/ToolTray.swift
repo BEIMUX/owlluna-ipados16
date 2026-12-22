@@ -519,7 +519,8 @@ struct ToolTray: View {
         let inHand = toolbox.choice == .eraser && !session.isQuickZooming
         return Button {
             guard !gate.tapSuppressed else { return }
-            if inHand { editingEraser = true } else { take(.eraser, named: String(localized: "Eraser")) }
+            if inHand && !toolbox.isTemporaryEraser { editingEraser = true }
+            else { take(.eraser, named: String(localized: "Eraser")) }
         } label: {
             Label("Eraser", systemImage: "eraser")
         }
@@ -531,6 +532,7 @@ struct ToolTray: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 560)
         }
+        .accessibilityHint(Text(toolbox.isTemporaryEraser ? "临时橡皮，轻点改为常用橡皮" : "再次轻点打开橡皮擦设置"))
         .accessibilityValue(toolbox.eraser.highlighterOnly ? Text("\(toolbox.eraser.kind.displayName)，仅荧光笔") : Text(toolbox.eraser.kind.displayName))
         .accessibilityAddTraits(inHand ? .isSelected : [])
         .accessibilityActions { Button("橡皮擦设置") { showEraser() } }

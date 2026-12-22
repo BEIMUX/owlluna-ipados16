@@ -448,32 +448,32 @@ struct EraserOptions: View {
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("速度模式（无压感时）").foregroundStyle(Color.ink)
-                        Text("手指或无压感的笔扫得越快擦得越宽，停住时是最小直径。")
+                        Text("无压感的笔扫得越快擦得越宽。开启手指书写后，手指也可按速度擦除。")
                             .font(.footnote).foregroundStyle(Color.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .toggleStyle(.owlLuna)
                 .accessibilityIdentifier("editor.tools.eraser.speed")
-                Toggle(isOn: Binding(get: { eraser.onlyCurrentLayer }, set: { on in
-                    var changed = eraser
-                    changed.onlyCurrentLayer = on
-                    toolbox.setEraser(changed)
-                })) {
-                    Text("仅擦当前层").foregroundStyle(Color.ink)
-                }
-                .toggleStyle(.owlLuna)
-                .accessibilityIdentifier("editor.tools.eraser.currentLayer")
-                Toggle(isOn: Binding(get: { eraser.returnToPen }, set: { on in
-                    var changed = eraser
-                    changed.returnToPen = on
-                    toolbox.setEraser(changed)
-                })) {
-                    Text("抬笔回到上支笔").foregroundStyle(Color.ink)
-                }
-                .toggleStyle(.owlLuna)
-                .accessibilityIdentifier("editor.tools.eraser.returnToPen")
             }
+            Toggle(isOn: Binding(get: { eraser.onlyCurrentLayer }, set: { on in
+                var changed = eraser
+                changed.onlyCurrentLayer = on
+                toolbox.setEraser(changed)
+            })) {
+                Text("仅擦当前层").foregroundStyle(Color.ink)
+            }
+            .toggleStyle(.owlLuna)
+            .accessibilityIdentifier("editor.tools.eraser.currentLayer")
+            Toggle(isOn: Binding(get: { eraser.returnToPen }, set: { on in
+                var changed = eraser
+                changed.returnToPen = on
+                toolbox.setEraser(changed)
+            })) {
+                Text("抬笔回到上支笔").foregroundStyle(Color.ink)
+            }
+            .toggleStyle(.owlLuna)
+            .accessibilityIdentifier("editor.tools.eraser.returnToPen")
             Toggle(isOn: Binding(get: { eraser.highlighterOnly }, set: { only in
                 var changed = eraser
                 changed.highlighterOnly = only
@@ -758,8 +758,7 @@ private struct OwlEraserNumber: View {
     }
 
     private func commit() {
-        guard let entered = Double(draft.trimmingCharacters(in: .whitespaces)),
-              range.contains(entered) else {
+        guard let entered = OwlPenNumber.value(draft, range: range) else {
             invalid = true
             return
         }

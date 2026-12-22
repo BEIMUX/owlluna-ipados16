@@ -24,24 +24,26 @@ final class PenCollections: ObservableObject {
         self.defaults = defaults
         if let data = defaults.data(forKey: key),
            let saved = try? JSONDecoder().decode([PenCollection].self, from: data) {
-            if defaults.bool(forKey: identitiesKey) {
-                collections = saved
-            } else {
-                // Older builds copied shelf IDs into each collection. Choosing a saved pen could then
-                // use the shelf's *current* appearance instead of the appearance saved in the collection.
-                collections = saved.map { collection in
-                    var updated = collection
-                    updated.pens = collection.pens.map {
-                        var copy = $0
-                        copy.id = UUID()
-                        return copy
-                    }
-                    return updated
+            let migrating = !defaults.bool(forKey: identitiesKey)
+            var groups = Set<UUID>(), pens = Set<UUID>()
+            collections = saved.map { collection in
+                var updated = collection
+                while !groups.insert(updated.id).inserted { updated.id = UUID() }
+                updated.pens = collection.pens.map { pen in
+                    var copy = pen
+                    // Build 14 shared IDs with the shelf. Later backups can
+                    // also have duplicate IDs after a collection was restored.
+                    if migrating { copy.id = UUID() }
+                    while !pens.insert(copy.id).inserted { copy.id = UUID() }
+                    return copy
                 }
-                persist()
+                return updated
             }
+            if collections != saved { persist() }
+            defaults.set(true, forKey: identitiesKey)
+        } else if defaults.data(forKey: key) == nil {
+            defaults.set(true, forKey: identitiesKey)
         }
-        defaults.set(true, forKey: identitiesKey)
         if let raw = defaults.string(forKey: selectionKey), let id = UUID(uuidString: raw),
            collections.contains(where: { $0.id == id }) {
             openID = id
@@ -99,7 +101,9 @@ final class PenCollections: ObservableObject {
     /// adding a duplicate scrolls to it and flashes it instead of
     /// silently storing a second copy (C04).
     func duplicate(of pen: ToolPreset, in id: UUID) -> ToolPreset? {
-        collections.first { $0.id == id }?.pens.first { $0.isSameTool(as: pen) }
+        collections.first { $0.id == id }?.pens.first {
+            $0.ink == pen.ink && $0.color == pen.color && $0.opacity == pen.opacity && $0.width == pen.width
+        }
     }
 
     /// Moves a pen inside its collection to a new index （组内拖序， C04).
@@ -157,38 +161,65 @@ final class PenCollections: ObservableObject {
         persist()
     }
 
-    /// Deletes a collection, returning it and its place so the caller
-    /// can offer 撤销 (C05). Deleting the last collection leaves an empty
-    /// default group rather than no collections at all (C04); deleting
-    /// the current one moves to the next at the same place, else back.
+    struct Deletion {
+        let collection: PenCollection
+        let index: Int
+        let wasCurrent: Bool
+        let fallback: UUID?
+        let placeholder: UUID?
+    }
+
     @discardableResult
-    func delete(_ id: UUID) -> (collection: PenCollection, index: Int)? {
+    func delete(_ id: UUID) -> Deletion? {
         guard let index = collections.firstIndex(where: { $0.id == id }) else { return nil }
+        let wasCurrent = openID == id
         let removed = collections.remove(at: index)
+        var placeholder: UUID?
         if collections.isEmpty {
-            collections = [PenCollection(name: "默认", pens: [])]
+            let empty = PenCollection(name: "默认", pens: [])
+            collections = [empty]
+            placeholder = empty.id
         }
         persist()
-        if openID == id {
+        if wasCurrent || placeholder != nil {
             select(collections[min(index, collections.count - 1)].id)
         }
-        return (removed, index)
+        return Deletion(collection: removed, index: index, wasCurrent: wasCurrent,
+                        fallback: openID, placeholder: placeholder)
     }
 
-    /// Puts a deleted collection back where it was （删撤销）.
-    func restore(_ collection: PenCollection, at index: Int) {
-        // The empty default left behind by deleting the last group goes
-        // away again when the real one comes back.
-        if collections.count == 1, collections[0].name == "默认", collections[0].pens.isEmpty,
-           collection.name != "默认" || !collection.pens.isEmpty {
-            collections = []
+    /// Restore by ID. An unrelated group called 默认 must never be
+    /// removed, and undoing another group's deletion must not switch pens.
+    @discardableResult
+    func restore(_ deletion: Deletion) -> String? {
+        var collection = deletion.collection
+        guard !collections.contains(where: { $0.id == collection.id }) else { return nil }
+        if let placeholder = deletion.placeholder {
+            collections.removeAll { $0.id == placeholder && $0.name == "默认" && $0.pens.isEmpty }
         }
-        collections.insert(collection, at: min(max(index, 0), collections.count))
+        let original = collection.name
+        var suffix = 2
+        while nameTaken(collection.name) {
+            collection.name = "\(original) (\(suffix))"
+            suffix += 1
+        }
+        collections.insert(collection, at: min(max(deletion.index, 0), collections.count))
         persist()
-        select(collection.id)
+        if (deletion.wasCurrent && openID == deletion.fallback) || current == nil { select(collection.id) }
+        return collection.name
     }
+
+    func preset(_ id: UUID) -> ToolPreset? {
+        for group in collections {
+            if let pen = group.pens.first(where: { $0.id == id }) { return pen }
+        }
+        return nil
+    }
+
+    private(set) var revision: UInt64 = 0
 
     private func persist() {
+        revision &+= 1
         if let data = try? JSONEncoder().encode(collections) { defaults.set(data, forKey: key) }
     }
 }
@@ -197,7 +228,7 @@ struct PenCollectionsPanel: View {
     @ObservedObject var session: EditorSession
     @ObservedObject private var store = PenCollections.shared
     @ObservedObject private var toolbox = Toolbox.shared
-    @State private var managing = false
+    @State private var managing = true
     @State private var penID: UUID?
     @State private var editing: UUID?
     @State private var draft = ""
@@ -209,7 +240,8 @@ struct PenCollectionsPanel: View {
     /// A duplicate add waiting on 另存一支 confirmation.
     @State private var duplicateAsk: (collection: PenCollection, pen: ToolPreset)?
     /// The last deleted collection, for 撤销.
-    @State private var deletedUndo: (collection: PenCollection, index: Int)?
+    @State private var deletedUndo: PenCollections.Deletion?
+    @State private var dragRevision: UInt64?
     @State private var movingPen: UUID?
     @Environment(\.dismiss) private var dismiss
     @State private var gate = TrayHoldGate()
@@ -335,12 +367,15 @@ struct PenCollectionsPanel: View {
                                         .tint(Color.accentColor)
                                 }
                                 .onDrag {
+                                    dragRevision = store.revision
+                                    movingPen = nil
                                     moving = collection.id
                                     return OwlToolbarDrag.provider(type: .collections)
                                 }
                                 .onDrop(of: [OwlToolbarDrag.Kind.collections.rawValue], isTargeted: nil) { _ in
                                     guard let source = moving else { return false }
                                     moving = nil
+                                    guard dragRevision == store.revision else { status = "集合已更新，请重新拖动。"; return false }
                                     guard let from = store.collections.firstIndex(where: { $0.id == source }),
                                           let to = store.collections.firstIndex(where: { $0.id == collection.id }) else { return false }
                                     store.reorder(IndexSet(integer: from), to: to > from ? to + 1 : to)
@@ -430,6 +465,23 @@ struct PenCollectionsPanel: View {
             if pens.isEmpty {
                 Text("空集合：点 + 把最近用过的笔加进来。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
+            } else if managing {
+                // One pinned row leaves room for the collection list even
+                // when the selected group contains hundreds of presets.
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: Space.x2) {
+                            ForEach(pens) { pen in
+                                penTile(pen, in: collection).frame(width: 68).id(pen.id)
+                            }
+                        }
+                    }
+                    .frame(height: 64)
+                    .legacyOnChange(of: flashPenID) { _, id in
+                        if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                    }
+                }
+                .id(collection.id)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: Space.x2)],
                           alignment: .leading, spacing: Space.x2) {
@@ -474,6 +526,8 @@ struct PenCollectionsPanel: View {
         .buttonStyle(.plain)
         .id(pen.id)
         .onDrag {
+            moving = nil
+            dragRevision = store.revision
             movingPen = pen.id
             return OwlToolbarDrag.provider(type: .collections)
         }
@@ -481,6 +535,7 @@ struct PenCollectionsPanel: View {
             guard let source = movingPen, source != pen.id,
                   let target = collection.pens.firstIndex(where: { $0.id == pen.id }) else { return false }
             movingPen = nil
+            guard dragRevision == store.revision else { status = "集合已更新，请重新拖动。"; return false }
             store.movePen(source, in: collection.id, to: target)
             return true
         }
@@ -540,16 +595,16 @@ struct PenCollectionsPanel: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let status {
+            if status != nil || deletedUndo != nil {
                 HStack(spacing: Space.x2) {
-                    Text(status).font(.footnote).foregroundStyle(Color.textSecondary)
+                    Text(status ?? deletedUndo.map { "已删除「\($0.collection.name)」。" } ?? "").font(.footnote).foregroundStyle(Color.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("editor.pens.status")
                     if let deletedUndo {
                         Button("撤销删除") {
-                            store.restore(deletedUndo.collection, at: deletedUndo.index)
+                            let restored = store.restore(deletedUndo)
                             self.deletedUndo = nil
-                            self.status = "已恢复「\(deletedUndo.collection.name)」。"
+                            self.status = restored.map { "已恢复「\($0)」。" } ?? "该集合已经恢复。"
                         }
                         .font(.footnote.weight(.semibold))
                         .frame(minHeight: 36)
@@ -999,7 +1054,8 @@ enum OwlLayers {
     static func reconciled(before: PKDrawing, incoming: PKDrawing, page: NotebookPage, notebook: UUID,
                            onlyCurrentLayer: Bool = false)
         -> (ink: PKDrawing, map: [String: String]) {
-        let layers = layers(notebook: notebook)
+        let layers = layers(forPage: page, notebook: notebook)
+        let active = currentID(notebook: notebook, layers: layers)
         var map = inkLayerMap(of: page)
         let beforeStrokes = before.strokes
         var beforeByKey: [String: [PKStroke]] = [:]
@@ -1007,15 +1063,11 @@ enum OwlLayers {
         // 仅当前层橡皮 (C06): with it on, every stroke not on the current
         // layer is protected exactly like a hidden/locked one, so the
         // eraser can only ever take current-layer ink.
-        let currentID = onlyCurrentLayer ? currentID(notebook: notebook, layers: layers) : nil
+        let restriction = onlyCurrentLayer ? active : nil
         let protectedKeys = Set(beforeStrokes.compactMap { stroke -> String? in
             let tagged = map[strokeKey(stroke)]
-            if OwlLayerLogic.isProtected(tagged: tagged, in: layers) { return strokeKey(stroke) }
-            if let currentID,
-               OwlLayerLogic.resolve(tagged: tagged, in: layers)?.id != currentID {
-                return strokeKey(stroke)
-            }
-            return nil
+            return OwlLayerLogic.mayErase(tagged: tagged, in: layers, restrictedTo: restriction)
+                ? nil : strokeKey(stroke)
         })
         // Incoming strokes in order; protected ones are swapped back for their originals.
         var queues = beforeByKey
@@ -1035,7 +1087,7 @@ enum OwlLayers {
                 result.append(faded(stroke, to: original.ink.color.cgColor.alpha))
             } else {
                 result.append(stroke)
-                if map[key] == nil { map[key] = currentLayerID(notebook: notebook).uuidString }
+                if map[key] == nil { map[key] = active.uuidString }
             }
         }
         // Protected strokes the canvas dropped go back where they were.

@@ -34,7 +34,8 @@ run_suite OwlTrayPlacement OwlLuna/Editor/OwlTrayPlacement.swift
 run_suite OwlWorkspace OwlLuna/Canvas/PageStackLayout.swift
 run_suite OwlViewHistory OwlLuna/Editor/EditorPlace.swift
 run_suite OwlTextAndPhotoGeometry OwlLuna/Editor/TextPlacement.swift OwlLuna/Editor/PhotoRun.swift
-run_suite OwlPenPreferences "$(find OwlLuna -name OwlPenPreferences.swift -print -quit)"
+bash Verification/Verify-PenCollections.sh
+run_suite OwlPressureProfile OwlLuna/Canvas/OwlPressureProfile.swift
 # Exclude only the PageItem adaptor. This suite tests cell geometry and numbers.
 mkdir "$scratch/input"
 sed '/^extension PageItem/,$d' OwlLuna/Models/OwlTableE.swift > "$scratch/input/TableGeometry.swift"

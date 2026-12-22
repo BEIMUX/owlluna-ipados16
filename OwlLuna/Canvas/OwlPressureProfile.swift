@@ -9,6 +9,26 @@ import Foundation
 enum OwlPressureProfile {
     static let minimum: CGFloat = 0.1
 
+    enum Input { case pressure, speed, native }
+
+    /// Decide once at touch-down. A finger in Pencil-only mode belongs to
+    /// the scroll view even when speed-based sizing is enabled.
+    static func input(pencil: Bool, fingersDraw: Bool, speedMode: Bool,
+                      force: CGFloat, limit: CGFloat, estimating: Bool) -> Input {
+        if !pencil { return fingersDraw && speedMode ? .speed : .native }
+        if limit.isFinite && limit > 1 && ((force.isFinite && force > 0) || estimating) {
+            return .pressure
+        }
+        return speedMode ? .speed : .native
+    }
+
+    static func bounds(width: Double, minimum: Double, gamma: Double,
+                       ceiling: Double) -> (width: Double, minimum: Double, gamma: Double) {
+        let maximum = min(max(width.isFinite ? width : 16, 0.1), max(0.1, ceiling))
+        let low = min(max(minimum.isFinite ? minimum : 0.1, 0.1), maximum, 160)
+        return (maximum, low, min(max(gamma.isFinite ? gamma : 1, 0.2), 4))
+    }
+
     /// The pure formula, in Double so the acceptance numbers are exact.
     static func diameter(minimum: Double, maximum: Double, gamma: Double, pressure p: Double) -> Double {
         let low = min(max(minimum.isFinite ? minimum : 0.1, 0.01), 400)

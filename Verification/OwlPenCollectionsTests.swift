@@ -7,9 +7,7 @@ struct ToolPreset: Codable, Identifiable, Hashable {
     var color: UInt32
     var width: Double
     var inkType: String? { ink == "unsupported" ? nil : ink }
-    func isSameTool(as other: ToolPreset) -> Bool {
-        ink == other.ink && color == other.color && abs(width - other.width) < (min(width, other.width) < 1 ? 0.001 : 0.15)
-    }
+    var opacity = 1.0
 }
 
 @main
@@ -75,6 +73,38 @@ struct OwlPenCollectionsTests {
         restored.create()
         precondition(restored.current?.name == "集合 2" && restored.current?.pens.isEmpty == true)
         precondition(PenCollections(defaults: defaults).openID == restored.openID)
-        print("Pen collection migration, reorder, rename, exact snapshots, selection and reload passed.")
+        let active = restored.openID!
+        let emptyID = restored.collections[0].id
+        let noncurrent = restored.delete(emptyID)!
+        precondition(restored.restore(noncurrent) == "默认")
+        precondition(restored.openID == active && restored.collections.first?.id == emptyID)
+        precondition(restored.restore(noncurrent) == nil)
+        let current = restored.delete(active)!
+        precondition(restored.openID == emptyID)
+        precondition(restored.restore(current) != nil && restored.openID == active)
+        precondition(restored.collections.first?.id == emptyID, "real empty default survives undo")
+        restored.delete(active)
+        let last = restored.delete(emptyID)!
+        precondition(restored.restore(last) == "默认" && restored.collections.count == 1)
+        let another = restored.delete(emptyID)!
+        let newID = restored.openID!
+        precondition(restored.append(pen, to: newID))
+        precondition(restored.restore(another) == "默认 (2)")
+        precondition(restored.collections.count == 2 && restored.collections.last?.pens.count == 1)
+        var exact = pen
+        exact.width += 0.0005
+        precondition(restored.duplicate(of: exact, in: newID) == nil)
+        exact = pen
+        exact.opacity = 0.9999
+        precondition(restored.duplicate(of: exact, in: newID) == nil)
+        let recovered = PenCollections(defaults: defaults)
+        precondition(recovered.collections == restored.collections && recovered.openID == restored.openID)
+        defaults.set(try JSONEncoder().encode([first, first]), forKey: "owlPenCollections")
+        let repair = PenCollections(defaults: defaults)
+        precondition(Set(repair.collections.map(\.id)).count == 2)
+        precondition(Set(repair.collections.flatMap(\.pens).map(\.id)).count == 2)
+        precondition(repair.preset(pen.id) == pen)
+        precondition(PenCollections(defaults: defaults).collections == repair.collections)
+        print("PASS: collection migration, duplicate IDs, exact widths and opacity, delete/undo, reorder and reload.")
     }
 }

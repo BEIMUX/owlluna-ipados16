@@ -14,7 +14,7 @@ struct CollectionToolTray: View {
     @State private var warning = false
     @State private var notice: String?
     @State private var flashPenID: UUID?
-    @State private var duplicateAsk: ToolPreset?
+    @State private var duplicateAsk: (pen: ToolPreset, collectionID: UUID)?
     @State private var editing: UUID?
     @State private var gate = TrayHoldGate()
     @State private var trayAnchor: CGPoint?
@@ -89,8 +89,9 @@ struct CollectionToolTray: View {
                                                      set: { if !$0 { duplicateAsk = nil } })) {
             Button("不用了", role: .cancel) { duplicateAsk = nil }
             Button("另存一支") {
-                if let pen = duplicateAsk, let collection = store.current,
-                   store.append(pen, to: collection.id) {
+                if let request = duplicateAsk,
+                   let collection = store.collections.first(where: { $0.id == request.collectionID }),
+                   store.append(request.pen, to: collection.id) {
                     LegacyAccessibility.Announcement("已另存一支到「\(collection.name)」").post()
                 }
                 duplicateAsk = nil
@@ -139,7 +140,7 @@ struct CollectionToolTray: View {
             guard let (pen, fromPreview) = toolbox.penToSave else { warning = true; return }
             if let existing = store.duplicate(of: pen, in: collection.id) {
                 flashPenID = existing.id
-                duplicateAsk = pen
+                duplicateAsk = (pen, collection.id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                     if flashPenID == existing.id { flashPenID = nil }
                 }
