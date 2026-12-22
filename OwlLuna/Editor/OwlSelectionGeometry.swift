@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Shared by the edit menu, image panel and ink+object selections.
 /// A locked ratio follows the last edited axis, even if both fields contain text.

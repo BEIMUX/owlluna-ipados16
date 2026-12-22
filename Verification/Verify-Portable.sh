@@ -11,7 +11,11 @@ run_suite() {
     for input in "$@" "Verification/${suite}Tests.swift"; do
         local copy="$scratch/$(basename "$input")"
         # Swift Foundation exposes CGRect, CGPoint, etc. on Linux.
-        sed 's/^import CoreGraphics$/import Foundation/' "$input" > "$copy"
+        if [[ "$(uname -s)" == Darwin ]]; then
+            cp "$input" "$copy"
+        else
+            sed 's/^import CoreGraphics$/import Foundation/' "$input" > "$copy"
+        fi
         sources+=("$copy")
     done
     swiftc "${sources[@]}" -o "$scratch/$suite"

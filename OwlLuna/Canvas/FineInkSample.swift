@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// One sample of a fine pen's live line, in the canvas's drawing coordinates.
 struct FineInkSample {

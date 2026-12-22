@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // The production layout is platform-independent. These are only the two
 // notebook dependencies that its layout calculation reads.

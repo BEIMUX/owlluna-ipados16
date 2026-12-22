@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// The image and the seeking link remain ordinary PageItems for older builds.
 /// The link chip alone carries an optional pointer to the image; neither their
