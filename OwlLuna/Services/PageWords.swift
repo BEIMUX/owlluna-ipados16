@@ -15,7 +15,7 @@ enum PageWords {
 
     /// Read as find reads them, the whole page at once and each placed picture on its own. A page whose saved words are still
     /// its own and say it has none isn't read.
-    static func read(_ page: NotebookPage, ink: PKDrawing, package: NotebookPackage, unsaved: Bool) -> [Word] {
+    static func read(_ page: NotebookPage, ink: PKDrawing, package: NotebookPackage, unsaved: Bool, originalPaper: CGSize? = nil) -> [Word] {
         var picture: URL?
         if case .image(let file) = page.background { picture = package.assetURL(file) }
         let placed = page.placedPictures
@@ -24,7 +24,15 @@ enum PageWords {
            StudyGuide.body(ofPageText: saved).allSatisfy(\.isWhitespace) { return [] }
         var words: [Word] = []
         if let picture, let image = UIImage(contentsOfFile: picture.path(percentEncoded: false)), let lines = NotebookFind.read(image) {
-            words += self.words(in: lines, size: page.size)
+            let cut = page.cut ?? .zero
+            words += self.words(in: lines, size: originalPaper ?? page.size).map { source in
+                var word = source
+                word.start.x -= cut.x
+                word.start.y -= cut.y
+                word.end.x -= cut.x
+                word.end.y -= cut.y
+                return word
+            }
         }
         words += self.words(onPictures: placed, of: page, package: package)
         if !ink.strokes.isEmpty {

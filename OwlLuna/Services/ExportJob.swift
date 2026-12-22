@@ -19,7 +19,9 @@ final class ExportJob: Identifiable, ObservableObject {
     let skipped: Int
     @Published private(set) var progress: Double = 0
     @Published private(set) var state: State
-    @Published var options = NotebookExporter.Options()
+    @Published var options = NotebookExporter.Options() {
+        didSet { if options.area != oldValue.area { scheduleOutsideLinkCount() } }
+    }
     /// The pages chosen, by their place in the notebook. Only an export of one notebook chooses.
     @Published var range: ClosedRange<Int> {
         didSet { scheduleOutsideLinkCount() }
@@ -225,17 +227,30 @@ final class ExportJob: Identifiable, ObservableObject {
         let narrowed = state == .choosing && choosesPages
             ? (selectedIndices.isEmpty ? inputs[0].narrowed(to: range) : inputs[0].narrowed(toIndices: selectedIndices.sorted()))
             : inputs[0]
-        outsideLinkCount = ExportLinks(extra.applied(to: narrowed)).outsideLinkCount
+        outsideLinkCount = ExportLinks(extra.applied(to: narrowed)).outsideLinkCount(in: options.area)
     }
 
     private func run() {
-        let format = format, options = options, refresh = refresh, range = range, narrows = choosesPages, prepared = inputs
+        let format = format, options = options, refresh = refresh, prepared = inputs
+        var extra = self.extra
+        extra.scopeRect = scopeRect
+        let frozenOptions = extra
         let count = Double(max(prepared.count, 1))
         if recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
         task = Task { [weak self] in
             var inputs = prepared
-            let extra = self?.extra ?? OwlExportOptions()
-            if let refresh, let fresh = await refresh() { inputs = [narrows ? fresh.narrowed(to: range) : fresh] }
+            let extra = frozenOptions
+            if let refresh, let fresh = await refresh(), let frozen = prepared.first {
+                // A flush may reorder the document. Never broaden a sparse
+                // choice of pages back to a continuous range after that wait.
+                guard let selected = fresh.matchingPages(of: frozen) else {
+                    if self?.state == .running { self?.state = .failed("选中的页面已发生变化，请重新选择。") }
+                    return
+                }
+                var filters = extra
+                filters.expandSubdocuments = false
+                inputs = [filters.applied(to: selected)]
+            }
             let chosen = inputs
             let report: @Sendable (Int, Double) async -> Void = { index, value in
                 await MainActor.run { self?.progress = max(self?.progress ?? 0, (Double(index) + value) / count) }
@@ -509,6 +524,18 @@ struct OwlExportOptions: Equatable, Sendable {
 }
 
 extension NotebookExporter.Input {
+    func matchingPages(of frozen: Self) -> Self? {
+        guard package.id == frozen.package.id else { return nil }
+        let all = allPages
+        let positions = Dictionary(grouping: all.indices, by: { all[$0].id })
+        var indices: [Int] = []
+        for page in frozen.pages {
+            guard let matches = positions[page.id], matches.count == 1, let index = matches.first else { return nil }
+            indices.append(index)
+        }
+        return narrowed(toIndices: indices)
+    }
+
     /// Narrow to non-contiguous page indices, keeping notebook order.
     func narrowed(toIndices indices: [Int]) -> Self {
         let all = allPages
@@ -542,11 +569,11 @@ enum OwlImageExport {
                     input.title, number: NotebookExporter.pageNumber(index, of: input.pages.count), extension: ext))
                 let (exported, ink) = input.exportContent(for: page)
                 let image = autoreleasepool {
-                    let whole = Whiteboard.whole(exported, ink: ink)
+                    let whole = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                     return PageRenderer.image(of: whole, ink: ink, assets: assets, width: whole.size.width,
                                               scale: Whiteboard.scale(for: whole.size, wanted: 2),
                                               links: links, paper: options.paper,
-                                              evenHighlights: options.evenHighlights)
+                                              evenHighlights: options.evenHighlights, originalPaper: exported.size)
                 }
                 let data = extra.imageFormat == .jpeg
                     ? image.jpegData(compressionQuality: CGFloat(min(max(extra.jpegQuality, 0.1), 1)))

@@ -83,6 +83,7 @@ if device is not None:
                     "testHeaderReservesBothControlGroups",
                     "testVisibleVideoTimesInExport",
                     "testMixedReplacementUndoAndRedo",
+                    "testExpandedPaperExportAndSparseRefresh",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
                     "testProtectedLayerRetainsEntireScreenshotAndGroup",

@@ -16,6 +16,16 @@ struct PageStackLayout {
     /// facing pairs (cover single when asked) with rows down the stack.
     enum Flow: Equatable { case vertical, horizontal, spread }
 
+    /// Enlarge a paper only on the sides actually used. Snap outwards to
+    /// whole points so fractional strokes at a boundary survive rasterisation.
+    static func exportBounds(paper: CGSize, content: CGRect?) -> CGRect {
+        let sheet = CGRect(origin: .zero, size: paper)
+        guard let content, !content.isEmpty, !content.isNull,
+              [content.minX, content.minY, content.maxX, content.maxY].allSatisfy(\.isFinite),
+              !sheet.contains(content) else { return sheet }
+        return sheet.union(content.integral)
+    }
+
     static let margin: CGFloat = 16
     static let side: CGFloat = 320
     static let aboveBelow: CGFloat = 120

@@ -125,6 +125,7 @@ enum NotebookExporter {
         var jumps: [(source: Int, box: CGRect, target: UUID, viewport: CGRect?)] = []
         // H02: pages carrying PDF notes to write back, and pages standing
         // on an original PDF whose own links must be preserved.
+        var origins: [UUID: CGPoint] = [:]
         var notePages: [(index: Int, notes: [OwlPDFNote], size: CGSize)] = []
         var originalPages: [(index: Int, file: String, sourceIndex: Int,
                               size: CGSize, hotspots: [CGRect])] = []
@@ -140,14 +141,16 @@ enum NotebookExporter {
                         let (exported, ink) = input.exportContent(for: page,
                                                                    ink: unsaved ?? savedInk(page, in: input.package))
                         // A whiteboard goes out as one sheet, as large as what is on it.
-                        let page = Whiteboard.whole(exported, ink: ink)
+                        let page = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                         let bounds = CGRect(origin: .zero, size: page.size)
+                        let origin = page.cut ?? .zero
+                        origins[page.id] = origin
                         context.beginPage(withBounds: bounds, pageInfo: [:])
                         // E05: background without objects, then objects and
                         // ink interleaved layer by layer (bottom first), so
                         // a lower layer's ink never covers an upper layer's
                         // objects. Tape keeps its over-ink place at the end.
-                        PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, items: false, links: links, paper: options.paper)
+                        PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, items: false, links: links, paper: options.paper, originalPaper: exported.size)
                         drawInterleaved(page: page, original: exported, ink: ink,
                                         notebook: input.package.id, assets: assets,
                                         links: links, options: options, in: context.cgContext)
@@ -201,10 +204,15 @@ enum NotebookExporter {
                             }
                         }
                         if options.searchable {
-                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil), in: context.cgContext)
+                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil, originalPaper: exported.size), in: context.cgContext)
                         }
                         if !exported.owlPDFNotes.isEmpty {
-                            notePages.append((index, exported.owlPDFNotes, page.size))
+                            let shifted = exported.owlPDFNotes.map { source in
+                                var note = source
+                                note.lines = source.lines.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+                                return note
+                            }
+                            notePages.append((index, shifted, page.size))
                         }
                         if input.includeObjectLinks, case .pdf(let file, let sourceIndex) = exported.background {
                             originalPages.append((index, file, sourceIndex, page.size, hotspotBoxes))
@@ -236,7 +244,9 @@ enum NotebookExporter {
             annotation.border = border
             annotation.color = .clear
             // H02: land on the saved viewport when the link carries one.
-            let point = ExportLinks.pdfDestinationPoint(viewport: jump.viewport,
+            let cut = origins[jump.target] ?? .zero
+            let viewport = jump.viewport?.offsetBy(dx: -cut.x, dy: -cut.y)
+            let point = ExportLinks.pdfDestinationPoint(viewport: viewport,
                                                         targetPageSize: paper.size)
             annotation.action = PDFActionGoTo(destination: PDFDestination(page: targetPage, at: point))
             sourcePage.addAnnotation(annotation)
@@ -262,9 +272,11 @@ enum NotebookExporter {
                 if let source { sourceDocuments[entry.file] = source }
             }
             guard let source, let sourcePage = source.page(at: entry.sourceIndex) else { continue }
-            let toPage = NotebookFind.transform(of: sourcePage, to: entry.size)
+            let sheet = input.pages[entry.index]
+            let cut = origins[sheet.id] ?? .zero
+            let toPage = NotebookFind.transform(of: sourcePage, to: sheet.size)
             for link in ExportLinks.originalLinks(on: sourcePage) {
-                let box = link.bounds.applying(toPage).standardized
+                let box = link.bounds.applying(toPage).standardized.offsetBy(dx: -cut.x, dy: -cut.y)
                 guard box.width > 0, box.height > 0 else { continue }
                 let duplicate = entry.hotspots.contains {
                     abs($0.minX - box.minX) < 2 && abs($0.minY - box.minY) < 2
@@ -427,9 +439,9 @@ enum NotebookExporter {
                 let url = directory.appending(path: fileName(input.title, number: pageNumber(index, of: input.pages.count), extension: "png"))
                 let (exported, ink) = input.exportContent(for: page)
                 let data = autoreleasepool {
-                    let page = Whiteboard.whole(exported, ink: ink)
+                    let page = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                     return PageRenderer.image(of: page, ink: ink, assets: assets, width: page.size.width, scale: Whiteboard.scale(for: page.size, wanted: 2), links: links,
-                                              paper: options.paper, evenHighlights: options.evenHighlights).pngData()
+                                              paper: options.paper, evenHighlights: options.evenHighlights, originalPaper: exported.size).pngData()
                 }
                 guard let data else { throw ImportError.unreadable }
                 try data.write(to: url, options: .atomic)

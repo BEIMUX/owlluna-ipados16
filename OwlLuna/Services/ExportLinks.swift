@@ -106,12 +106,15 @@ struct ExportLinks {
     /// the first/last exported page, which would land on the wrong page);
     /// the count lets the export sheet warn before and after generating.
     /// Hidden-layer objects are excluded exactly as the export excludes them.
-    var outsideLinkCount: Int {
+    var outsideLinkCount: Int { outsideLinkCount(in: .pageOnly) }
+
+    func outsideLinkCount(in area: NotebookExporter.Options.Area) -> Int {
         var count = 0
         for page in input.pages {
             let (exported, ink) = input.exportContent(for: page)
-            let size = Whiteboard.whole(exported, ink: ink).size
-            for item in exported.items {
+            let output = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: area == .everything)
+            let size = output.size
+            for item in output.items {
                 guard let link = hotspotLink(for: item), let target = pageTarget(of: link),
                       !pageIDs.contains(target),
                       Self.rect(item, link: link, pageSize: size, title: link.label) != nil else { continue }

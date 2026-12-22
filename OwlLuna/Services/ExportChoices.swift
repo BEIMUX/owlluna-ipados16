@@ -92,13 +92,15 @@ struct ExportChoices: View {
                                   identifier: "export.paper")
                         note(job.options.paper ? "Pages keep their colour and ruling." : "Leaves out the colour and ruling. Imported PDF pages and photos stay.")
                     }
-                    if job.format == .html {
+                    if job.format == .html || job.format == .pdf || job.format == .images {
                         PlatePair(title: "导出区域", selection: $job.options.area,
                                   first: (.pageOnly, "仅页面框内"), second: (.everything, "含周围全部"),
                                   identifier: "export.area")
                         note(job.options.area == .pageOnly
-                             ? "只导出页面框内的内容，框外的媒体不带出。"
-                             : "页面框外的内容和媒体也一起导出。")
+                             ? "按纸张边缘裁切。白板按内容范围导出。"
+                             : "保留原纸张比例，并扩展到四周的笔迹和对象。")
+                    }
+                    if job.format == .html {
                         if let estimate = job.htmlEstimate {
                             Text(estimate.summary)
                                 .font(.footnote)

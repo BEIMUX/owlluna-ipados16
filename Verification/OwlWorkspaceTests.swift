@@ -19,6 +19,17 @@ enum Whiteboard {
 @main struct OwlWorkspaceTests {
     static func main() {
         let a = NotebookPage(size: CGSize(width: 612, height: 792))
+        let paper = CGRect(origin: .zero, size: a.size)
+        func extent(_ content: CGRect?) -> CGRect {
+            PageStackLayout.exportBounds(paper: a.size, content: content)
+        }
+        precondition(extent(nil) == paper)
+        precondition(extent(CGRect(x: 0, y: 1, width: 10, height: 20)) == paper)
+        precondition(extent(CGRect(x: -10.2, y: -3.1, width: 2, height: 1)) ==
+                     CGRect(x: -11, y: -4, width: 623, height: 796))
+        precondition(extent(CGRect(x: 610, y: 790, width: 42, height: 12.25)) ==
+                     CGRect(x: 0, y: 0, width: 652, height: 803))
+        precondition(extent(.null) == paper)
         let b = NotebookPage(size: CGSize(width: 400, height: 660))
         let card = NotebookPage(size: Whiteboard.size, isBoard: true)
         let pages = [a, b, card]

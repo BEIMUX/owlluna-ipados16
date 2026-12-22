@@ -231,4 +231,45 @@ final class OwlSelectionEditingTests: XCTestCase {
         XCTAssertEqual(document.pages.first?.items.first?.id, replacement.id)
         XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), next.strokes.map(InkLasso.key))
     }
+
+    @MainActor
+    func testExpandedPaperExportAndSparseRefresh() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        let size = CGSize(width: 350, height: 240)
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        let url = try XCTUnwrap(URL(string: "https://example.org/lesson-outside"))
+        let item = PageItem(content: .link(PageLink(.web(url), label: "outside")),
+                            center: CGPoint(x: -50, y: 90), size: CGSize(width: 60, height: 40))
+        page.items = [item]
+        let input = NotebookExporter.Input(title: "demo", pages: [page], inMemoryInk: [page.id: PKDrawing()],
+                                           package: package)
+        let enlarged = Whiteboard.exportPage(page, ink: PKDrawing(), includingSurroundings: true)
+        XCTAssertEqual(enlarged.inkRect, CGRect(x: -80, y: 0, width: 430, height: 240))
+        XCTAssertEqual(enlarged.items.first?.center, CGPoint(x: 30, y: 90))
+        XCTAssertEqual(page.items.first?.center, item.center)
+        XCTAssertEqual(Whiteboard.exportPage(page, ink: PKDrawing(), includingSurroundings: false).size, size)
+        var options = NotebookExporter.Options()
+        options.area = .everything
+        options.searchable = false
+        let html = try await NotebookHTML.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([html]) }
+        XCTAssertTrue(try String(contentsOf: html, encoding: .utf8).contains(url.absoluteString))
+        let pdf = try await NotebookExporter.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([pdf]) }
+        let document = try XCTUnwrap(PDFDocument(url: pdf))
+        let output = try XCTUnwrap(document.page(at: 0))
+        XCTAssertEqual(output.bounds(for: .mediaBox).size, enlarged.size)
+        let link = try XCTUnwrap(output.annotations.first { $0.type == "Link" })
+        XCTAssertEqual(link.bounds.midX, 30, accuracy: 1)
+        let b = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        let c = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        var fresh = input
+        fresh.pages = [page, b, c]
+        let selection = fresh.narrowed(toIndices: [0, 2])
+        fresh.pages = [c, b, page]
+        XCTAssertEqual(fresh.matchingPages(of: selection)?.pages.map(\.id), [page.id, c.id])
+        fresh.pages = [page, b]
+        XCTAssertNil(fresh.matchingPages(of: selection))
+    }
 }

@@ -139,7 +139,7 @@ enum NotebookHTML {
             // Links to pages outside this export degrade to a tappable note
             // (see `action`'s unavailable case), never a wrong jump and never
             // a failed file; say so up front in the file itself.
-            let outsideLinks = routing.outsideLinkCount
+            let outsideLinks = routing.outsideLinkCount(in: options.area)
             try out.write(head(title: input.title.orUntitled, nonce: nonce, outsideLinks: outsideLinks))
             try out.write("<nav aria-label=\"页面\"><ul>")
             for page in input.pages {
@@ -156,7 +156,7 @@ enum NotebookHTML {
             for (index, original) in input.pages.enumerated() {
                 try Task.checkCancellation()
                 let (exported, ink) = input.exportContent(for: original)
-                let page = options.area == .everything ? Whiteboard.whole(exported, ink: ink) : exported
+                let page = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                 let label = original.bookmarkTitle(number: numbers[original.id] ?? index + 1)
                 guard page.size.width.isFinite, page.size.height.isFinite, page.size.width > 0, page.size.height > 0 else {
                     throw ImportError.unreadable
@@ -165,7 +165,7 @@ enum NotebookHTML {
                     PageRenderer.image(of: page, ink: ink, assets: packageAssets, width: page.size.width,
                                        scale: Whiteboard.scale(for: page.size, wanted: compress ? 1 : 2,
                                                                limit: compress ? 1600 : 3200), links: labels,
-                                       paper: options.paper, evenHighlights: options.evenHighlights).pngData()
+                                       paper: options.paper, evenHighlights: options.evenHighlights, originalPaper: exported.size).pngData()
                 }
                 guard let png else { throw ImportError.unreadable }
                 let ratio = Double(page.size.width / page.size.height)

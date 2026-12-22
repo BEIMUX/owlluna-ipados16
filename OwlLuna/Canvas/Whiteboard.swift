@@ -58,6 +58,16 @@ enum Whiteboard {
         page.isBoard && page.cut == nil ? piece(of: page, in: frame(of: page, ink: ink)) : page
     }
 
+    /// Export pieces retain paper coordinates in inkRect. The background
+    /// keeps the original paper dimensions, unlike a resized page.
+    static func exportPage(_ page: NotebookPage, ink: PKDrawing, includingSurroundings: Bool) -> NotebookPage {
+        if page.isBoard { return whole(page, ink: ink) }
+        guard includingSurroundings, page.cut == nil else { return page }
+        let bounds = PageStackLayout.exportBounds(paper: page.size, content: contentBounds(of: page, ink: ink))
+        guard bounds != CGRect(origin: .zero, size: page.size) else { return page }
+        return piece(of: page, in: bounds)
+    }
+
     /// How wide a page is drawn for its handwriting to be read: more for a large piece of a board, so the words stay legible.
     static func readingWidth(for page: NotebookPage) -> CGFloat {
         page.cut == nil ? 1400 : min(max(1400, page.size.width * 1.4), 4000)

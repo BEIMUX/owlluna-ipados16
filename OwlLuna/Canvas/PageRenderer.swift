@@ -28,9 +28,27 @@ enum PageRenderer {
     /// At `night` light paper is drawn dark, as the screen shows it in Dark Mode. What is exported leaves it out.
     /// Without `paper` a page has no colour or ruling of its own; an imported PDF page or a photo is still drawn.
     static func drawBackground(_ page: NotebookPage, assets: URL, in ctx: CGContext, size: CGSize, items: Bool = true, links: LinkTitles? = nil,
-                               night: Bool = false, paper: Bool = true) {
+                               night: Bool = false, paper: Bool = true, originalPaper: CGSize? = nil) {
         let night = page.turnsDark(night)
-        if paper {
+        if let originalPaper, let cut = page.cut, !page.isBoard {
+            // Fill the added margin but never stretch an imported PDF,
+            // photograph or template to fit the surrounding notes.
+            let scale = size.width / max(page.size.width, 1)
+            if paper {
+                ctx.setFillColor(paperColor(page.effectivePaperColor, night: night).cgColor)
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }
+            var sheet = page
+            sheet.size = originalPaper
+            sheet.cut = nil
+            ctx.saveGState()
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -cut.x, y: -cut.y)
+            ctx.clip(to: CGRect(origin: .zero, size: originalPaper))
+            drawBackground(sheet, assets: assets, in: ctx, size: originalPaper,
+                           items: false, links: links, night: night, paper: paper)
+            ctx.restoreGState()
+        } else if paper {
             ctx.setFillColor(paperColor(page.effectivePaperColor, night: night).cgColor)
             ctx.fill(CGRect(origin: .zero, size: size))
             drawPaper(page, assets: assets, in: ctx, size: size, night: night)
@@ -148,7 +166,7 @@ enum PageRenderer {
     /// Without `paper` the picture is clear where the page has nothing on it. Without the background it keeps PencilKit's highlights.
     static func image(of page: NotebookPage, ink: PKDrawing, assets: URL, width: CGFloat, scale: CGFloat = 1,
                       includeBackground: Bool = true, links: LinkTitles? = nil, lifted: Set<UUID> = [], night: Bool = false, paper: Bool = true,
-                      evenHighlights: Bool = EvenHighlights.isOn) -> UIImage {
+                      evenHighlights: Bool = EvenHighlights.isOn, originalPaper: CGSize? = nil) -> UIImage {
         let page = Whiteboard.whole(page, ink: ink)
         let factor = width / max(page.size.width, 1)
         let size = CGSize(width: width, height: (page.size.height * factor).rounded())
@@ -158,7 +176,7 @@ enum PageRenderer {
         let onDark = onPaper && page.isDark(night: night)
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             if includeBackground {
-                drawBackground(page, assets: assets, in: context.cgContext, size: size, links: links, night: night, paper: paper)
+                drawBackground(page, assets: assets, in: context.cgContext, size: size, links: links, night: night, paper: paper, originalPaper: originalPaper)
             } else {
                 UIColor.white.setFill()
                 context.fill(CGRect(origin: .zero, size: size))
