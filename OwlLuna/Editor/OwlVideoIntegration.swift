@@ -184,12 +184,16 @@ final class OwlNotebookVideo: ObservableObject {
         episodes = source.episodes ?? []
         // An explicit jump (chip, link offset) wins; a plain reopen of
         // the same source/episode resumes where 关闭浮窗 left it.
-        let resume = (time == nil && !startAtLinkOffset)
+        // Old per-ordinal values have no video identity. Never send these
+        // offsets to loadPlaylist, which might now contain a different video.
+        let playlist = source.isYouTube && target.episode != nil
+        let resume = (!playlist && time == nil && !startAtLinkOffset)
             ? Self.resumePoint(sourceID: source.id, episode: target.episode) : nil
         let start = time ?? (startAtLinkOffset ? source.initialSeconds : (lastLesson?.seconds ?? resume?.seconds))
         playback.presentation = .floating
         playback.open(target: target, title: source.displayTitle, at: start,
-                      initialRate: lastLesson?.rate ?? resume?.rate)
+                      initialRate: lastLesson?.rate ?? resume?.rate,
+                      resumePlaylist: playlist && start == nil && !startAtLinkOffset ? source.id : nil)
         wireCaptions(source: source, document: document)
         if fetchMetadata, needsMetadata(source) {
             Task { await self.fetchMetadata(for: source, document: document) }
@@ -224,12 +228,17 @@ final class OwlNotebookVideo: ObservableObject {
         let snapshot = playback.resumeSnapshot()
         if currentSource?.isYouTube == true, let episode {
             let lessonKey = Self.lessonKey(sourceID)
-            if let snapshot, let id = playback.markVideoID {
+            guard let id = playback.markVideoID else { return }
+            if let snapshot {
                 let lesson = OwlYouTubeResume(videoID: id, episode: episode, seconds: snapshot.seconds, rate: snapshot.rate)
+                OwlPlaylistProgress.update(sourceID, videoID: id, lesson: lesson)
                 if let data = try? JSONEncoder().encode(lesson) { UserDefaults.standard.set(data, forKey: lessonKey) }
-            } else if playback.ready {
+            } else {
+                OwlPlaylistProgress.update(sourceID, videoID: id, lesson: nil)
                 UserDefaults.standard.removeObject(forKey: lessonKey)
             }
+            UserDefaults.standard.removeObject(forKey: key)
+            return
         }
         if let snapshot {
             UserDefaults.standard.set([snapshot.seconds, snapshot.rate], forKey: key)
@@ -477,6 +486,8 @@ final class OwlNotebookVideo: ObservableObject {
         let wasCurrent = sourceID == source.id
         let wasEpisode = episode
         if wasCurrent { closePlayer() } // saves a resume point; removed next
+        OwlPlaylistProgress.clear(source.id)
+        UserDefaults.standard.removeObject(forKey: Self.lessonKey(source.id))
         UserDefaults.standard.removeObject(
             forKey: Self.resumeKey(sourceID: source.id, episode: wasEpisode))
     }

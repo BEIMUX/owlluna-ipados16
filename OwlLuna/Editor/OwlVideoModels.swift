@@ -1023,6 +1023,36 @@ struct OwlYouTubeResume: Codable, Equatable {
     }
 }
 
+// Playlist positions change. Only restore after the player confirms the
+// actual video. Keep the existing last-lesson record for cover reopens.
+enum OwlPlaylistProgress {
+    private static func key(_ source: UUID) -> String { "owlVideo.lessons.\(source.uuidString)" }
+
+    static func lesson(_ source: UUID, videoID: String, in defaults: UserDefaults = .standard) -> OwlYouTubeResume? {
+        guard let data = defaults.dictionary(forKey: key(source))?[videoID] as? Data,
+              let value = OwlYouTubeResume.read(data), value.videoID == videoID else { return nil }
+        return value
+    }
+
+    static func update(_ source: UUID, videoID: String, lesson: OwlYouTubeResume?,
+                       in defaults: UserDefaults = .standard) {
+        guard OwlVideoSource.validYouTubeID(videoID) else { return }
+        var values = defaults.dictionary(forKey: key(source)) ?? [:]
+        if let lesson {
+            guard videoID == lesson.videoID, let data = try? JSONEncoder().encode(lesson),
+                  OwlYouTubeResume.read(data) != nil else { return }
+            values[videoID] = data
+        } else {
+            values.removeValue(forKey: videoID)
+        }
+        defaults.set(values, forKey: key(source))
+    }
+
+    static func clear(_ source: UUID, in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(source))
+    }
+}
+
 /// The identity of one playback clock. Two seeks on the same episode
 /// can finish in a different order even if they target the same second.
 struct OwlVideoClockID: Equatable, Sendable {

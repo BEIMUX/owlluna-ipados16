@@ -9,7 +9,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         guard !item.waitForExistence(timeout: 12) else { return }
         let controls = app.debugDescription.split(separator: "\n").filter {
             $0.contains("Button") || $0.contains("NavigationBar") || $0.contains("MenuItem")
-        }.prefix(60)
+        }.suffix(100)
         print("Missing UI control: " + id + "\n" + controls.joined(separator: "\n"))
         XCTFail("Missing control: " + id, file: file, line: line)
     }
@@ -34,15 +34,22 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         for turn in 0..<3 {
             tapControl("editor.more")
             tapControl("editor.more.editMenu")
-            let panel = control("editor.editMenu.panel")
-            XCTAssertTrue(panel.waitForExistence(timeout: 10))
+            let panel = app.scrollViews["editor.editMenu.panel"]
+            XCTAssertTrue(panel.waitForExistence(timeout: 12))
+            let done = app.buttons["panel.done"]
+            assertPresent(done, in: app, id: "panel.done")
+            XCTAssertTrue(done.isHittable)
+            let headerY = done.frame.midY
+            XCTAssertLessThan(headerY, panel.frame.minY)
             XCTAssertTrue(control("editor.editMenu.eHub").waitForExistence(timeout: 5))
             for _ in 0..<(turn == 0 ? 6 : 1) {
                 panel.swipeUp()
                 XCTAssertEqual(app.state, .runningForeground)
                 XCTAssertTrue(panel.exists)
             }
-            tapControl("panel.done")
+            XCTAssertTrue(done.isHittable)
+            XCTAssertEqual(done.frame.midY, headerY, accuracy: 2)
+            done.tap()
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: panel)
             XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
         }

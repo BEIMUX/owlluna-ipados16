@@ -163,6 +163,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     // Used only to open an official watch page. A list entry alone never
     // establishes the identity of the lesson whose clock we sampled.
     private var youtubeListedID: String?
+    private var resumePlaylistSource: UUID?
     private var youtubePageToken = UUID()
     private var youtubeNavigation: WKNavigation?
     /// YouTube route: IFrame API in a local page (main, keeps time
@@ -269,7 +270,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     func open(target: OwlPlaybackTarget, title: String, at seconds: Double? = nil,
               autoplay: Bool = true, bilibiliOriginal: Bool? = nil,
               bilibiliEmbed: Bool? = nil,
-              initialRate: Double? = nil) {
+              initialRate: Double? = nil, resumePlaylist: UUID? = nil) {
         let original: Bool
         if case .bilibili = target {
             original = bilibiliOriginal ?? UserDefaults.standard.bool(forKey: "owlVideo.bilibiliOriginal")
@@ -326,6 +327,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         seekReadySince = nil
         seekRetried = false
         self.target = target
+        resumePlaylistSource = resumePlaylist
         youtubeListedID = nil
         showsBilibiliOriginal = original
         showsBilibiliEmbed = embed
@@ -696,6 +698,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     func close() {
+        resumePlaylistSource = nil
         loadToken = UUID()
         biliFocusTask?.cancel()
         biliFocusTask = nil
@@ -1580,6 +1583,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func seek(to seconds: Double, confirmedOutOfRange: Bool = false) {
         guard isOpen, seconds.isFinite else { return }
+        resumePlaylistSource = nil
         // F07 片尾/超范围: keep the original target and ask, instead
         // of silently clamping to a different moment.
         if !confirmedOutOfRange, let duration, duration > 0,
@@ -1641,7 +1645,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if let index = (sample["index"] as? NSNumber)?.intValue, episode != nil,
                (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
             if let id = sample["videoID"] as? String, OwlVideoSource.validYouTubeID(id) {
-                if webVideoID != id { webVideoID = id }
+                if webVideoID != id {
+                    acceptYouTubeID(id)
+                    position = seconds
+                }
             } else if episode != nil {
                 // Never stamp a playlist time against an unidentified lesson.
                 return nil
@@ -2269,6 +2276,26 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         upkeepPlayIntent()
     }
 
+    private func acceptYouTubeID(_ id: String) {
+        if let previous = markVideoID, previous != id {
+            // The user changed lessons inside the player. A retry or a
+            // delayed acknowledgement still belongs to the old clock.
+            seekGeneration += 1
+            pendingSeek = nil
+            seekApplied = false
+            isSeeking = false
+            seekReadySince = nil
+            seekFailure = nil
+            outOfRangeTarget = nil
+            if error?.hasPrefix("没能定位到") == true { error = nil }
+            position = 0
+            duration = nil
+            youtubeRequestedStart = 0
+            resumePlaylistSource = nil
+        }
+        webVideoID = id
+    }
+
     private func refreshWeb() async {
         if youtubeDirect { return }
         let expectedLoad = loadToken
@@ -2318,7 +2345,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 if let total = (object?["total"] as? NSNumber)?.intValue, (1...10_000).contains(total),
                    total != playlistTotal { playlistTotal = total }
                 if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id),
-                   id != webVideoID { webVideoID = id }
+                   id != webVideoID { acceptYouTubeID(id) }
                 if episode != nil, let index = (object?["index"] as? NSNumber)?.intValue, (0..<10_000).contains(index),
                    index + 1 != episode { episode = index + 1 }
                 if let code = (object?["error"] as? NSNumber)?.intValue, code != 0 {
@@ -2434,8 +2461,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             if let total = object?["total"] as? Int, total > 0, total != playlistTotal { playlistTotal = total }
             if episode != nil, let index = object?["index"] as? Int, (0..<10_000).contains(index), index + 1 != episode { episode = index + 1 }
-            if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id), id != webVideoID {
-                webVideoID = id
+            if object?["ready"] as? Bool == true, let id = object?["videoID"] as? String,
+               OwlVideoSource.validYouTubeID(id), id != webVideoID {
+                acceptYouTubeID(id)
             }
         case .av, .web:
             object = nil
@@ -2472,6 +2500,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if let speed = object["rate"] as? Double, speed > 0 { publishIfDifferent(\.rate, speed) }
             publishIfDifferent(\.playing, object["playing"] as? Bool ?? false)
             ended = object["ended"] as? Bool ?? false
+            if isYouTube, let source = resumePlaylistSource, let id = webVideoID {
+                resumePlaylistSource = nil
+                if pendingSeek == nil, !isScrubbing,
+                   let lesson = OwlPlaylistProgress.lesson(source, videoID: id),
+                   duration.map({ lesson.seconds < $0 - 0.5 }) ?? true {
+                    seek(to: lesson.seconds)
+                }
+            }
             if playing {
                 publishIfDifferent(\.needsTapToPlay, false)
                 // Autoplay intent is satisfied; never fight a later
@@ -2591,6 +2627,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   if (!v || v.readyState < 1) return false;
                   v.currentTime = \(value); return true; })()
                 """) as? Bool
+            } else if isYouTube, youtubeRoute == .iframe {
+                let expected = markVideoID.flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? ""
+                done = await youtubeJS("""
+                    return s.seekVideo ? s.seekVideo("\(expected)", \(value)) : false;
+                    """) as? Bool
             } else {
                 done = await run(
                     bili: """

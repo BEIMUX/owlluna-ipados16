@@ -219,6 +219,16 @@ enum OwlYouTubeEmbed {
                     listedID:validID(listed) ? listed : null,
                     videoID:loaded ? id : null};
           };
+          // A playlist can advance between the Swift poll and the next
+          // WKWebView call. Re-read the clock owner in the same turn as seekTo.
+          state.seekVideo = function (expected, seconds) {
+            const now = state.snapshot();
+            if (!now.ready || !Number.isFinite(seconds) || seconds < 0) return false;
+            if (config.playlistID && (!expected || now.videoID !== expected)) return false;
+            if (expected && now.videoID && now.videoID !== expected) return false;
+            state.player.seekTo(seconds, true);
+            return true;
+          };
           state.player = new YT.Player('owl-player', {
             events:{
               onReady:function(e){

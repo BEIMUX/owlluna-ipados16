@@ -2235,6 +2235,9 @@ private struct OwlEditMenuContent: View {
                 }
                 .padding(Space.x3)
             }
+            // Identify only the scroll view. A modifier on PanelChrome
+            // also labels its header children, hiding panel.done from UI tests.
+            .accessibilityIdentifier("editor.editMenu.panel")
             // Wide enough for four readable cells; PanelPlacement clamps it
             // to the window and keeps its top below the docked top rows.
             .frame(idealWidth: 520, maxWidth: 520, maxHeight: 700)
@@ -2328,7 +2331,6 @@ private struct OwlEditMenuContent: View {
             session.owlPasteClip(clip)
             notice = String(localized: "剪辑已粘贴到当前页")
         }
-        .accessibilityIdentifier("editor.editMenu.panel")
     }
 
     @State private var showEHub = false

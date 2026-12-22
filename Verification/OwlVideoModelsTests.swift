@@ -46,6 +46,28 @@ struct OwlVideoModelsTests {
         let badLesson = try JSONEncoder().encode(OwlYouTubeResume(videoID: "?", episode: -1, seconds: 10, rate: 1))
         precondition(OwlYouTubeResume.read(badLesson) == nil)
         precondition(OwlYouTubeResume.read(Data()) == nil)
+        do {
+            let suite = "owl.testing.\(UUID().uuidString)"
+            let store = UserDefaults(suiteName: suite)!
+            defer { store.removePersistentDomain(forName: suite) }
+            let source = UUID()
+            let other = OwlYouTubeResume(videoID: "AAAAAAAAAAA", episode: 7, seconds: 36, rate: 1)
+            store.set([110.0, 1.5], forKey: "owlVideo.resume.\(source.uuidString).7")
+            func readLesson(_ id: String) -> OwlYouTubeResume? {
+                OwlPlaylistProgress.lesson(source, videoID: id, in: store)
+            }
+            precondition(readLesson(lesson.videoID) == nil)
+            OwlPlaylistProgress.update(source, videoID: lesson.videoID, lesson: lesson, in: store)
+            OwlPlaylistProgress.update(source, videoID: other.videoID, lesson: lesson, in: store)
+            precondition(readLesson(other.videoID) == nil)
+            precondition(OwlPlaylistProgress.lesson(UUID(), videoID: lesson.videoID, in: store) == nil)
+            OwlPlaylistProgress.update(source, videoID: other.videoID, lesson: other, in: store)
+            precondition(readLesson(lesson.videoID) == lesson && readLesson(other.videoID) == other)
+            OwlPlaylistProgress.update(source, videoID: lesson.videoID, lesson: nil, in: store)
+            precondition(readLesson(lesson.videoID) == nil && readLesson(other.videoID) == other)
+            OwlPlaylistProgress.clear(source, in: store)
+            precondition(readLesson(other.videoID) == nil)
+        }
 
         // Bilibili canonical link, remembered part, start offset.
         let clip = try OwlVideoSource.fromLink("https://m.bilibili.com/video/BV1qW4y1a7fU/?p=7&t=96&share_source=copy_web#share")

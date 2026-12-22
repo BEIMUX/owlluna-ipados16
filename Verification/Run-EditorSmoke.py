@@ -47,7 +47,9 @@ if device is not None:
     job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            text=True, start_new_session=True)
     start = time.monotonic()
-    deadline = start + 810
+    # Cold simulator builds plus two UI cases took over 810s on M2.
+    # Leave ten minutes for the device build and artifact upload.
+    deadline = start + (1200 if os.environ.get("OWL_STAGE_IPA") == "1" else 810)
     try:
         while True:
             try:
