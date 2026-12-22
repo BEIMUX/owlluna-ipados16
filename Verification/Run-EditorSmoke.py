@@ -81,6 +81,7 @@ if device is not None:
                     "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testHeaderReservesBothControlGroups",
+                    "testVisibleVideoTimesInExport",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
                     "testProtectedLayerRetainsEntireScreenshotAndGroup",

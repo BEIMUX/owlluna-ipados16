@@ -57,7 +57,38 @@ struct ExportLinks {
     /// Exports must hotspot all three, or attached links silently stop being
     /// tappable in the PDF/HTML even though they work on the page.
     func hotspotLink(for item: PageItem) -> PageLink? {
-        item.tapLink ?? item.subpageID.map { PageLink(target: $0, label: item.subpageTitle) }
+        guard input.includeObjectLinks else { return nil }
+        return item.tapLink ?? item.subpageID.map { PageLink(target: $0, label: item.subpageTitle) }
+    }
+
+    struct TimeTarget {
+        let target: Destination
+        let title: String
+    }
+
+    /// The editor stores these times directly on an object. Read them
+    /// without adding synthetic bookmarks to the user's notebook.
+    func timeTargets(for item: PageItem, pageID: UUID) -> [TimeTarget] {
+        guard input.includeObjectLinks, input.includeObjectMedia,
+              item.raw["owlTimeAnchors"] != nil, item.localVideoFile == nil,
+              item.tape == nil, hotspotLink(for: item) == nil else { return [] }
+        return OwlNotebookVideo.anchors(of: item).map { point in
+            let mark = OwlVideoBookmark(sourceID: point.sourceID, episode: point.episode,
+                milliseconds: point.milliseconds, pageID: pageID, videoID: point.videoID, origin: point.origin)
+            guard let source = sources[point.sourceID] else {
+                return TimeTarget(target: .unavailable("原视频已移除。"), title: mark.chipLabel)
+            }
+            let title = mark.chipLabel + " · " + source.displayTitle
+            return TimeTarget(target: .video(source, mark), title: title)
+        }
+    }
+
+    static func visibleBox(_ item: PageItem, pageSize: CGSize) -> CGRect? {
+        let box = item.boundingBox
+        guard [box.minX, box.minY, box.width, box.height, pageSize.width, pageSize.height].allSatisfy(\.isFinite),
+              pageSize.width > 0, pageSize.height > 0, !box.isEmpty else { return nil }
+        let visible = box.intersection(CGRect(origin: .zero, size: pageSize))
+        return visible.isNull || visible.isEmpty ? nil : visible
     }
 
     /// The same-notebook page this link opens, if that is what it opens.
@@ -110,6 +141,8 @@ struct ExportLinks {
         case .local:
             return nil
         case .direct:
+            // A web card can have a meaningful fragment of its own.
+            if source.isWebCard == true { return isWebURL(share) ? share : nil }
             if seconds > 0 { info.fragment = "t=\(min(seconds, 315_360_000))" }
         case .bilibili:
             // Same time syntax the Bilibili watch page emits for “从当前时间开始分享”.
@@ -117,7 +150,7 @@ struct ExportLinks {
             info.queryItems = items
         case .youtube(let sourceID, let playlistID, let initial):
             if let videoID = mark?.videoID, OwlVideoSource.validYouTubeID(videoID) {
-                items.removeAll { $0.name == "v" }
+                items.removeAll { $0.name == "v" || $0.name == "index" }
                 items.insert(URLQueryItem(name: "v", value: videoID), at: 0)
             } else if playlistID != nil, let mark, mark.episode != initial {
                 // The old bookmark recorded playlist index but not the actual video ID.

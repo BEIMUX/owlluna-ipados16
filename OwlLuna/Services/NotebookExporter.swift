@@ -40,6 +40,10 @@ enum NotebookExporter {
         var videos: OwlVideoLibrary?
         /// The whole notebook when `pages` is some of it, so links and bookmarks keep the numbers their pages have in it.
         var notebook: [NotebookPage]?
+        // Master objects may be added after the initial page filtering.
+        var includeObjectLinks = true
+        var includeObjectMedia = true
+        var includeEntireMediaLibrary = true
 
         var allPages: [NotebookPage] { notebook ?? pages }
         var numbers: [UUID: Int] { Dictionary(allPages.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first }) }
@@ -150,10 +154,22 @@ enum NotebookExporter {
                         var hotspotBoxes: [CGRect] = []
                         if page.hasItems {
                             for item in page.items {
+                                // A PDF hotspot can represent only one URL. Never
+                                // guess which of several playback times to open.
+                                guard let link = destinations.hotspotLink(for: item) else {
+                                    let times = destinations.timeTargets(for: item, pageID: page.id)
+                                    if times.count == 1, case .video(let source, let mark) = times[0].target,
+                                       let url = ExportLinks.webVideo(source, mark: mark),
+                                       let box = ExportLinks.visibleBox(item, pageSize: page.size),
+                                       let area = ExportLinks.pdfRect(box, crop: bounds) {
+                                        context.setURL(url, for: area)
+                                        hotspotBoxes.append(box)
+                                    }
+                                    continue
+                                }
                                 // Link tabs, links attached to any object, and
                                 // sub-page entrances all keep a hotspot.
-                                guard let link = destinations.hotspotLink(for: item),
-                                      let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: links.title(for: link)),
+                                guard let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: links.title(for: link)),
                                       // H02: hotspot transform (crop/flip/clip)
                                       // in one tested place.
                                       let area = ExportLinks.pdfRect(box, crop: bounds) else { continue }
@@ -190,7 +206,7 @@ enum NotebookExporter {
                         if !exported.owlPDFNotes.isEmpty {
                             notePages.append((index, exported.owlPDFNotes, page.size))
                         }
-                        if case .pdf(let file, let sourceIndex) = exported.background {
+                        if input.includeObjectLinks, case .pdf(let file, let sourceIndex) = exported.background {
                             originalPages.append((index, file, sourceIndex, page.size, hotspotBoxes))
                         }
                     }

@@ -391,12 +391,17 @@ struct OwlExportOptions: Equatable, Sendable {
 
     func applied(to input: NotebookExporter.Input) -> NotebookExporter.Input {
         var input = input
+        input.includeObjectLinks = input.includeObjectLinks && includeLinks
+        input.includeObjectMedia = input.includeObjectMedia && includeMedia
+        input.includeEntireMediaLibrary = input.includeEntireMediaLibrary && scopeRect == nil
+            && includeLinks && includeMedia && includeSubpages && includeMaster
         if !includeSubpages {
             input.pages = input.pages.filter { $0.owlParentID == nil }
         } else if expandSubdocuments {
             input.pages = Self.expandingSubdocuments(in: input)
         }
-        input.pages = input.pages.map { original in
+        let notebookID = input.package.id
+        func filterPage(_ original: NotebookPage) -> NotebookPage {
             var page = original
             if !includeBookmarks { page.bookmark = nil }
             if !includeComments { page.owlPDFNotes = [] }
@@ -406,8 +411,9 @@ struct OwlExportOptions: Equatable, Sendable {
                     if !includeLinks {
                         if item.link != nil { return nil }
                         item.attachedLink = nil
+                        item.raw["owlTimeAnchors"] = nil
                     }
-                    if !includeMaster, OwlLayers.isMaster(item, notebook: input.package.id) { return nil }
+                    if !includeMaster, OwlLayers.isMaster(item, notebook: notebookID) { return nil }
                     if !includeComments, item.raw["owlCommentFor"] != nil { return nil }
                     if (!includeAgenda || !includePrivateCalendar), item.isPrintedAgenda { return nil }
                     if !includeLocation, item.raw["owlLocation"] != nil { return nil }
@@ -418,6 +424,10 @@ struct OwlExportOptions: Equatable, Sendable {
             }
             return page
         }
+        input.pages = input.pages.map(filterPage)
+        // The exporter also looks at other pages for master objects.
+        // Apply the same exclusions to those copies before merging them.
+        input.notebook = input.notebook?.map(filterPage)
         if !includeMedia { input.recordings = []; input.videos = nil }
         return input
     }

@@ -51,8 +51,9 @@ const blobs = new Map(), revoked = [];
 const doc = new Element("document");
 doc.getElementById = (id) => nodes[id];
 doc.createElement = (tag) => new Element(tag);
+const location = { protocol: "file:", hash: "#page-initial" };
 vm.runInNewContext(script, {
-    document: doc, atob, Blob, Uint8Array, location: { protocol: "file:" },
+    document: doc, atob, Blob, Uint8Array, location,
     URL: {
         createObjectURL: blob => { const key = "blob:" + blobs.size; blobs.set(key, blob); return key; },
         revokeObjectURL: url => revoked.push(url)
@@ -66,6 +67,20 @@ function action(data, url) {
     doc.event("click", { target: node, preventDefault() {} });
     return node;
 }
+// Do not send a reader to the site that linked to this notebook.
+const back = new Element("button");
+back.setAttribute("data-back", "");
+doc.event("click", { target: back });
+assert.equal(location.hash, "#top");
+action({}, "#page-1");
+location.hash = "#page-1";
+action({}, "#times-0-0");
+location.hash = "#times-0-0";
+doc.event("click", { target: back });
+assert.equal(location.hash, "#page-1");
+doc.event("click", { target: back });
+assert.equal(location.hash, "#top");
+
 const a = Buffer.alloc(196608, 26), b = Buffer.from([77, 99, 123, 254, 0]);
 function asset(id, mime) {
     const chunks = [a, b].map(data => ({ textContent: data.toString("base64") }));

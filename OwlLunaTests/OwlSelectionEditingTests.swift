@@ -1,5 +1,6 @@
 import XCTest
 import PencilKit
+import PDFKit
 @testable import OwlLuna
 
 final class OwlSelectionEditingTests: XCTestCase {
@@ -98,5 +99,87 @@ final class OwlSelectionEditingTests: XCTestCase {
         XCTAssertEqual(PageItem.owlPageEditIDs([shot, label, grouped, free], layers: layers), [free.id])
         grouped.owlLocked = false
         XCTAssertEqual(PageItem.owlPageEditIDs([shot, label, grouped], layers: layers), [shot.id, label.id, grouped.id])
+    }
+
+    @MainActor
+    func testVisibleVideoTimesInExport() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        let visible = OwlLayer(name: "lesson"), hidden = OwlLayer(name: "hidden", visible: false)
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 350, height: 240))
+        page.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue([visible, hidden]))
+        let yt = OwlVideoSource(id: UUID(), title: "lesson <one>",
+            location: .youtube(videoID: "AAAAAAAAAAA", playlistID: "PL1234567890", initialIndex: 1))
+        let card = OwlVideoSource(id: UUID(), title: "web",
+            location: .direct(url: try XCTUnwrap(URL(string: "https://example.org/course#lesson"))), isWebCard: true)
+        let point: JSONValue = .object(["source": .string(yt.id.uuidString), "ms": .number(201800),
+            "episode": .number(3), "videoID": .string("BBBBBBBBBBB")])
+        var item = PageItem(content: .text(TextBox(string: "lesson")), center: CGPoint(x: 100, y: 80),
+                            size: CGSize(width: 100, height: 40))
+        item.raw["layer"] = .string(visible.id.uuidString)
+        item.raw["owlTimeAnchors"] = .array([point, .object(["source": .string(card.id.uuidString),
+                                                       "ms": .number(7654), "origin": .string("manual")])])
+        func link(_ name: String, x: CGFloat, layer: OwlLayer) throws -> PageItem {
+            let url = try XCTUnwrap(URL(string: "https://example.org/" + name))
+            var result = PageItem(content: .link(PageLink(.web(url), label: name)), center: CGPoint(x: x, y: 175),
+                                  size: CGSize(width: 110, height: 36))
+            result.raw["layer"] = .string(layer.id.uuidString)
+            return result
+        }
+        page.items = [item, try link("hidden-private", x: 110, layer: hidden),
+                      try link("outside-private", x: 1200, layer: visible),
+                      try link("shown-public", x: 230, layer: visible)]
+        let input = NotebookExporter.Input(title: "sample", pages: [page], inMemoryInk: [page.id: PKDrawing()],
+            package: package, videos: OwlVideoLibrary(sources: [yt, card]))
+        let output = try await NotebookHTML.export(input, options: NotebookExporter.Options()) { _ in }
+        defer { ExportFolder.discard([output]) }
+        let html = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertTrue(html.contains("href=\"#times-0-0\""))
+        XCTAssertTrue(html.contains("v=BBBBBBBBBBB"))
+        XCTAssertTrue(html.contains("t=201s"))
+        XCTAssertTrue(html.contains("lesson &lt;one&gt;"))
+        XCTAssertTrue(html.contains("href=\"https://example.org/course#lesson\""))
+        XCTAssertFalse(html.contains("data-direct="))
+        XCTAssertFalse(html.contains("hidden-private"))
+        XCTAssertFalse(html.contains("outside-private"))
+        XCTAssertTrue(html.contains("shown-public"))
+        let prefix = try XCTUnwrap(html.range(of: "id=\"owl-data\">"))
+        let body = html[prefix.upperBound...]
+        let suffix = try XCTUnwrap(body.range(of: "</script>"))
+        let object = try JSONValue.parse(Data(body[..<suffix.lowerBound].utf8))
+        let links = try XCTUnwrap(object["links"]?.arrayValue)
+        XCTAssertEqual(links.count, 3)
+        XCTAssertEqual(links.compactMap { $0["milliseconds"]?.intValue }, [201800, 7654])
+        XCTAssertEqual(links.compactMap { $0["videoID"]?.stringValue }, ["BBBBBBBBBBB"])
+
+        var options = OwlExportOptions()
+        options.includeLinks = false
+        let removed = options.applied(to: input)
+        XCTAssertTrue(ExportLinks(removed).timeTargets(for: item, pageID: page.id).isEmpty)
+        XCTAssertNil(ExportLinks(removed).hotspotLink(for: page.items[3]))
+        XCTAssertEqual(OwlNotebookVideo.anchors(of: item).count, 2)
+        var everything = NotebookExporter.Options()
+        everything.area = .everything
+        let redacted = try await NotebookHTML.export(removed, options: everything) { _ in }
+        defer { ExportFolder.discard([redacted]) }
+        let privateHTML = try String(contentsOf: redacted, encoding: .utf8)
+        XCTAssertFalse(privateHTML.contains("BBBBBBBBBBB"))
+        XCTAssertFalse(privateHTML.contains("AAAAAAAAAAA"))
+        XCTAssertFalse(privateHTML.contains("example.org/"))
+
+        var one = input
+        item.raw["owlTimeAnchors"] = .array([point])
+        page.items = [item]
+        one.pages = [page]
+        var pdfOptions = NotebookExporter.Options()
+        pdfOptions.searchable = false
+        let pdf = try await NotebookExporter.export(one, options: pdfOptions) { _ in }
+        defer { ExportFolder.discard([pdf]) }
+        let document = try XCTUnwrap(PDFDocument(url: pdf))
+        let first = try XCTUnwrap(document.page(at: 0))
+        let urls = first.annotations.compactMap { ($0.action as? PDFActionURL)?.url ?? $0.url }
+        XCTAssertEqual(urls.count, 1)
+        XCTAssertTrue(urls.first?.absoluteString.contains("v=BBBBBBBBBBB") == true)
+        XCTAssertTrue(urls.first?.absoluteString.contains("t=201s") == true)
     }
 }

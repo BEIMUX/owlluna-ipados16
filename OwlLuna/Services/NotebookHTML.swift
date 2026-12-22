@@ -129,7 +129,7 @@ enum NotebookHTML {
 
             // Whole notebook exports include the video/recording lists too. A
             // range includes only the media referenced by visible page chips.
-            if full, options.area == .everything {
+            if full, input.includeEntireMediaLibrary, options.area == .everything {
                 for entry in input.recordings { register(.recording(entry)) }
                 for source in input.videos?.sources ?? [] {
                     register(.video(source, OwlVideoBookmark(sourceID: source.id, milliseconds: 0, pageID: input.pages[0].id)))
@@ -147,9 +147,10 @@ enum NotebookHTML {
                 try out.write("<li><a href=\"#page-\(page.id.uuidString)\">\(escape(label))</a></li>")
             }
             try out.write("</ul></nav>")
-            // Embedded data block (spec H03 文件构成）: metadata, viewports,
-            // links and time points as data, not only baked into pixels.
-            try out.write(dataBlock(input: input, routing: routing, numbers: numbers))
+            // Capture metadata from the same clipped, layer-filtered objects
+            // that emit visible hotspots. Never rescan the unfiltered manifest.
+            var exportedPages: [[String: Any]] = []
+            var exportedLinks: [[String: Any]] = []
             try out.write("<main>")
 
             for (index, original) in input.pages.enumerated() {
@@ -177,10 +178,15 @@ enum NotebookHTML {
                 """)
                 try out.writeBase64(png)
                 try out.write("\">")
+                exportedPages.append(["id": page.id.uuidString, "number": numbers[page.id] ?? 0,
+                    "title": page.bookmark ?? "", "day": page.day ?? "",
+                    "width": Double(page.size.width), "height": Double(page.size.height)])
+                var choices: [String] = []
                 for item in page.items {
-                    // Local video cover objects play in the file even on a
-                    // selected-pages export (spec H03), not only whole-book.
-                    if let file = item.localVideoFile, !excludeMedia {
+                    try Task.checkCancellation()
+                    guard let box = ExportLinks.visibleBox(item, pageSize: page.size) else { continue }
+                    let style = position(box, on: page.size)
+                    if let file = item.localVideoFile, input.includeObjectMedia, !excludeMedia {
                         let id = "video-file-" + item.id.uuidString
                         if assets[id] == nil {
                             assets[id] = Asset(id: id, title: item.localVideoTitle ?? "本地视频",
@@ -188,29 +194,41 @@ enum NotebookHTML {
                             mediaOrder.append(id)
                             mediaRows[id] = "<button type=\"button\" data-local=\"\(id)\" data-seconds=\"0\" data-title=\"\(escape(item.localVideoTitle ?? "本地视频"))\">\(escape(item.localVideoTitle ?? "本地视频"))</button>"
                         }
-                        let box = item.boundingBox
-                        func pct(_ x: CGFloat, _ full: CGFloat) -> Double { Double(x / full * 100) }
-                        let style = "left:\(pct(box.minX, page.size.width))%;top:\(pct(box.minY, page.size.height))%;width:\(pct(box.width, page.size.width))%;height:\(pct(box.height, page.size.height))%"
                         try out.write("<button type=\"button\" class=\"spot\" style=\"\(style)\" data-local=\"\(id)\" data-seconds=\"0\" data-title=\"\(escape(item.localVideoTitle ?? "本地视频"))\" aria-label=\"播放本地视频\"></button>")
                     }
-                    if options.area == .pageOnly {
-                        let frame = CGRect(x: item.center.x - item.size.width / 2, y: item.center.y - item.size.height / 2, width: item.size.width, height: item.size.height)
-                        guard frame.intersects(CGRect(origin: .zero, size: page.size)) else { continue }
+                    if let link = routing.hotspotLink(for: item) {
+                        guard let region = ExportLinks.rect(item, link: link, pageSize: page.size,
+                                                            title: labels.title(for: link)) else { continue }
+                        let target = routing.destination(link)
+                        register(target)
+                        exportedLinks.append(metadata(target, page: page.id, item: item.id, label: link.label))
+                        try out.write(action(target, title: labels.title(for: link),
+                                             style: position(region, on: page.size), excludeMedia: excludeMedia))
+                        continue
                     }
-                    // Link tabs, links attached to any object, and sub-page
-                    // entrances all keep a hotspot, as in the PDF.
-                    guard let link = routing.hotspotLink(for: item),
-                          let box = ExportLinks.rect(item, link: link, pageSize: page.size, title: labels.title(for: link)) else { continue }
-                    let target = routing.destination(link)
-                    register(target)
-                    func pct(_ x: CGFloat, _ full: CGFloat) -> Double { Double(x / full * 100) }
-                    let position = "left:\(pct(box.minX, page.size.width))%;top:\(pct(box.minY, page.size.height))%;width:\(pct(box.width, page.size.width))%;height:\(pct(box.height, page.size.height))%"
-                    try out.write(action(target, title: labels.title(for: link), style: position))
+                    let times = routing.timeTargets(for: item, pageID: page.id)
+                    guard !times.isEmpty else { continue }
+                    for time in times {
+                        register(time.target)
+                        exportedLinks.append(metadata(time.target, page: page.id, item: item.id, label: time.title))
+                    }
+                    if times.count == 1 {
+                        try out.write(action(times[0].target, title: times[0].title, style: style, excludeMedia: excludeMedia))
+                    } else {
+                        let id = "times-\(index)-\(choices.count)"
+                        let label = "播放此处 · \(times.count) 个时间点"
+                        try out.write("<a class=\"spot\" style=\"\(style)\" href=\"#\(id)\" aria-label=\"\(label)\" title=\"\(label)\"></a>")
+                        choices.append(timeChoices(times, id: id, pageID: page.id, excludeMedia: excludeMedia))
+                    }
                 }
-                try out.write("</div><p class=\"hint\"><a href=\"#top\">回到目录</a> · <a href=\"javascript:history.back()\">上一处</a></p></section>")
+                try out.write("</div>")
+                for choice in choices { try out.write(choice) }
+                try out.write("<p class=\"hint\"><a href=\"#top\">回到目录</a> · <button type=\"button\" data-back>上一处</button></p></section>")
                 await progress(0.50 * Double(index + 1) / Double(input.pages.count))
             }
             try out.write("</main>")
+            try out.write(dataBlock(title: input.title, pages: exportedPages,
+                                    links: exportedLinks, bytes: sized.bytes))
 
             if !mediaOrder.isEmpty {
                 try out.write("<section class=\"media\" aria-label=\"录音与视频\"><h2>录音与视频</h2><ul>")
@@ -359,7 +377,25 @@ enum NotebookHTML {
             .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
     }
 
-    private static func action(_ target: ExportLinks.Destination, title: String, style: String) -> String {
+    private static func position(_ box: CGRect, on size: CGSize) -> String {
+        func pct(_ x: CGFloat, _ full: CGFloat) -> Double { Double(x / full * 100) }
+        return "left:\(pct(box.minX, size.width))%;top:\(pct(box.minY, size.height))%;width:\(pct(box.width, size.width))%;height:\(pct(box.height, size.height))%"
+    }
+
+    private static func timeChoices(_ times: [ExportLinks.TimeTarget], id: String,
+                                    pageID: UUID, excludeMedia: Bool) -> String {
+        let rows = times.map { time in
+            "<li>" + action(time.target, title: time.title, style: "", excludeMedia: excludeMedia) + "</li>"
+        }.joined()
+        return """
+        <section class="times" id="\(id)" tabindex="-1">
+        <h3>选择播放时间</h3><ol>\(rows)</ol><a href="#page-\(pageID.uuidString)">返回本页</a>
+        </section>
+        """
+    }
+
+    private static func action(_ target: ExportLinks.Destination, title: String, style: String,
+                               excludeMedia: Bool = false) -> String {
         let label = escape(title), overlay = !style.isEmpty
         let attrs = overlay ? " class=\"spot\" style=\"\(style)\" aria-label=\"\(label)\" title=\"\(label)\"" : ""
         let text = overlay ? "" : label
@@ -374,10 +410,12 @@ enum NotebookHTML {
         case .page(let id): return "<a\(attrs) href=\"#page-\(id.uuidString)\">\(text)</a>"
         case .web(let url): return "<a\(attrs) href=\"\(escape(url.absoluteString))\"\(external)>\(text)</a>"
         case .recording(let entry):
+            if excludeMedia { return missing("此文件未包含录音，请打开原笔记播放。") }
             return "<button type=\"button\"\(attrs) data-local=\"audio-\(entry.id.uuidString)\" data-seconds=\"0\" data-title=\"\(escape(entry.name))\">\(text)</button>"
         case .video(let source, let mark):
             let playerTitle = escape(source.displayTitle + " · " + mark.chipLabel)
             if case .local = source.location {
+                if excludeMedia { return missing("此文件未包含本地视频，请在原笔记打开 " + mark.chipLabel) }
                 guard source.url(in: URL(fileURLWithPath: "/")) != nil else { return missing("找不到可播放的本地视频。") }
                 return "<button type=\"button\"\(attrs) data-local=\"video-\(source.id.uuidString)\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</button>"
             }
@@ -393,6 +431,7 @@ enum NotebookHTML {
             if let embed = ExportLinks.youtubeEmbed(source, mark: mark) {
                 return "<a\(attrs) href=\"\(link)\"\(external) data-frame=\"\(escape(embed.absoluteString))\" data-provider=\"youtube\" data-title=\"\(playerTitle)\">\(text)</a>"
             }
+            if source.isWebCard == true { return "<a\(attrs) href=\"\(link)\"\(external)>\(text)</a>" }
             if case .direct(let url) = source.location {
                 return "<a\(attrs) href=\"\(link)\"\(external) data-direct=\"\(escape(url.absoluteString))\" data-seconds=\"\(mark.seconds)\" data-title=\"\(playerTitle)\">\(text)</a>"
             }
@@ -422,6 +461,10 @@ enum NotebookHTML {
         nav ul,.media ul{padding-left:1.5rem}
         .page{margin:1.5rem 0 2rem;scroll-margin-top:1rem}
         .page:target h2{color:#135b8f}
+        .times{display:none;scroll-margin-top:1rem;background:#fffdf9;border:1px solid #cdc6ba;padding:1rem;overflow-wrap:anywhere}
+        .times:target{display:block}.times h3{margin:0}.times li{margin:.65rem 0}
+        .times a,.times button,[data-back]{display:inline-block;padding:.55rem .3rem}
+        [data-back]{background:none;border:0;text-decoration:underline;color:#135b8f}
         .sheet{position:relative;max-width:100%;background:white;border-radius:2px;overflow:hidden;box-shadow:0 1px 9px #0002}
         .sheet img{width:100%;height:100%;position:absolute;inset:0}
         .spot{position:absolute;border:0;padding:0;background:none}
@@ -522,9 +565,23 @@ enum NotebookHTML {
         });
       }
 
+      // Return only to positions inside this notebook, even when opened
+      // directly at a bookmark from another website.
+      const places = [];
       document.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const href = event.target.closest("a")?.getAttribute("href");
+        if (href && href.startsWith("#") && href.length > 1 && href !== location.hash) {
+          places.push(location.hash || "#top");
+          if (places.length > 100) places.shift();
+          return;
+        }
+        if (event.target.hasAttribute("data-back")) {
+          location.hash = places.pop() || "#top";
+          return;
+        }
         const target = event.target.closest("[data-local],[data-frame],[data-direct],[data-note]");
-        if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (!target) return;
         event.preventDefault();
         if (target.dataset.note) { clear(); show(target, target.dataset.note); return; }
         if (target.dataset.frame) {
@@ -619,31 +676,28 @@ extension NotebookHTML {
     /// Embedded JSON data block: title, pages (viewport/bookmark/day),
     /// links with targets, and video/recording time points. Escaped so a
     /// title with angle brackets/quotes stays plain text.
-    static func dataBlock(input: NotebookExporter.Input, routing: ExportLinks,
-                          numbers: [UUID: Int]) -> String {
-        var pages: [[String: Any]] = []
-        var links: [[String: Any]] = []
-        for page in input.pages {
-            pages.append(["id": page.id.uuidString, "number": numbers[page.id] ?? 0,
-                          "title": page.bookmark ?? "", "day": page.day ?? "",
-                          "width": Double(page.size.width), "height": Double(page.size.height)])
-            guard page.hasItems else { continue }
-            for item in page.items {
-                guard let link = routing.hotspotLink(for: item) else { continue }
-                var row: [String: Any] = ["from": page.id.uuidString, "label": link.label]
-                switch routing.destination(link) {
-                case .page(let id): row["to"] = id.uuidString
-                case .web(let url): row["url"] = url.absoluteString
-                case .recording(let entry): row["recording"] = entry.id.uuidString
-                case .video(let source, let mark):
-                    row["video"] = source.id.uuidString; row["seconds"] = mark.seconds
-                case .unavailable(let message): row["unavailable"] = message
-                }
-                links.append(row)
-            }
+    private static func metadata(_ destination: ExportLinks.Destination, page: UUID, item: UUID,
+                                 label: String) -> [String: Any] {
+        var row: [String: Any] = ["from": page.uuidString, "item": item.uuidString, "label": label]
+        switch destination {
+        case .page(let id): row["to"] = id.uuidString
+        case .web(let url): row["url"] = url.absoluteString
+        case .recording(let entry): row["recording"] = entry.id.uuidString
+        case .video(let source, let mark):
+            row["video"] = source.id.uuidString
+            row["seconds"] = mark.seconds
+            row["milliseconds"] = mark.milliseconds
+            if let part = mark.episode { row["episode"] = part }
+            if let id = mark.videoID { row["videoID"] = id }
+        case .unavailable(let message): row["unavailable"] = message
         }
-        let object: [String: Any] = ["title": input.title, "pages": pages, "links": links,
-                                     "estimateMB": estimate(input).bytes / 1_000_000]
+        return row
+    }
+
+    private static func dataBlock(title: String, pages: [[String: Any]],
+                                  links: [[String: Any]], bytes: Int) -> String {
+        let object: [String: Any] = ["title": title, "pages": pages, "links": links,
+                                     "estimateMB": bytes / 1_000_000]
         guard let data = try? JSONSerialization.data(withJSONObject: object),
               let json = String(data: data, encoding: .utf8) else { return "" }
         let safe = json.replacingOccurrences(of: "</", with: "<\\/")

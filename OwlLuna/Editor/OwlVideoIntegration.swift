@@ -930,7 +930,7 @@ final class OwlNotebookVideo: ObservableObject {
 
     /// One bound moment on a handwriting/text/image object. Several
     /// may stack on the same object (multi time points).
-    struct TimeAnchor: Equatable {
+    struct TimeAnchor: Equatable, Sendable {
         var sourceID: UUID
         var episode: Int?
         var milliseconds: Int64
@@ -938,7 +938,7 @@ final class OwlNotebookVideo: ObservableObject {
         var videoID: String? = nil
     }
 
-    static func anchors(of item: PageItem) -> [TimeAnchor] {
+    nonisolated static func anchors(of item: PageItem) -> [TimeAnchor] {
         (item.raw["owlTimeAnchors"]?.arrayValue ?? []).compactMap { value in
             guard let object = value.objectValue,
                   let source = object["source"]?.stringValue
@@ -950,11 +950,13 @@ final class OwlNotebookVideo: ObservableObject {
                       let number = Int(exactly: value) else { return nil }
                 part = number
             }
-            return TimeAnchor(
-                sourceID: source,
-                episode: part,
-                milliseconds: Int64(ms),
-                origin: object["origin"]?.stringValue ?? "auto", videoID: object["videoID"]?.stringValue)
+            guard let milliseconds = Int64(exactly: ms) else { return nil }
+            let videoID = object["videoID"]?.stringValue
+            if object["videoID"] != nil {
+                guard let videoID, OwlVideoSource.validYouTubeID(videoID) else { return nil }
+            }
+            return TimeAnchor(sourceID: source, episode: part, milliseconds: milliseconds,
+                origin: object["origin"]?.stringValue ?? "auto", videoID: videoID)
         }
     }
 
