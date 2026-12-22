@@ -17,6 +17,7 @@ def section(text, start, end):
 # The simulator test exercises the actual page, layer visibility and file writer.
 # Here only the surrounding UIKit/PencilKit dependencies are omitted.
 harness = "\n".join([
+    "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif",
     json_value[:json_value.index("/// A string written as")], "}",
     "struct PageItem { var raw: [String: JSONValue] }",
     "@MainActor final class OwlNotebookVideo {",
