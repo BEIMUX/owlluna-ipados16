@@ -171,7 +171,10 @@ final class PageCanvasView: PKCanvasView {
         pressureTouch.onReset = { [weak self] in
             guard let self else { return }
             pressureRing.removeFromSuperlayer()
-            if owner.pressureLive { owner.clearPressurePreview() }
+            if owner.pressureLive {
+                owner.clearPressurePreview()
+                Toolbox.shared.finishTemporaryEraser()
+            }
         }
     }
 

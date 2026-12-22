@@ -35,6 +35,13 @@ struct PaperDrawer: View {
     @State private var customWidth = ""
     @State private var customHeight = ""
     @State private var styleLoaded = false
+    @State private var confirmAllStyles = false
+    @State private var draftSize: CGSize?
+    @State private var pageTitle = ""
+    @State private var pageTags = ""
+    @State private var marginHex = ""
+    @State private var corner = 0.0
+    @AppStorage(SettingsKey.fingerDoubleTap) private var doubleTapAction = FingerTap.doubleTap.initial
     @State private var texture = "none"
     @State private var lineSpacing = 28.0
     @State private var lineWidth = 1.0
@@ -87,8 +94,8 @@ struct PaperDrawer: View {
     private var previewSize: CGSize {
         if let changing { return changing.shownSize }
         if let pageSize { return pageSize.points(landscape: landscape) }
-        return landscape == (newPageSize.width > newPageSize.height)
-            ? newPageSize : CGSize(width: newPageSize.height, height: newPageSize.width)
+        let size = draftSize ?? newPageSize
+        return landscape == (size.width > size.height) ? size : CGSize(width: size.height, height: size.width)
     }
     private var isBoard: Bool { changing?.isBoard ?? false }
 
@@ -222,13 +229,70 @@ struct PaperDrawer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.well, in: RoundedRectangle.plate)
             }
-            turnRow
-            customSizeRow
-            textureRow
-            lineRows
-            editingSpaceRows
-            defaultRows
-            subpageRows
+            if mode.isAdding {
+                customSizeRow
+                Text("应用尺寸后点下方模板创建。自备纸张沿用所选宽度，保持原比例。")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+            } else {
+                viewControls
+                pageIdentity
+                turnRow
+                if !isBoard {
+                    customSizeRow
+                    textureRow
+                    lineRows
+                    editingSpaceRows
+                    defaultRows
+                }
+                subpageRows
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pageIdentity: some View {
+        if let page = changing {
+            VStack(alignment: .leading, spacing: Space.x2) {
+                Text("页面属性").foregroundStyle(Color.ink)
+                TextField("页面标题（书签名）", text: $pageTitle)
+                    .textFieldStyle(.roundedBorder)
+                TextField("页面标签，用逗号分隔", text: $pageTags)
+                    .textFieldStyle(.roundedBorder)
+                Button("保存标题和标签") {
+                    let title = pageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let tags = Tags.merged(pageTags.components(separatedBy: CharacterSet(charactersIn: ",，")))
+                    document.undoManager.beginUndoGrouping()
+                    defer { document.undoManager.endUndoGrouping() }
+                    if title != (page.bookmark ?? "") { document.setBookmark(title, forPage: page.id) }
+                    if pageTags != page.tags.joined(separator: "，") {
+                        document.setTags([page.id: tags])
+                        pageTags = tags.joined(separator: "，")
+                    }
+                    styleNotice = "已保存到当前页，可从书签或标签查找。"
+                }
+                .buttonStyle(.owlLuna(.secondary, compact: true))
+                .accessibilityIdentifier("paper.saveMetadata")
+                .disabled(document.isReadOnly)
+            }
+        }
+    }
+
+    private var viewControls: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack {
+                Button("整页回正") { session.canvas?.fit(.page); dismiss() }
+                    .accessibilityIdentifier("paper.fitPage")
+                Button("适合宽度") { session.canvas?.fit(.width); dismiss() }
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            Text("单指双击空白处 · " + doubleTapAction.fingerName).font(.footnote)
+            if doubleTapAction != .fitPage {
+                Button("将单指双击设为整页回正") { doubleTapAction = .fitPage }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+                    .accessibilityIdentifier("paper.doubleTapFit")
+            }
+            Text("仅改变视野，保留页面尺寸、笔迹和对象。手指书写时请用上方按钮。")
+                .font(.caption).foregroundStyle(Color.textSecondary)
         }
     }
 
@@ -250,8 +314,14 @@ struct PaperDrawer: View {
             // B06 阅读方式： horizontal continuous, spreads with the
             // cover alone, and paging snap. Stored per reader; the
             // canvas layout reads the same keys.
-            Toggle("横向连续", isOn: $flowHorizontal)
-            Toggle("对页（双页并排）", isOn: $flowSpread)
+            Toggle("横向连续", isOn: Binding(get: { flowHorizontal && !flowSpread }, set: { enabled in
+                flowHorizontal = enabled
+                if enabled { flowSpread = false }
+            }))
+            Toggle("对页（双页并排）", isOn: Binding(get: { flowSpread }, set: { enabled in
+                flowSpread = enabled
+                if enabled { flowHorizontal = false }
+            }))
             Toggle("封面单列", isOn: $flowCoverSingle)
                 .disabled(!flowSpread)
             Toggle("分页吸附", isOn: $flowPagingSnap)
@@ -315,7 +385,7 @@ struct PaperDrawer: View {
                     .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
                 Button("应用") { applyCustomSize() }
                     .buttonStyle(.owlLuna(.secondary, compact: true))
-                    .disabled(changing == nil)
+                    .disabled(isBoard || document.isReadOnly)
             }
             Text("预设尺寸在上面的「纸张大小」里（US Letter / A4 / A5 / Widescreen / 屏幕）；mm、英寸、pt 按 72 pt/英寸换算（A4 = 210×297 mm ≈ 595.28×841.89 pt）。")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
@@ -333,20 +403,28 @@ struct PaperDrawer: View {
         guard let changing, let width = Double(customWidth), let height = Double(customHeight),
               width > 0, height > 0 else { return nil }
         let size = CGSize(width: sizeUnit.toPoints(width), height: sizeUnit.toPoints(height))
-        guard size != changing.size else { return nil }
+        guard size.width.isFinite, size.height.isFinite, size.width <= 100_000, size.height <= 100_000, size != changing.size else { return nil }
         return OwlResizePreview.preview(page: changing, newSize: size)
     }
 
     private func applyCustomSize() {
-        guard let changing, let rawWidth = Double(customWidth), let rawHeight = Double(customHeight) else {
+        guard let rawWidth = Double(customWidth), let rawHeight = Double(customHeight) else {
             styleNotice = "宽高至少 100 pt。"
             return
         }
         let width = sizeUnit.toPoints(rawWidth), height = sizeUnit.toPoints(rawHeight)
-        guard width >= 100, height >= 100 else {
-            styleNotice = "宽高至少 100 pt（约 35 mm）。"
+        guard (100...100_000).contains(width), (100...100_000).contains(height) else {
+            styleNotice = "宽高需在 100 到 100000 pt 之间。"
             return
         }
+        if mode.isAdding {
+            draftSize = CGSize(width: width, height: height)
+            pageSize = nil
+            landscape = width > height
+            styleNotice = "新页将使用 \(Int(width)) × \(Int(height)) pt，请选择模板。"
+            return
+        }
+        guard let changing else { return }
         let preview = OwlResizePreview.preview(page: changing,
                                                newSize: CGSize(width: width, height: height))
         document.setPageSize(CGSize(width: width, height: height), forPage: changing.id)
@@ -426,6 +504,7 @@ struct PaperDrawer: View {
                 }
                 Text("\(Int(margin)) pt").monospacedDigit().foregroundStyle(Color.textSecondary)
             }
+            marginControls
             Button("在本页后添加无限白板页") {
                 session.addBoard(after: session.currentPage)
                 dismiss()
@@ -457,6 +536,48 @@ struct PaperDrawer: View {
         .font(.subheadline)
     }
 
+    private var marginControls: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack {
+                Text("边距线色")
+                ForEach(["729BA5", "D66969", "84879B", "62A277", "202020"], id: \.self) { hex in
+                    Button {
+                        marginHex = hex
+                        storeStyle(.string(hex), key: "owlMarginColour")
+                    } label: {
+                        Circle().fill(Color(uiColor: UIColor(hexString: hex) ?? .gray))
+                            .frame(width: 26, height: 26)
+                            .overlay { if marginHex == hex { Image(systemName: "checkmark").foregroundStyle(.white) } }
+                            .frame(width: 40, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("边距线色 " + hex))
+                }
+            }
+            HStack {
+                Text("边距圆角")
+                Slider(value: $corner, in: 0...80, step: 1) { editing in
+                    if !editing { storeStyle(.number(corner), key: "owlMarginRadius") }
+                }
+                Text("\(Int(corner)) pt").monospacedDigit()
+            }
+            if margin <= 0 { Text("调大页边距后可见边距线。").font(.caption) }
+            Button("恢复默认边距和环绕色") {
+                guard let page = changing else { return }
+                document.updatePage(page.id, actionName: "重置边距") { target in
+                    for key in ["owlMargin", "owlMarginColour", "owlMarginRadius", "owlSurroundColour"] {
+                        target.extra[key] = nil
+                    }
+                }
+                margin = 0
+                corner = 0
+                marginHex = ""
+                surroundHex = ""
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+        }
+    }
+
     private var defaultRows: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             Text("默认纸张").foregroundStyle(Color.ink)
@@ -468,6 +589,20 @@ struct PaperDrawer: View {
             .buttonStyle(.owlLuna(.secondary, compact: true))
             .disabled(changing == nil || changing?.template == nil)
             .accessibilityIdentifier("paper.setDefault")
+            Text("新页同时沿用本页的线条、纹理、页边距和环绕色。")
+                .font(.caption).foregroundStyle(Color.textSecondary)
+            if let page = changing, !page.isBoard, page.template != nil {
+                Button("复制本页样式到其他模板页…") { confirmAllStyles = true }
+                    .buttonStyle(.owlLuna(.secondary, compact: true))
+                    .confirmationDialog("将覆盖其他模板页的纸张、尺寸和线条等样式，保留笔迹和对象。PDF 和白板不受影响。",
+                                        isPresented: $confirmAllStyles, titleVisibility: .visible) {
+                        Button("应用到其他模板页") {
+                            session.owlCopyPagePropertiesToAll()
+                            styleNotice = session.owlEditNotice
+                        }
+                        Button("取消", role: .cancel) {}
+                    }
+            }
         }
         .font(.subheadline)
     }
@@ -532,21 +667,29 @@ struct PaperDrawer: View {
         subWidth = width > 0 ? String(Int(width)) : ""
         subHeight = height > 0 ? String(Int(height)) : ""
         subTitle = defaults.string(forKey: "owlSubpageDefaultTitle") ?? ""
-        guard let changing else { return }
+        guard let changing else {
+            customWidth = sizeUnit.text(points: previewSize.width)
+            customHeight = sizeUnit.text(points: previewSize.height)
+            return
+        }
+        pageTitle = changing.bookmark ?? ""
+        pageTags = changing.tags.joined(separator: "，")
+        marginHex = changing.owlPageStyle.marginColourHex ?? ""
+        corner = changing.owlPageStyle.marginRadius
         customWidth = String(Int(changing.size.width.rounded()))
         customHeight = String(Int(changing.size.height.rounded()))
         texture = changing.extra["owlTexture"]?.stringValue ?? "none"
         lineSpacing = changing.extra["owlLineSpacing"]?.doubleValue ?? 28
         lineWidth = changing.extra["owlLineWidth"]?.doubleValue ?? 1
         lineHex = changing.extra["owlLineColour"]?.stringValue ?? "9AA0AE"
-        margin = changing.extra["owlMargin"]?.doubleValue ?? 36
+        margin = min(changing.owlPageStyle.margin ?? 0, 120)
         surroundHex = changing.extra["owlSurroundColour"]?.stringValue ?? ""
     }
 
     private var sizeName: String { pageSize?.displayName ?? String(localized: "当前尺寸") }
 
     private var sizeBinding: Binding<PageSize?> {
-        Binding(get: { pageSize }, set: { pageSize = $0; applySize() })
+        Binding(get: { pageSize }, set: { pageSize = $0; draftSize = nil; applySize() })
     }
 
     private var orientationBinding: Binding<Bool> {
@@ -555,6 +698,10 @@ struct PaperDrawer: View {
 
     /// Changing the current page's size or orientation takes effect at once, like its template.
     private func applySize() {
+        defer {
+            customWidth = sizeUnit.text(points: previewSize.width)
+            customHeight = sizeUnit.text(points: previewSize.height)
+        }
         guard case .change(let pageID) = mode, !isBoard, let changing else { return }
         if let pageSize {
             document.setPageSize(pageSize.points(landscape: landscape), forPage: pageID)
@@ -568,7 +715,7 @@ struct PaperDrawer: View {
         paperID = nil
         switch mode {
         case .add(let index):
-            session.addPage(after: index, template: option, color: color, size: pageSize, landscape: landscape)
+            session.addPage(after: index, template: option, color: color, size: pageSize, landscape: landscape, draft: draftSize == nil ? nil : previewSize)
             dismiss()
         case .change(let pageID):
             document.setPaper(template: option, color: selectedColor, forPage: pageID)
@@ -578,7 +725,7 @@ struct PaperDrawer: View {
     private func pickPaper(_ paper: CustomPaper) async throws {
         switch mode {
         case .add(let index):
-            try await session.addPage(after: index, paper: paper, size: pageSize, landscape: landscape)
+            try await session.addPage(after: index, paper: paper, size: pageSize, landscape: landscape, draft: draftSize == nil ? nil : previewSize)
             dismiss()
         case .change(let pageID):
             try await session.setPaper(paper, forPage: pageID)
@@ -594,11 +741,12 @@ struct PaperDrawer: View {
 
 extension EditorSession {
     /// Inserts a page with this paper after `index` and makes it current.
-    func addPage(after index: Int, template: PaperTemplate, color: PaperColor, size: PageSize?, landscape: Bool = false) {
+    func addPage(after index: Int, template: PaperTemplate, color: PaperColor, size: PageSize?, landscape: Bool = false, draft: CGSize? = nil) {
         guard !document.isReadOnly else { return }
         var page = document.newPage(after: index, template: template)
         page.paperColor = color
-        if let size {
+        if let draft { page.size = draft }
+        else if let size {
             page.size = size.points(landscape: landscape)
         } else if landscape != (page.size.width > page.size.height) {
             page.size = CGSize(width: page.size.height, height: page.size.width)
@@ -607,10 +755,10 @@ extension EditorSession {
     }
 
     /// Inserts a page on the user's own paper after `index` and makes it current. A picture takes the width of `size`.
-    func addPage(after index: Int, paper: CustomPaper, size: PageSize?, landscape: Bool = false) async throws {
+    func addPage(after index: Int, paper: CustomPaper, size: PageSize?, landscape: Bool = false, draft: CGSize? = nil) async throws {
         guard !document.isReadOnly else { return }
         let kept = try await document.keepCopy(of: paper)
-        let page = kept.page(size: paper.newPageSize(width: size?.points(landscape: landscape).width ?? document.newPage(after: index).size.width))
+        let page = kept.page(size: paper.newPageSize(width: draft?.width ?? size?.points(landscape: landscape).width ?? document.newPage(after: index).size.width))
         insert([page], at: index + 1)
     }
 

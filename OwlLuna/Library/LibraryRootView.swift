@@ -308,7 +308,7 @@ struct LibraryRootView: View {
     /// A link is carried out at once, unless the app is still starting or the launch splash is up. A PDF, shared from
     /// Files or dropped on the app's icon, waits the same way to be asked where it goes.
     private func follow(_ url: URL) {
-        if NotebookFile.isOne(url) || IncomingPDFs.isPDF(url) {
+        if NotebookFile.isOne(url) || IncomingPDFs.isPDF(url) || OwlDocumentImport.accepts(url) {
             if NotebookFile.isOne(url) { heldNotebooks.append(url) } else { heldPDFs.append(url) }
             if !deliverPDFs() { curtain?.hurry() }
             return

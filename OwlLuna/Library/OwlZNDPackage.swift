@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import UIKit
 import AVFoundation
+import PencilKit
 
 /// Importing a real ZoomNotes document package (`.zndpz`, and a `.znd` that is
 /// the same zip container), reverse-engineered from a real sample and verified
@@ -14,28 +15,25 @@ import AVFoundation
 /// `PDF/<uuid>.pdfdoc`, `MovieData/<uuid>.mvdata`, `Sounds/<uuid>.snd`.
 ///
 /// Every `.doctl`/`.pge`/`.pdfpge`/`.pdfdoc`/`.mvdata`/`.snd` file is the same
-/// private object serialization: a node is
-/// `[class u32][byteLength u32][layerCount u32][33][189]…` (span =
-/// byteLength + 4; 33/189 is the base-class marker), strings are
-/// `[u32 byteLen][FF FE][UTF-16LE]`, media blobs sit inside their node as
-/// whole PDF/PNG/JPEG/MP4/CAF files, and object coordinates live in a fixed
-/// 2732×2048 canvas whatever the paper-size field says. Classes seen in the
-/// sample: 106 page, 31 page content, 123/122/109 page furniture, 30 group,
-/// 14 text (often carrying a page link), 23 polygon link, 24 small shape,
-/// 15 image, 18 video poster, 28 sound, 129 paper template, 131 PDF
-/// sub-document, 127 sound file, 222 movie file. A text/link target is either
-/// an `x-zoomnotes://open?doc=<uuid>&page=<uuid>` string, a bare page-UUID
-/// string, or a web URL. Anything of a class this reader does not know is
-/// counted, named in the import report, and kept verbatim (base64) in the
-/// page's `zndUnknown` extra so a later reader can still recover it; ink
-/// strokes did not occur in the sample, so no stroke class is claimed here.
+/// private object serialization. The document-level 131 stubs name the
+/// PDF slots in order. A page references a slot and a zero-based sheet,
+/// following the optional variable-length 100 record. A 26 on a page
+/// places a template as an object, distinct from a paper background.
+/// Known ink layouts are checked against both byte length and point count.
 enum OwlZNDPackage {
     /// Whether an unpacked zip is a ZoomNotes document package.
-    static func isPackage(files: [String]) -> Bool {
+    static func roots(files: [String]) -> [String] {
         let names = Set(files.map { $0.lowercased() })
-        return names.contains("doctoplevel.doctl")
-            && files.contains { $0.lowercased().hasPrefix("pages/") && $0.lowercased().hasSuffix(".pge") }
+        return files.compactMap { name -> String? in
+            guard (name as NSString).lastPathComponent.lowercased() == "doctoplevel.doctl",
+                  !name.hasPrefix("__MACOSX/") else { return nil }
+            let prefix = String(name.dropLast("doctoplevel.doctl".count))
+            guard names.contains(where: { $0.hasPrefix(prefix.lowercased() + "pages/") && $0.hasSuffix(".pge") }) else { return nil }
+            return prefix
+        }.sorted()
     }
+
+    static func isPackage(files: [String]) -> Bool { !roots(files: files).isEmpty }
 }
 
 /// What a package import recovered, for the report page it appends.
@@ -50,24 +48,40 @@ struct OwlZNDReport {
     var polygonLinks = 0
     var pageLinks = 0
     var webLinks = 0
+    var missingTargets = 0
     var unresolvedLinks = 0
     var images = 0
     var videos = 0
     var sounds = 0
+    var separateVideos = 0
+    var separateSounds = 0
+    var unreadableMedia = 0
+    var unmatchedObjects = 0
     var shapes = 0
     var groups = 0
+    var pdfDocuments = 0
+    var pdfBackgrounds = 0
+    var pdfFailures = 0
     var pdfSubdocumentPages = 0
+    var placedTemplates = 0
+    var inkStrokes = 0
+    var inkPages = 0
+    var inkSamples = 0
+    var outsideStrokes = 0
     var unknownObjects: [Int: Int] = [:]
 
     var summary: String {
         let unknown = unknownObjects.isEmpty ? "无"
             : unknownObjects.sorted { $0.key < $1.key }.map { "类 \($0.key) × \($0.value)" }.joined(separator: "、")
         return """
-        由 ZoomNotes 文档包（.znd/.zndpz）按其真实结构导入，不是提取恢复。
+        已按 ZoomNotes 文档包（.znd/.zndpz）的可识别结构导入，请逐项核对。
         恢复了：\(pages) 页（其中 \(titledPages) 页有标题、\(templatePages) 页带纸张模板背景，共 \(templates) 个模板\(unreferencedTemplates > 0 ? "，另有 \(unreferencedTemplates) 个未被页面引用的模板未导入" : "")）、\(textItems) 个文字对象（\(linkedTextItems) 个带链接）、\(polygonLinks) 个多边形链接、\(pageLinks) 个页内跳转链接、\(webLinks) 个网页链接、\(images) 张图片、\(videos) 个视频、\(sounds) 个录音、\(shapes) 个小形状、\(groups) 个组合\(pdfSubdocumentPages > 0 ? "，内嵌 PDF 子文档 \(pdfSubdocumentPages) 页作为子页面附在第一页下" : "")。
-        未能定位的链接：\(unresolvedLinks) 个（目标页不在包内，已按原文保留为文字）。
-        未识别的对象类：\(unknown)。未识别对象已原样保存在所在页的附加数据里，画面上不显示。
-        样本中没有出现手写笔迹对象类；若原文档有笔迹而本页未显示，请保留原文件反馈。文字颜色与字体未完全还原（字号与位置按原值），链接形状以其外接矩形为可点区域。
+        已读取 \(pdfDocuments) 份 PDF，按原始引用匹配 \(pdfBackgrounds) 个笔记页。底图或文件无法匹配 \(pdfFailures) 处。另有 \(placedTemplates) 个复用图像。
+        已生成 \(inkPages) 页手写内容，共 \(inkStrokes) 条轨迹、\(inkSamples) 个采样点。\(outsideStrokes) 条轨迹包含纸外坐标，保留原位置。笔刷、压感和图层叠放可能有差异。
+        无法确定对应关系的媒体已独立保留在视频和录音列表中，视频 \(separateVideos) 个，录音 \(separateSounds) 个。未能匹配或显示的媒体位置 \(unmatchedObjects) 个，无法读取的媒体文件 \(unreadableMedia) 个。请对照原件核验，不要删除原件。
+        未能定位的链接：\(unresolvedLinks) 个（已保留为文字）。另有 \(missingTargets) 个区域未找到可识别的目标，未生成跳转。
+        未识别的对象类：\(unknown)。未识别对象仅在容量限制内保留原始数据，画面上不显示。
+        部分手写笔迹可能无法还原，请核对原文件。文字颜色与字体未完全还原（字号与位置按原值），链接形状以其外接矩形为可点区域。
         本页是导入报告，可删除。
         """
     }
@@ -112,6 +126,65 @@ private struct ZNDReader {
                            b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
 
+    func number64(_ at: Int) -> CGFloat? {
+        guard at >= 0, at + 8 <= count else { return nil }
+        let bits = UInt64(u32(at)) | (UInt64(u32(at + 4)) << 32)
+        let value = Double(bitPattern: bits)
+        return value.isFinite && abs(value) < 1_000_000 ? CGFloat(value) : nil
+    }
+
+    /// Offsets in the package are not aligned to word boundaries.
+    func backgroundReference() -> (slot: Int, sheet: Int)? {
+        var at = 87 + u32(81)
+        guard at + 12 <= count else { return nil }
+        if bytes[at - 1] != 0 {
+            guard u32(at) == 100 else { return nil }
+            at += 4 + u32(at + 4)
+        }
+        guard at + 12 <= count, u32(at + 8) == 123 else { return nil }
+        let slot = u32(at), sheet = u32(at + 4)
+        guard slot != 0xffffffff && sheet != 0xffffffff else { return nil }
+        return (slot, sheet)
+    }
+
+    /// A stroke contains XY, a time field and pen dynamics for each sample.
+    /// Preserve the geometry. The dynamics are not a PencilKit force curve.
+    func ink(_ node: ZNDNode) -> PKStroke? {
+        let base = node.offset
+        let field = node.cls == 10 ? 212 : 208
+        guard node.end >= base + field + 14, u32(base + field - 28) == 73,
+              u32(base + field - 12) == 73 else { return nil }
+        let n = u32(base + field)
+        guard (1...100_000).contains(n), node.end - base == field + (node.cls == 10 ? 14 : 6) + n * 28 else { return nil }
+        func checked(_ offset: Int) -> CGFloat {
+            CGFloat(Float(bitPattern: UInt32(u32(base + offset))))
+        }
+        let red = checked(61), green = checked(65), blue = checked(69)
+        let thickness = checked(73), alpha = checked(127)
+        guard [red,green,blue,alpha].allSatisfy({ $0.isFinite && (0...1).contains($0) }),
+              thickness.isFinite, thickness > 0, thickness <= 256 else { return nil }
+        let pen = PKInk(.pen, color: UIColor(red: red, green: green, blue: blue, alpha: alpha))
+        // Preserve sub-point strokes by expanding control space, then applying
+        // the reciprocal scale, as in ToolPreset.fineLanded.
+        let scale = min(1, max(0.01, thickness / 2))
+        let nib = 2 + thickness / (2 * scale)
+        let size = CGSize(width: nib, height: nib)
+        var points: [PKStrokePoint] = []
+        points.reserveCapacity(n)
+        var time: TimeInterval = 0
+        for j in 0..<n {
+            let at = field + 12 + j * 28
+            let x = checked(at), y = checked(at + 4)
+            guard x.isFinite, y.isFinite, abs(x) < 1_000_000, abs(y) < 1_000_000 else { return nil }
+            let elapsed = Double(checked(at + 8))
+            if j > 0 { time = elapsed.isFinite && elapsed > time && elapsed < 3600 ? elapsed : time + 0.008 }
+            points.append(PKStrokePoint(location: CGPoint(x: x / scale, y: y / scale), timeOffset: time,
+                                        size: size, opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2))
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        return PKStroke(ink: pen, path: path, transform: CGAffineTransform(scaleX: scale, y: scale), mask: nil)
+    }
+
     func find(_ magic: [UInt8], from: Int = 0) -> Int? {
         guard !magic.isEmpty, count >= magic.count else { return nil }
         var i = max(from, 0)
@@ -139,7 +212,7 @@ private struct ZNDReader {
         while let at = find([33, 0, 0, 0, 189, 0, 0, 0], from: i) {
             if at >= 12 {
                 let cls = u32(at - 12), length = u32(at - 8), layers = u32(at - 4)
-                if cls > 0, cls < 600, length > 0, length <= count - (at - 12), layers < 30 {
+                if cls > 0, cls < 600, length >= 16, length <= count - (at - 12) - 4, layers < 30 {
                     out.append(ZNDNode(offset: at - 12, cls: cls, length: length))
                 }
             }
@@ -221,7 +294,7 @@ private struct ZNDReader {
         while at + 12 <= count {
             var size: Int64 = 0
             for k in 0..<8 { size = size << 8 | Int64(bytes[at + 4 + k]) }
-            guard size >= 0, at + 12 + Int(size) <= count else { break }
+            guard size >= 0, size <= Int64(count - at - 12) else { break }
             at += 12 + Int(size)
         }
         return at > start + 8 ? start..<at : nil
@@ -240,7 +313,37 @@ final class OwlZNDPackageBuilder {
     private static let canvas = CGSize(width: 2732, height: 2048)
     private var report = OwlZNDReport()
     private var recordings: [RecordingEntry] = []
-    private var soundFiles: [String] = []
+    private var movieFiles: [String: String] = [:]
+    private var soundFiles: [String: String] = [:]
+    private var usedMedia: Set<String> = []
+    private var movieCount = 0
+    private var soundCount = 0
+
+    private func mediaFile(in reader: ZNDReader, node: ZNDNode, movie: Bool) -> String? {
+        let files = movie ? movieFiles : soundFiles
+        guard !files.isEmpty else { return nil }
+        // Single-asset exports sometimes lack a reference in the poster.
+        if (movie ? movieCount : soundCount) == 1 { return files.values.first }
+        let span = node.offset..<node.end
+        let matches = files.compactMap { entry -> String? in
+            guard let id = Self.stemID(entry.key) else { return nil }
+            let token = id.uuidString
+            let candidates: [Data?] = [Data(Self.uuidBytes(id)), Data(token.utf8), Data(token.lowercased().utf8),
+                              token.data(using: .utf16LittleEndian), token.lowercased().data(using: .utf16LittleEndian)]
+            return candidates.compactMap { $0 }.contains(where: {
+                reader.data.range(of: $0, options: [], in: span) != nil
+            }) ? entry.value : nil
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+    private struct BackingPDF {
+        let file: String
+        let document: CGPDFDocument
+    }
+    private var pdfs: [Int: BackingPDF] = [:]
+    private var usedSlots = Set<Int>()
+    private var placedFiles: [UUID: String] = [:]
+    private var fallbackSize = CGSize(width: 595.276, height: 841.89)
     private var pdfSubdocumentFailed = false
     private var videos = OwlVideoLibrary()
 
@@ -277,7 +380,7 @@ final class OwlZNDPackageBuilder {
         var cover: Data?
         let coverField = 32 + doctl.u32(28)
         let coverLength = doctl.u32(coverField)
-        if coverLength > 0, coverField + 4 + coverLength <= doctl.count,
+        if coverLength >= 4, coverField + 4 + coverLength <= doctl.count,
            doctlData.subdata(in: (coverField + 4)..<(coverField + 8)) == Data([0x89, 0x50, 0x4E, 0x47]) {
             cover = doctlData.subdata(in: (coverField + 4)..<(coverField + 4 + coverLength))
         }
@@ -290,21 +393,72 @@ final class OwlZNDPackageBuilder {
         }
         let orderedIDs = order.filter { fileByID[$0] != nil }
         let restIDs = pageFiles.compactMap(Self.stemID).filter { !orderedIDs.contains($0) }
-        let pageIDs = orderedIDs + restIDs
+        var seenIDs: Set<UUID> = []
+        let pageIDs = (orderedIDs + restIDs).filter { seenIDs.insert($0).inserted }
         guard !pageIDs.isEmpty else { throw ZoomNotesImportError.emptyPackage }
         // Fresh OwlLuna page identities; every link is rewritten through this map.
         var pageMap: [UUID: UUID] = [:]
         for id in pageIDs { pageMap[id] = UUID() }
 
-        // Paper templates, written once each when a page references them.
+        // ZIP enumeration is not a page or document order. Preserve missing
+        // slots rather than shifting every later page onto the wrong PDF.
+        let stubs = doctl.nodes().filter { $0.cls == 131 }
+        let resources = files(withExtension: "pdfdoc")
+        for (slot, stub) in stubs.enumerated() {
+            guard stub.offset + 77 <= stub.end, let key = doctl.uuid(stub.offset + 61),
+                  let relative = resources.first(where: { Self.stemID($0) == key }),
+                  let raw = data(relative), let span = ZNDReader(raw).pdfSpan() else {
+                report.pdfFailures += 1
+                continue
+            }
+            let file = try await package.writeAsset(raw.subdata(in: span), ext: "pdf")
+            guard let pdf = CGPDFDocument(package.assetURL(file) as CFURL), pdf.numberOfPages > 0 else {
+                report.pdfFailures += 1
+                continue
+            }
+            pdfs[slot] = BackingPDF(file: file, document: pdf)
+            report.pdfDocuments += 1
+        }
+        if resources.count > stubs.count { report.pdfFailures += resources.count - stubs.count }
+        // The default paper record lives after the top-level page stubs.
+        let lastStub = doctl.nodes().last(where: { $0.cls == 106 })?.end ?? 0
+        if let offset = doctl.find([100,0,0,0,252,0,0,0], from: lastStub) {
+            let w = doctl.f32(offset + 60), h = doctl.f32(offset + 64)
+            if (32...32768).contains(w), (32...32768).contains(h) {
+                fallbackSize = CGSize(width: w, height: h)
+            }
+        }
+
+        // A template can also be referenced inside an object, far from the header.
+
         var templateBackground: [UUID: PageBackground] = [:]
         var referencedTemplates: Set<UUID> = []
-        let pageHeaders = pageIDs.compactMap { fileByID[$0].flatMap { data($0) }?.prefix(600) }
+        var placedIDs = Set<UUID>()
+        var pageHeaders: [Data] = []
+        for id in pageIDs {
+            guard let name = fileByID[id], let raw = data(name) else { continue }
+            let reader = ZNDReader(raw)
+            let nodes = reader.nodes()
+            let content = nodes.first(where: { $0.cls == 31 })?.offset ?? 600
+            pageHeaders.append(Data(raw.prefix(min(600, content))))
+            for node in nodes where node.cls == 26 && node.end - node.offset >= 224 {
+                if let key = reader.uuid(node.offset + 208) { placedIDs.insert(key) }
+            }
+        }
         for relative in files(withExtension: "pdfpge") {
             guard let id = Self.stemID(relative), let raw = data(relative) else { continue }
             let reader = ZNDReader(raw)
-            let isReferenced = pageHeaders.contains { $0.range(of: Data(Self.uuidBytes(id))) != nil }
-            guard isReferenced else { report.unreferencedTemplates += 1; continue }
+            let marker = Data(Self.uuidBytes(id))
+            let isReferenced = pageHeaders.contains { $0.range(of: marker) != nil }
+            if placedIDs.contains(id) {
+                if let png = reader.pngSpan() {
+                    placedFiles[id] = try await package.writeAsset(raw.subdata(in: png), ext: "png")
+                } else if let jpg = reader.jpegSpans().max(by: { $0.count < $1.count }) {
+                    placedFiles[id] = try await package.writeAsset(raw.subdata(in: jpg), ext: "jpg")
+                }
+            }
+            if !isReferenced && !placedIDs.contains(id) { report.unreferencedTemplates += 1; continue }
+            if !isReferenced { referencedTemplates.insert(id); continue }
             referencedTemplates.insert(id)
             if let span = reader.pdfSpan() {
                 let file = try await package.writeAsset(raw.subdata(in: span), ext: "pdf")
@@ -319,45 +473,75 @@ final class OwlZNDPackageBuilder {
         }
         report.templates = referencedTemplates.count
 
-        // Movie and sound bodies, matched to their page objects in order.
-        var movieFile: String?
-        if let relative = files(withExtension: "mvdata").first, let raw = data(relative),
-           let span = ZNDReader(raw).mp4Span() {
-            movieFile = try await package.writeAsset(raw.subdata(in: span), ext: "mp4")
+        // Match by the referenced resource, never by ZIP order.
+        let movies = files(withExtension: "mvdata"), sounds = files(withExtension: "snd")
+        movieCount = movies.count
+        soundCount = sounds.count
+        for relative in movies {
+            guard let raw = data(relative), let span = ZNDReader(raw).mp4Span() else {
+                report.unreadableMedia += 1
+                continue
+            }
+            movieFiles[relative] = try await package.writeAsset(raw.subdata(in: span), ext: "mp4")
         }
-        for relative in files(withExtension: "snd") {
-            guard let raw = data(relative), let span = ZNDReader(raw).cafSpan() else { continue }
-            soundFiles.append(try await package.writeAsset(raw.subdata(in: span), ext: "caf"))
+        for relative in sounds {
+            guard let raw = data(relative), let span = ZNDReader(raw).cafSpan() else {
+                report.unreadableMedia += 1
+                continue
+            }
+            soundFiles[relative] = try await package.writeAsset(raw.subdata(in: span), ext: "caf")
         }
 
         var pages: [NotebookPage] = []
         for (index, pageID) in pageIDs.enumerated() {
-            guard let relative = fileByID[pageID], let raw = data(relative) else { continue }
-            pages.append(try await buildPage(raw, id: pageMap[pageID]!, pageMap: pageMap,
-                                             templates: templateBackground,
-                                             movieFile: movieFile))
+            guard let relative = fileByID[pageID], let raw = data(relative), let mapped = pageMap[pageID] else {
+                throw ZoomNotesImportError.zndUnrecoverable("页面文件无法读取")
+            }
+            pages.append(try await buildPage(raw, id: mapped, pageMap: pageMap,
+                                             templates: templateBackground))
             progress?(Double(index + 1) / Double(pageIDs.count) * 0.9)
         }
         report.pages = pages.count
+        for path in movies {
+            guard let file = movieFiles[path], !usedMedia.contains(file) else { continue }
+            let title = "待核对视频 \(report.separateVideos + 1)"
+            videos.sources.append(try OwlVideoSource.local(filename: file, title: title))
+            report.separateVideos += 1
+        }
+        for path in sounds {
+            guard let file = soundFiles[path], !usedMedia.contains(file) else { continue }
+            var entry = await recording(file)
+            entry.title = "待核对录音 \(report.separateSounds + 1)"
+            recordings.append(entry)
+            report.separateSounds += 1
+        }
 
-        // The embedded PDF is a sub-document: its pages come in as sub-pages of
-        // the first page, with their own links, instead of flattening into the
-        // document's page order.
-        if let relative = files(withExtension: "pdfdoc").first, let raw = data(relative),
-           let span = ZNDReader(raw).pdfSpan(), let first = pages.first {
-            let file = try await package.writeAsset(raw.subdata(in: span), ext: "pdf")
-            var subpages = (try? await PDFImport.pages(in: package, file: file, password: nil, progress: nil)) ?? []
-            if subpages.isEmpty { pdfSubdocumentFailed = true }
-            OwlPDFLinkSupplement.supplement(pages: &subpages, pdfURL: package.assetURL(file), file: file)
+        // Read links only after the complete source-to-notebook page map
+        // exists. Reused sheets must remain separate annotated pages.
+        for slot in pdfs.keys.sorted() {
+            guard let source = pdfs[slot] else { continue }
+            let file = source.file, url = package.assetURL(file)
+            if usedSlots.contains(slot) {
+                PDFImport.addLinks(to: &pages, from: url, file: file)
+                OwlPDFLinkSupplement.supplement(pages: &pages, pdfURL: url, file: file)
+                continue
+            }
+            // A standalone PDF without a single page reference keeps the
+            // older subdocument fallback; never append a used PDF twice.
+            guard let first = pages.first,
+                  var subpages = try? await PDFImport.pages(in: package, file: file, password: nil, progress: nil),
+                  !subpages.isEmpty else {
+                pdfSubdocumentFailed = true
+                continue
+            }
+            OwlPDFLinkSupplement.supplement(pages: &subpages, pdfURL: url, file: file)
             for i in subpages.indices {
                 subpages[i].owlParentID = first.id
                 subpages[i].owlSubTitle = "ZoomNotes 子文档 PDF"
             }
-            if !subpages.isEmpty {
-                subpages[0].bookmark = "ZoomNotes 子文档 PDF（\(subpages.count) 页）"
-                report.pdfSubdocumentPages = subpages.count
-                pages.append(contentsOf: subpages)
-            }
+            subpages[0].bookmark = "ZoomNotes 子文档 PDF（\(subpages.count) 页）"
+            report.pdfSubdocumentPages += subpages.count
+            pages.append(contentsOf: subpages)
         }
 
         // The import report, as a last page the reader can delete.
@@ -398,8 +582,7 @@ final class OwlZNDPackageBuilder {
     // MARK: One page
 
     private func buildPage(_ raw: Data, id: UUID, pageMap: [UUID: UUID],
-                           templates: [UUID: PageBackground],
-                           movieFile: String?) async throws -> NotebookPage {
+                           templates: [UUID: PageBackground]) async throws -> NotebookPage {
         let reader = ZNDReader(raw)
         let titleLength = reader.u32(81)
         let title = reader.string(at: 81)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -414,9 +597,19 @@ final class OwlZNDPackageBuilder {
             report.templatePages += 1
             break
         }
-        // Object coordinates are canvas coordinates; a smaller paper field does
-        // not shrink them (verified across the sample's three paper sizes).
-        let size = paper.width >= Self.canvas.width && paper.height >= Self.canvas.height ? paper : Self.canvas
+        var size = (32...32768).contains(paper.width) && (32...32768).contains(paper.height) ? paper : fallbackSize
+        if let ref = reader.backgroundReference() {
+            if let source = pdfs[ref.slot], ref.sheet < source.document.numberOfPages,
+               let sheet = source.document.page(at: ref.sheet + 1) {
+                background = .pdf(file: source.file, index: ref.sheet)
+                size = PageRenderer.displaySize(of: sheet)
+                usedSlots.insert(ref.slot)
+                report.pdfBackgrounds += 1
+            } else { report.pdfFailures += 1 }
+        }
+        guard (1...100_000).contains(size.width), (1...100_000).contains(size.height) else {
+            throw ZoomNotesImportError.zndUnrecoverable("页面尺寸异常")
+        }
         var page = NotebookPage(id: id, background: background, paperColor: .white, size: size)
         if !title.isEmpty { page.bookmark = title }
 
@@ -432,9 +625,32 @@ final class OwlZNDPackageBuilder {
         }
 
         var items: [PageItem] = []
+        var strokes: [PKStroke] = []
         var unknown: [JSONValue] = []
         var unknownBytes = 0
         for node in nodes {
+            if (node.cls == 10 || node.cls == 12), let stroke = reader.ink(node) {
+                strokes.append(stroke)
+                report.inkSamples += stroke.path.count
+                if stroke.path.contains(where: {
+                    let p = $0.location.applying(stroke.transform)
+                    return p.x < 0 || p.x > size.width || p.y < 0 || p.y > size.height
+                }) { report.outsideStrokes += 1 }
+                continue
+            }
+            if node.cls == 26, node.end - node.offset >= 224, let key = reader.uuid(node.offset + 208),
+               let file = placedFiles[key], let x = reader.number64(node.offset + 180),
+               let y = reader.number64(node.offset + 188) {
+                let w = reader.f32(node.offset + 200), h = reader.f32(node.offset + 204)
+                if (0.01...32768).contains(w), (0.01...32768).contains(h) {
+                    var item = PageItem(content: .image(file: file), center: CGPoint(x: x, y: y),
+                                        size: CGSize(width: w, height: h))
+                    item.owlGroupID = groupOf[node.offset]
+                    items.append(item)
+                    report.placedTemplates += 1
+                    continue
+                }
+            }
             switch node.cls {
             case 106, 31, 123, 122, 109, 30:
                 continue // page, content, furniture, group: structure, not items
@@ -452,15 +668,16 @@ final class OwlZNDPackageBuilder {
                 }
             case 15, 18:
                 if let item = try await imageItem(reader, raw: raw, node: node, pageID: id,
-                                                  movieFile: node.cls == 18 ? movieFile : nil) {
+                                                  movieFile: node.cls == 18 ? mediaFile(in: reader, node: node, movie: true) : nil) {
                     var item = item
                     item.owlGroupID = groupOf[node.offset]
                     items.append(item)
-                }
+                } else { report.unmatchedObjects += 1 }
             case 28:
-                if let item = await soundItem(reader, node: node) {
+                if var item = await soundItem(reader, node: node) {
+                    item.owlGroupID = groupOf[node.offset]
                     items.append(item)
-                }
+                } else { report.unmatchedObjects += 1 }
             case 24:
                 report.shapes += 1
                 var spec = OwlShapeSpec()
@@ -472,13 +689,20 @@ final class OwlZNDPackageBuilder {
                 items.append(item)
             default:
                 report.unknownObjects[node.cls, default: 0] += 1
-                if unknownBytes < 2_000_000 {
+                if node.end - node.offset <= 2_000_000 - unknownBytes {
                     let span = node.offset..<min(node.end, raw.count)
                     unknownBytes += span.count
                     unknown.append(.object(["class": .number(Double(node.cls)),
                                             "data": .string(raw.subdata(in: span).base64EncodedString())]))
                 }
             }
+        }
+        if !strokes.isEmpty {
+            let drawing = PKDrawing(strokes: strokes)
+            page.inkHash = try await package.stageZoomNotesInk(drawing.dataRepresentation(), pageID: id,
+                                                              expectedStrokes: strokes.count)
+            report.inkStrokes += strokes.count
+            report.inkPages += 1
         }
         page.items = items
         if !unknown.isEmpty { page.extra["zndUnknown"] = .array(unknown) }
@@ -499,7 +723,7 @@ final class OwlZNDPackageBuilder {
             if text.contains("://") {
                 if text.lowercased().hasPrefix("x-zoomnotes") {
                     let query = URLComponents(string: text)?.queryItems ?? []
-                    if let page = query.first(where: { $0.name == "page" })?.value,
+                    if let page = query.first(where: { ["page", "pageid", "pageuuid"].contains($0.name.lowercased()) })?.value,
                        let targetID = UUID(uuidString: page), let mapped = pageMap[targetID] {
                         return .page(mapped)
                     }
@@ -542,7 +766,7 @@ final class OwlZNDPackageBuilder {
             && UUID(uuidString: entry.text) == nil {
             // The float after the font-name string is its size.
             let candidate = reader.f32(entry.offset + 4 + (entry.text.utf16.count + 1) * 2 + 2)
-            if candidate >= 8, candidate <= 200 { fontSize = candidate }
+            if candidate >= 3, candidate <= 200 { fontSize = candidate }
             break
         }
         var box = TextBox(string: words, fontSize: fontSize)
@@ -554,6 +778,12 @@ final class OwlZNDPackageBuilder {
         var item = PageItem(content: .text(box),
                             center: CGPoint(x: origin.x + width / 2, y: origin.y + height / 2),
                             size: CGSize(width: width, height: height))
+        if fontSize < 8, let x = reader.number64(node.offset + 83), let y = reader.number64(node.offset + 91),
+           let right = reader.number64(node.offset + 99), let bottom = reader.number64(node.offset + 107),
+           (1...4096).contains(right - x), (1...4096).contains(bottom - y) {
+            item.center = CGPoint(x: (x + right) / 2, y: (y + bottom) / 2)
+            item.size = CGSize(width: right - x, height: bottom - y)
+        }
         if let found = target(in: Array(strings.dropFirst()), pageMap: pageMap) {
             if let attached = link(found, label: words) {
                 item.attachedLink = attached
@@ -580,18 +810,21 @@ final class OwlZNDPackageBuilder {
             guard at + 8 <= node.end else { break }
             points.append(CGPoint(x: reader.f32(at), y: reader.f32(at + 4)))
         }
-        guard let first = points.first else { return nil }
+        guard let first = points.first else { report.missingTargets += 1; return nil }
         var rect = CGRect(origin: first, size: .zero)
         for point in points.dropFirst() {
             rect = rect.union(CGRect(origin: point, size: .zero))
         }
-        rect.size.width = max(rect.width, 24)
-        rect.size.height = max(rect.height, 24)
+        rect.size.width = max(rect.width, 1)
+        rect.size.height = max(rect.height, 1)
         let strings = reader.strings(from: node.offset, to: node.end)
         let label = strings.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let found = target(in: strings, pageMap: pageMap),
-              let destination = link(found, label: label) else {
-            if case .unresolved(let address)? = target(in: strings, pageMap: pageMap) {
+        guard let found = target(in: strings, pageMap: pageMap) else {
+            report.missingTargets += 1
+            return nil
+        }
+        guard let destination = link(found, label: label) else {
+            if case .unresolved(let address) = found {
                 let box = TextBox(string: address, fontSize: 20)
                 return PageItem(content: .text(box),
                                 center: CGPoint(x: rect.midX, y: rect.midY),
@@ -607,22 +840,30 @@ final class OwlZNDPackageBuilder {
     }
 
     /// Class 15 image / class 18 video poster: position at +184/+188, size at
-    /// +196/+200, JPEG body inside the node.
+    /// +196/+200, length-prefixed JPEG or PNG body.
     private func imageItem(_ reader: ZNDReader, raw: Data, node: ZNDNode, pageID: UUID,
                            movieFile: String?) async throws -> PageItem? {
-        guard let span = reader.jpegSpans(from: node.offset, to: node.end).max(by: { $0.count < $1.count }) else {
-            return nil
-        }
-        let file = try await package.writeAsset(raw.subdata(in: span), ext: "jpg")
+        let start = node.offset + 208, count = reader.u32(node.offset + 204)
+        let file: String
+        if count >= 8, start + count <= node.end,
+           raw[start..<(start + 4)].elementsEqual([0x89, 0x50, 0x4e, 0x47]) {
+            file = try await package.writeAsset(raw.subdata(in: start..<(start + count)), ext: "png")
+        } else if count >= 4, start + count <= node.end,
+                  raw[start..<(start + 3)].elementsEqual([0xff, 0xd8, 0xff]) {
+            file = try await package.writeAsset(raw.subdata(in: start..<(start + count)), ext: "jpg")
+        } else if let span = reader.jpegSpans(from: node.offset, to: node.end).max(by: { $0.count < $1.count }) {
+            file = try await package.writeAsset(raw.subdata(in: span), ext: "jpg")
+        } else { return nil }
         let origin = CGPoint(x: reader.f32(node.offset + 184), y: reader.f32(node.offset + 188))
         var size = CGSize(width: reader.f32(node.offset + 196), height: reader.f32(node.offset + 200))
-        if size.width < 24 || size.height < 24 || size.width > Self.canvas.width || size.height > Self.canvas.height {
+        if size.width <= 0 || size.height <= 0 || size.width > 32768 || size.height > 32768 {
             size = CGSize(width: 480, height: 360)
         }
         var item = PageItem(content: .image(file: file),
                             center: CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2),
                             size: size)
         if node.cls == 18, let movieFile {
+            usedMedia.insert(movieFile)
             report.videos += 1
             item.localVideoFile = movieFile
             let source = (try? OwlVideoSource.local(filename: movieFile, title: "ZoomNotes 视频"))
@@ -638,16 +879,13 @@ final class OwlZNDPackageBuilder {
                                                      pageID: pageID, label: source.title,
                                                      isVideoPlacement: true))
         } else {
+            if node.cls == 18 { report.unmatchedObjects += 1 }
             report.images += 1
         }
         return item
     }
 
-    /// Class 28: a sound object; its body is the next `.snd` CAF file.
-    private func soundItem(_ reader: ZNDReader, node: ZNDNode) async -> PageItem? {
-        guard !soundFiles.isEmpty else { return nil }
-        let file = soundFiles.removeFirst()
-        report.sounds += 1
+    private func recording(_ file: String) async -> RecordingEntry {
         var duration: TimeInterval = 0
         let asset = AVURLAsset(url: package.assetURL(file))
         if let loaded = try? await asset.load(.duration), loaded.seconds.isFinite, loaded.seconds > 0 {
@@ -655,6 +893,15 @@ final class OwlZNDPackageBuilder {
         }
         var entry = RecordingEntry(id: UUID(), file: file, createdAt: .now, duration: duration)
         entry.title = "ZoomNotes 录音"
+        return entry
+    }
+
+    private func soundItem(_ reader: ZNDReader, node: ZNDNode) async -> PageItem? {
+        guard let file = mediaFile(in: reader, node: node, movie: false) else { return nil }
+        usedMedia.insert(file)
+        report.sounds += 1
+        let entry = await recording(file)
+        let duration = entry.duration
         recordings.append(entry)
         let origin = CGPoint(x: reader.f32(node.offset + 184), y: reader.f32(node.offset + 188))
         let label = duration > 0 ? String(format: "录音 %d:%02d", Int(duration) / 60, Int(duration) % 60) : "录音"

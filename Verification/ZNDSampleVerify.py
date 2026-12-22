@@ -7,6 +7,7 @@ Usage: ZNDSampleVerify.py <sample.zndpz> [--markdown]
 Exit code 0 when every check that the importer relies on holds.
 """
 import collections
+import math
 import json
 import plistlib
 import re
@@ -196,7 +197,7 @@ def main():
             check(f"template {n.split('/')[-1][:8]} PNG preview present", blob_png(d) is not None)
         else:
             tmpl["image_only"] += 1
-            check(f"template {n.split('/')[-1][:8]} JPEG present", len(blob_jpegs(d)) >= 1)
+            check(f"template {n.split('/')[-1][:8]} JPEG or PNG present", len(blob_jpegs(d)) >= 1 or blob_png(d) is not None)
     tmpl["referenced"] = len(referenced)
     tmpl["unreferenced"] = len(template_ids) - len(referenced)
     stats["templates"] = tmpl
@@ -234,13 +235,13 @@ def main():
     coord_bad = 0
     page_sizes = collections.Counter()
     unknown_classes = collections.Counter()
-    known = {14, 15, 18, 23, 24, 28, 30, 31, 106, 109, 122, 123}
+    known = {10, 12, 26, 14, 15, 18, 23, 24, 28, 30, 31, 106, 109, 122, 123}
     for n in page_names:
         d = page_data[n]
         ns = nodes(d)
         for _, c, _, _ in ns:
             obj[c] += 1
-            if c not in known:
+            if c not in known and c not in (96, 98):
                 unknown_classes[c] += 1
         tln = struct.unpack_from("<I", d, 81)[0]
         page_title = d[85:85 + tln].decode("utf-16", errors="replace")
@@ -249,21 +250,38 @@ def main():
         width = struct.unpack_from("<f", d, 85 + tln + 62)[0]
         height = struct.unpack_from("<f", d, 85 + tln + 66)[0]
         page_sizes[(round(width), round(height))] += 1
-        # Object coordinates live in the fixed 2732x2048 canvas whatever the
-        # paper size field says (verified across all three size variants).
-        width, height = 2732.0, 2048.0
+        # Objects can be outside the paper. Check finite, bounded geometry.
         if any(uuid.UUID(t).bytes in d[:600] for t in template_ids):
             pages_with_template += 1
         for a, c, ln, _ in ns:
             end = a + ln + 4
-            if c == 30:
+            if c in (10, 12):
+                offset = 212 if c == 10 else 208
+                b = d[a:end]
+                n = struct.unpack_from("<I", b, offset)[0]
+                if not (1 <= n <= 100000 and len(b) == offset + (14 if c == 10 else 6) + n * 28
+                        and all(struct.unpack_from("<I", b, offset - q)[0] == 73 for q in (12, 28))):
+                    coord_bad += 1
+                    continue
+                x0,y0,x1,y1 = struct.unpack_from("<dddd", b, 83)
+                for k in range(n):
+                    x,y = struct.unpack_from("<ff", b, offset + 12 + k * 28)
+                    if not (x0-.01 <= x <= x1+.01 and y0-.01 <= y <= y1+.01):
+                        coord_bad += 1
+            elif c == 26:
+                valid = (end >= a+224 and str(uuid.UUID(bytes=d[a+208:a+224])).upper() in template_ids
+                         and all(math.isfinite(v) and abs(v)<1000000 for v in struct.unpack_from("<dd", d, a+180))
+                         and all(.01<=v<=32768 for v in struct.unpack_from("<ff", d, a+200)))
+                if not valid: coord_bad += 1
+            elif c == 30:
                 groups += 1
             elif c == 24:
                 shape_items += 1
             elif c == 15:
                 image_items += 1
-                check_jpeg = blob_jpegs(d[a:end])
-                if not check_jpeg:
+                size = struct.unpack_from("<I", d, a+204)[0]
+                data = d[a+208:a+208+size]
+                if a+208+size>end or not (blob_jpegs(data) or blob_png(data)):
                     coord_bad += 1
             elif c == 18:
                 video_items += 1
@@ -283,10 +301,13 @@ def main():
                     polygon_links += 1
                     count = struct.unpack_from("<I", d, a + 184)[0]
                     pts = []
-                    for k in range(min(count, 64)):
+                    if count > 512 or a+192+count*12-4 > end:
+                        coord_bad += 1
+                        continue
+                    for k in range(count):
                         x, y = struct.unpack_from("<ff", d, a + 192 + k * 12)
                         pts.append((x, y))
-                    if not pts or any(not (-100 <= x <= width + 100 and -100 <= y <= height + 100)
+                    if not pts or any(not (abs(x)<1000000 and abs(y)<1000000)
                                       for x, y in pts):
                         coord_bad += 1
                 for kind, value in targets[:1]:
@@ -298,6 +319,7 @@ def main():
     stats["page_size_variants"] = {f"{w}x{h}": c for (w, h), c in sorted(page_sizes.items())}
     stats["pages_with_template"] = pages_with_template
     stats["objects_by_class"] = dict(sorted(obj.items()))
+    stats["opaque_records_unrendered"] = {k:obj[k] for k in (96,98) if obj[k]}
     stats["unknown_object_classes"] = dict(sorted(unknown_classes.items()))
     stats["text_items"] = text_items
     stats["plain_text_items"] = plain_text
@@ -314,8 +336,8 @@ def main():
     stats["coordinate_anomalies"] = coord_bad
     check("all page-link targets resolve inside package", link_targets <= page_ids,
           f"{len(link_targets)} distinct targets")
-    check("no unknown object classes in pages", not unknown_classes, str(dict(unknown_classes)))
-    check("coordinates within page bounds", coord_bad == 0, f"{coord_bad} anomalies")
+    check("no unexpected classes beyond documented opaque records", not unknown_classes, str(dict(unknown_classes)))
+    check("valid ink, image and polygon records including off-page coordinates", coord_bad == 0, f"{coord_bad} anomalies")
 
     failed = [c for c in checks if not c["ok"]]
     if markdown:

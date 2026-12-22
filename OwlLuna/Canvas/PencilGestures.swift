@@ -161,7 +161,7 @@ enum PencilGestures {
 
 /// What a double-tap or a squeeze of the Pencil, or a tap of fingers on the pages, does.
 enum GestureAction: String, CaseIterable, Identifiable {
-    case system, off, eraser, temporaryEraser, undo, redo, selectInk, toggleTools, palette, zoomWindow
+    case system, off, eraser, temporaryEraser, undo, redo, selectInk, toggleTools, palette, zoomWindow, fitPage
     var id: String { rawValue }
 
     /// The Pencil can follow the system's own setting; fingers have none to follow, and can be turned off instead.
@@ -177,6 +177,7 @@ enum GestureAction: String, CaseIterable, Identifiable {
         case .undo: String(localized: "Undo")
         case .redo: String(localized: "Redo")
         case .selectInk: String(localized: "Select Ink")
+        case .fitPage: "整页回正（适合页面）"
         case .toggleTools: String(localized: "Show or Hide Tools")
         case .palette: String(localized: "Tool Palette at the Pencil")
         case .zoomWindow: String(localized: "Zoom Window")
@@ -204,7 +205,7 @@ enum FingerTap: CaseIterable {
 
     var initial: GestureAction {
         switch self {
-        case .doubleTap: .temporaryEraser
+        case .doubleTap: .fitPage
         case .twoFingers: .undo
         case .threeFingers: .redo
         }

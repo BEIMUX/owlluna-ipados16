@@ -39,6 +39,9 @@ struct InkCard: View {
     @ViewBuilder
     private var rows: some View {
         if let menu = session.inkMenu ?? last, let point = menu.pastePoint, menu.picture {
+            if session.owlHasObjectClipboard {
+                Button { session.owlPaste() } label: { Label("粘贴可编辑选区", systemImage: "doc.on.clipboard") }
+            }
             Button { session.canvas?.pastePicture(at: point, placing: .here) } label: { Label("Paste Here", systemImage: "doc.on.clipboard") }
                 .accessibilityIdentifier("editor.picture.paste")
             Button { session.canvas?.pastePicture(at: point, placing: .pageBefore) } label: { Label("Paste as Page Before", systemImage: "arrow.up.doc") }
@@ -55,14 +58,12 @@ struct InkCard: View {
                 InkWidthRow(session: session, look: look)
                 MenuBreak()
             }
-            if !containsObjects {
-                if !session.document.isReadOnly {
-                    Button { session.canvas?.cutInkSelection() } label: { Label("Cut", systemImage: "scissors") }
-                        .accessibilityIdentifier("editor.ink.cut")
-                }
-                Button { session.canvas?.copyInkSelection() } label: { Label("Copy", systemImage: "doc.on.doc") }
-                    .accessibilityIdentifier("editor.ink.copy")
+            if !session.document.isReadOnly {
+                Button { session.owlCutTargets() } label: { Label("Cut", systemImage: "scissors") }
+                    .accessibilityIdentifier("editor.ink.cut")
             }
+            Button { session.owlCopyTargets() } label: { Label("Copy", systemImage: "doc.on.doc") }
+                .accessibilityIdentifier("editor.ink.copy")
             if !session.document.isReadOnly {
                 Button { session.canvas?.duplicateInkSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     .accessibilityIdentifier("editor.ink.duplicate")

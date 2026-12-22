@@ -59,6 +59,10 @@ struct ShelfView: View {
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     @State private var importingPDF = false
+    @State private var importingZoomNotes = false
+    @State private var importingOffice = false
+    @State private var queuedDocuments: [URL] = []
+    @State private var confirmingDocuments = false
     /// The file chooser is for 选页导入: one PDF, then the page picker.
     @State private var pickingPDFPages = false
     @State private var pdfPagePick: PDFPagePickRequest?
@@ -274,6 +278,15 @@ struct ShelfView: View {
         .toolbar { toolbar(visible) }
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
+        .background {
+            // A dedicated presenter avoids the PDF picker's cached UTTypes
+            // and page / destination flags, including after a cancellation.
+            officePresenter
+            Color.clear.fileImporter(isPresented: $importingZoomNotes,
+                                     allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+                importPDFs(result, zoomNotes: true)
+            }
+        }
         .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes,
                       allowsMultipleSelection: !pickingPDFPages && !pickingDestination) { result in
             if pickingDestination {
@@ -408,6 +421,16 @@ struct ShelfView: View {
             if !Task.isCancelled { changes.dismiss() }
         }
         .legacyOnChange(of: isCovered) { _, covered in if covered { changes.dismiss() } }
+        .legacyOnChange(of: requests?.importOffice ?? false) { _, asked in
+            guard asked else { return }
+            requests?.importOffice = false
+            DispatchQueue.main.async { importingOffice = true }
+        }
+        .legacyOnChange(of: requests?.importZoomNotes ?? false) { _, asked in
+            guard asked else { return }
+            requests?.importZoomNotes = false
+            beginZoomNotesImport()
+        }
         .legacyOnChange(of: requests?.importPDF ?? false) { _, asked in
             guard asked else { return }
             requests?.importPDF = false
@@ -1160,8 +1183,12 @@ struct ShelfView: View {
                         Label("选页导入 PDF…", systemImage: "checklist")
                     }
                     .accessibilityIdentifier("library.new.importPDFPages")
-                    Button { importTypes = [.pdf, .html, .zip] + [UTType(filenameExtension: "znd"), UTType(filenameExtension: "zndpz"), UTType(filenameExtension: "svg")].compactMap { $0 }; pickingPDFPages = false; importingPDF = true } label: {
-                        Label("Import ZoomNotes Export…", systemImage: "archivebox")
+                    Button { DispatchQueue.main.async { importingOffice = true } } label: {
+                        Label("导入 Word、PPT、Excel、Markdown…", systemImage: "doc.text")
+                    }
+                    .accessibilityIdentifier("library.new.importOffice")
+                    Button(action: beginZoomNotesImport) {
+                        Label("导入 ZoomNotes 笔记…", systemImage: "archivebox")
                     }
                     .accessibilityIdentifier("library.new.importZoomNotes")
                     if DocumentScan.isAvailable {
@@ -1480,16 +1507,63 @@ struct ShelfView: View {
     /// Each file comes in on its own, after any still coming in, and into the folder on show when it was chosen:
     /// a PDF as a notebook of its pages, an HTML export package or zip as the notebooks it holds.
     /// A copy made for the app, by a share, a drop or the icon, goes once its import has ended.
-    private func importPDFs(_ result: Result<[URL], Error>) {
+    private func beginZoomNotesImport() {
+        // Present after the custom menu closes. .data lets Files offer
+        // proprietary extensions even when ZoomNotes is not installed.
+        DispatchQueue.main.async { importingZoomNotes = true }
+    }
+
+    private var officePresenter: some View {
+        Color.clear.fileImporter(isPresented: $importingOffice, allowedContentTypes: OwlDocumentImport.types,
+                                 allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let files): queueDocuments(files)
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { errorMessage = error.localizedDescription }
+            }
+        }
+        .alert("导入为笔记", isPresented: $confirmingDocuments) {
+            Button("导入") {
+                let files = queuedDocuments
+                queuedDocuments.removeAll()
+                importPDFs(.success(files), confirmedOffice: true)
+            }
+            Button("取消", role: .cancel) {
+                for file in queuedDocuments { IncomingPDFs.discard(file) }
+                queuedDocuments.removeAll()
+            }
+        } message: {
+            Text("共 \(queuedDocuments.count) 个文件。新版 Office、Markdown 和表格会生成静态批注页。旧版 DOC、PPT、XLS 仅附原件和一页笔记。原件副本会随整本笔记同步和共享。")
+        }
+    }
+
+    private func queueDocuments(_ files: [URL]) {
+        guard !files.isEmpty else { return }
+        guard files.allSatisfy(OwlDocumentImport.accepts) else {
+            errorMessage = "请选择 Word、PPT、Excel、Markdown、CSV 或 TSV 文件"
+            return
+        }
+        queuedDocuments += files
+        DispatchQueue.main.async { confirmingDocuments = true }
+    }
+
+    private func importPDFs(_ result: Result<[URL], Error>, zoomNotes: Bool = false, confirmedOffice: Bool = false) {
         do {
-            let urls = try result.get(), folder = folder, store = store
+            var urls = try result.get()
+            let folder = folder, store = store
+            if !confirmedOffice {
+                queueDocuments(urls.filter(OwlDocumentImport.accepts))
+                urls.removeAll(where: OwlDocumentImport.accepts)
+            }
             guard !urls.isEmpty else { return }
             let noun: PDFImportRun.Noun = urls.allSatisfy { $0.pathExtension.lowercased() == "pdf" } ? .pdfs : .files
             let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun(noun: noun)
             pdfImport = run
             run.add(urls) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
-                if url.pathExtension.lowercased() == "pdf" {
+                if OwlDocumentImport.accepts(url) {
+                    try await store.importOfficeDocument(from: url, folder: folder, progress: progress)
+                } else if !zoomNotes && url.pathExtension.lowercased() == "pdf" {
                     try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
                 } else {
                     try await store.importZoomNotes(from: url, folder: folder, password: password, progress: progress)

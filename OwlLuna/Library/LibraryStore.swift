@@ -35,6 +35,9 @@ struct BroughtNotebook {
     var pages: [NotebookPage]
     var recordings: [RecordingEntry] = []
     var videos: OwlVideoLibrary?
+    var sourceFile: String?
+    var sourceName: String?
+    var sourceNotes: String?
 }
 
 /// Library-level changes. Every change is written to the notebook's manifest (through its open document
@@ -191,6 +194,26 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Keep the original in the same transaction as its annotation pages.
+    @discardableResult
+    func importOfficeDocument(from url: URL, folder: FolderRecord?, progress: PDFImport.Progress?) async throws -> UUID {
+        guard OwlDocumentImport.accepts(url) else { throw OwlDocumentError("不支持此文件格式") }
+        try checkSpace(forFileAt: url)
+        return try await importPages(folder: folder) { package in
+            let source = try await package.importAsset(from: url, ext: url.pathExtension.lowercased())
+            let title = url.deletingPathExtension().lastPathComponent
+            let result = try await OwlDocumentImport.convert(package.assetURL(source), title: title, progress: progress)
+            let pdf = try await package.writeAsset(result.pdf, ext: "pdf")
+            var pages = try await PDFImport.pages(in: package, file: pdf, password: nil) { part in
+                progress?(0.8 + part * 0.2)
+            }
+            guard pages.count == result.titles.count else { throw OwlDocumentError("转换页数不符，已取消本次导入") }
+            for i in pages.indices where !result.titles[i].isEmpty { pages[i].bookmark = result.titles[i] }
+            return BroughtNotebook(title: title, pages: pages, sourceFile: source,
+                                    sourceName: url.lastPathComponent, sourceNotes: result.notes)
+        }
+    }
+
     /// A new notebook whose pages are sheets scanned with the camera.
     @discardableResult
     func importScan(_ images: [UIImage], folder: FolderRecord?) async throws -> UUID {
@@ -316,15 +339,27 @@ final class LibraryStore: ObservableObject {
         // A ZoomNotes document package (.zndpz, or a .znd with the same zip
         // container) is one document, not an archive of documents: parse its
         // real structure — page order, templates, text, links, media.
-        if OwlZNDPackage.isPackage(files: files) {
-            let title = url.deletingPathExtension().lastPathComponent
-            let id = try await importPages(folder: folder) { package in
-                let builder = OwlZNDPackageBuilder(package: package, base: directory,
-                                                   files: files, progress: progress)
-                return try await builder.build(fallbackTitle: title)
+        let roots = OwlZNDPackage.roots(files: files)
+        if !roots.isEmpty {
+            var imported: [UUID] = []
+            for root in roots {
+                let path = root.isEmpty ? directory : directory.appending(path: root, directoryHint: .isDirectory)
+                // A child notebook owns its media even when the outer archive also has pages.
+                let children = roots.filter { $0 != root && $0.hasPrefix(root) }
+                let members = files.compactMap { file -> String? in
+                    guard file.hasPrefix(root), !children.contains(where: { file.hasPrefix($0) }) else { return nil }
+                    return String(file.dropFirst(root.count))
+                }
+                let title = (root.isEmpty ? url : path).deletingPathExtension().lastPathComponent
+                let id = try await importPages(folder: folder) { package in
+                    let builder = OwlZNDPackageBuilder(package: package, base: path,
+                                                       files: members, progress: progress)
+                    return try await builder.build(fallbackTitle: title)
+                }
+                imported.append(id)
             }
             progress?(1)
-            return [id]
+            return imported
         }
         let sorted = files.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         func withExtension(_ extensions: Set<String>) -> [String] {
@@ -441,6 +476,11 @@ final class LibraryStore: ObservableObject {
                                             defaults: PageDefaults(template: .blank, paperColor: .white, pageSize: .letter), pages: brought.pages)
             manifest.library.folderID = folderID
             manifest.recordings = brought.recordings
+            if let file = brought.sourceFile {
+                manifest.extra["owlSourceDocument"] = .string(file)
+                manifest.extra["owlSourceName"] = .string(brought.sourceName ?? file)
+                manifest.extra["owlSourceNotes"] = .string(brought.sourceNotes ?? "")
+            }
             if let videos = brought.videos {
                 manifest.extra[NotebookManifest.owlVideoKey] = try JSONValue.parse(JSONEncoder().encode(videos))
             }

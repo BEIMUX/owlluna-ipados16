@@ -57,13 +57,17 @@ enum ZipArchive {
 
     /// Unpacks `zip` into `directory` (made if needed) and returns the files, relative paths in entry order.
     /// Folders, `__MACOSX` and dot-files are left out; a name that would escape the folder is refused.
-    static func extract(_ zip: URL, to directory: URL, progress: (@Sendable (Double) -> Void)? = nil) throws -> [String] {
+    static func extract(_ zip: URL, to directory: URL, office: Bool = false, progress: (@Sendable (Double) -> Void)? = nil) throws -> [String] {
         let handle = try FileHandle(forReadingFrom: zip)
         defer { try? handle.close() }
         let entries = try centralDirectory(handle)
         guard entries.count <= mostEntries else { throw ZoomNotesImportError.zipTooLarge }
         var total: UInt64 = 0
         for entry in entries {
+            if office && (entry.uncompressed > 32_000_000 || entry.compressed > 64_000_000 ||
+                          total + min(entry.uncompressed, 32_000_000) > 128_000_000) {
+                throw ZoomNotesImportError.zipTooLarge
+            }
             guard entry.uncompressed <= mostEntryBytes, entry.compressed <= mostBytes else { throw ZoomNotesImportError.zipTooLarge }
             total += entry.uncompressed
             guard total <= mostBytes else { throw ZoomNotesImportError.zipTooLarge }
@@ -77,6 +81,7 @@ enum ZipArchive {
             guard let relative = safePath(entry.name) else { continue }
             let destination = directory.appending(path: relative)
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if office && entry.uncompressed == 0 { continue }
             let data = try read(entry, from: handle)
             try data.write(to: destination, options: .atomic)
             files.append(relative)

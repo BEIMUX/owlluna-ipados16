@@ -783,7 +783,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 // serves the same layout every time.
                 view.customUserAgent = Self.safariUA
                 youtubeNavigation = view.load(URLRequest(url: Self.youtubeWatchURL(
-                    videoID: videoID, playlistID: playlistID, index: index, start: start)))
+                    videoID: webVideoID ?? videoID, playlistID: playlistID, index: episode ?? index, start: start)))
             } else if let origin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
                       let html = OwlYouTubeEmbed.page(videoID: videoID, playlistID: playlistID,
                                                       index: index, start: start, origin: origin,
@@ -834,7 +834,18 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// the Safari sheet / external app.
     fileprivate func tryWatchYouTube(reason: String? = nil) {
         guard isOpen, isYouTube, youtubeRoute != .watch, webView != nil else { return }
+        let requested = pendingSeek ?? (position > 0 ? position : youtubeRequestedStart)
         youtubeRoute = .watch
+        youtubeNeedsSafari = false
+        youtubeCanTryDirect = false
+        seekGeneration += 1
+        seekReadySince = nil
+        seekRetried = false
+        seekApplied = false
+        seekFailure = nil
+        pendingSeek = requested > 0 ? requested : nil
+        isSeeking = pendingSeek != nil
+        seekRequestedAt = .now
         playIntent = true
         ready = false
         everReady = false
@@ -844,7 +855,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         playAttempts = 0
         lastPlayAttempt = nil
         openDate = .now
-        if pendingSeek == nil, position > 0 { pendingSeek = position; isSeeking = true; seekRequestedAt = .now }
         resetWebCaptions()
         loadWebPage(startAt: pendingSeek ?? position)
         if let reason { setCaptionHint(reason) }
@@ -2242,6 +2252,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 """, yt: "return null") as? [String: Any]
         case .youtube:
             if youtubeRoute == .iframe {
+                let pageToken = youtubePageToken
                 object = await youtubeJS("""
                     if (!p || !s.ready) return {ready: false, error: s.error || 0,
                       tapRequired: !!s.userGestureRequired, time: 0, duration: 0,
@@ -2265,10 +2276,20 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                       videoID: data && data.video_id ? data.video_id : null,
                       tapRequired: !!s.userGestureRequired && state !== 1};
                     """) as? [String: Any]
+                guard isOpen, loadToken == expectedLoad, youtubeRoute == .iframe,
+                      youtubePageToken == pageToken else { return }
+                if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id),
+                   id != webVideoID { webVideoID = id }
+                if let index = (object?["index"] as? NSNumber)?.intValue, (0..<10_000).contains(index),
+                   index + 1 != episode { episode = index + 1 }
                 if let code = (object?["error"] as? NSNumber)?.intValue, code != 0 {
                     if code == 101 || code == 150 {
                         embedRestricted = true
                         tryWatchYouTube(reason: "作者禁止内嵌播放（\(code)），卡片与笔记已保留；已切到 YouTube 原网页试播，也可点顶区「在 YouTube 打开」去原站，或手工记录时间。")
+                        return
+                    }
+                    if code == 153 || code == 5 || code == -1 {
+                        tryWatchYouTube(reason: "内嵌播放失败（\(code)），已转到原网页并保留时间点")
                         return
                     }
                     publishIfDifferent(\.youtubeCanTryDirect, OwlYouTubeEmbed.allowsIdentityRetry(code))
@@ -2276,13 +2297,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     publishIfDifferent(\.isSeeking, false)
                     playIntent = false
                     publishIfDifferent(\.playing, false)
-                    if code == 153 {
-                        tryDirectYouTube()
-                        if !youtubeDirect { publishIfDifferent(\.error, OwlYouTubeEmbed.errorText(code)) }
-                    } else {
-                        pendingSeek = nil
-                        publishIfDifferent(\.error, OwlYouTubeEmbed.errorText(code))
-                    }
+                    publishIfDifferent(\.error, OwlYouTubeEmbed.errorText(code))
                     return
                 }
                 if (object?["playing"] as? Bool) == true { youtubeEverPlayed = true }
@@ -2292,6 +2307,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 // fixes it. Degrade once to the watch page: same
                 // persistent cookie jar, top-level sign-in, and the
                 // time-point / caption bridges keep working there.
+                if object?["tapRequired"] as? Bool == true {
+                    // The player is waiting for a real gesture. Do not reload it
+                    // or fight it with periodic scripted play requests.
+                    playIntent = false
+                    publishIfDifferent(\.needsTapToPlay, true)
+                }
                 if OwlYouTubeEmbed.shouldDegradeToWatch(
                     elapsed: Date().timeIntervalSince(youtubeRouteSince),
                     ready: (object?["ready"] as? Bool) == true,
@@ -2305,14 +2326,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     tryWatchYouTube(reason: "内嵌播放器一直没开始播放（可能是登录墙），已切到 YouTube 原网页试播；可点画面内「登录」登录一次，或用 Safari 打开。")
                     return
                 }
-                if (object?["tapRequired"] as? Bool) == true, !playIntent || playAttempts >= 6 {
-                    publishIfDifferent(\.needsTapToPlay, true)
-                }
                 if let total = (object?["total"] as? NSNumber)?.intValue, total > 0, total != playlistTotal { playlistTotal = total }
-                if let index = (object?["index"] as? NSNumber)?.intValue, index >= 0, index + 1 != episode { episode = index + 1 }
-                if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id), id != webVideoID {
-                    webVideoID = id
-                }
                 break
             }
             // Consent / sign-in interstitial: navigation policy lets it
@@ -2338,7 +2352,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.needsTapToPlay, false)
                 // Keep playIntent: after an in-page login the page
                 // returns here and should start on its own.
-                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可先点画面内的「登录」在浮窗里登录一次，登录后原网页可播且能记时间点；登不了再用「Safari 打开」（不能记录时间点），或换网络后点「返回内嵌播放器」重试。")
+                publishIfDifferent(\.error, "YouTube 要求验证。可点「原站播放」完成验证，返回笔记后可重试。")
                 return
             }
             object = await run(bili: "return null", yt: """
@@ -2362,33 +2376,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.needsTapToPlay, false)
                 // Keep playIntent: after an in-page login the page
                 // returns here and should start on its own.
-                publishIfDifferent(\.error, "YouTube 原网页要求登录确认（不是机器人）。可先点画面内的「登录」在浮窗里登录一次，登录后原网页可播且能记时间点；登不了再用「Safari 打开」（不能记录时间点），或换网络后点「返回内嵌播放器」重试。")
+                publishIfDifferent(\.error, "YouTube 要求验证。可点「原站播放」完成验证，返回笔记后可重试。")
                 return
             }
-            if let code = (object?["error"] as? NSNumber)?.intValue, code != 0 {
-                if code == 101 || code == 150 {
-                    embedRestricted = true
-                    tryWatchYouTube(reason: "作者禁止内嵌播放（\(code)），卡片与笔记已保留；已切到 YouTube 原网页试播，也可点顶区「在 YouTube 打开」去原站，或手工记录时间。")
-                    return
-                }
-                let retry = OwlYouTubeEmbed.allowsIdentityRetry(code)
-                publishIfDifferent(\.youtubeCanTryDirect, retry)
-                publishIfDifferent(\.ready, false)
-                publishIfDifferent(\.isSeeking, false)
-                playIntent = false
-                publishIfDifferent(\.playing, false)
-                // For 153 only, try YouTube's documented alternative with
-                // the signed app's actual Referer, retaining any requested
-                // start offset. Never retry an owner's embedding block.
-                if code == 153 {
-                    tryDirectYouTube()
-                    if !youtubeDirect { publishIfDifferent(\.error, OwlYouTubeEmbed.errorText(code)) }
-                } else {
-                    pendingSeek = nil
-                    publishIfDifferent(\.error, OwlYouTubeEmbed.errorText(code))
-                }
-                return
-            }
+            guard isOpen, loadToken == expectedLoad, youtubeRoute == .watch else { return }
             if (object?["tapRequired"] as? Bool) == true, !playIntent || playAttempts >= 6 {
                 publishIfDifferent(\.needsTapToPlay, true)
             }
@@ -2422,7 +2413,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 || error?.hasPrefix("B 站页面已切换") == true || (isYouTube && firstReady) {
                 publishIfDifferent(\.error, nil)
             }
-            if isYouTube { publishIfDifferent(\.youtubeCanTryDirect, false) }
+            if isYouTube {
+                publishIfDifferent(\.youtubeCanTryDirect, false)
+                publishIfDifferent(\.youtubeNeedsSafari, false)
+                if object["playing"] as? Bool == true { publishIfDifferent(\.error, nil) }
+            }
             if isYouTube, !seekApplied, let targetTime = pendingSeek,
                let actual = object["time"] as? Double, abs(actual - targetTime) <= 0.5 {
                 position = actual
@@ -3717,6 +3712,12 @@ struct OwlVideoFloatingPlayer: View {
                     Text(statusText)
                         .font(.caption2).lineLimit(2)
                     Spacer(minLength: 2)
+                    if let url = playback.youTubeLink,
+                       playback.youtubeNeedsSafari || playback.error != nil || playback.embedRestricted || playback.youtubeDirect {
+                        Button("原站播放") { playback.openOfficialPage(url) }
+                            .font(.caption.weight(.semibold))
+                            .accessibilityIdentifier("editor.youtube.openAtTime")
+                    }
                     if playback.seekFailure != nil {
                         Button("重试定位") { playback.retrySeek() }
                             .font(.caption2.weight(.semibold))

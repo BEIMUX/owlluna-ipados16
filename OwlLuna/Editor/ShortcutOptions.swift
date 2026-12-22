@@ -4,6 +4,8 @@ import SwiftUI
 enum OwlToolbarDrag {
     enum Kind: String {
         case collections = "app.owlluna.local-collection-order"
+        case favorites = "app.owlluna.local-favorites-order"
+        case fixed = "app.owlluna.local-fixed-order"
         case shortcuts = "app.owlluna.local-shortcut-order"
     }
 
@@ -27,6 +29,7 @@ enum OwlToolbarDrag {
 struct ShortcutOptions: View {
     @ObservedObject var toolbox: Toolbox
     var close: (() -> Void)? = nil
+    @State private var draggingFixed: OwlCatalogueCommandID?
     @State private var dragging: ToolExtra?
     @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage(OwlTrayStyle.storageKey) private var trayStyleRaw = OwlTrayStyle.single.rawValue
@@ -183,7 +186,7 @@ struct ShortcutOptions: View {
 
     private var fixedSection: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
-            Text("固定件（可调序、可移除）").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            Text("固定工具 · 长按拖动排序").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
             ForEach(Array(OwlFixedSlots.order.enumerated()), id: \.element.id) { index, command in
                 HStack(spacing: Space.x2) {
                     Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
@@ -194,14 +197,6 @@ struct ShortcutOptions: View {
                         Text("已移除").font(.caption).foregroundStyle(Color.textSecondary)
                     }
                     Spacer()
-                    Button { OwlFixedSlots.move(command, by: -1) } label: {
-                        Label("前移", systemImage: "chevron.left")
-                    }
-                    .disabled(index == 0)
-                    Button { OwlFixedSlots.move(command, by: 1) } label: {
-                        Label("后移", systemImage: "chevron.right")
-                    }
-                    .disabled(index == OwlFixedSlots.order.count - 1)
                     if command != .pen {
                         Button(OwlFixedSlots.hidden.contains(command) ? "放回" : "移除") {
                             OwlFixedSlots.setHidden(command, !OwlFixedSlots.hidden.contains(command))
@@ -210,10 +205,29 @@ struct ShortcutOptions: View {
                     }
                 }
                 .font(.subheadline)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .onDrag {
+                    draggingFixed = command
+                    return OwlToolbarDrag.provider(type: .fixed)
+                }
+                .onDrop(of: [OwlToolbarDrag.Kind.fixed.rawValue], isTargeted: nil) { _ in
+                    defer { draggingFixed = nil }
+                    var order = OwlFixedSlots.order
+                    guard let source = draggingFixed, let from = order.firstIndex(of: source),
+                          let to = order.firstIndex(of: command), from != to else { return false }
+                    order.remove(at: from)
+                    order.insert(source, at: to)
+                    OwlFixedSlots.order = order
+                    return true
+                }
+                .accessibilityActions {
+                    if index > 0 { Button("上移") { OwlFixedSlots.move(command, by: -1) } }
+                    if index + 1 < OwlFixedSlots.order.count { Button("下移") { OwlFixedSlots.move(command, by: 1) } }
+                }
                 .accessibilityIdentifier("editor.tools.fixed.\(command.rawValue)")
             }
-            Text("套索移到第 2 格、移除橡皮快捷格都在这里；移除后仍可在下面目录里调用。")
+            Text("下方点 ＋ 添加到笔栏，点 ✓ 移除。长按格子拖动排序，点「完成」保存。")
                 .font(.caption).foregroundStyle(Color.textSecondary)
         }
     }
@@ -227,12 +241,10 @@ struct ShortcutOptions: View {
                 .accessibilityAddTraits(.isHeader)
             OwlFlowLayout(spacing: Space.x2, rowSpacing: Space.x1) {
                 ForEach(commands) { command in
-                    if let extra = command.toolExtra, extra != .layers {
+                    if let extra = command.toolExtra {
                         tile(extra)
-                    } else if command == .pen || command == .eraser || command == .lasso {
-                        fixedTile(command)
                     } else {
-                        catalogueOnlyTile(command)
+                        fixedTile(command)
                     }
                 }
             }
@@ -259,22 +271,6 @@ struct ShortcutOptions: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(hidden ? "\(command.title)，已移除，点按放回笔栏" : "\(command.title)，在笔栏上"))
-        .accessibilityIdentifier("editor.tools.catalogue.\(command.rawValue)")
-    }
-
-    /// Commands that live in the bars and menus rather than a tray slot:
-    /// listed so the catalogue is complete, with where they are reached.
-    private func catalogueOnlyTile(_ command: OwlCatalogueCommandID) -> some View {
-        HStack(spacing: Space.x2) {
-            Image(systemName: command.symbol).font(.footnote.weight(.semibold))
-            Text(command.title).font(.footnote.weight(.semibold))
-        }
-        .foregroundStyle(Color.textSecondary)
-        .padding(.horizontal, Space.x3).padding(.vertical, Space.x1)
-        .frame(minHeight: 36)
-        .background(Color.well, in: RoundedRectangle.plate)
-        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-        .accessibilityLabel(Text("\(command.title)，在功能行或菜单里"))
         .accessibilityIdentifier("editor.tools.catalogue.\(command.rawValue)")
     }
 

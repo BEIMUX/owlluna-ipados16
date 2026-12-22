@@ -143,40 +143,29 @@ struct ToolTray: View {
         .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.isQuickZooming)
     }
 
-    /// The pens scroll when the column is too short for them all.
+    // Inline trays share the docked order and expose every configured shortcut.
     private var column: some View {
-        let pens = toolbox.shelf.usable
-        let rows = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
-        return VStack(spacing: 0) {
-            penRow(pens, axis: .vertical)
-                .frame(maxHeight: rows * Self.slot)
-                .mask { edgeFade(true, axis: .vertical) }
-            Rectangle().fill(Color.hairline).frame(width: 24, height: 1).padding(.vertical, Space.x1)
-            if !OwlFixedSlots.hidden.contains(.eraser) { eraserButton }
-            if !OwlFixedSlots.hidden.contains(.lasso) { lassoButton }
-            if toolbox.extras.contains(.penCollections) { collectionButton }
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                fixedPieces(pens: toolbox.shelf.usable, axis: .vertical)
+                ForEach(shownTrayExtras) { extraButton($0) }
+                customiseButton
+            }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Tools"))
+        .frame(width: Self.button)
         .accessibilityIdentifier("editor.tools.tray")
     }
 
-    /// The pens scroll when the band leaves too little room for them all.
     private var row: some View {
-        let pens = toolbox.shelf.usable
-        let slots = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
-        return HStack(spacing: 0) {
-            penRow(pens)
-                .frame(maxWidth: slots * Self.slot)
-                .frame(height: Self.button)
-                .mask { edgeFade(true) }
-            rule
-            if !OwlFixedSlots.hidden.contains(.eraser) { eraserButton }
-            if !OwlFixedSlots.hidden.contains(.lasso) { lassoButton }
-            if toolbox.extras.contains(.penCollections) { collectionButton }
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                fixedPieces(pens: toolbox.shelf.usable)
+                rule
+                ForEach(shownTrayExtras) { extraButton($0) }
+                customiseButton
+            }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Tools"))
+        .frame(height: Self.button)
         .accessibilityIdentifier("editor.tools.tray")
     }
 
@@ -624,6 +613,7 @@ struct ToolTray: View {
         switch extra {
         case .picture, .sticker, .link, .video, .layers, .table, .subpage, .symbols, .penColor, .penCollections:
             true
+        case .undo, .redo, .deleteSelection, .pages, .find, .focusMode, .exportNotebook, .documentProperties, .layerShortcut: false
         case .text, .tape, .ruler, .zoomWindow, .typing, .shapes:
             false
         }

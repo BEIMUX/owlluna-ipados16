@@ -33,6 +33,10 @@ options.events.onError({data:153});
 assert.equal(context.window.owlYT.error, 153);
 options.events.onError({data:101});
 assert.equal(context.window.owlYT.error, 101);
+options.events.onError({data:150});
+assert.equal(context.window.owlYT.error, 150);
+options.events.onStateChange({data:1});
+assert.equal(context.window.owlYT.error, 0, 'a recovered player must clear the previous error');
 // Caption picker: ASR-only English video must select the ASR track
 // under its real code, not a guessed zh-Hans.
 let chosen = null;

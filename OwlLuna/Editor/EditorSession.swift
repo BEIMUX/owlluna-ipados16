@@ -42,6 +42,10 @@ protocol EditorCanvasControlling: AnyObject {
     func clearInkSelection()
     func keepHeldLoop()
     func duplicateInkSelection()
+    func duplicateLassoInPlace()
+    func nudgeLasso(dx: CGFloat, dy: CGFloat)
+    func rotateLasso(radians: CGFloat)
+    func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>)
     /// Gives the caught ink a colour, as one undo step. Each stroke stays as faint as it was.
     func tintInkSelection(_ tint: UInt32)
     /// Shows the caught ink with its lines changed from how they were when the change began. Nothing is saved until it is settled.
@@ -174,6 +178,9 @@ final class EditorSession: ObservableObject {
     /// How many strokes the lasso has caught, with the tray's lasso in hand or while selecting ink.
     @Published var inkSelectionCount = 0
     @Published var lassoObjectCount = 0
+    // The same count can refer to completely different objects on the next loop.
+    @Published var owlLassoObjects: [UUID: Set<UUID>] = [:]
+    var owlHasLasso: Bool { !owlLassoObjects.isEmpty || inkSelectionCount > 0 }
     /// Objects picked together by the Edit Menu (select all / type filter / a group), on one page.
     /// The canvas still shows its single selection; these are the Edit Menu's working set.
     @Published var owlMultiPageID: UUID?
@@ -612,8 +619,11 @@ final class EditorSession: ObservableObject {
     /// into a locked layer is refused by the callers that offer the choice.
     @discardableResult
     func setSelectedLayer(_ layerID: UUID) -> Int {
+        guard !document.isReadOnly else { return 0 }
+        let objects = owlTargets()
+        guard owlLassoObjects.isEmpty || objects != nil else { return 0 }
         var moved = canvas?.moveInkSelectionToLayer(layerID) ?? 0
-        if let (pageID, targets) = owlTargets() {
+        if let (pageID, targets) = objects {
             let ids = Set(targets.filter { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }.map(\.id))
             if !ids.isEmpty {
                 document.updateItems(onPage: pageID, actionName: String(localized: "移到图层")) { items in
@@ -827,7 +837,7 @@ final class EditorSession: ObservableObject {
     }
 
     var selectedItem: PageItem? {
-        guard let selection else { return nil }
+        guard let selection = owlSingleTarget else { return nil }
         if let draft = draftItem(selection.itemID) { return draft }
         guard let page = document.pages.first(where: { $0.id == selection.pageID }) else { return nil }
         return page.items.first { $0.id == selection.itemID }

@@ -951,7 +951,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func fit(_ fit: PageFit) {
         catchUpWithWidth()
         guard !pages.isEmpty, fitScale > 0 else { return }
-        let index = pendingPage.flatMap { layout.frames.indices.contains($0) ? $0 : nil } ?? currentPage, frame = layout.frames[index], area = readableArea
+        let index = pendingPage.flatMap { layout.frames.indices.contains($0) ? $0 : nil } ?? currentPage
+        guard pages.indices.contains(index), layout.frames.indices.contains(index) else { return }
+        let frame = layout.frames[index], area = readableArea
         if layout.solo == index {
             // A whiteboard has no width to fit: it goes to its actual size about the same middle, or shows all that is on it.
             let shown = boardFrame(index), middle = fit == .page ? CGPoint(x: shown.midX, y: shown.midY) : boardMiddle()
@@ -1270,7 +1272,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if let canvas { self?.canvasViewDidBeginUsingTool(canvas) }
         }
         canvas.pressureEraserFinished = { [weak self, weak canvas] course in
-            guard let self, let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
+            guard let self else { return false }
+            defer { self.toolbox.finishEraserRub() }
+            guard let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
                   let erased = PressureEraser.erasing(course, from: before, highlightsOnly: toolbox.eraser.highlighterOnly),
                   let page = document.pages.first(where: { $0.id == id }) else { return false }
@@ -1278,7 +1282,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let kept = OwlLayers.reconciled(before: before, incoming: erased, page: page, notebook: document.id,
                                             onlyCurrentLayer: toolbox.eraser.onlyCurrentLayer).ink
             let done = document.updateInk([id: kept], actionName: String(localized: "橡皮擦"))
-            if done { toolbox.finishTemporaryEraser() }
             return done
         }
         return canvas
@@ -1471,8 +1474,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let level = LineSmoothness.current
         guard let drawn, canvas.tool is PKInkingTool, !document.isReadOnly else { return }
         let pen = toolbox.pen
-        var finished: PKStroke? = pen?.isFine == true ? pen?.fineLanded(drawn) : nil
-        if smooth, level != .standard, !canvas.rulerIsOut {
+        let live = canvas.fineUnboundPreviews.first?.samples ?? canvas.fineActive?.samples ?? []
+        var finished: PKStroke? = pen?.isFine == true ? pen?.fineLanded(drawn, live: live) : nil
+        if smooth, level != .standard, !canvas.rulerIsOut, pen?.isFine != true,
+           UserDefaults.standard.bool(forKey: "owlAllowLiftSmoothing") {
             finished = LineSmoothing.reshaped(finished ?? drawn, level, zoom: canvas.zoomScale) ?? finished
         }
         // C08 尺规吸附： protractor ray / compass circle, when the guide is
@@ -1843,8 +1848,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The Pencil lifted. A temporary eraser (double-tap) has done its one rub, so the pen that was in hand
     /// before it comes back; an eraser picked in the tray stays.
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        guard toolbox.isTemporaryEraser, canvasView.tool is PKEraserTool else { return }
-        toolbox.finishTemporaryEraser()
+        guard canvasView.tool is PKEraserTool else { return }
+        toolbox.finishEraserRub()
     }
 
     func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) {
@@ -2001,6 +2006,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func select(_ selection: ItemSelection?) {
         if selection != nil, hasLassoSelection { clearInkSelection() }
+        if !session.owlMultiIDs.isEmpty,
+           selection?.pageID != session.owlMultiPageID || selection.map({ !session.owlMultiIDs.contains($0.itemID) }) != false {
+            session.owlClearMulti()
+        }
         if textView != nil, selection != typing { endTextEditing() }
         if cropView != nil, selection != session.selection { endCrop(keeping: true) }
         if session.selection != selection { session.selection = selection }
@@ -2189,7 +2198,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             // double-tap action is off (or fingers draw), so the configured
             // gesture is never stolen (D06 双击整页框）.
             return textView == nil && (item(at: gestureRecognizer.location(in: scrollView)) != nil
-                || FingerTap.doubleTap.action() == .off || fingersDraw)
+                || FingerTap.doubleTap.action() == .off || (fingersDraw && !document.isReadOnly))
         }
         if gestureRecognizer === twoFingerDoubleTap {
             return OwlTextInsertRequest.twoFingerEnabled && textView == nil
@@ -2785,23 +2794,24 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)) { return !isModalShowing && (canPasteInk || canDraw && UIPasteboard.general.hasImages) }
-        if action == #selector(copy(_:)) { return (textSelection != nil || (objectSelection.isEmpty && !inkSelection.isEmpty)) && !isModalShowing }
-        if action == #selector(cut(_:)) { return objectSelection.isEmpty && !inkSelection.isEmpty && !document.isReadOnly && !isModalShowing }
+        if action == #selector(paste(_:)) { return !isModalShowing && (canPasteInk || canDraw && (session.owlHasObjectClipboard || UIPasteboard.general.hasImages)) }
+        if action == #selector(copy(_:)) { return (textSelection != nil || hasLassoSelection) && !isModalShowing }
+        if action == #selector(cut(_:)) { return hasLassoSelection && !document.isReadOnly && !isModalShowing }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func copy(_ sender: Any?) {
-        if objectSelection.isEmpty, !inkSelection.isEmpty { return copyInkSelection() }
+        if hasLassoSelection { return session.owlCopyTargets() }
         guard let text = textSelection?.selection.text else { return }
         UIPasteboard.general.string = text
         LegacyAccessibility.Announcement(String(localized: "Copied")).post()
     }
 
-    override func cut(_ sender: Any?) { cutInkSelection() }
+    override func cut(_ sender: Any?) { session.owlCutTargets() }
 
     /// Copied ink comes with a picture of itself for other apps; here it is pasted as ink.
     override func paste(_ sender: Any?) {
+        if session.owlHasObjectClipboard { session.owlPaste(); return }
         if pasteInk() { return }
         guard canDraw, let images = UIPasteboard.general.images, !images.isEmpty else { return }
         place(images, onPage: nil, at: nil)
@@ -3595,6 +3605,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         inkLasso?.showSelection(lassoBox())
         showHeldShape()
         let items = objectSelection.values.reduce(0) { $0 + $1.count }
+        if hasLassoSelection {
+            if !session.owlMultiIDs.isEmpty { session.owlClearMulti() }
+            if session.selection != nil { select(nil) }
+        }
+        if session.owlLassoObjects != objectSelection { session.owlLassoObjects = objectSelection }
         if session.lassoObjectCount != items { session.lassoObjectCount = items }
         let count = inkSelection.values.reduce(0) { $0 + $1.count }
         if session.inkSelectionCount != count { session.inkSelectionCount = count }
@@ -4254,7 +4269,65 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if done { setInkSelection(changed.selection, turn: turn, sameLook: moved) } else { restoreLiftedInk() }
     }
 
+    func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>) {
+        guard !strokes.isEmpty else { return }
+        if inkLasso == nil { toolbox.take(.lasso) }
+        setInkSelection([pageID: Array(strokes)], objects: [pageID: ids])
+    }
+
+    func duplicateLassoInPlace() {
+        guard !document.isReadOnly, !holdsInk else { return }
+        settleInkTrial()
+        moveInkSelection(by: .zero, copying: true)
+    }
+
+    func nudgeLasso(dx: CGFloat, dy: CGFloat) {
+        guard !document.isReadOnly, !holdsInk else { return }
+        settleInkTrial()
+        moveInkSelection(by: CGSize(width: dx, height: dy), copying: false)
+    }
+
+    func rotateLasso(radians: CGFloat) {
+        guard !document.isReadOnly, !holdsInk, radians.isFinite else { return }
+        settleInkTrial()
+        guard let box = lassoBox() else { return }
+        let pivot = box.center
+        let rotation = CGAffineTransform(translationX: pivot.x, y: pivot.y)
+            .rotated(by: radians).translatedBy(x: -pivot.x, y: -pivot.y)
+        if objectSelection.isEmpty {
+            changeInkSelection(by: rotation, actionName: "旋转笔迹")
+            return
+        }
+        let ids = Set(inkSelection.keys).union(objectSelection.keys)
+        guard ids.count == 1, let pageID = ids.first, let frame = stackFrames[pageID],
+              let room = workspaceFrames[pageID], let pageIndex = index(of: pageID),
+              let selected = objectSelection[pageID], let picked = boundLassoObjects[pageID],
+              selected == Set(picked.map(\.id)), picked.allSatisfy({ !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }) else {
+            session.owlNotice("请在同一页选择未锁定的内容旋转")
+            return
+        }
+        var items = pages[pageIndex].items
+        for i in items.indices where selected.contains(items[i].id) {
+            let old = items[i].center
+            let next = CGPoint(x: old.x + frame.minX, y: old.y + frame.minY).applying(rotation)
+            guard room.contains(next) else { session.owlNotice("旋转会超出可编辑范围"); return }
+            items[i].center = CGPoint(x: next.x - frame.minX, y: next.y - frame.minY)
+            items[i].rotation += radians
+        }
+        let moved = InkLasso.changed(inkSelection, by: rotation, drawings: liveInk,
+                                     frames: [pageID: frame], workspaces: [pageID: room])
+        guard inkSelection.isEmpty || moved.drawings[pageID] != nil else {
+            session.owlNotice("笔迹超出范围，未旋转")
+            return
+        }
+        isMovingInk = true
+        let done = document.updateLasso(ink: moved.drawings, items: [pageID: items], actionName: "旋转选区")
+        isMovingInk = false
+        if done { setInkSelection(moved.selection, objects: [pageID: selected]) }
+    }
+
     func duplicateInkSelection() {
+        guard !document.isReadOnly, !holdsInk else { return }
         settleInkTrial()
         moveInkSelection(by: CGSize(width: 18, height: 18), copying: true)
     }
@@ -5743,13 +5816,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         if #unavailable(iOS 17.5) {
-            perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, at: nil)
+            perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: nil)
         }
     }
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
+        perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: tap.hoverPose?.location)
     }
 
     @available(iOS 17.5, *)
@@ -5767,20 +5840,22 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Two and three fingers tap anywhere, but not while the Pencil writes. One finger's double-tap is only on bare
     /// paper, and only where fingers don't draw, since there it would draw two dots first.
     private func allowsFingerTap(_ tap: FingerTap, _ gesture: UIGestureRecognizer) -> Bool {
-        guard tap.action() != .off, !strokeHold.pencilIsNear() else { return false }
+        guard tap.action() != .off else { return false }
+        if tap.action() != .fitPage && strokeHold.pencilIsNear() { return false }
         guard tap == .doubleTap else { return true }
-        return !fingersDraw && !isLocked && cropView == nil && !isOnSelection(gesture) && item(at: gesture.location(in: scrollView)) == nil
+        return (!fingersDraw || document.isReadOnly) && (!isLocked || tap.action() == .fitPage) && cropView == nil && !isOnSelection(gesture) && item(at: gesture.location(in: scrollView)) == nil
     }
 
     @objc private func fingersTapped(_ gesture: UITapGestureRecognizer) {
         guard let tap = fingerTaps.first(where: { $0.recognizer === gesture })?.tap else { return }
-        perform(tap.action(), preferred: .ignore, at: gesture.location(in: view))
+        perform(tap.action(), preferred: .ignore, doubleTap: tap == .doubleTap, at: gesture.location(in: view))
     }
 
     /// A double-tap or a squeeze of the Pencil, or a tap of fingers: the action chosen in Settings, or what the
     /// system's own setting asks for. `point` is where the Pencil's tip or the fingers were over the pages, if known.
-    private func perform(_ action: GestureAction, preferred: UIPencilPreferredAction, at point: CGPoint?) {
-        guard view.window != nil, session.isActivePane(), !isModalShowing, textView == nil, !document.isReadOnly else { return }
+    private func perform(_ action: GestureAction, preferred: UIPencilPreferredAction, doubleTap: Bool = false, at point: CGPoint?) {
+        guard view.window != nil, session.isActivePane(), !isModalShowing, textView == nil,
+              !document.isReadOnly || action == .fitPage else { return }
         let mode = session.mode, writing = mode == .writing || mode == .focus
         switch action {
         case .off:
@@ -5788,14 +5863,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         case .system:
             guard writing else { return }
             switch preferred {
-            case .switchEraser: toolbox.switchEraser()
+            case .switchEraser:
+                if doubleTap { toolbox.gestureEraser() } else { toolbox.switchEraser() }
             case .switchPrevious: toolbox.switchPrevious()
             // The system's palettes were the tool picker's; the ink dish stands in for them.
             case .showColorPalette, .showInkAttributes, .showContextualPalette: toggleDish(at: point)
             default: break
             }
         case .eraser:
-            if writing { toolbox.switchEraser() }
+            guard writing else { return }
+            if doubleTap { toolbox.gestureEraser() } else { toolbox.switchEraser() }
         case .temporaryEraser:
             // One rub, then the pen that was in hand comes back on lifting; a second double-tap returns at once.
             if writing {
@@ -5813,6 +5890,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             session.enter(writing ? .selecting : .writing)
             LegacyAccessibility.Announcement(writing ? String(localized: "Selecting ink. Draw round ink on any page, then drag it.")
                                                            : String(localized: "Back to writing")).post()
+        case .fitPage:
+            guard cropView == nil, !holdsInk, !scrollView.isZooming else { return }
+            fit(.page)
+            LegacyAccessibility.Announcement("已显示整页").post()
         case .toggleTools:
             if writing { session.toggleTools() }
         case .palette:

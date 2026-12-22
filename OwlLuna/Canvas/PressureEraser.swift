@@ -297,12 +297,6 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
         onSweep?(sweep)
         onFinished?(sweep)
         state = .ended
-        // 抬笔回到上支笔 (C06): one rub, then the pen that was in hand
-        // before the eraser comes back. Only when asked for; picking the
-        // eraser again is one tap in the tray.
-        if Toolbox.shared.eraser.returnToPen {
-            DispatchQueue.main.async { Toolbox.shared.takePen() }
-        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }

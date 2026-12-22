@@ -211,7 +211,7 @@ final class OwlWorkspaces: ObservableObject {
     private static let gestureActions: [(key: String, fallback: GestureAction)] = [
         (SettingsKey.pencilDoubleTap, .temporaryEraser),
         (SettingsKey.pencilSqueeze, .system),
-        (SettingsKey.fingerDoubleTap, .temporaryEraser),
+        (SettingsKey.fingerDoubleTap, .fitPage),
         (SettingsKey.twoFingerTap, .undo),
         (SettingsKey.threeFingerTap, .redo),
     ]

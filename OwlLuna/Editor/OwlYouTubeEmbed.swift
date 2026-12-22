@@ -157,6 +157,7 @@ enum OwlYouTubeEmbed {
               onAutoplayBlocked:function(){state.userGestureRequired = true;},
               onStateChange:function(e){
                 if(e.data === 1) {
+                  state.error = 0;
                   state.userGestureRequired = false;
                   state.pickCaptions();
                 }

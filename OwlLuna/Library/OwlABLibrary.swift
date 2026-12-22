@@ -442,6 +442,7 @@ struct OwlDocumentPropertiesView: View {
     var body: some View {
         NavigationStack {
             Form {
+                OwlDocumentSourceSection(document: document)
                 Section("文档") {
                     LabeledContent("名称", value: document.title)
                     LabeledContent("页数", value: "\(document.pages.count)")

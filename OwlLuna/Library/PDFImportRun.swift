@@ -17,6 +17,8 @@ final class PDFImportRun: ObservableObject {
 
         var reason: String {
             if error is AddPagesError || error as? PackageError == .readOnly { return String(localized: "The notebook can't take it") }
+            if let failure = error as? OwlDocumentError { return failure.message }
+            if let failure = error as? ZoomNotesImportError { return failure.localizedDescription }
             if let failure = error as? NotebookFile.Failure { return failure.reason }
             if let formError = error as? OwlFormFieldsError {
                 return formError.errorDescription ?? String(localized: "没有表单字段")

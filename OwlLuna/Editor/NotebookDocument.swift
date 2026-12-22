@@ -686,6 +686,9 @@ final class NotebookDocument: ObservableObject {
         }
         // An explicitly set page default wins over matching the page before it.
         let explicitDefault = manifest.defaults.extra["owlDefaultSet"]?.boolValue == true
+        if explicitDefault {
+            for key in Self.owlStyleKeys { page.extra[key] = manifest.defaults.extra[key] }
+        }
         if !explicitDefault, let index, manifest.pages.indices.contains(index), !manifest.pages[index].isBoard,
            manifest.pages[index].template != nil || manifest.pages[index].notebookPaper != nil {
             let anchor = manifest.pages[index]
@@ -1386,12 +1389,16 @@ final class NotebookDocument: ObservableObject {
 extension NotebookDocument {
     /// Set as page default: new pages take this page's template, colour and size.
     /// A custom size rides in the defaults' extra keys, older builds keep it.
+    static let owlStyleKeys = ["owlTexture", "owlLineSpacing", "owlLineWidth", "owlLineColour",
+                               "owlMargin", "owlMarginColour", "owlMarginRadius", "owlSurroundColour"]
+
     func setPageDefault(from page: NotebookPage) {
         guard !isReadOnly, let template = page.template else { return }
         manifest.defaults.templateRaw = template.rawValue
         manifest.defaults.paperColorRaw = page.paperColorRaw
         manifest.defaults.paper = nil
         manifest.defaults.extra["owlDefaultSet"] = .bool(true)
+        for key in Self.owlStyleKeys { manifest.defaults.extra[key] = page.extra[key] }
         if let match = PageSize.matching(page.size) {
             manifest.defaults.pageSizeRaw = match.size.rawValue
             manifest.defaults.extra["owlCustomSize"] = nil

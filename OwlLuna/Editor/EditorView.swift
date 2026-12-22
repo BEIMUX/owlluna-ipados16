@@ -856,7 +856,8 @@ fileprivate struct EditorContent: View {
         case .picture: .insertImage
         case .text: .text
         case .video: .video
-        case .layers: .layers
+        case .layers, .layerShortcut: .layers
+        case .undo, .redo, .deleteSelection, .pages, .find, .focusMode, .exportNotebook, .documentProperties: nil
         case .penCollections: .penCollections
         case .table: .insertTable
         case .symbols: .insertSymbol
@@ -882,7 +883,21 @@ fileprivate struct EditorContent: View {
         case .sticker: showingStickers = true
         case .link: pickingLink = true
         case .video: openVideoList()
-        case .layers: showingLayerSheet = true
+        case .layers, .layerShortcut: showingLayerSheet = true
+        case .undo:
+            if document.undoManager.canUndo { document.undoManager.undo() }
+            else { session.owlNotice("没有可撤销的操作") }
+        case .redo:
+            if document.undoManager.canRedo { document.undoManager.redo() }
+            else { session.owlNotice("没有可重做的操作") }
+        case .deleteSelection:
+            guard !document.isReadOnly, !session.isEditingText, session.crop == nil else { return }
+            session.owlDeleteTargets()
+        case .pages: showingPages = true
+        case .find: enter(.finding)
+        case .focusMode: enter(session.mode == .focus ? .writing : .focus)
+        case .exportNotebook: export = ExportJob(document: document, choosing: true, current: session.currentPage)
+        case .documentProperties: showingProperties = true
         case .penCollections: toggleCollectionTray()
         case .penColor: break // This card is anchored to its tray shortcut.
         case .tape: session.addTape()
@@ -1682,7 +1697,11 @@ fileprivate struct EditorContent: View {
         switch request {
         case .addLink:
             session.owlPanelRequest = nil
-            if session.selection != nil { attachingLink = true } else { pickingLink = true }
+            if let target = session.owlSingleTarget {
+                if session.owlHasLasso { session.canvas?.select(target) }
+                attachingLink = true
+            } else if session.owlHasLasso { session.owlNotice("添加链接时请只选择一个页面对象") }
+            else { pickingLink = true }
         case .pageStyle:
             session.owlPanelRequest = nil
             if let current = session.shownPage {
@@ -1814,7 +1833,7 @@ fileprivate struct EditorContent: View {
     /// rows are not pushed taller. Opened from its block in the top bar.
     @ViewBuilder
     private var owlFavoritesOverlay: some View {
-        if showingFavoritesBar, offersTrays, session.mode == .writing || session.mode == .focus {
+        if showingFavoritesBar, offersTrays || (session.mode == .selecting && !isCovered && !document.isReadOnly && !owlVideos.fullscreen) {
             OwlDockableBar(storageKey: "owlFavoritesBar", defaultEdge: .top,
                            edgeInset: { edge in
                                switch edge {
@@ -2598,6 +2617,9 @@ fileprivate struct EditorContent: View {
                 }
             }
             if hasSelection {
+                if session.mode == .selecting || isCompact {
+                    favoritesBlockButton(showsTitle: false)
+                }
                 if item?.shape != nil {
                 arrangeButton("形状", "pentagon") { session.owlPanelRequest = .shapeStyle }
                     .accessibilityIdentifier("editor.arrange.shape")
@@ -2640,10 +2662,8 @@ fileprivate struct EditorContent: View {
                         session.canvas?.showInkMenu()
                     }
                 }
-                if objects == 0 {
-                    if !document.isReadOnly { Button("Cut") { session.canvas?.cutInkSelection() } }
-                    Button("Copy") { session.canvas?.copyInkSelection() }
-                }
+                if !document.isReadOnly { Button("Cut") { session.owlCutTargets() } }
+                Button("Copy") { session.owlCopyTargets() }
                 if !document.isReadOnly {
                     Button("Duplicate") { session.canvas?.duplicateInkSelection() }
                     Button("Delete") { session.canvas?.deleteInkSelection() }
@@ -3265,6 +3285,7 @@ fileprivate struct EditorContent: View {
             Button { session.owlPanelRequest = .editMenu } label: {
                 Label("编辑菜单", systemImage: "list.bullet.rectangle")
             }
+            .accessibilityIdentifier("editor.more.editMenu")
             // Workspaces live in this existing menu, not a new bar (A05):
             // tap a name to switch tool set, gestures and bar layout at once.
             Menu {

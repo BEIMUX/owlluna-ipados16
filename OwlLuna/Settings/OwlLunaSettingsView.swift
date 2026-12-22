@@ -15,6 +15,7 @@ struct OwlLunaSettingsView: View {
     @AppStorage(SettingsKey.darkPaper) private var darkPaper = true
     @AppStorage(SettingsKey.dailyJournalID) private var journalID = ""
     @AppStorage(SettingsKey.showsOnThisDay) private var showsOnThisDay = true
+    @AppStorage("owlAllowLiftSmoothing") private var allowLiftSmoothing = false
     @AppStorage(SettingsKey.lineSmoothness) private var lineSmoothness: LineSmoothness = .standard
     @AppStorage(SettingsKey.snapsShapes) private var snapsShapes = true
     @AppStorage(SettingsKey.snapsHighlighter) private var snapsHighlighter = true
@@ -220,7 +221,8 @@ struct OwlLunaSettingsView: View {
         SettingsSection(hasPencil ? "Apple Pencil" : "Drawing", note: !hasPencil
                         ? "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line."
                         : "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line. For Double-Tap and Squeeze, “System Setting” follows Settings › Apple Pencil.") {
-            LineSmoothnessSetting(level: $lineSmoothness)
+            Toggle("抬笔后修整原生笔迹", isOn: $allowLiftSmoothing).settingsRow()
+            if allowLiftSmoothing { LineSmoothnessSetting(level: $lineSmoothness) }
             Toggle("Straighten Shapes", isOn: $snapsShapes).settingsRow()
             Toggle("Snap Highlighter to PDF Text", isOn: $snapsHighlighter).settingsRow()
             Toggle("Circle and Hold to Select", isOn: $circleSelects)
@@ -254,12 +256,12 @@ struct OwlLunaSettingsView: View {
         SettingsSection("Finger Gestures", note: hasPencil
                         ? "Tap with two or three fingers anywhere on the pages. Double-Tap works with one finger on bare paper, while only Apple Pencil draws. With Tap Status Bar to Scroll to Top on, a tap on the strip with the clock scrolls the pages back to the top."
                         : "Tap with two or three fingers anywhere on the pages. With Tap Status Bar to Scroll to Top on, a tap on the strip with the clock scrolls the pages back to the top.") {
-            if hasPencil {
-                SettingsChoiceRow(title: "Double-Tap", value: fingerDoubleTap.fingerName, selection: $fingerDoubleTap) {
-                    ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
-                }
-                .accessibilityIdentifier("settings.fingers.doubleTap")
+            SettingsChoiceRow(title: "单指双击空白处", value: fingerDoubleTap.fingerName, selection: $fingerDoubleTap) {
+                ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
             }
+            .accessibilityIdentifier("settings.fingers.doubleTap")
+            Text("整页回正只调整视野。开启手指书写时，请用页面设置里的整页回正，也可以将双指轻点设为整页回正。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
             SettingsChoiceRow(title: "Two-Finger Tap", value: twoFingerTap.fingerName, selection: $twoFingerTap) {
                 ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
             }

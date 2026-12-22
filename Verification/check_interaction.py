@@ -1,0 +1,74 @@
+"""Portable source-contract checks. These do not execute Swift or replace UI tests."""
+from pathlib import Path
+import json
+import re
+import subprocess
+import tempfile
+
+here = Path(__file__).resolve().parent
+root = here.parent / "OwlLuna"
+
+def read(name):
+    return (root / (name + ".swift")).read_text()
+
+def between(text, start, end):
+    return text.split(start, 1)[1].split(end, 1)[0]
+
+edit = read("Editor/OwlEditMenu")
+stack = read("Canvas/PageStack")
+tray = read("Editor/ToolTray")
+preset = read("Models/ToolPreset")
+catalogue = read("Editor/OwlABWorkspace").split("enum OwlCatalogueCommandID:", 1)[1]
+commands = [word for row in re.findall(r"^    case ([^\n]+)", catalogue.split("    var id:")[0], re.M)
+            for word in row.split(", ")]
+routes = between(catalogue, "var toolExtra: ToolExtra?", "static func command")
+assert len(commands) == len(set(commands)) == 27
+assert "catalogueOnlyTile" not in read("Editor/ShortcutOptions")
+for cmd in commands:
+    if cmd in {"pen", "eraser", "lasso"}:
+        assert "case ." + cmd + ":" in tray
+    else:
+        target = re.search(r"case \." + cmd + r": \.(\w+)", routes)[1]
+        assert "." + target in read("Editor/EditorView") or "." + target in tray
+        assert "case ." + target + ":" in preset
+assert "case .layerShortcut: ToolExtra.layers.symbol" in preset
+assert "if owlHasLasso" in between(edit, "func owlTargets()", "if let pageID = owlMultiPageID")
+assert "session.owlLassoObjects = objectSelection" in stack
+assert "payload" not in between(edit, "func owlPasteItems(", "/// Grab (")
+paste = between(edit, "func owlPaste(inPlace:", "/// Paste as image:")
+assert "document.updateLasso(" in paste and "selectPastedLasso(" in paste
+replacement = between(paste, "if replacing {", "guard let current = shownPage")
+assert "target.pageID" in replacement and "page = source" in replacement
+assert "target.items.allSatisfy" in replacement and "OwlLayers.isProtected" in replacement
+assert "payloadIsSound(pasted)" in replacement and "fileExists" in replacement
+assert "bounds.midX" in replacement and "bounds.midY" in replacement
+assert paste.index("if replacing {") < paste.index("if pasted.isEmpty")
+filtered = between(edit, "func owlFilterSelection(", "func owlStorageSize()")
+assert "pageID = selected.pageID" in filtered and "owlReselect(pageID: pageID" in filtered
+assert filtered.index("else if owlHasLasso") < filtered.index("else if let page = shownPage")
+assert filtered.index("if items.isEmpty") < filtered.index("owlTypeFilter =")
+assert "owlClipboardItems()" not in edit
+assert "defer { self.toolbox.finishEraserRub() }" in stack
+assert stack.count("preferred: UIPencilInteraction.preferredTapAction, doubleTap: true") == 2
+assert "case .doubleTap: .fitPage" in read("Canvas/PencilGestures")
+assert "fit(.page)" in stack.split("case .fitPage:", 1)[1].split("case .toggleTools", 1)[0]
+assert "FineInkSample.diameters(live" in preset
+assert "median * factor" not in preset
+assert "let candidates: [Data?]" in read("Library/OwlZNDPackage")
+assert "soundFiles.removeFirst()" not in read("Library/OwlZNDPackage")
+assert "OwlZNDPackage.roots(" in read("Library/LibraryStore")
+assert "importZoomNotes" in read("Library/LibraryRail")
+assert "importPDFs(result, zoomNotes: true)" in read("Library/ShelfView")
+assert "!children.contains(where:" in read("Library/LibraryStore")
+assert "allowedContentTypes: [.data]" in read("Library/ShelfView")
+print("PASS: catalogue", len(commands), "commands; lasso, paste, eraser, fit, ink and import source contracts")
+# Inject a deterministic config into the shipped HTML to exercise its JS without Swift.
+html = between(read("Editor/OwlYouTubeEmbed"), 'return """', '"""')
+with tempfile.TemporaryDirectory() as directory:
+    for autoplay in [True, False]:
+        config = dict(videoID="M7lc1UVf-VE", playlistID="PL123456789", index=2,
+                      start=42, origin="https://org.owlluna.test", token="fixture", autoplay=autoplay)
+        url = "https://www.youtube.com/embed/M7lc1UVf-VE?origin=https://org.owlluna.test&controls=1&playsinline=1&enablejsapi=1&autoplay=" + str(int(autoplay))
+        sample = Path(directory) / "youtube.html"
+        sample.write_text(html.replace(r"\(config)", json.dumps(config)).replace(r"\(source)",url))
+        subprocess.run(["node", str(here / "OwlYouTubeIFrameTests.cjs"), str(sample)], check=True)

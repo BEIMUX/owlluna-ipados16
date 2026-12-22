@@ -123,6 +123,13 @@ extension EditorSession {
     /// What the Edit Menu acts on: the multi pick when there is one, else the
     /// single selection widened to its whole group.
     func owlTargets() -> (pageID: UUID, items: [PageItem])? {
+        if owlHasLasso {
+            guard owlLassoObjects.count == 1, let (pageID, ids) = owlLassoObjects.first,
+                  let page = document.pages.first(where: { $0.id == pageID }) else { return nil }
+            let items = page.items.filter { ids.contains($0.id) && !OwlLayers.isProtected($0, notebook: document.id) }
+            guard items.count == ids.count, !items.isEmpty else { return nil }
+            return (pageID, items)
+        }
         if let pageID = owlMultiPageID, !owlMultiIDs.isEmpty,
            let page = document.pages.first(where: { $0.id == pageID }) {
             let items = page.items.filter { owlMultiIDs.contains($0.id) }
@@ -135,6 +142,12 @@ extension EditorSession {
             if members.count > 1 { return (selection.pageID, members) }
         }
         return (selection.pageID, [item])
+    }
+
+    var owlSingleTarget: ItemSelection? {
+        guard owlHasLasso else { return selection }
+        guard let (pageID, items) = owlTargets(), items.count == 1, let item = items.first else { return nil }
+        return ItemSelection(pageID: pageID, itemID: item.id)
     }
 
     var owlTargetCount: Int { owlTargets()?.items.count ?? 0 }
@@ -150,7 +163,7 @@ extension EditorSession {
     func owlMutateTargets(_ actionName: String, includingLocked: Bool = false,
                           _ change: (inout [PageItem], Set<UUID>) -> Void) -> Bool {
         guard !document.isReadOnly, let (pageID, targets) = owlTargets() else { return false }
-        let ids = Set(targets.filter { includingLocked || !$0.owlLocked }.map(\.id))
+        let ids = Set(targets.filter { (includingLocked || !$0.owlLocked) && !OwlLayers.isProtected($0, notebook: document.id) }.map(\.id))
         guard !ids.isEmpty else {
             owlNotice(String(localized: "对象已锁定，先解锁"))
             return false
@@ -211,6 +224,7 @@ extension EditorSession {
                 && (owlSelectLocked || !$0.owlLocked) && !OwlLayers.isHidden($0, notebook: document.id) && !OwlLayers.isLocked($0, notebook: document.id)
         }
         if rest.isEmpty {
+            canvas?.clearInkSelection()
             owlClearMulti()
             canvas?.select(nil)
         } else {
@@ -220,9 +234,18 @@ extension EditorSession {
 
     /// Filter the pick down to one kind (or pick that kind afresh on this page).
     func owlFilterSelection(kind: String?) {
-        guard let page = shownPage else { return }
-        if let kind { owlTypeFilter = [kind] } else { owlTypeFilter = [] }
-        let pool = owlTargets()?.items ?? page.items
+        let pool: [PageItem]
+        let pageID: UUID
+        if let selected = owlTargets() {
+            pageID = selected.pageID
+            pool = selected.items
+        } else if owlHasLasso {
+            owlNotice(owlLassoObjects.isEmpty ? "当前选区只有笔迹，未更改选区" : "请在同一页筛选，原选区已保留")
+            return
+        } else if let page = shownPage {
+            pageID = page.id
+            pool = page.items
+        } else { return }
         let items = pool.filter {
             (kind == nil || $0.owlKindKey == kind)
                 && $0.content != .unknown && (owlSelectLocked || !$0.owlLocked)
@@ -232,7 +255,8 @@ extension EditorSession {
             owlNotice(String(localized: "没有这类对象"))
             return
         }
-        owlReselect(pageID: page.id, ids: Set(items.map(\.id)))
+        if let kind { owlTypeFilter = [kind] } else { owlTypeFilter = [] }
+        owlReselect(pageID: pageID, ids: Set(items.map(\.id)))
         owlNotice(String(localized: "已选中 \(items.count) 个对象"))
     }
 
@@ -254,53 +278,70 @@ extension EditorSession {
 
     // MARK: Clipboard: cut / copy / paste family
 
-    private static var owlClipboardType: String { "com.owlluna.pageitems" }
+    static var owlClipboardType: String { "com.owlluna.pageitems" }
 
     /// Copies the working set: as objects for this app, as a picture for others.
     func owlCopyTargets(asImage: Bool = false) {
-        guard let (_, items) = owlTargets() else {
-            owlNotice(String(localized: "先选中对象再拷贝"))
+        if inkSelectionCount > 0 && owlLassoObjects.isEmpty {
+            canvas?.copyInkSelection()
             return
         }
-        let bounds = items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
-        let picture = Self.owlRender(items: items, bounds: bounds,
-                                     assets: document.package.assetsDirectory)
+        _ = owlWriteSelection(asImage: asImage)
+    }
+
+    // Keep ink and items in the same payload, in page coordinates. Never
+    // publish one half of a cross-page selection as a successful copy.
+    private func owlWriteSelection(asImage: Bool) -> Bool {
+        guard let (pageID, items) = owlTargets(), OwlClipboard.payloadIsSound(items) else {
+            owlNotice(owlHasLasso ? "无法完整复制，请在同一页重新选择" : "请先选择对象")
+            return false
+        }
+        var ink: PKDrawing?
+        if inkSelectionCount > 0 {
+            let pieces = canvas?.selectedInkByPage() ?? []
+            guard pieces.count == 1, let piece = pieces.first, piece.pageID == pageID,
+                  piece.ink.strokes.count == inkSelectionCount else {
+                owlNotice("跨页混合选区请分页面拷贝，原内容已保留")
+                return false
+            }
+            ink = piece.ink
+        }
+        let bounds = items.map(\.owlBounds).reduce(ink?.bounds ?? CGRect.null) { $0.union($1) }
+        let picture = Self.owlRender(items: items, bounds: bounds, assets: document.package.assetsDirectory, ink: ink)
         if asImage {
-            if let picture { UIPasteboard.general.image = picture }
-            owlNotice(String(localized: "已拷贝为图片"))
-            return
+            guard let picture else { owlNotice("无法生成图片"); return false }
+            UIPasteboard.general.image = picture
+            owlNotice("已拷贝为图片")
+            return true
         }
-        let payload: [String: Any] = ["items": items.map { item -> String in
-            let data = (try? item.json.serialized(pretty: false)) ?? Data()
-            return String(decoding: data, as: UTF8.self)
-        }]
-        if let data = try? JSONSerialization.data(withJSONObject: payload) {
-            var board: [String: Any] = [Self.owlClipboardType: data]
-            if let text = items.compactMap({ $0.text?.string }).joined(separator: "\n").nilIfEmpty {
-                board["public.utf8-plain-text"] = text
-            }
-            UIPasteboard.general.setItems([board])
+        let texts = items.compactMap { item in
+            (try? item.json.serialized(pretty: false)).map { String(decoding: $0, as: UTF8.self) }
         }
-        // A picture rides along so other apps can paste it (ZoomNotes behaviour).
-        if let picture, let png = picture.pngData() {
-            var board: [String: Any] = ["public.png": png]
-            if let data = try? JSONSerialization.data(withJSONObject: payload) {
-                board[Self.owlClipboardType] = data
-            }
-            if let text = items.compactMap({ $0.text?.string }).joined(separator: "\n").nilIfEmpty {
-                board["public.utf8-plain-text"] = text
-            }
-            UIPasteboard.general.setItems([board])
+        guard texts.count == items.count else { return false }
+        var payload: [String: Any] = ["items": texts]
+        if let ink {
+            let data = ink.dataRepresentation()
+            guard let check = try? PKDrawing(data: data), check.strokes.count == ink.strokes.count else { return false }
+            payload["ink"] = data.base64EncodedString()
         }
-        owlNotice(String(localized: "已拷贝 \(items.count) 个对象"))
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        var board: [String: Any] = [Self.owlClipboardType: data]
+        if let png = picture?.pngData() { board["public.png"] = png }
+        if let text = items.compactMap({ $0.text?.string }).joined(separator: "\n").nilIfEmpty {
+            board["public.utf8-plain-text"] = text
+        }
+        UIPasteboard.general.setItems([board])
+        guard UIPasteboard.general.data(forPasteboardType: Self.owlClipboardType) == data else { return false }
+        owlNotice("已拷贝 \(items.count) 个对象、\(inkSelectionCount) 笔")
+        return true
     }
 
     func owlCutTargets() {
-        guard let (_, items) = owlTargets() else { return }
-        // D03: copy, validate the payload round-trips, only then delete;
-        // a payload that does not survive serialising keeps the original.
-        guard OwlClipboard.cut(items, copy: { _ in owlCopyTargets() }) != nil else {
-            owlNotice(String(localized: "剪切失败：内容没能完整复制，原对象保留"))
+        guard !document.isReadOnly else { return }
+        if inkSelectionCount > 0 && owlLassoObjects.isEmpty { canvas?.cutInkSelection(); return }
+        guard let (_, items) = owlTargets(), items.allSatisfy({ !$0.owlLocked }),
+              owlWriteSelection(asImage: false) else {
+            owlNotice("剪切未完成，请检查选区是否跨页或包含锁定对象。原内容已保留")
             return
         }
         owlDeleteTargets()
@@ -398,25 +439,73 @@ extension EditorSession {
         }
     }
 
-    private func owlClipboardItems() -> [PageItem] {
+    private func owlClipboardPayload() -> (items: [PageItem], ink: PKDrawing?)? {
         guard let data = UIPasteboard.general.data(forPasteboardType: Self.owlClipboardType),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let texts = object["items"] as? [String] else { return [] }
-        return texts.compactMap { text in
+              let texts = object["items"] as? [String], !texts.isEmpty else { return nil }
+        let parsed: [PageItem] = texts.compactMap { text in
             (try? JSONValue.parse(Data(text.utf8))).flatMap(PageItem.init(json:))
         }
+        guard parsed.count == texts.count, Set(parsed.map(\.id)).count == parsed.count else { return nil }
+        guard let raw = object["ink"] else { return (parsed, nil) }
+        guard let base64 = raw as? String, let bytes = Data(base64Encoded: base64),
+              let ink = try? PKDrawing(data: bytes), !ink.strokes.isEmpty else { return nil }
+        return (parsed, ink)
     }
+
+    var owlHasObjectClipboard: Bool { UIPasteboard.general.contains(pasteboardTypes: [Self.owlClipboardType]) }
 
     var owlCanPaste: Bool {
         // D03: no content, no paste — the clip library counts as content.
-        !owlClipboardItems().isEmpty || OwlClipboard.canPaste
+        UIPasteboard.general.contains(pasteboardTypes: [Self.owlClipboardType])
+            || UIPasteboard.general.hasImages || UIPasteboard.general.hasStrings
+            || canvas?.canPasteInk == true || !OwlClipLibrary.shared.clips.isEmpty
     }
 
     /// Paste / paste in place / paste as replacement. Objects from this app land
     /// as objects; a picture or words from elsewhere land as a picture / text box.
     func owlPaste(inPlace: Bool = false, replacing: Bool = false) {
-        guard !document.isReadOnly, let page = shownPage else { return }
-        let pasted = owlClipboardItems()
+        guard !document.isReadOnly else { return }
+        guard OwlLayers.currentIsWritable(notebook: document.id) else { owlNotice("请先切换到可编辑的图层"); return }
+        let payload = owlClipboardPayload()
+        if owlHasObjectClipboard && payload == nil { owlNotice("无法读取剪贴板中的完整选区"); return }
+        let pasted = payload?.items ?? []
+        let page: NotebookPage
+        let replaced: Set<UUID>
+        let centre: CGPoint
+        if replacing {
+            guard inkSelectionCount == 0, let target = owlTargets(),
+                  let source = document.pages.first(where: { $0.id == target.pageID }) else {
+                owlNotice("请在同一页选择要替换的页面对象，原选区已保留")
+                return
+            }
+            guard target.items.allSatisfy({ !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }) else {
+                owlNotice("选区含锁定或受保护对象，未替换")
+                return
+            }
+            guard OwlClipboard.payloadIsSound(pasted), pasted.allSatisfy({ item in
+                guard item.content != .unknown else { return false }
+                guard let file = item.assetFile else { return true }
+                return FileManager.default.fileExists(atPath: document.package.assetURL(file).path(percentEncoded: false))
+            }) else {
+                owlNotice("替换需要本笔记中可读取的对象，原选区已保留")
+                return
+            }
+            let bounds = target.items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
+            page = source
+            replaced = Set(target.items.map(\.id))
+            centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        } else {
+            guard let current = shownPage else { return }
+            page = current
+            replaced = []
+            centre = canvas?.visibleCenter(ofPage: currentPage)
+                ?? CGPoint(x: current.size.width / 2, y: current.size.height / 2)
+        }
+        if pasted.isEmpty && InkClipboard.hasInk {
+            if canvas?.pasteInk(at: nil) != true { owlNotice("本页还不能粘贴笔迹") }
+            return
+        }
         if pasted.isEmpty {
             if let image = UIPasteboard.general.image {
                 document.perform { try? await self.addPicture(image) }
@@ -432,16 +521,22 @@ extension EditorSession {
             }
             return
         }
-        let replaced = replacing ? Set(owlTargets()?.items.filter { !$0.owlLocked }.map(\.id) ?? []) : []
-        let anchor = pasted.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
-        let centre = canvas?.visibleCenter(ofPage: currentPage)
-            ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
-        let shift = inPlace ? CGSize.zero
+        let anchor = pasted.map(\.owlBounds).reduce(payload?.ink?.bounds ?? CGRect.null) { $0.union($1) }
+        guard anchor.midX.isFinite, anchor.midY.isFinite, centre.x.isFinite, centre.y.isFinite else {
+            owlNotice("无法确定粘贴位置，原内容已保留")
+            return
+        }
+        let shift = inPlace && !replacing ? CGSize.zero
             : CGSize(width: centre.x - anchor.midX, height: centre.y - anchor.midY)
         var groupMap: [UUID: UUID] = [:]
+        var ids: [UUID: UUID] = [:]
+        for item in pasted { ids[item.id] = UUID() }
         let copies: [PageItem] = pasted.map { item in
             var copy = item
-            copy.id = UUID()
+            copy.id = ids[item.id] ?? UUID()
+            if let shot = item.raw["owlVideoShotID"]?.uuidValue {
+                copy.raw["owlVideoShotID"] = ids[shot].map { .string($0.uuidString) }
+            }
             copy.center = CGPoint(x: item.center.x + shift.width, y: item.center.y + shift.height)
             copy.owlLocked = false
             if let group = item.owlGroupID {
@@ -449,12 +544,27 @@ extension EditorSession {
                 copy.owlGroupID = groupMap[group]
             }
             tagCurrentLayer(&copy)
-            return copy
+            return OwlConnectorLayout.retargeted(copy, copyIDs: ids, offset: shift)
         }
-        document.updateItems(onPage: page.id,
-                             actionName: replacing ? String(localized: "粘贴替换") : String(localized: "粘贴")) { items in
-            items.removeAll { replaced.contains($0.id) }
-            items += copies
+        let action = replacing ? String(localized: "粘贴替换") : String(localized: "粘贴")
+        if let ink = payload?.ink {
+            guard let before = document.loadedInk(page.id) else { owlNotice("请等页面载入后再粘贴"); return }
+            let moved = ink.transformed(using: CGAffineTransform(translationX: shift.width, y: shift.height))
+            let joined = PKDrawing(strokes: before.strokes + moved.strokes)
+            let next = page.items.filter { !replaced.contains($0.id) } + copies
+            guard document.updateLasso(ink: [page.id: joined], items: [page.id: next], actionName: action) else {
+                owlNotice("混合粘贴失败，原内容已保留")
+                return
+            }
+            canvas?.selectPastedLasso(pageID: page.id, ids: Set(copies.map(\.id)),
+                                      strokes: before.strokes.count..<joined.strokes.count)
+            canvas?.refreshItemViews()
+            return
+        } else {
+            document.updateItems(onPage: page.id, actionName: action) { items in
+                items.removeAll { replaced.contains($0.id) }
+                items += copies
+            }
         }
         owlReselect(pageID: page.id, ids: Set(copies.map(\.id)))
         canvas?.refreshItemViews()
@@ -467,7 +577,7 @@ extension EditorSession {
             document.perform { try? await self.addPicture(image) }
             return
         }
-        let items = owlClipboardItems()
+        let items = owlClipboardPayload()?.items ?? []
         guard !items.isEmpty, let page = shownPage else {
             owlNotice(String(localized: "剪贴板里没有可粘贴为图片的内容"))
             return
@@ -483,6 +593,7 @@ extension EditorSession {
     // MARK: Duplicate / delete / order
 
     func owlDuplicateTargets() {
+        if owlHasLasso { canvas?.duplicateInkSelection(); return }
         guard let (pageID, targets) = owlTargets(),
               let page = document.pages.first(where: { $0.id == pageID }) else {
             owlNotice(String(localized: "先选中对象再复制"))
@@ -520,6 +631,7 @@ extension EditorSession {
 
     /// 原位副本 (D03): same place, new identity, video label kept.
     func owlDuplicateInPlaceTargets() {
+        if owlHasLasso { canvas?.duplicateLassoInPlace(); return }
         guard let (pageID, targets) = owlTargets() else {
             owlNotice(String(localized: "先选中对象再复制"))
             return
@@ -651,6 +763,7 @@ extension EditorSession {
     }
 
     func owlDeleteTargets() {
+        if owlHasLasso { canvas?.deleteInkSelection(); return }
         guard let (pageID, targets) = owlTargets() else {
             owlNotice(String(localized: "先选中对象再删除"))
             return
@@ -745,6 +858,7 @@ extension EditorSession {
     // MARK: Transform: flip / rotate / nudge / align / distribute / size
 
     func owlFlipTargets(horizontal: Bool) {
+        guard inkSelectionCount == 0 else { owlNotice("翻转只支持页面对象，请先排除笔迹"); return }
         guard let (_, targets) = owlTargets() else { return }
         let bounds = targets.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
         owlMutateTargets(horizontal ? String(localized: "水平翻转") : String(localized: "垂直翻转")) { items, ids in
@@ -768,6 +882,7 @@ extension EditorSession {
 
     func owlRotateTargets(degrees: CGFloat) {
         let radians = degrees * .pi / 180
+        if owlHasLasso { canvas?.rotateLasso(radians: radians); return }
         owlMutateTargets(String(localized: "旋转")) { items, ids in
             for index in items.indices where ids.contains(items[index].id) {
                 items[index].rotation += radians
@@ -785,6 +900,7 @@ extension EditorSession {
 
     /// Nudge 1 pixel (ZoomNotes Transform), or further with a bigger step.
     func owlNudgeTargets(dx: CGFloat, dy: CGFloat) {
+        if owlHasLasso { canvas?.nudgeLasso(dx: dx, dy: dy); return }
         owlMutateTargets(String(localized: "微移")) { items, ids in
             for index in items.indices where ids.contains(items[index].id) {
                 items[index].center.x += dx
@@ -1005,8 +1121,8 @@ extension String {
 
 extension EditorSession {
     /// The pick drawn on transparency, at twice page size.
-    nonisolated static func owlRender(items: [PageItem], bounds: CGRect, assets: URL) -> UIImage? {
-        guard bounds.width > 1, bounds.height > 1 else { return nil }
+    nonisolated static func owlRender(items: [PageItem], bounds: CGRect, assets: URL, ink: PKDrawing? = nil) -> UIImage? {
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 1, bounds.height > 1 else { return nil }
         let scale = min(2, 2400 / max(bounds.width, bounds.height))
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         let format = UIGraphicsImageRendererFormat(scale: 1, opaque: false)
@@ -1024,6 +1140,7 @@ extension EditorSession {
                 return item
             }, pageSize: bounds.size, assets: assets, in: ctx, size: bounds.size)
             ctx.restoreGState()
+            if let ink { ink.image(from: bounds, scale: scale).draw(in: bounds) }
         }
     }
 
@@ -1173,7 +1290,7 @@ extension EditorSession {
     /// Adds or edits the comment on the selected object: a bubble text box beside
     /// it (so it shows on the page and in HTML export), tied to the object.
     func owlSetComment(_ text: String) {
-        guard let selection, let item = selectedItem else { return }
+        guard let selection = owlSingleTarget, let item = selectedItem else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "评论")) { items in
             guard let index = items.firstIndex(where: { $0.id == selection.itemID }) else { return }
@@ -1239,7 +1356,7 @@ extension EditorSession {
 
     /// Writing into cells turns Has text on, so the words show on the page.
     func owlTurnTableTextOn() {
-        guard let selection, let item = selectedItem, item.table != nil,
+        guard let selection = owlSingleTarget, let item = selectedItem, item.table != nil,
               !OwlTableStyle(item: item).hasText else { return }
         var style = OwlTableStyle(item: item)
         style.hasText = true
@@ -1280,7 +1397,7 @@ extension EditorSession {
 
     /// Extract table text: each filled cell becomes a text box over the table.
     func owlExtractTableText() {
-        guard let selection, let item = selectedItem, let table = item.table else {
+        guard let selection = owlSingleTarget, let item = selectedItem, let table = item.table else {
             owlNotice(String(localized: "先选中一张表格"))
             return
         }
@@ -1468,11 +1585,13 @@ extension EditorSession {
             owlNotice(String(localized: "当前页不是模板页，无法复制页面属性"))
             return
         }
-        for target in document.pages where target.id != page.id && target.template != nil {
+        guard !document.isReadOnly, !page.isBoard else { return }
+        document.undoManager.beginUndoGrouping()
+        defer { document.undoManager.endUndoGrouping() }
+        for target in document.pages where target.id != page.id && !target.isBoard && target.template != nil {
             document.setPaper(template: template, color: page.paperColor, forPage: target.id)
             document.setPageSize(page.size, forPage: target.id)
-            for key in ["owlTexture", "owlLineSpacing", "owlLineWidth", "owlLineColour",
-                        "owlMargin", "owlSurroundColour"] {
+            for key in NotebookDocument.owlStyleKeys {
                 document.setPageStyleValue(page.extra[key], key: key, forPage: target.id)
             }
         }
@@ -1872,18 +1991,54 @@ struct OwlEditMenuPanel: View {
 
     private var targets: [PageItem] { session.owlTargets()?.items ?? [] }
     private var hasTargets: Bool { !targets.isEmpty }
+    private var hasSelection: Bool { hasTargets || session.owlHasLasso }
+    private var selectionTitle: String {
+        var counts: [String] = []
+        let objects = max(targets.count, session.lassoObjectCount)
+        if objects > 0 { counts.append("\(objects) 个对象") }
+        if session.inkSelectionCount > 0 { counts.append("\(session.inkSelectionCount) 笔") }
+        return counts.isEmpty ? "编辑菜单" : "编辑菜单 · 已选 " + counts.joined(separator: "、")
+    }
     private var hasImage: Bool { targets.contains { $0.assetFile != nil } }
     private var hasTable: Bool { targets.contains { $0.table != nil } }
     private var hasText: Bool { targets.contains { $0.text != nil } }
     private var anyLocked: Bool { targets.contains { $0.owlLocked } }
     private var grouped: Bool { targets.contains { $0.owlGroupID != nil } }
 
+    // Build each grid separately on iPadOS 16. Avoid one very large nested
+    // result-builder value and keep offscreen groups out of initial layout.
+    private enum SectionID: CaseIterable, Hashable {
+        case mainRow, eHubSection, selectionSection, operationsSection, moreObjectSection, textSection, propertiesSection, pageSection, styleSection, orderSection, transformSection, layersGroupLockSection, tableSection, imageSection, filterSizeAlignSection, indexSection
+    }
+
+    @inline(never)
+    private func sectionView(_ id: SectionID) -> AnyView {
+        switch id {
+        case .mainRow: return AnyView(mainRow)
+        case .eHubSection: return AnyView(eHubSection)
+        case .selectionSection: return AnyView(selectionSection)
+        case .operationsSection: return AnyView(operationsSection)
+        case .moreObjectSection: return AnyView(moreObjectSection)
+        case .textSection: return AnyView(textSection)
+        case .propertiesSection: return AnyView(propertiesSection)
+        case .pageSection: return AnyView(pageSection)
+        case .styleSection: return AnyView(styleSection)
+        case .orderSection: return AnyView(orderSection)
+        case .transformSection: return AnyView(transformSection)
+        case .layersGroupLockSection: return AnyView(layersGroupLockSection)
+        case .tableSection: return hasTable ? AnyView(tableSection) : AnyView(EmptyView())
+        case .imageSection: return hasImage ? AnyView(imageSection) : AnyView(EmptyView())
+        case .filterSizeAlignSection: return AnyView(filterSizeAlignSection)
+        case .indexSection: return AnyView(indexSection)
+        }
+    }
+
     var body: some View {
         PanelChrome(fill: Color.board, done: close) {
-            Text(hasTargets ? "编辑菜单 · 已选 \(targets.count) 个" : "编辑菜单")
+            Text(selectionTitle).accessibilityIdentifier("editor.editMenu.title")
         } content: {
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.x3) {
+                LazyVStack(alignment: .leading, spacing: Space.x3) {
                     if let notice {
                         Text(notice)
                             .font(.footnote.weight(.semibold))
@@ -1892,22 +2047,9 @@ struct OwlEditMenuPanel: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.well, in: RoundedRectangle.plate)
                     }
-                    mainRow
-                    eHubSection
-                    selectionSection
-                    operationsSection
-                    moreObjectSection
-                    textSection
-                    propertiesSection
-                    pageSection
-                    styleSection
-                    orderSection
-                    transformSection
-                    layersGroupLockSection
-                    if hasTable { tableSection }
-                    if hasImage { imageSection }
-                    filterSizeAlignSection
-                    indexSection
+                    ForEach(SectionID.allCases, id: \.self) { id in
+                        sectionView(id)
+                    }
                 }
                 .padding(Space.x3)
             }
@@ -2041,7 +2183,7 @@ struct OwlEditMenuPanel: View {
     private var mainRow: some View {
         HStack(spacing: Space.x2) {
             mainButton("剪切", "scissors") { act { session.owlCutTargets() }; close() }
-            mainButton("拷贝", "doc.on.doc") { act { session.owlCopyTargets(); session.owlRecordClip() } }
+            mainButton("拷贝", "doc.on.doc") { act { session.owlCopyTargets(); if session.inkSelectionCount == 0 { session.owlRecordClip() } } }
             mainButton("粘贴", "doc.on.clipboard") { act { session.owlPaste() } }
             mainButton("删除", "trash") { act { session.owlDeleteTargets() }; close() }
         }
@@ -2060,8 +2202,8 @@ struct OwlEditMenuPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(title == "粘贴" ? !session.owlCanPaste : !hasTargets)
-        .opacity((title == "粘贴" ? !session.owlCanPaste : !hasTargets) ? 0.45 : 1)
+        .disabled(title == "粘贴" ? !session.owlCanPaste : !hasSelection)
+        .opacity((title == "粘贴" ? !session.owlCanPaste : !hasSelection) ? 0.45 : 1)
     }
 
     private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
@@ -2116,20 +2258,20 @@ struct OwlEditMenuPanel: View {
             row("粘贴替换", "arrow.triangle.2.circlepath", enabled: session.owlCanPaste && hasTargets) {
                 act { session.owlPaste(replacing: true) }
             }
-            row("拷贝为图片", "photo", enabled: hasTargets) { act { session.owlCopyTargets(asImage: true) } }
+            row("拷贝为图片", "photo", enabled: hasSelection) { act { session.owlCopyTargets(asImage: true) } }
             row("抓图 Grab（选区转图片进剪贴板）", "camera.viewfinder", enabled: hasTargets) {
                 act { session.owlGrabTargets() }
             }
             row("抓图工具（框选本页）", "viewfinder") { openGrabTool() }
-            row("原位副本", "plus.square", enabled: hasTargets) { act { session.owlDuplicateInPlaceTargets() } }
+            row("原位副本", "plus.square", enabled: hasSelection) { act { session.owlDuplicateInPlaceTargets() } }
             row("存入剪辑库", "film.stack", enabled: hasTargets) { act { session.owlSaveTargetsToClipLibrary() } }
             row("剪辑库…", "film") { showingClipLibrary = true }
             row("长按菜单（选中）", "hand.tap", enabled: hasTargets) { longPressKind = .selection }
             row("长按菜单（空白页）", "hand.tap.fill") { longPressKind = .blank }
-            row("复制", "plus.square.on.square", enabled: hasTargets) { act { session.owlDuplicateTargets() } }
+            row("复制", "plus.square.on.square", enabled: hasSelection) { act { session.owlDuplicateTargets() } }
             row("保存为素材（符号）…", "seal", enabled: hasTargets) { handOff(.saveSymbol) }
-            row("评论…", "text.bubble", enabled: session.selection != nil) { handOff(.comment) }
-            row("添加链接…", "link", enabled: session.selection != nil) { handOff(.addLink) }
+            row("评论…", "text.bubble", enabled: session.owlSingleTarget != nil) { handOff(.comment) }
+            row("添加链接…", "link", enabled: session.owlSingleTarget != nil) { handOff(.addLink) }
             row("合并选中文字", "text.append", enabled: hasText) { act { session.owlMergeSelectedText() } }
             row("替换为图片", "photo.badge.arrow.down", enabled: hasTargets) { act { session.owlMergeTargetsToImage() }; close() }
             row("生成投影图片", "shadow", enabled: hasTargets) { act { session.owlShadowImage(extrusion: false) }; close() }
@@ -2344,8 +2486,8 @@ struct OwlEditMenuPanel: View {
             row("垂直翻转", "arrow.up.and.down.righttriangle.up.righttriangle.down", enabled: hasTargets) {
                 act { session.owlFlipTargets(horizontal: false) }
             }
-            row("旋转 90°", "rotate.right", enabled: hasTargets) { act { session.owlRotateTargets(degrees: 90) } }
-            row("旋转 -90°", "rotate.left", enabled: hasTargets) { act { session.owlRotateTargets(degrees: -90) } }
+            row("旋转 90°", "rotate.right", enabled: hasSelection) { act { session.owlRotateTargets(degrees: 90) } }
+            row("旋转 -90°", "rotate.left", enabled: hasSelection) { act { session.owlRotateTargets(degrees: -90) } }
             row("尺寸更改…", "arrow.up.left.and.arrow.down.right", enabled: hasTargets) { handOff(.size) }
             HStack(spacing: Space.x2) {
                 Text("微移").font(.subheadline).foregroundStyle(Color.ink)
@@ -2371,13 +2513,13 @@ struct OwlEditMenuPanel: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!hasTargets)
+        .disabled(!hasSelection)
         .accessibilityLabel(Text("微移"))
     }
 
     private var layersGroupLockSection: some View {
         section("图层 · 组 · 锁定") {
-            row("移到当前图层", "square.3.layers.3d.down.forward", enabled: hasTargets) {
+            row("移到当前图层", "square.3.layers.3d.down.forward", enabled: hasSelection) {
                 act { session.owlMoveTargetsToCurrentLayer() }
             }
             row("复制当前图层", "plus.square.on.square") { act { session.owlDuplicateCurrentLayer() } }
@@ -2782,7 +2924,7 @@ struct OwlEditSubPanel: View {
             field("名称", text: $linkLabel, keyboard: .default)
             field("网址", text: $linkURL, keyboard: .URL)
             applyButton("保存目标") {
-                guard let selection = session.selection else { close(); return }
+                guard let selection = session.owlSingleTarget else { close(); return }
                 session.document.updateItems(onPage: selection.pageID,
                                              actionName: String(localized: "编辑链接目标")) { items in
                     guard let index = items.firstIndex(where: { $0.id == selection.itemID }) else { return }

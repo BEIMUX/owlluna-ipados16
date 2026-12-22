@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SPEC = HERE.parent.parent / "规格书全文.txt"
+SPEC = HERE / "interaction-baseline.json"
 OUT = HERE / "j-output"
 RESULTS = ["通过", "失败", "受阻", "不适用", "待测"]
 
@@ -33,17 +33,9 @@ def milestone(item_id: str) -> str:
     return "M3 扩展"
 
 
-def parse_spec_titles() -> dict:
-    text = SPEC.read_text(encoding="utf-8", errors="replace")
-    titles = {}
-    # 目录行：J01     开发范围和交付顺序                     工程表
-    for m in re.finditer(r"^([A-HJ]\d{2})\s{2,}(\S.*?)\s{2,}\S", text, re.M):
-        titles.setdefault(m.group(1), m.group(2).strip())
-    return titles
-
-
 def build_registry(existing: dict | None = None) -> dict:
-    titles = parse_spec_titles()
+    baseline = json.loads(SPEC.read_text(encoding="utf-8"))
+    titles = {key: item["title"] for key, item in baseline.items()}
     old = {e["id"]: e for e in (existing or {}).get("items", [])}
     items = []
     for item_id in sorted(titles):
@@ -52,11 +44,11 @@ def build_registry(existing: dict | None = None) -> dict:
             "id": item_id,
             "title": titles[item_id],
             "milestone": milestone(item_id),
-            "design_ref": prev.get("design_ref", ""),
-            "behavior": prev.get("behavior", ""),
-            "constraint": prev.get("constraint", ""),
+            "design_ref": prev.get("design_ref") or baseline[item_id]["design_ref"],
+            "behavior": prev.get("behavior") or baseline[item_id]["behavior"],
+            "constraint": prev.get("constraint") or baseline[item_id]["constraint"],
             # 同编号回归场景：默认指向验收记录载体中同编号用例。
-            "regression_scenario": prev.get("regression_scenario", f"验收记录用例 {item_id}"),
+            "regression_scenario": (prev.get("regression_scenario") if prev.get("regression_scenario") and prev.get("regression_scenario") != f"验收记录用例 {item_id}" else baseline[item_id]["regression_scenario"]),
             "records": prev.get("records", [{
                 "system": "", "device": "", "build": "", "sample": "",
                 "result": "待测", "evidence": "",
@@ -128,6 +120,9 @@ def main() -> int:
         existing = json.loads(registry_path.read_text(encoding="utf-8"))
     registry = build_registry(existing)
     errors = validate(registry)
+    if errors:
+        print("\n".join(errors))
+        return 1
     registry_path.write_text(json.dumps(registry, ensure_ascii=False, indent=2),
                              encoding="utf-8")
     (OUT / "回归登记表.md").write_text(render_md(registry), encoding="utf-8")
@@ -136,11 +131,6 @@ def main() -> int:
           f"M2 {sum(1 for e in registry['items'] if e['milestone'].startswith('M2'))} / "
           f"M3 {sum(1 for e in registry['items'] if e['milestone'].startswith('M3'))} / "
           f"J {sum(1 for e in registry['items'] if e['milestone'] == '工程验收')})")
-    if errors:
-        print("校验失败：")
-        for e in errors:
-            print(" -", e)
-        return 1
     print("J01 校验通过：67 编号齐全、每项有同编号回归场景、通过必有真机证据")
     return 0
 

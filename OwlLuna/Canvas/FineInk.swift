@@ -20,6 +20,32 @@ struct FineInkSample {
     var location: CGPoint
     /// Half the line's breadth here, in page points.
     var radius: CGFloat
+
+    /// Sample the real (never predicted) ribbon by distance. PencilKit resamples
+    /// touches, so its point index is not the index in the touch array.
+    static func diameters(_ samples: [FineInkSample], along distance: [CGFloat]) -> [CGFloat] {
+        let real = samples.filter { $0.radius.isFinite && $0.radius > 0 &&
+            $0.location.x.isFinite && $0.location.y.isFinite }
+        guard let first = real.first, let total = distance.last else { return [] }
+        var lengths: [CGFloat] = [0]
+        var length: CGFloat = 0
+        for (a, b) in zip(real, real.dropFirst()) {
+            length += hypot(b.location.x - a.location.x, b.location.y - a.location.y)
+            lengths.append(length)
+        }
+        guard length.isFinite, length > 0.01, total.isFinite, total > 0.01 else {
+            return Array(repeating: first.radius * 2, count: distance.count)
+        }
+        var index = 1
+        return distance.map { mark in
+            let target = length * mark / total
+            while index + 1 < real.count && lengths[index] < target { index += 1 }
+            let low = lengths[index - 1]
+            let fraction = min(1, max(0, (target - low) / max(0.0001, lengths[index] - low)))
+            let start = real[index - 1].radius
+            return 2 * (start + (real[index].radius - start) * fraction)
+        }
+    }
 }
 
 /// The live line of a pen set finer than PencilKit's native floor.
@@ -92,8 +118,7 @@ enum FineInk {
 
     /// The ribbon through `samples` as a filled path in layer points
     /// (`zoom` layer points to a page point). Ends are round; a finished
-    /// line tapers at both ends as PencilKit's does, a live one only at its
-    /// start, its end still being written. One sample is a dot of its radius.
+    /// line retains its live radii. One sample is a dot of its radius.
     static func path(through samples: [FineInkSample], zoom: CGFloat, finished: Bool) -> CGPath? {
         var points: [FineInkSample] = []
         for sample in samples where sample.location.x.isFinite && sample.location.y.isFinite {
@@ -110,26 +135,15 @@ enum FineInk {
             path.addEllipse(in: CGRect(x: first.location.x * zoom - r, y: first.location.y * zoom - r, width: 2 * r, height: 2 * r))
             return path
         }
-        // Distance along the line, for the end tapers.
-        var along: [CGFloat] = [0]
-        for (a, b) in zip(points, points.dropFirst()) {
-            along.append(along[along.count - 1] + hypot(b.location.x - a.location.x, b.location.y - a.location.y))
-        }
-        let total = along[along.count - 1]
-        func tapered(_ index: Int) -> CGFloat {
-            let radius = points[index].radius
-            let reach = max(radius * 5, 0.6)
-            var share = min(1, along[index] / reach + 0.25)
-            if finished { share = min(share, min(1, (total - along[index]) / reach + 0.25)) }
-            return max(radius * share, 0.001)
-        }
+        // Do not invent a new taper on lift. Pressure is already part of each sample.
+        _ = finished
         var left: [CGPoint] = [], right: [CGPoint] = []
         for index in points.indices {
             let before = points[max(index - 1, 0)].location, after = points[min(index + 1, points.count - 1)].location
             var dx = after.x - before.x, dy = after.y - before.y
             let length = hypot(dx, dy)
             if length > 0 { dx /= length; dy /= length } else { dx = 1; dy = 0 }
-            let r = tapered(index)
+            let r = max(points[index].radius, 0.001)
             let at = points[index].location
             left.append(CGPoint(x: (at.x - dy * r) * zoom, y: (at.y + dx * r) * zoom))
             right.append(CGPoint(x: (at.x + dy * r) * zoom, y: (at.y - dx * r) * zoom))
@@ -265,8 +279,9 @@ extension PageCanvasView {
             }
             drawFineLine(finished: false)
         case .ended:
-            guard fineActive?.touch == ObjectIdentifier(touch), let active = fineActive else { return }
+            guard fineActive?.touch == ObjectIdentifier(touch) else { return }
             appendFineSamples(of: touch, event: event, predicted: false)
+            guard let active = fineActive else { return }
             fineActive?.predicted = []
             drawFineLine(finished: true)
             fineActive = nil
@@ -303,6 +318,10 @@ extension PageCanvasView {
                part.timestamp > lastTime {
                 speed = hypot(location.x - lastLocation.x, location.y - lastLocation.y)
                     / CGFloat(part.timestamp - lastTime)
+            }
+            if part.phase == .ended, part.force == 0, let last = active.samples.last {
+                active.samples.append(FineInkSample(location: location, radius: last.radius))
+                continue
             }
             let sample = FineInkSample(location: location,
                                        radius: FineInk.radius(of: active.pen, touch: part,

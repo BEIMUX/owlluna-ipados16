@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 final class ShelfRequests: ObservableObject {
     @Published var importPDF = false
+    @Published var importZoomNotes = false
+    @Published var importOffice = false
     @Published var scan = false
     /// Files of notebooks are chosen and brought in by the window, whichever shelf is on show.
     @Published var importNotebooks = false
@@ -162,6 +164,14 @@ struct ThumbIndex: View {
             Button(action: onCreate) { Label("New Notebook", systemImage: "book.closed") }
             Button(action: onQuickNote) { Label("Quick Note", systemImage: "square.and.pencil") }
             Button(action: onWhiteboard) { Label("Whiteboard", systemImage: "scribble.variable") }
+            Button { requests.importOffice = true } label: {
+                Label("导入 Word、PPT、Excel、Markdown…", systemImage: "doc.text")
+            }
+            .accessibilityIdentifier("library.rail.importOffice")
+            Button { requests.importZoomNotes = true } label: {
+                Label("导入 ZoomNotes 笔记…", systemImage: "archivebox")
+            }
+            .accessibilityIdentifier("library.rail.importZoomNotes")
             Button { requests.importPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
             if DocumentScan.isAvailable {
                 Button { requests.scan = true } label: { Label("Scan Documents…", systemImage: "doc.viewfinder") }

@@ -40,7 +40,10 @@ final class IncomingPDFDesk: ObservableObject {
     var waits: Bool { !asking.isEmpty && !showsCard && !showsList && !listing && run?.isFinished != false }
 
     /// PDFs shared in, opened from Files or dropped on the icon. With no notebook to take them they become notebooks without asking.
-    func receive(_ urls: [URL], store: LibraryStore) {
+    func receive(_ files: [URL], store: LibraryStore) {
+        let documents = files.filter(OwlDocumentImport.accepts)
+        if !documents.isEmpty { toShelf(documents) }
+        let urls = files.filter { !OwlDocumentImport.accepts($0) }
         guard !urls.isEmpty else { return }
         if asking.isEmpty, Self.offer(in: store).isEmpty { return toShelf(urls) }
         if asking.isEmpty { names = [] }

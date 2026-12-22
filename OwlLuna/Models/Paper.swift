@@ -148,6 +148,8 @@ struct OwlPageStyle: Equatable, Sendable {
     var lineColourHex: String?
     /// Margin guide inset in page points, drawn dashed inside the page edge.
     var margin: Double?
+    var marginColourHex: String?
+    var marginRadius = 0.0
     /// Surround (desktop/frame) colour as "RRGGBB", drawn as the band
     /// framing the page in the editor, thumbnails and exports.
     var surroundHex: String?
@@ -169,6 +171,10 @@ struct OwlPageStyle: Equatable, Sendable {
         if let margin = extra["owlMargin"]?.doubleValue, margin.isFinite, margin > 0 {
             self.margin = min(margin, 240)
         }
+        marginColourHex = extra["owlMarginColour"]?.stringValue
+        if let radius = extra["owlMarginRadius"]?.doubleValue, radius.isFinite {
+            marginRadius = min(80, max(0, radius))
+        }
         surroundHex = extra["owlSurroundColour"]?.stringValue
     }
 
@@ -184,7 +190,7 @@ struct OwlPageStyle: Equatable, Sendable {
         let spacing = lineSpacing.map { String($0) } ?? "-"
         let width = lineWidth.map { String($0) } ?? "-"
         let marginText = margin.map { String($0) } ?? "-"
-        return "|s:\(texture),\(spacing),\(width),\(lineColourHex ?? "-"),\(marginText),\(surroundHex ?? "-")"
+        return "|s:\(texture),\(spacing),\(width),\(lineColourHex ?? "-"),\(marginText),\(marginColourHex ?? "-"),\(marginRadius),\(surroundHex ?? "-")"
     }
 }
 
@@ -209,7 +215,9 @@ enum OwlPaperUnit: String, CaseIterable, Identifiable {
     func fromPoints(_ points: Double) -> Double { points / pointsPerUnit }
     func text(points: Double) -> String {
         let value = fromPoints(points)
-        return value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+        guard value.isFinite else { return "" }
+        if let whole = Int(exactly: value) { return String(whole) }
+        return String(format: "%.2f", value)
     }
 }
 

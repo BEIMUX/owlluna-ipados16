@@ -344,9 +344,14 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
 
     /// Whether the canvas takes this pen in clear ink and the fine-ink
     /// layer shows the line: a pen set finer than PencilKit will draw
-    /// live, and every one of the eight self-drawn kinds at any width
+    /// live, and the custom nibs that need a live ribbon
     /// (C01), whose landed points `fineLanded` reshapes for the kind.
-    var isFine: Bool { penKind != nil || landedScale < 1 }
+    var isFine: Bool {
+        if landedScale < 1 { return true }
+        // Use one native renderer for textured pencils and markers at supported widths.
+        guard let kind = penKind else { return false }
+        return kind != .pencil && kind != .highlighter
+    }
 
     /// The tool as a writing canvas takes it. A fine pen writes in clear ink
     /// at the native floor: PencilKit still records the whole stroke (path,
@@ -370,58 +375,52 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// at any set width, for every ink, instead of the nib alone shrinking
     /// between unmoved points. The pen's colour, hidden live, is restored.
     /// A pen at or above the floor returns the stroke untouched.
-    func fineLanded(_ stroke: PKStroke) -> PKStroke {
+    func fineLanded(_ stroke: PKStroke, live: [FineInkSample] = []) -> PKStroke {
         let scale = landedScale
-        guard scale > 0, scale <= 1, let inkType, scale < 1 || penKind != nil else { return stroke }
+        guard scale > 0, scale <= 1, let inkType, isFine else { return stroke }
         let recorded = Array(stroke.path)
-        // For one of the eight kinds, each point is reshaped for the kind
-        // (C01): its size is the stroke's median size times the kind's
-        // breadth factor at that sample, so drafting/highlighter stay one
-        // breadth, the chisel and nib follow direction, the pencil lays
-        // over, watercolour washes. A legacy fine pen keeps its recorded
-        // sizes exactly, as before.
-        let sizes = recorded.map { max($0.size.width, $0.size.height) }.sorted()
-        let median = sizes.isEmpty ? 1 : sizes[sizes.count / 2]
+        // The live ribbon already contains the pressure, speed and azimuth.
+        // Only synthesize a profile for a shape or a missing touch stream.
         var along: [CGFloat] = []
         var travelled: CGFloat = 0
         for (index, point) in recorded.enumerated() {
             if index > 0 {
                 let before = recorded[index - 1].location
-                travelled += hypot(point.location.x - before.x, point.location.y - before.y) * scale
+                travelled += hypot(point.location.x - before.x, point.location.y - before.y)
             }
             along.append(travelled)
         }
-        let total = travelled
+        let diameters = FineInkSample.diameters(live, along: along)
         func reshaped(_ index: Int) -> (size: CGSize, opacity: CGFloat) {
             let point = recorded[index]
-            guard let kind = penKind else { return (point.size, point.opacity) }
-            let before = recorded[max(index - 1, 0)].location
-            let after = recorded[min(index + 1, recorded.count - 1)].location
-            let direction: CGFloat? = hypot(after.x - before.x, after.y - before.y) > 0.01
-                ? atan2(after.y - before.y, after.x - before.x) : nil
-            var speed: CGFloat = 0
-            if index > 0 {
-                let dt = point.timeOffset - recorded[index - 1].timeOffset
-                if dt > 0.001 { speed = (along[index] - along[index - 1]) / CGFloat(dt) }
+            guard let kind = penKind else {
+                guard inkType == .pen, diameters.indices.contains(index) else { return (point.size, point.opacity) }
+                let breadth = 2 + max(diameters[index] / scale, 0.001) / 2
+                return (CGSize(width: breadth, height: breadth), point.opacity)
             }
-            var factor = kind.breadthFactor(force: point.force, direction: direction,
-                                            azimuth: point.azimuth, altitude: point.altitude, speed: speed)
-            // Constant-breadth kinds still taper at the ends, as a lifted
-            // pen does; a slow dot keeps most of its breadth.
-            if kind == .drafting || kind == .chisel || kind == .highlighter, total > 1 {
-                let reach = max(CGFloat(exportWidth) * 3, 1.5)
-                let ends = min(along[index], total - along[index])
-                factor *= 0.35 + 0.65 * min(1, ends / reach)
+            let diameter: CGFloat
+            if diameters.indices.contains(index) {
+                diameter = diameters[index]
+            } else {
+                let before = recorded[max(index - 1, 0)].location
+                let dx = point.location.x - before.x, dy = point.location.y - before.y
+                let length = hypot(dx, dy)
+                let dt = index == 0 ? 0 : point.timeOffset - recorded[index - 1].timeOffset
+                let factor = kind.breadthFactor(force: point.force, direction: length > 0.01 ? atan2(dy, dx) : nil,
+                                                azimuth: point.azimuth, altitude: point.altitude,
+                                                speed: dt > 0.001 ? length / CGFloat(dt) : 0)
+                diameter = Self.drawingWidth(width, for: inkType) * factor
             }
-            let breadth = max(median * factor, 0.4)
-            let opacityShare: CGFloat = switch kind {
-            case .felt: 0.92
-            case .pencil: 0.9
-            case .watercolor: 0.55
-            default: 1
+            let native = max(diameter / scale, 0.001)
+            // Invert the pen nib geometry used in ShapeSnap.drawnWidth.
+            let breadth = inkType == .pen ? 2 + native / 2 : native
+            let opacity: CGFloat
+            switch kind {
+            case .highlighter, .pencil: opacity = point.opacity
+            case .watercolor: opacity = point.opacity * kind.alphaShare / OwlPenKind.pencil.alphaShare
+            default: opacity = kind.alphaShare
             }
-            return (CGSize(width: breadth, height: breadth),
-                    min(max(point.opacity * opacityShare, 0), 1))
+            return (CGSize(width: breadth, height: breadth), min(1, max(0, opacity)))
         }
         let points = recorded.enumerated().map { index, point -> PKStrokePoint in
             let location = CGPoint(x: point.location.x / scale, y: point.location.y / scale)
@@ -827,6 +826,7 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
     case picture, text, sticker, link, tape, ruler, zoomWindow, typing, shapes
     case layers, penCollections, penColor, video
     case table, subpage, symbols
+    case undo, redo, deleteSelection, pages, find, focusMode, exportNotebook, documentProperties, layerShortcut
     var id: String { rawValue }
 
     static let starters: [ToolExtra] = [.picture, .text, .layers]
@@ -855,6 +855,15 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
         case .video: String(localized: "视频")
         case .table: String(localized: "表格")
         case .subpage: String(localized: "子页面")
+        case .undo: OwlCatalogueCommandID.undo.title
+        case .redo: OwlCatalogueCommandID.redo.title
+        case .deleteSelection: OwlCatalogueCommandID.deleteSelection.title
+        case .pages: OwlCatalogueCommandID.pages.title
+        case .find: OwlCatalogueCommandID.find.title
+        case .focusMode: OwlCatalogueCommandID.focusMode.title
+        case .exportNotebook: OwlCatalogueCommandID.exportNotebook.title
+        case .documentProperties: OwlCatalogueCommandID.documentProperties.title
+        case .layerShortcut: ToolExtra.layers.title
         case .symbols: String(localized: "符号库")
         }
     }
@@ -876,6 +885,15 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
         case .video: "film"
         case .table: "tablecells"
         case .subpage: "doc.on.doc"
+        case .undo: OwlCatalogueCommandID.undo.symbol
+        case .redo: OwlCatalogueCommandID.redo.symbol
+        case .deleteSelection: OwlCatalogueCommandID.deleteSelection.symbol
+        case .pages: OwlCatalogueCommandID.pages.symbol
+        case .find: OwlCatalogueCommandID.find.symbol
+        case .focusMode: OwlCatalogueCommandID.focusMode.symbol
+        case .exportNotebook: OwlCatalogueCommandID.exportNotebook.symbol
+        case .documentProperties: OwlCatalogueCommandID.documentProperties.symbol
+        case .layerShortcut: ToolExtra.layers.symbol
         case .symbols: "face.smiling"
         }
     }
@@ -1061,6 +1079,17 @@ final class Toolbox: ObservableObject {
         if choice == .eraser { take(back) }
     }
 
+    func gestureEraser() {
+        if choice == .eraser && !isTemporaryEraser { switchEraser() }
+        else { toggleTemporaryEraser() }
+    }
+
+    func finishEraserRub() {
+        guard choice == .eraser else { return }
+        if isTemporaryEraser { finishTemporaryEraser() }
+        else if eraser.returnToPen { takePen() }
+    }
+
     func take(_ new: ToolChoice) {
         if case .pen(let id) = new, !shelf.usable.contains(where: { $0.id == id }), externalPens[id] == nil { return }
         guard new != choice else {
@@ -1149,6 +1178,7 @@ final class Toolbox: ObservableObject {
         case .shapes: shape != nil
         case .typing: typesHandwriting
         case .zoomWindow: zoomWindowOpen
+        case .undo, .redo, .deleteSelection, .pages, .find, .focusMode, .exportNotebook, .documentProperties, .layerShortcut: false
         case .picture, .text, .sticker, .link, .tape, .layers, .penCollections, .penColor, .video, .table, .subpage, .symbols: false
         }
     }

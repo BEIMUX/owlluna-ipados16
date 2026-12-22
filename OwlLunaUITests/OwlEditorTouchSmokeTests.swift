@@ -2,6 +2,32 @@ import XCTest
 
 final class OwlEditorTouchSmokeTests: XCTestCase {
     @MainActor
+    func testEditMenuCanOpenAndScroll() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-storageRoot", "EditMenuRegression", "-resetStorage", "-seedLibrary", "4",
+                               "-skipLaunchAnimation", "-freshToolPresets", "-owlToolTrayEdge", "top"]
+        app.launch()
+        func control(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        for id in ["notebook.Studio Notes 2", "editor.more", "editor.more.editMenu"] {
+            let button = control(id)
+            XCTAssertTrue(button.waitForExistence(timeout: 10), id)
+            XCTAssertTrue(button.isHittable, id)
+            button.tap()
+        }
+        let panel = control("editor.editMenu.panel")
+        XCTAssertTrue(panel.waitForExistence(timeout: 10))
+        XCTAssertTrue(control("editor.editMenu.eHub").waitForExistence(timeout: 5))
+        for _ in 0..<6 {
+            panel.swipeUp()
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertTrue(panel.exists)
+        }
+    }
+
+    @MainActor
     func testDockedEditorKeepsNormalTapTargets() {
         continueAfterFailure = false
         let app = XCUIApplication()

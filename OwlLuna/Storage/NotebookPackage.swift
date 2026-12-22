@@ -86,6 +86,21 @@ actor NotebookPackage {
 
     // MARK: Create
 
+    /// Imported ink belongs to a new staging package only. Verify the
+    /// serialized bytes before publishing its manifest or indexing it.
+    func stageZoomNotesInk(_ data: Data, pageID: UUID, expectedStrokes: Int) throws -> String {
+        try makeDirectories()
+        let file = inkURL(pageID)
+        guard expectedStrokes > 0, !FileManager.default.fileExists(atPath: manifestURL.path),
+              !FileManager.default.fileExists(atPath: file.path) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: file, options: .atomic)
+        let saved = try Data(contentsOf: file)
+        guard saved == data, try Self.decodeInk(saved).strokes.count == expectedStrokes else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return Self.hash(saved)
+    }
+
     func create(_ manifest: NotebookManifest) throws {
         try makeDirectories()
         guard !FileManager.default.fileExists(atPath: manifestURL.path(percentEncoded: false)) else { return }

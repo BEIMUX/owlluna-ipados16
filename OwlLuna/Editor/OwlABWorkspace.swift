@@ -278,7 +278,7 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
     /// The tray shortcut this command rides on, when it has one.
     var toolExtra: ToolExtra? {
         switch self {
-        case .layers: .layers
+        case .layers: .layerShortcut
         case .typing: .typing
         case .ruler: .ruler
         case .zoomWindow: .zoomWindow
@@ -294,13 +294,21 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
         case .subpage: .subpage
         case .symbols: .symbols
         case .tape: .tape
-        case .undo, .redo, .deleteSelection, .pages, .find, .focusMode,
-             .exportNotebook, .documentProperties, .pen, .eraser, .lasso: nil
+        case .undo: .undo
+        case .redo: .redo
+        case .deleteSelection: .deleteSelection
+        case .pages: .pages
+        case .find: .find
+        case .focusMode: .focusMode
+        case .exportNotebook: .exportNotebook
+        case .documentProperties: .documentProperties
+        case .pen, .eraser, .lasso: nil
         }
     }
 
     static func command(for extra: ToolExtra) -> OwlCatalogueCommandID? {
-        allCases.first { $0.toolExtra == extra }
+        if extra == .layers { return .layers }
+        return allCases.first { $0.toolExtra == extra }
     }
 
     /// The catalogue grouped by the spec's seven categories, in order.

@@ -222,10 +222,13 @@ extension PageRenderer {
             let guide = CGRect(x: inset, y: inset,
                                width: size.width - inset * 2, height: size.height - inset * 2)
             if guide.width > 8, guide.height > 8 {
-                ctx.setStrokeColor(ink.accent.withAlphaComponent(0.65).cgColor)
+                let colour = style.marginColourHex.flatMap { UIColor(hexString: $0) } ?? ink.accent
+                ctx.setStrokeColor(colour.withAlphaComponent(0.65).cgColor)
                 ctx.setLineWidth(max(0.75, scale))
                 ctx.setLineDash(phase: 0, lengths: [6 * scale, 4 * scale])
-                ctx.stroke(guide)
+                let radius = min(CGFloat(style.marginRadius) * scale, min(guide.width, guide.height) / 2)
+                ctx.addPath(CGPath(roundedRect: guide, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                ctx.strokePath()
             }
         }
         ctx.restoreGState()

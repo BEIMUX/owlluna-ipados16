@@ -126,7 +126,18 @@ enum OwlFavorite: String, CaseIterable, Identifiable {
 
     @MainActor
     func perform(in session: EditorSession) {
-        if needsTargets, session.owlTargets() == nil {
+        if needsTargets, session.owlTargets() == nil, session.owlHasLasso {
+            switch self {
+            case .duplicate, .delete, .rotate: break
+            case .copy, .cut, .moveToCurrentLayer:
+                guard session.owlLassoObjects.isEmpty else { session.owlNotice("请分页面操作"); return }
+            default:
+                session.owlNotice(session.owlLassoObjects.isEmpty
+                    ? "已选中手写笔迹。「\(title)」需要图片、文字框等页面对象"
+                    : "「\(title)」需要同一页上的对象，请分页面操作")
+                return
+            }
+        } else if needsTargets, session.owlTargets() == nil {
             session.owlNotice(String(localized: "先选中页面上的对象，再点「\(title)」"))
             return
         }
@@ -247,6 +258,7 @@ struct OwlFavoritesBar: View {
 struct OwlFavoritesEditPanel: View {
     var close: () -> Void
     @State private var favorites: [OwlFavorite] = OwlFavoritesStore.load()
+    @State private var draggingFavorite: OwlFavorite?
 
     var body: some View {
         PanelChrome(fill: Color.board, done: close) {
@@ -254,7 +266,7 @@ struct OwlFavoritesEditPanel: View {
         } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
-                    Text("点按直接使用；在这里增删和排序。")
+                    Text("点下方格子添加，长按已添加的功能拖动排序。")
                         .font(.footnote).foregroundStyle(Color.textSecondary)
                     currentList
                     Divider()
@@ -281,16 +293,30 @@ struct OwlFavoritesEditPanel: View {
                     Image(systemName: favorite.symbol).frame(width: 28)
                     Text(favorite.title).foregroundStyle(Color.ink)
                     Spacer()
-                    Button { move(index, by: -1) } label: { Image(systemName: "arrow.up") }
-                        .disabled(index == 0)
-                    Button { move(index, by: 1) } label: { Image(systemName: "arrow.down") }
-                        .disabled(index >= favorites.count - 1)
                     Button(role: .destructive) { remove(favorite) } label: { Image(systemName: "minus.circle") }
                 }
                 .font(.subheadline)
                 .padding(.horizontal, Space.x2)
                 .frame(minHeight: 36)
                 .background(Color.paper, in: RoundedRectangle.plate)
+                .contentShape(Rectangle())
+                .onDrag {
+                    draggingFavorite = favorite
+                    return OwlToolbarDrag.provider(type: .favorites)
+                }
+                .onDrop(of: [OwlToolbarDrag.Kind.favorites.rawValue], isTargeted: nil) { _ in
+                    defer { draggingFavorite = nil }
+                    guard let dragged = draggingFavorite, let from = favorites.firstIndex(of: dragged),
+                          let to = favorites.firstIndex(of: favorite), to != from else { return false }
+                    favorites.remove(at: from)
+                    favorites.insert(dragged, at: to)
+                    persist()
+                    return true
+                }
+                .accessibilityActions {
+                    if index > 0 { Button("上移") { move(index, by: -1) } }
+                    if index + 1 < favorites.count { Button("下移") { move(index, by: 1) } }
+                }
             }
             if favorites.isEmpty {
                 Text("集合是空的，从下面添加。").font(.footnote).foregroundStyle(Color.textSecondary)
