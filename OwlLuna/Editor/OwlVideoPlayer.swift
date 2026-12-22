@@ -591,7 +591,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             let output = AVPlayerItemLegibleOutput()
             output.setDelegate(self, queue: .main)
-            if item.canAdd(output) {
+            if !item.outputs.contains(where: { $0 is AVPlayerItemLegibleOutput }) {
                 item.add(output)
                 self.legibleOutput = output
             }
