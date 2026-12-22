@@ -171,7 +171,7 @@ enum InkLasso {
             if change.isEven, factor > 0, abs(factor - 1) > 1e-6,
                !OwlSelectionSettings.lineWidthFollows {
                 result.path = PKStrokePath(
-                    controlPoints: stroke.path.map { $0.withSize($0.size / factor) },
+                    controlPoints: stroke.path.map { $0.withSize(CGSize(width: $0.size.width / factor, height: $0.size.height / factor)) },
                     creationDate: stroke.path.creationDate)
             }
             return result
