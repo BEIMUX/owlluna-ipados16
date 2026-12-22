@@ -16,6 +16,18 @@ import Foundation
         var master = OwlLayer(name: "主图层", isMaster: true)
         let layers = [base, second, master]
 
+        let locked = OwlLayer(name: "locked", locked: true)
+        let hidden = OwlLayer(name: "hidden", visible: false)
+        let selectionTags: [String?] = [nil, locked.id.uuidString, hidden.id.uuidString, base.id.uuidString]
+        func replacement(_ indices: [Int]) -> Set<Int>? {
+            OwlLayerLogic.replacementIndices(indices, strokeCount: selectionTags.count,
+                layers: [base, locked, hidden], tag: { selectionTags[$0] })
+        }
+        check(replacement([3, 0]) == Set([0, 3]), "non-contiguous editable ink")
+        for invalid in [[], [0, 1], [2, 0], [3, 3], [0, -1], [4], [Int.max]] {
+            check(replacement(invalid) == nil, "reject whole stale/protected selection")
+        }
+
         // Untagged and orphan-tagged content belongs to the base layer.
         check(OwlLayerLogic.resolve(tagged: nil, in: layers)?.id == base.id, "untagged is base")
         check(OwlLayerLogic.resolve(tagged: UUID().uuidString, in: layers)?.id == base.id, "orphan is base")

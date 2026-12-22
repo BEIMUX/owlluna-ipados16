@@ -559,32 +559,66 @@ extension EditorSession {
     /// as objects; a picture or words from elsewhere land as a picture / text box.
     func owlPaste(inPlace: Bool = false, replacing: Bool = false) {
         guard !document.isReadOnly else { return }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else { owlNotice("请先切换到可编辑的图层"); return }
         let payload = owlClipboardPayload()
         if owlHasObjectClipboard && payload == nil { owlNotice("无法读取剪贴板中的完整选区"); return }
         let pasted = payload?.items ?? []
+        let inkOnly = (replacing || inPlace) && payload == nil && InkClipboard.hasInk
+        let incomingInk = inkOnly ? InkClipboard.ink() : payload?.ink
+        if inkOnly && incomingInk == nil { owlNotice("无法读取剪贴板笔迹，原内容已保留"); return }
         let page: NotebookPage
         let replaced: Set<UUID>
         let centre: CGPoint
+        var keptInk: [PKStroke]?
         if replacing {
-            guard inkSelectionCount == 0, let target = owlTransferTargets(),
-                  let source = document.pages.first(where: { $0.id == target.pageID }) else {
-                owlNotice("请在同一页选择要替换的页面对象，原选区已保留")
+            let target: (pageID: UUID, items: [PageItem])
+            if owlHasLasso, owlSelectionPages.count != 1 {
+                owlNotice("跨页选区请分页面替换，原内容已保留")
                 return
             }
-            guard target.items.allSatisfy({ !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }) else {
+            if inkSelectionCount > 0, owlLassoObjects.isEmpty, let id = owlInkPageIDs.first {
+                target = (id, [])
+            } else if let objects = owlTransferTargets() {
+                target = objects
+            } else {
+                owlNotice("请选择同一页上的可编辑内容，原选区已保留")
+                return
+            }
+            guard let source = document.pages.first(where: { $0.id == target.pageID }) else {
+                owlNotice("原页面已变化，未替换")
+                return
+            }
+            let layers = OwlLayers.layers(forPage: source, notebook: document.id)
+            guard target.items.allSatisfy({ !$0.owlLocked &&
+                !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }) else {
                 owlNotice("选区含锁定或受保护对象，未替换")
                 return
             }
-            guard OwlClipboard.payloadIsSound(pasted), pasted.allSatisfy({ item in
+            guard (inkOnly || OwlClipboard.payloadIsSound(pasted)), pasted.allSatisfy({ item in
                 guard item.content != .unknown else { return false }
-                guard let file = item.assetFile else { return true }
-                return FileManager.default.fileExists(atPath: document.package.assetURL(file).path(percentEncoded: false))
+                return [item.assetFile, item.localVideoFile].compactMap { $0 }.allSatisfy { file in
+                    guard !file.isEmpty, file != ".", file != "..", !file.contains("/") else { return false }
+                    let path = document.package.assetURL(file).path(percentEncoded: false)
+                    var directory: ObjCBool = false
+                    return FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+                        && !directory.boolValue && FileManager.default.isReadableFile(atPath: path)
+                }
             }) else {
-                owlNotice("替换需要本笔记中可读取的对象，原选区已保留")
+                owlNotice("替换需要可读取的笔迹或笔记对象，原选区已保留")
                 return
             }
-            let bounds = target.items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
+            var bounds = target.items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
+            if inkSelectionCount > 0 {
+                guard let indices = canvas?.selectedStrokeIndicesForReplacement(pageID: source.id),
+                      let drawing = document.loadedInk(source.id),
+                      let parts = InkLasso.replacementParts(drawing, selected: indices,
+                          tags: OwlLayers.inkLayerMap(of: source), layers: layers) else {
+                    owlNotice("笔迹正在编辑、已变化或受保护，未替换")
+                    return
+                }
+                keptInk = parts.kept
+                bounds = bounds.union(parts.bounds)
+            }
             page = source
             replaced = Set(target.items.map(\.id))
             centre = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -595,11 +629,19 @@ extension EditorSession {
             centre = canvas?.visibleCenter(ofPage: currentPage)
                 ?? CGPoint(x: current.size.width / 2, y: current.size.height / 2)
         }
-        if pasted.isEmpty && InkClipboard.hasInk {
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let active = OwlLayers.currentID(notebook: document.id, layers: layers)
+        guard let layer = layers.first(where: { $0.id == active }),
+              OwlLayerLogic.isWritable(layer), layer.showsOn(pageID: page.id),
+              !layer.isMaster || (incomingInk == nil && !InkClipboard.hasInk) else {
+            owlNotice("请先切换到本页可编辑的图层，笔迹不能粘贴到母版")
+            return
+        }
+        if !replacing && !inPlace && pasted.isEmpty && InkClipboard.hasInk {
             if canvas?.pasteInk(at: nil) != true { owlNotice("本页还不能粘贴笔迹") }
             return
         }
-        if pasted.isEmpty {
+        if pasted.isEmpty && incomingInk == nil {
             if let image = UIPasteboard.general.image {
                 document.perform { try? await self.addPicture(image) }
             } else if let text = UIPasteboard.general.string, !text.isEmpty {
@@ -614,7 +656,7 @@ extension EditorSession {
             }
             return
         }
-        let anchor = pasted.map(\.owlBounds).reduce(payload?.ink?.bounds ?? CGRect.null) { $0.union($1) }
+        let anchor = pasted.map(\.owlBounds).reduce(incomingInk?.bounds ?? CGRect.null) { $0.union($1) }
         guard anchor.midX.isFinite, anchor.midY.isFinite, centre.x.isFinite, centre.y.isFinite else {
             owlNotice("无法确定粘贴位置，原内容已保留")
             return
@@ -636,29 +678,39 @@ extension EditorSession {
                 if groupMap[group] == nil { groupMap[group] = UUID() }
                 copy.owlGroupID = groupMap[group]
             }
-            tagCurrentLayer(&copy)
+            copy.raw["layer"] = .string(active.uuidString)
             return OwlConnectorLayout.retargeted(copy, copyIDs: ids, offset: shift)
         }
         let action = replacing ? String(localized: "粘贴替换") : String(localized: "粘贴")
-        if let ink = payload?.ink {
+        if incomingInk != nil || keptInk != nil {
             guard let before = document.loadedInk(page.id) else { owlNotice("请等页面载入后再粘贴"); return }
-            let moved = ink.transformed(using: CGAffineTransform(translationX: shift.width, y: shift.height))
-            let joined = PKDrawing(strokes: before.strokes + InkLasso.independentCopies(moved.strokes, avoiding: before.strokes))
+            let base = keptInk ?? before.strokes
+            let moved = incomingInk?.transformed(using: CGAffineTransform(translationX: shift.width, y: shift.height))
+            let added = InkLasso.independentCopies(moved?.strokes ?? [], avoiding: before.strokes)
+            guard added.count == (incomingInk?.strokes.count ?? 0), !added.isEmpty || !copies.isEmpty else {
+                owlNotice("剪贴板内容不完整，未替换")
+                return
+            }
+            let joined = PKDrawing(strokes: base + added)
             let next = page.items.filter { !replaced.contains($0.id) } + copies
-            guard document.updateLasso(ink: [page.id: joined], items: [page.id: next], actionName: action) else {
+            let changedItems = replaced.isEmpty && copies.isEmpty ? [:] : [page.id: next]
+            guard document.updateLasso(ink: [page.id: joined], items: changedItems, actionName: action) else {
                 owlNotice("混合粘贴失败，原内容已保留")
                 return
             }
-            canvas?.selectPastedLasso(pageID: page.id, ids: Set(copies.map(\.id)),
-                                      strokes: before.strokes.count..<joined.strokes.count)
-            canvas?.refreshItemViews()
-            return
+            if !added.isEmpty {
+                canvas?.selectPastedLasso(pageID: page.id, ids: Set(copies.map(\.id)),
+                                          strokes: base.count..<joined.strokes.count)
+                canvas?.refreshItemViews()
+                return
+            }
         } else {
             document.updateItems(onPage: page.id, actionName: action) { items in
                 items.removeAll { replaced.contains($0.id) }
                 items += copies
             }
         }
+        canvas?.clearInkSelection()
         owlReselect(pageID: page.id, ids: Set(copies.map(\.id)))
         canvas?.refreshItemViews()
     }
@@ -2395,7 +2447,7 @@ private struct OwlEditMenuContent: View {
         section("操作") {
             row("原位粘贴", "doc.on.clipboard", enabled: session.owlCanPaste) { act { session.owlPaste(inPlace: true) } }
             row("粘贴为图片", "photo.on.rectangle", enabled: session.owlCanPaste) { act { session.owlPasteAsImage() }; close() }
-            row("粘贴替换", "arrow.triangle.2.circlepath", enabled: session.owlCanPaste && hasTargets) {
+            row("粘贴替换", "arrow.triangle.2.circlepath", enabled: session.owlCanPaste && hasSelection) {
                 act { session.owlPaste(replacing: true) }
             }
             row("拷贝为图片", "photo", enabled: hasSelection) { act { session.owlCopyTargets(asImage: true) } }

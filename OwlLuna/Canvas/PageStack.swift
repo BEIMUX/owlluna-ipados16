@@ -4298,6 +4298,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if done { setInkSelection(changed.selection, turn: turn, sameLook: moved) } else { restoreLiftedInk() }
     }
 
+    func selectedStrokeIndicesForReplacement(pageID: UUID) -> [Int]? {
+        guard !document.isReadOnly, !holdsInk, inkTrial == nil, inkSelection.count == 1,
+              let indices = inkSelection[pageID], !indices.isEmpty,
+              session.owlLassoObjects == objectSelection,
+              indices.count == session.inkSelectionCount else { return nil }
+        return indices
+    }
+
     func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>) {
         guard !strokes.isEmpty else { return }
         if inkLasso == nil { toolbox.take(.lasso) }
@@ -4723,11 +4731,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     // MARK: Ink on the clipboard
 
-    /// What the lasso caught as one drawing, in the stack's points, so ink from two pages keeps its distance.
+    /// Use the first selected page as the coordinate origin. Paste in
+    /// place then works on later pages, while page-to-page spacing survives.
     private func caughtInk() -> PKDrawing? {
+        let pieces = selectedInkByPage()
+        guard let first = pieces.first, pieces.count == inkSelection.count,
+              pieces.reduce(0, { $0 + $1.ink.strokes.count }) == session.inkSelectionCount else { return nil }
+        if pieces.count == 1 { return first.ink }
         let frames = stackFrames
-        let strokes = selectedInkByPage().flatMap { piece in
-            let origin = frames[piece.pageID]?.origin ?? .zero
+        guard let start = frames[first.pageID]?.origin,
+              pieces.allSatisfy({ frames[$0.pageID] != nil }) else { return nil }
+        let strokes = pieces.flatMap { piece in
+            let position = frames[piece.pageID]?.origin ?? start
+            let origin = CGPoint(x: position.x - start.x, y: position.y - start.y)
             return piece.ink.strokes.map { stroke in
                 var moved = stroke
                 moved.transform = stroke.transform.concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
@@ -4740,16 +4756,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func copyInkSelection() {
         settleInkTrial()
         guard objectSelection.isEmpty, let ink = caughtInk() else { return }
-        InkClipboard.copy(ink)
+        guard InkClipboard.copy(ink) else { session.owlNotice("未能完整拷贝笔迹，原内容已保留"); return }
         LegacyAccessibility.Announcement(String(localized: "Copied")).post()
     }
 
     func cutInkSelection() {
         settleInkTrial()
         guard objectSelection.isEmpty, !document.isReadOnly, let ink = caughtInk() else { return }
-        InkClipboard.copy(ink)
+        guard InkClipboard.copy(ink) else { session.owlNotice("未能完整写入剪贴板，未剪切"); return }
         removeInkSelection(actionName: String(localized: "Cut Ink"))
-        LegacyAccessibility.Announcement(String(localized: "Cut")).post()
+        if !hasLassoSelection { LegacyAccessibility.Announcement(String(localized: "Cut")).post() }
     }
 
     /// The page the clipboard's ink would go on: the one under `point` in the stack, or the one being written on.

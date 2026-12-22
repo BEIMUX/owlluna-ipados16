@@ -82,6 +82,7 @@ if device is not None:
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testHeaderReservesBothControlGroups",
                     "testVisibleVideoTimesInExport",
+                    "testMixedReplacementUndoAndRedo",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",
                     "testProtectedLayerRetainsEntireScreenshotAndGroup",

@@ -182,4 +182,53 @@ final class OwlSelectionEditingTests: XCTestCase {
         XCTAssertTrue(urls.first?.absoluteString.contains("v=BBBBBBBBBBB") == true)
         XCTAssertTrue(urls.first?.absoluteString.contains("t=201s") == true)
     }
+
+    @MainActor
+    func testMixedReplacementUndoAndRedo() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let package = NotebookPackage(root: root, id: UUID())
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 350, height: 240))
+        let original = PageItem(content: .text(TextBox(string: "original")), center: CGPoint(x: 120, y: 120),
+                                size: CGSize(width: 70, height: 40))
+        let replacement = PageItem(content: .text(TextBox(string: "copy")), center: original.center, size: original.size)
+        page.items = [original]
+        let layer = OwlLayer(name: "base"), locked = OwlLayer(name: "locked", locked: true)
+        let layers = [layer, locked]
+        page.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue(layers))
+        let points = [10, 20, 30].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 20), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        let copies = InkLasso.independentCopies([stroke, stroke], avoiding: [stroke])
+        let first = PKDrawing(strokes: [stroke, copies[0]])
+        let key = InkLasso.key(copies[0])
+        let tags = [key: locked.id.uuidString]
+        page.extra["owlInkLayers"] = .object([key: .string(locked.id.uuidString)])
+        XCTAssertNil(InkLasso.replacementParts(first, selected: [0, 1], tags: tags, layers: layers))
+        XCTAssertNil(InkLasso.replacementParts(first, selected: [0, 2], tags: tags, layers: layers))
+        let parts = try XCTUnwrap(InkLasso.replacementParts(first, selected: [0], tags: tags, layers: layers))
+        XCTAssertEqual(parts.kept.map(InkLasso.key), [key])
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "Test", defaults: defaults, pages: [page])
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        document.replaceInk(page.id, with: first)
+        let undo = document.undoManager
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        let next = PKDrawing(strokes: parts.kept + [copies[1]])
+        let changed = document.updateLasso(ink: [page.id: next], items: [page.id: [replacement]], actionName: "粘贴替换")
+        undo.endUndoGrouping()
+        XCTAssertTrue(changed)
+        XCTAssertEqual(document.pages.first?.items.first?.id, replacement.id)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), next.strokes.map(InkLasso.key))
+        undo.undo()
+        XCTAssertEqual(document.pages.first?.items.first?.id, original.id)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), first.strokes.map(InkLasso.key))
+        XCTAssertFalse(undo.canUndo)
+        undo.redo()
+        XCTAssertEqual(document.pages.first?.items.first?.id, replacement.id)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), next.strokes.map(InkLasso.key))
+    }
 }

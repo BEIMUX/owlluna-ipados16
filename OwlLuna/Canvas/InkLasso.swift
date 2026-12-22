@@ -25,6 +25,18 @@ enum InkLasso {
         return strokes.map { independent($0, clock: &clock) }
     }
 
+    /// Validate every selected stroke before changing objects or ink. Keep
+    /// the original order of all other strokes for a single lasso undo.
+    static func replacementParts(_ drawing: PKDrawing, selected: [Int],
+                                 tags: [String: String], layers: [OwlLayer])
+        -> (bounds: CGRect, kept: [PKStroke])? {
+        guard let indices = OwlLayerLogic.replacementIndices(selected, strokeCount: drawing.strokes.count,
+            layers: layers, tag: { tags[key(drawing.strokes[$0])] }) else { return nil }
+        let bounds = drawing.keepingStrokes(at: indices).bounds
+        guard !bounds.isNull, !bounds.isEmpty, bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
+        return (bounds, drawing.removingStrokes(at: indices).strokes)
+    }
+
     /// Even-odd test for a point inside a closed outline.
     static func contains(_ polygon: [CGPoint], _ point: CGPoint) -> Bool {
         guard polygon.count >= 3 else { return false }
@@ -241,8 +253,12 @@ enum InkClipboard {
 
     static var hasInk: Bool { pasteboard.contains(pasteboardTypes: [type]) }
 
-    static func copy(_ ink: PKDrawing) {
-        var item: [String: Any] = [type: ink.dataRepresentation()]
+    @discardableResult
+    static func copy(_ ink: PKDrawing) -> Bool {
+        let data = ink.dataRepresentation()
+        guard !ink.strokes.isEmpty, let readback = try? PKDrawing(data: data),
+              readback.strokes.count == ink.strokes.count else { return false }
+        var item: [String: Any] = [type: data]
         let bounds = ink.bounds.insetBy(dx: -4, dy: -4)
         if !bounds.isNull, !bounds.isEmpty {
             let scale = min(2, (pixelLimit / (bounds.width * bounds.height)).squareRoot())
@@ -251,6 +267,7 @@ enum InkClipboard {
             if let png = image?.pngData() { item[UTType.png.identifier] = png }
         }
         pasteboard.setItems([item])
+        return pasteboard.data(forPasteboardType: type) == data
     }
 
     static func ink() -> PKDrawing? {

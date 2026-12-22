@@ -76,6 +76,17 @@ enum OwlLayerLogic {
         return current == nil || current == layer.id
     }
 
+    /// Reject the whole replacement if even one index is stale or points
+    /// into a protected layer. The caller must not drop just the valid part.
+    static func replacementIndices(_ selected: [Int], strokeCount: Int, layers: [OwlLayer],
+                                   tag: (Int) -> String?) -> Set<Int>? {
+        let unique = Set(selected)
+        guard !unique.isEmpty, unique.count == selected.count,
+              unique.allSatisfy({ (0..<strokeCount).contains($0) &&
+                  !isProtected(tagged: tag($0), in: layers) }) else { return nil }
+        return unique
+    }
+
     static func isProtected(tagged: String?, in layers: [OwlLayer]) -> Bool {
         guard let layer = resolve(tagged: tagged, in: layers) else { return false }
         return !layer.visible || layer.locked

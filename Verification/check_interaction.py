@@ -34,12 +34,23 @@ for cmd in commands:
 assert "case .layerShortcut: ToolExtra.layers.symbol" in preset
 assert "if owlHasLasso" in between(edit, "func owlTargets()", "if let pageID = owlMultiPageID")
 assert "session.owlLassoObjects = objectSelection" in stack
+caught = between(stack, "private func caughtInk()", "private func pasteTarget(")
+assert "if pieces.count == 1 { return first.ink }" in caught
+assert "pieces.count == inkSelection.count" in caught
+cut = caught.split("func cutInkSelection()")[1]
+assert cut.index("guard InkClipboard.copy(ink)") < cut.index("removeInkSelection(")
 assert "payload" not in between(edit, "func owlPasteItems(", "/// Grab (")
 paste = between(edit, "func owlPaste(inPlace:", "/// Paste as image:")
 assert "document.updateLasso(" in paste and "selectPastedLasso(" in paste
 replacement = between(paste, "if replacing {", "guard let current = shownPage")
 assert "target.pageID" in replacement and "page = source" in replacement
-assert "target.items.allSatisfy" in replacement and "OwlLayers.isProtected" in replacement
+assert "target.items.allSatisfy" in replacement and "OwlLayerLogic.isProtected" in replacement
+assert "OwlLayers.layers(forPage: source" in replacement
+assert "owlSelectionPages.count != 1" in replacement
+assert "selectedStrokeIndicesForReplacement" in replacement and "InkLasso.replacementParts" in replacement
+assert "bounds.union(parts.bounds)" in replacement
+assert "base.count..<joined.strokes.count" in paste and "keptInk ?? before.strokes" in paste
+assert "InkClipboard.ink()" in paste and "canvas?.clearInkSelection()" in paste
 assert "payloadIsSound(pasted)" in replacement and "fileExists" in replacement
 assert "bounds.midX" in replacement and "bounds.midY" in replacement
 assert paste.index("if replacing {") < paste.index("if pasted.isEmpty")

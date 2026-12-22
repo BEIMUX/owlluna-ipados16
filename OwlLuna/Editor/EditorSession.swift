@@ -52,6 +52,7 @@ protocol EditorCanvasControlling: AnyObject {
     func scaleLasso(_ factors: CGSize)
     func mirrorLasso(horizontal: Bool)
     func rotateLasso(radians: CGFloat)
+    func selectedStrokeIndicesForReplacement(pageID: UUID) -> [Int]?
     func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>)
     /// Gives the caught ink a colour, as one undo step. Each stroke stays as faint as it was.
     func tintInkSelection(_ tint: UInt32)
