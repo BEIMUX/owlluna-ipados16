@@ -57,7 +57,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     fileprivate var isYouTube: Bool { kind == .youtube }
     fileprivate var gestureSession: UUID { loadToken }
     // A pending screenshot must never be attached to a replacement player.
-    var markSession: UUID { loadToken }
+    var noteClock: OwlVideoClockID {
+        OwlVideoClockID(load: loadToken, navigation: youtubePageToken,
+                        seek: seekGeneration, episode: episode, videoID: markVideoID)
+    }
     var markVideoID: String? {
         guard case .youtube(let id, _, _, let byIndex)? = target else { return nil }
         return webVideoID ?? (byIndex ? nil : id)
@@ -238,7 +241,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     private var webCaptionMenuOpen = false
     private var webCaptionTask: Task<Void, Never>?
 
+    fileprivate var refreshID: Int? { isOpen ? seekGeneration : nil }
+
     fileprivate var pollingInterval: UInt64 {
+        // At 2x, the usual 500 ms poll already misses the half-second
+        // confirmation window. Sample quickly only during an active seek.
+        if isWeb && ready && isSeeking { return 90_000_000 }
         if !ready && error == nil { return 475_000_000 }
         if playing || isSeeking {
             return nativeCaption != nil || (captionTimeline != nil && !isWeb) ? 150_000_000 : 500_000_000
@@ -1604,22 +1612,21 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         seek(to: target, confirmedOutOfRange: true)
     }
 
-    /// Freshest position we can get; while a seek is in flight the target is
-    /// the honest answer for 记时间点.
+    /// A requested seek target is not a measured time.
     func currentTime() async -> Double? {
-        guard isOpen else { return nil }
+        guard isOpen, pendingSeek == nil, !isSeeking, !isScrubbing else { return nil }
         if showsBilibiliOriginal {
             guard case .bilibili(let bvid, let part)? = target, let page = webView?.url,
                   OwlBilibiliEmbed.isOfficialWatch(page, expectedVideoID: bvid, expectedEpisode: part),
                   pendingSeek == nil else { return nil }
             // Never stamp a previous poll or requested position on the new
             // watch-page playback session.
-            return await run(bili: "return v.readyState >= 1 && Number.isFinite(v.currentTime) ? v.currentTime : null",
+            return await run(bili: "return v.readyState >= 1 && !v.seeking && Number.isFinite(v.currentTime) ? v.currentTime : null",
                              yt: "return null") as? Double
         }
         if isYouTube {
             guard pendingSeek == nil, !youtubeDirect else { return nil }
-            let expected = loadToken, page = youtubePageToken
+            let expected = noteClock
             let sample: [String: Any]?
             if youtubeRoute == .iframe {
                 sample = await youtubeJS("return s.snapshot ? s.snapshot() : null") as? [String: Any]
@@ -1630,7 +1637,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                             videoID:query.get('v'), index:Number(query.get('index')) - 1};
                     """) as? [String: Any]
             }
-            guard isOpen, loadToken == expected, youtubePageToken == page, pendingSeek == nil,
+            guard isOpen, noteClock == expected, pendingSeek == nil,
                   let sample, sample["ready"] as? Bool == true,
                   let seconds = sample["time"] as? Double, seconds.isFinite, seconds >= 0 else { return nil }
             if let index = (sample["index"] as? NSNumber)?.intValue, episode != nil,
@@ -1649,15 +1656,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             guard pendingSeek == nil else { return nil }
             return await genericVideoTime()
         }
-        if let pendingSeek { return pendingSeek }
         if isWeb {
             if let seconds = await run(
-                bili: "return v.readyState >= 1 && Number.isFinite(v.currentTime) ? v.currentTime : null",
+                bili: "return v.readyState >= 1 && !v.seeking && Number.isFinite(v.currentTime) ? v.currentTime : null",
                 yt: "const t = p.getCurrentTime(); return p.getDuration() > 0 && Number.isFinite(t) ? t : null") as? Double,
                seconds.isFinite, seconds >= 0 {
                 return seconds
             }
-            return ready && !isYouTube ? position : nil
+            return nil
         }
         guard localPlayer.currentItem?.status == .readyToPlay else { return nil }
         if let segmented = segmentedPosition() { return segmented }
@@ -1669,8 +1675,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// the floating window closes (F05). Nil at the very start or once
     /// the part has finished, so a finished video restarts cleanly.
     func resumeSnapshot() -> (seconds: Double, rate: Double)? {
-        guard isOpen else { return nil }
-        let seconds = pendingSeek ?? position
+        guard isOpen, ready, pendingSeek == nil, !isScrubbing, !isSeeking, seekFailure == nil else { return nil }
+        let seconds = immediateTime() ?? position
         guard seconds.isFinite, seconds > 1 else { return nil }
         if let duration, duration > 0, seconds >= duration - 0.5 { return nil }
         return (seconds, rate)
@@ -1686,7 +1692,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         let token = loadToken
         let value = try? await view.evaluateJavaScript("""
         (() => { const v = document.querySelector('video');
-          return v && v.readyState >= 1 && Number.isFinite(v.currentTime)
+          return v && v.readyState >= 1 && !v.seeking && Number.isFinite(v.currentTime)
             ? v.currentTime : null; })()
         """) as? Double
         guard token == loadToken, let value, value.isFinite, value >= 0
@@ -1698,8 +1704,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     func immediateCMTime() -> CMTime? {
         guard isOpen, !isWeb, !isSeeking,
               localPlayer.currentItem?.status == .readyToPlay else { return nil }
+        // A segment-local CMTime is not the clock of the full lesson.
+        guard segments.isEmpty else { return nil }
         let time = localPlayer.currentTime()
-        return time.isValid && time.seconds.isFinite ? time : nil
+        return time.isValid && time.seconds.isFinite && time.seconds >= 0 ? time : nil
     }
 
     func immediateTime() -> Double? {
@@ -2252,6 +2260,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             publishIfDifferent(\.playing, false)
             if let duration { publishIfDifferent(\.position, duration) }
         }
+        guard !Task.isCancelled else { return }
         await applyPendingSeek()
         updateNativeCaption()
         upkeepPlayIntent()
@@ -2260,8 +2269,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     private func refreshWeb() async {
         if youtubeDirect { return }
         let expectedLoad = loadToken
+        let generation = seekGeneration
+        let sampled = seekApplied ? generation : nil
         if kind == .web || showsBilibiliEmbed {
-            await refreshGenericWeb(expectedLoad: expectedLoad)
+            await refreshGenericWeb(expectedLoad: expectedLoad, generation: generation, sampled: sampled)
             return
         }
         let object: [String: Any]?
@@ -2281,7 +2292,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   .some(el => (el.innerText || '').trim());
                 const caption = panel || (ccButton && ccButton.getAttribute('aria-pressed') === 'true')
                   ? 1 : (ccButton && ccButton.getAttribute('aria-pressed') === 'false' ? 0 : -1);
-                return { time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+                return { time: Number.isFinite(v.currentTime) ? v.currentTime : null, seeking: v.seeking,
                   duration: Number.isFinite(v.duration) ? v.duration : 0,
                   playing: !v.paused && !v.ended, ended: v.ended,
                   rate: v.playbackRate, ready: v.readyState >= 1, caption: caption,
@@ -2294,7 +2305,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     return s.snapshot ? s.snapshot() :
                       {ready:false, error:s.error || 0, playing:false, state:-1, duration:0};
                     """) as? [String: Any]
-                guard isOpen, loadToken == expectedLoad, youtubeRoute == .iframe,
+                guard isOpen, loadToken == expectedLoad, generation == seekGeneration, youtubeRoute == .iframe,
                       youtubePageToken == pageToken else { return }
                 if let total = (object?["total"] as? NSNumber)?.intValue, (1...10_000).contains(total),
                    total != playlistTotal { playlistTotal = total }
@@ -2383,6 +2394,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.error, "YouTube 要求验证。可点「原站播放」完成验证，返回笔记后可重试。")
                 return
             }
+            let watchPage = youtubePageToken
             object = await run(bili: "return null", yt: """
                 const cc = document.querySelector('.ytp-subtitles-button');
                 const segment = document.querySelector('.ytp-caption-segment, .caption-window');
@@ -2390,7 +2402,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   : (segment && (segment.textContent || '').trim() ? 1 : -1);
                 const wallText = (document.body && document.body.innerText || '').slice(0, 4000);
                 const wall = /sign in to confirm|登录以确认|not a bot|不是机器人/i.test(wallText) ? 1 : 0;
-                return {time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+                return {time: Number.isFinite(v.currentTime) ? v.currentTime : null, seeking: v.seeking,
                   duration: Number.isFinite(v.duration) ? v.duration : 0,
                   playing: !v.paused && !v.ended, ended: v.ended, wall: wall,
                   rate: v.playbackRate || 1, ready: v.readyState >= 1,
@@ -2398,6 +2410,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                   videoID: new URLSearchParams(location.search).get('v'),
                   tapRequired: v.paused && v.readyState >= 1};
                 """) as? [String: Any]
+            guard isOpen, loadToken == expectedLoad, generation == seekGeneration, youtubeRoute == .watch,
+                  youtubePageToken == watchPage else { return }
             if (object?["wall"] as? NSNumber)?.intValue == 1, !ready {
                 publishIfDifferent(\.youtubeNeedsSafari, true)
                 publishIfDifferent(\.ready, false)
@@ -2407,7 +2421,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.error, "YouTube 要求验证。可点「原站播放」完成验证，返回笔记后可重试。")
                 return
             }
-            guard isOpen, loadToken == expectedLoad, youtubeRoute == .watch else { return }
             if (object?["tapRequired"] as? Bool) == true, !playIntent || playAttempts >= 6 {
                 publishIfDifferent(\.needsTapToPlay, true)
             }
@@ -2420,7 +2433,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             object = nil
         }
 
-        guard isOpen, loadToken == expectedLoad else { return }
+        guard isOpen, loadToken == expectedLoad, generation == seekGeneration else { return }
         if let caption = (object?["caption"] as? NSNumber)?.intValue, caption >= 0 {
             publishIfDifferent(\.captionOn, caption == 1)
         }
@@ -2446,14 +2459,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 publishIfDifferent(\.youtubeNeedsSafari, false)
                 if object["playing"] as? Bool == true { publishIfDifferent(\.error, nil) }
             }
-            if isYouTube, !seekApplied, let targetTime = pendingSeek,
-               let actual = object["time"] as? Double, abs(actual - targetTime) <= 0.5 {
-                position = actual
-                finishSeek()
-            }
-            if pendingSeek == nil || seekApplied {
-                publishIfDifferent(\.position, object["time"] as? Double ?? position)
-            }
+            acceptWebTime(object, sampled: sampled)
             if let length = object["duration"] as? Double, length > 0 { publishIfDifferent(\.duration, length) }
             if let speed = object["rate"] as? Double, speed > 0 { publishIfDifferent(\.rate, speed) }
             publishIfDifferent(\.playing, object["playing"] as? Bool ?? false)
@@ -2486,18 +2492,18 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// plain <video> (when the site exposes one) supplies position,
     /// duration and play state, otherwise this stays a manual-time
     /// card and no clock is invented (F08/F09).
-    private func refreshGenericWeb(expectedLoad: UUID) async {
+    private func refreshGenericWeb(expectedLoad: UUID, generation: Int, sampled: Int?) async {
         guard let view = webView else { return }
         let object = try? await view.evaluateJavaScript("""
         (() => { const v = document.querySelector('video');
           if (!v) return {hasVideo:false, ready:document.readyState !== 'loading'};
           return {hasVideo:true, ready:v.readyState >= 1,
-            time:Number.isFinite(v.currentTime) ? v.currentTime : 0,
+            time:Number.isFinite(v.currentTime) ? v.currentTime : null, seeking:v.seeking,
             duration:Number.isFinite(v.duration) ? v.duration : 0,
             playing:!v.paused && !v.ended, ended:v.ended,
             rate:v.playbackRate || 1}; })()
         """) as? [String: Any]
-        guard isOpen, loadToken == expectedLoad, let object else { return }
+        guard isOpen, loadToken == expectedLoad, generation == seekGeneration, let object else { return }
         if (object["ready"] as? Bool) == true {
             publishIfDifferent(\.ready, true)
             everReady = true
@@ -2510,10 +2516,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if previousSession != nil { canRestorePrevious = true }
         }
         if (object["hasVideo"] as? Bool) == true {
-            if pendingSeek == nil || seekApplied {
-                publishIfDifferent(\.position,
-                                   object["time"] as? Double ?? position)
-            }
+            if ready { acceptWebTime(object, sampled: sampled) }
             if let length = object["duration"] as? Double, length > 0 {
                 publishIfDifferent(\.duration, length)
             }
@@ -2524,17 +2527,25 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         }
     }
 
+    private func acceptWebTime(_ sample: [String: Any], sampled: Int?) {
+        guard let time = sample["time"] as? Double, time.isFinite, time >= 0,
+              (sample["seeking"] as? Bool) != true else { return }
+        guard let requested = pendingSeek else {
+            publishIfDifferent(\.position, time)
+            return
+        }
+        // The iframe may have honored the initial start parameter itself.
+        let initialSample = isYouTube && !seekApplied && !applyingSeek && !seekRetried
+        guard OwlWebSeek.confirmed(target: requested, measured: time,
+            requestedGeneration: seekGeneration,
+            sampledGeneration: initialSample ? seekGeneration : sampled, seeking: false) else { return }
+        position = time
+        finishSeek()
+    }
+
     private func applyPendingSeek() async {
         guard let requested = pendingSeek, isOpen, !applyingSeek else { return }
         let generation = seekGeneration
-        // Converged? Local pause-seek aims at <=100 ms (F07); web
-        // players report coarser positions, so 0.5 s there. The old
-        // 2.5 s window could declare success seconds away.
-        let tolerance = isWeb ? 0.5 : 0.12
-        if seekApplied, abs(position - requested) <= tolerance {
-            finishSeek()
-            return
-        }
         if ready, seekReadySince == nil { seekReadySince = .now }
         // F06/F07 定位超时 5 秒 (counted from ready, so a slow page
         // load is not a seek failure): retry the seek once halfway,
@@ -3141,16 +3152,18 @@ struct OwlVideoFloatingPlayer: View {
             // handwriting continues outside the actual panel.
         }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { containerTop = $0 }
-        .task(id: playback.isOpen) {
+        .task(id: playback.refreshID) {
             if !playback.isOpen {
                 fullscreen = false
                 cancelPictureInteraction()
             }
-            showStatus = true
-            controlsVisible = false
+            if !playback.isSeeking {
+                showStatus = true
+                controlsVisible = false
+            }
             while !Task.isCancelled, playback.isOpen {
                 await playback.refresh()
-                try? await Task.sleep(nanoseconds: collapsed ? 1_000_000_000 : playback.pollingInterval)
+                try? await Task.sleep(nanoseconds: collapsed && !playback.isSeeking ? 1_000_000_000 : playback.pollingInterval)
             }
         }
         .onChange(of: playback.gestureSession) { _ in

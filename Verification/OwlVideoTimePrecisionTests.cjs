@@ -23,7 +23,13 @@ assert.equal(Math.round(73.420 * 1000), 73420);
 assert.equal(20 + (80 / 400) * 90, 38);
 
 // --- F06/F07: click time frozen, never overwritten by capture completion
-assert.match(editor, /let frozen = owlVideos\.playback\.immediateTime\(\)/);
+assert.match(editor, /owlVideos\.queueMark\(session, capture: true\)/);
+assert.match(editor, /owlVideos\.queueMark\(session, capture: false\)/);
+assert.match(editor, /owlVideos\?\.editAnchors\(session: session, remove: remove\)/);
+assert.match(integration, /let frozen = frozenCM\?\.seconds \?\? playback\.immediateTime\(\)[\s\S]*?document\.perform/);
+assert.match(integration, /guard valid\(request, document\) else \{ return \}\s*switch request.destination/);
+assert.match(integration, /case .bind\(let ids\):\s*guard editable/);
+assert.match(player, /OwlWebSeek\.confirmed/);
 assert.match(integration, /captureFrame\(at: current\)/);
 assert.doesNotMatch(integration, /seconds = captured\.seconds/);
 assert.match(integration, /milliseconds: OwlVideoTime\.milliseconds\(seconds: current\)/);

@@ -154,27 +154,30 @@ enum OwlYouTubeEmbed {
             const index = read('getPlaylistIndex', -1);
             const slot = Number.isInteger(index) && index >= 0 && index < 10000 ? index : -1;
             const data = read('getVideoData', {});
-            let id = data.video_id || null;
+            const id = /^[a-zA-Z0-9_-]{11}$/.test(data.video_id || '') ? data.video_id : null;
             const fromList = slot >= 0 && slot < total ? list[slot] : null;
-            if (!id) id = fromList;
             const duration = read('getDuration', 0), time = read('getCurrentTime', null);
             // A newly cued list may briefly report the previous episode's
             // clock and the new index. Keep the pending seek until they agree.
             const agrees = !fromList || !id || id === fromList;
-            const requested = !config.byIndex || state.indexConfirmed ||
-                              (slot === config.index && !!id);
+            // The playlist order cannot identify the video that currently
+            // owns the clock. Wait for the player to confirm the requested ID
+            // or episode once, then allow real in-player episode changes.
+            const requested = config.playlistID
+              ? !!id && (state.indexConfirmed || (config.byIndex ? slot === config.index : id === config.videoID))
+              : !id || id === config.videoID;
             const loaded = state.ready && !state.error && agrees && requested &&
                            Number.isFinite(time) && time >= 0 &&
                            (duration > 0 || status === 1 || status === 2 || status === 5);
-            if (loaded && config.byIndex) state.indexConfirmed = true;
+            if (loaded && config.playlistID) state.indexConfirmed = true;
             const track = read('getOption', null, 'captions', 'track');
             return {ready:!!loaded, error:state.error || 0, state:status,
                     tapRequired:!!state.userGestureRequired && status !== 1,
                     time:loaded ? time : 0, duration:Number.isFinite(duration) ? duration : 0,
                     playing:!!loaded && status === 1, ended:!!loaded && status === 0,
                     rate:read('getPlaybackRate', 1), total:total,
-                    index:agrees && requested ? slot : -1, caption:track && track.languageCode ? 1 : 0,
-                    videoID:agrees && requested ? id : null};
+                    index:loaded ? slot : -1, caption:track && track.languageCode ? 1 : 0,
+                    videoID:loaded ? id : null};
           };
           state.player = new YT.Player('owl-player', {
             events:{

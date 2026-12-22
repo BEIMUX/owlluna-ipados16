@@ -217,6 +217,7 @@ final class EditorSession: ObservableObject {
     @Published var owlTextSelectionRange: NSRange?
     /// F: play the time anchor(s) bound to an item. The chrome owns the
     /// video engine; returns false when the item has no anchor to play.
+    var editVideoAnchors: ((Bool) -> Void)?
     var playTimeAnchor: ((PageItem, UUID) -> Bool)?
     /// F: a long-press on blank paper sets where the next screenshot or
     /// time chip drops. The chrome owns the video state.

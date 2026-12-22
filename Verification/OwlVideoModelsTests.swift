@@ -2,10 +2,44 @@ import Foundation
 
 @main
 struct OwlVideoModelsTests {
+    static func tryClockChanges() {
+        let doc = UUID(), source = UUID(), page = UUID(), object = UUID()
+        let load = UUID(), nav = UUID()
+        func clock(_ token: UUID? = nil, navigation: UUID? = nil, seek: Int = 2,
+                   part: Int = 4, id: String = "xHLFdWDxDhA") -> OwlVideoClockID {
+            OwlVideoClockID(load: token ?? load, navigation: navigation ?? nav,
+                            seek: seek, episode: part, videoID: id)
+        }
+        for mode: OwlVideoNoteRequest.Destination in [.insert(capture: false), .insert(capture: true), .bind([object])] {
+            let request = OwlVideoNoteRequest(documentID: doc, sourceID: source, pageID: page,
+                                               clock: clock(), destination: mode)
+            func accepts(_ sample: OwlVideoClockID, document: UUID? = nil, video: UUID? = nil,
+                         open: Bool = true, seeking: Bool = false, scrubbing: Bool = false) -> Bool {
+                request.matches(document: document ?? doc, source: video ?? source, clock: sample,
+                                open: open, seeking: seeking, scrubbing: scrubbing)
+            }
+            precondition(accepts(clock()) && request.pageID == page && request.destination == mode)
+            precondition(!accepts(clock(UUID())) && !accepts(clock(navigation: UUID())))
+            precondition(!accepts(clock(seek: 3)) && !accepts(clock(part: 5)))
+            precondition(!accepts(clock(id: "abcdefghijk")) && !accepts(clock(), document: UUID()))
+            precondition(!accepts(clock(), video: UUID()) && !accepts(clock(), open: false))
+            precondition(!accepts(clock(), seeking: true) && !accepts(clock(), scrubbing: true))
+        }
+        func lands(_ sample: Double?, generation: Int? = 3, seeking: Bool = false) -> Bool {
+            OwlWebSeek.confirmed(target: 100, measured: sample, requestedGeneration: 3,
+                                 sampledGeneration: generation, seeking: seeking)
+        }
+        precondition(lands(100.5) && lands(99.5) && !lands(99.499))
+        precondition(!lands(nil) && !lands(.nan) && !lands(.infinity) && !lands(-1))
+        precondition(!lands(100, generation: 2) && !lands(100, generation: nil) && !lands(100, seeking: true))
+        print("PASS: time requests reject stale sources, pages of web playback, seeks and episodes")
+    }
+
     static func main() throws {
         func checkpoint(_ n: Int) { let s="checkpoint \(n)\n"; if let h=FileHandle(forWritingAtPath:"legacy-build.log") { h.seekToEndOfFile(); h.write(Data(s.utf8)); try? h.close() } else { try? s.write(toFile:"legacy-build.log",atomically:true,encoding:.utf8) } }
         let base = URL(fileURLWithPath: "/tmp/media", isDirectory: true)
 
+        tryClockChanges()
         let lesson = OwlYouTubeResume(videoID: "xHLFdWDxDhA", episode: 7, seconds: 123.45, rate: 1.5)
         let storedLesson = try JSONEncoder().encode(lesson)
         precondition(OwlYouTubeResume.read(storedLesson) == lesson)

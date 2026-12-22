@@ -1022,3 +1022,42 @@ struct OwlYouTubeResume: Codable, Equatable {
         return item
     }
 }
+
+/// The identity of one playback clock. Two seeks on the same episode
+/// can finish in a different order even if they target the same second.
+struct OwlVideoClockID: Equatable, Sendable {
+    let load: UUID
+    let navigation: UUID
+    let seek: Int
+    let episode: Int?
+    let videoID: String?
+}
+
+struct OwlVideoNoteRequest: Equatable, Sendable {
+    enum Destination: Equatable, Sendable {
+        case insert(capture: Bool)
+        case bind(Set<UUID>)
+    }
+    let documentID: UUID
+    let sourceID: UUID
+    let pageID: UUID
+    let clock: OwlVideoClockID
+    let destination: Destination
+
+    func matches(document: UUID, source: UUID?, clock current: OwlVideoClockID,
+                 open: Bool, seeking: Bool, scrubbing: Bool) -> Bool {
+        open && !seeking && !scrubbing && document == documentID &&
+            source == sourceID && current == clock
+    }
+}
+
+enum OwlWebSeek {
+    /// Only a sample from a poll started after seekTo was accepted may
+    /// finish a seek. The slider's optimistic position is never evidence.
+    static func confirmed(target: Double, measured: Double?, requestedGeneration: Int,
+                          sampledGeneration: Int?, seeking: Bool) -> Bool {
+        guard requestedGeneration == sampledGeneration, !seeking, target.isFinite, target >= 0,
+              let measured, measured.isFinite, measured >= 0 else { return false }
+        return abs(measured - target) <= 0.5
+    }
+}

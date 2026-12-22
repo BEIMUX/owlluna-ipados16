@@ -731,7 +731,7 @@ fileprivate struct EditorContent: View {
             .confirmationDialog("播放此处", isPresented: $showingAnchorChoices,
                                 titleVisibility: .visible) {
                 ForEach(Array(anchorChoices.enumerated()), id: \.offset) { _, anchor in
-                    Button("\(anchor.milliseconds / 60000):\(String(format: "%02d", anchor.milliseconds / 1000 % 60))（\(anchor.origin)）") {
+                    Button(owlVideos.anchorLabel(anchor, document: document)) {
                         _ = owlVideos.playAnchor(anchor, document: document)
                     }
                 }
@@ -1531,27 +1531,8 @@ fileprivate struct EditorContent: View {
             onShowList: {
                 showOwlSheet { openVideoList() }
             },
-            // Freeze the media time in the tap itself (native player),
-            // before any async work can drift it (F06/F07).
-            onMark: {
-                // J05: no read-time capability -> manual time, labelled.
-                if owlVideos.capabilities.contains(.readTime) {
-                    let frozen = owlVideos.playback.immediateTime()
-                    document.perform { await owlVideos.mark(session, capture: false, frozen: frozen) }
-                } else {
-                    session.owlNotice(owlVideos.capabilities.disabledReason(for: .readTime))
-                    owlVideos.requestManualTime(session)
-                }
-            },
-            onCapture: {
-                // J09: never save a black frame; say so and keep the time.
-                guard owlVideos.capabilities.contains(.capture) else {
-                    session.owlNotice(owlVideos.capabilities.disabledReason(for: .capture))
-                    return
-                }
-                let frozen = owlVideos.playback.immediateTime()
-                document.perform { await owlVideos.mark(session, capture: true, frozen: frozen) }
-            },
+            onMark: { owlVideos.queueMark(session, capture: false) },
+            onCapture: { owlVideos.queueMark(session, capture: true) },
             onDismiss: { owlVideos.closePlayer() },
             storageKey: document.id.uuidString,
             onManualMark: { owlVideos.requestManualTime(session) },
@@ -1645,11 +1626,11 @@ fileprivate struct EditorContent: View {
                 TextField("例如 03:21.800", text: $owlManualTimeText)
                     .keyboardType(.numbersAndPunctuation)
                     .autocorrectionDisabled()
-                Button("取消", role: .cancel) { owlManualTimeText = "" }
+                Button("取消", role: .cancel) { owlManualTimeText = ""; owlVideos.cancelManualTime() }
                 Button("记录时间点") {
                     let text = owlManualTimeText
                     owlManualTimeText = ""
-                    document.perform { await owlVideos.recordManualTime(text, session: session) }
+                    owlVideos.recordManualTime(text, session: session)
                 }
             } message: {
                 Text("读不到播放器时间时，按画面里显示的时间输入，例如 03:21.800。保存的是完整毫秒，跳回时从这一秒开头播放，不会错过讲解。")
@@ -3697,6 +3678,10 @@ extension EditorContent {
             owlVideos?.nextDropPoint = (pageID, point)
             session?.owlNotice("下一次插入将落在这里")
         }
+        session.editVideoAnchors = { [weak session, weak owlVideos] remove in
+            guard let session else { return }
+            owlVideos?.editAnchors(session: session, remove: remove)
+        }
         session.playTimeAnchor = { [weak session, weak owlVideos] item, pageID in
             guard let session, let owlVideos else { return false }
             let anchors = OwlNotebookVideo.anchors(of: item)
@@ -3725,6 +3710,7 @@ extension EditorContent {
         session.recorder.onTranscriptChange = nil
         session.recorder.onRecordingWillStart = nil
         session.setNextDropPoint = nil
+        session.editVideoAnchors = nil
         session.playTimeAnchor = nil
     }
 

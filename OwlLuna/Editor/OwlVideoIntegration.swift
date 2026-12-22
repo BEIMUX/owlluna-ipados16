@@ -51,7 +51,7 @@ final class OwlNotebookVideo: ObservableObject {
             kind: kind, playerReady: playback.ready,
             localCopyComplete: kind == .localFile,
             progressCallback: playback.ready && kind == .bilibili,
-            embedErrorCode: playback.embedRestricted ? 101 : nil))
+            embedErrorCode: playback.embedRestricted && !playback.ready ? 101 : nil))
     }
     @Published private(set) var sourceID: UUID?
     @Published private(set) var currentSource: OwlVideoSource?
@@ -64,7 +64,7 @@ final class OwlNotebookVideo: ObservableObject {
     /// True while the 手工输入时间点 alert should show (F08): either the
     /// player clock could not be read, or the user long-pressed 记时间点.
     @Published var manualTimePrompt = false
-    private var manualTimeContext: (sourceID: UUID, episode: Int?, pageID: UUID, capture: Bool, videoID: String?)?
+    private var manualTimeContext: OwlVideoNoteRequest?
     /// True fullscreen: the editor presents the player over everything.
     @Published var fullscreen = false
 
@@ -218,7 +218,8 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     private func saveResumePoint() {
-        guard let sourceID else { return }
+        guard let sourceID, playback.ready, !playback.isSeeking, !playback.isScrubbing,
+              playback.seekFailure == nil else { return }
         let key = Self.resumeKey(sourceID: sourceID, episode: episode)
         let snapshot = playback.resumeSnapshot()
         if currentSource?.isYouTube == true, let episode {
@@ -769,105 +770,123 @@ final class OwlNotebookVideo: ObservableObject {
 
     // MARK: 记时间点 / screenshot
 
-    /// 记时间点 / 截图到笔记. `frozen` is the media time read in the
-    /// button action itself (native player); web players read their
-    /// clock first thing here. Either way the stored ms are the click
-    /// moment — screenshot extraction finishing later (2x drift) never
-    /// overwrites them; the actual frame time is stored beside them.
-    func mark(_ session: EditorSession, capture: Bool, frozen: Double? = nil) async {
+    // Capture the destination and the native clock before the first task hop.
+    func queueMark(_ session: EditorSession, capture: Bool, manual: Bool = false) {
+        let pages = session.document.pages
+        guard pages.indices.contains(session.currentPage) else { return }
+        requestTime(session, pageID: pages[session.currentPage].id,
+                    destination: .insert(capture: capture), manual: manual)
+    }
+
+    func requestManualTime(_ session: EditorSession) {
+        queueMark(session, capture: false, manual: true)
+    }
+
+    private func requestTime(_ session: EditorSession, pageID: UUID,
+                             destination: OwlVideoNoteRequest.Destination, manual: Bool = false) {
         let document = session.document
-        guard !document.isReadOnly, document.pages.indices.contains(session.currentPage), !busy,
-              let source = sourceID else { return }
-        let page = document.pages[session.currentPage].id
-        let selected = episode
-        let markSession = playback.markSession
-        let videoID = playback.markVideoID
-        // F07: while a seek is still landing, marking is disabled —
-        // the target is not yet the picture on screen.
+        guard !document.isReadOnly, !busy, !manualTimePrompt else { return }
+        guard let sourceID, playback.isOpen else {
+            issue = "请先打开要关联的视频。"
+            return
+        }
         guard !playback.isSeeking, !playback.isScrubbing else {
-            issue = "正在拖动/定位进度，等画面跳转完成后再记时间点。"
+            issue = "请等画面跳转完成后再记时间点。"
+            return
+        }
+        let request = OwlVideoNoteRequest(documentID: document.id, sourceID: sourceID,
+            pageID: pageID, clock: playback.noteClock, destination: destination)
+        guard valid(request, document) else { return }
+        guard !manual, capabilities.contains(.readTime) else {
+            manualTimeContext = request
+            manualTimePrompt = true
             return
         }
         let frozenCM = playback.immediateCMTime()
+        let frozen = frozenCM?.seconds ?? playback.immediateTime()
         busy = true
-        defer { busy = false }
-        let current: Double?
-        if let frozen, frozen.isFinite, frozen >= 0 {
-            current = frozen
-        } else {
-            current = await playback.currentTime()
-        }
-        guard playback.markSession == markSession, playback.markVideoID == videoID else {
-            issue = "课程已切换，请在当前画面重新记录。"
-            return
-        }
-        guard let current, current.isFinite, current >= 0,
-              current < 100_000_000, sourceID == source, episode == selected else {
-            // No readable clock (Bilibili original page not ready,
-            // direct/Safari-style modes, ...): open 手工输入 instead of
-            // failing or inventing a time (F08/F09).
-            if sourceID == source, episode == selected {
-                manualTimeContext = (source, selected, page, capture, videoID)
+        document.perform { [self] in
+            defer { busy = false }
+            guard valid(request, document) else { return }
+            let measured: Double?
+            if let frozen { measured = frozen }
+            else { measured = await playback.currentTime() }
+            guard valid(request, document) else { return }
+            guard let current = measured, current.isFinite, (0...315_360_000).contains(current) else {
+                manualTimeContext = request
                 manualTimePrompt = true
+                return
             }
-            return
-        }
-        // A failed screenshot must not lose the moment: record the timestamp
-        // chip either way, then explain the screenshot part.
-        var captureFailure: String?
-        var picture: UIImage?
-        var frameMilliseconds: Int64?
-        if capture {
-            if let captured = await playback.captureFrame(at: current) {
-                picture = captured.image
-                if let frame = captured.frameSeconds, frame.isFinite, frame >= 0 {
-                    frameMilliseconds = OwlVideoTime.milliseconds(seconds: frame)
+            var picture: UIImage?
+            var frameMilliseconds: Int64?
+            var failure: String?
+            if case .insert(capture: true) = destination {
+                if !capabilities.contains(.capture) {
+                    failure = capabilities.disabledReason(for: .capture)
+                } else if let captured = await playback.captureFrame(at: current) {
+                    picture = captured.image
+                    if let frame = captured.frameSeconds, frame.isFinite, frame >= 0 {
+                        frameMilliseconds = OwlVideoTime.milliseconds(seconds: frame)
+                    }
+                } else {
+                    failure = playback.lastCaptureDiagnostic ?? "截图未成功。"
                 }
-            } else {
-                let detail = playback.lastCaptureDiagnostic.map { "（\($0)）" } ?? ""
-                captureFailure = "截图没成功\(detail)。"
             }
-        }
-        guard sourceID == source, episode == selected, playback.markSession == markSession,
-              playback.markVideoID == videoID, !playback.isSeeking, !playback.isScrubbing else {
-            issue = "画面或分集已切换，请重新记录时间点。"
-            return
-        }
-        let placed = await placeBookmark(
-            session: session, sourceID: source, episode: selected, pageID: page,
-            milliseconds: OwlVideoTime.milliseconds(seconds: current),
-            frameMilliseconds: frameMilliseconds, origin: "auto", picture: picture,
-            videoID: videoID, cmTime: frozenCM)
-        if placed, let captureFailure {
-            issue = captureFailure + "时间点已记录在页面上，点它可以跳回这一刻。"
+            await saveTime(request, session: session, milliseconds: OwlVideoTime.milliseconds(seconds: current),
+                           origin: "auto", picture: picture, frameMilliseconds: frameMilliseconds,
+                           cmTime: frozenCM, failure: failure)
         }
     }
 
-    /// Long-press 记时间点 (bottom row) → 手工输入时间点, any time.
-    func requestManualTime(_ session: EditorSession, capture: Bool = false) {
-        let document = session.document
-        guard !document.isReadOnly, document.pages.indices.contains(session.currentPage),
-              let source = sourceID else { return }
-        manualTimeContext = (source, episode, document.pages[session.currentPage].id, capture, playback.markVideoID)
-        manualTimePrompt = true
+    private func valid(_ request: OwlVideoNoteRequest, _ document: NotebookDocument) -> Bool {
+        guard request.matches(document: document.id, source: sourceID, clock: playback.noteClock,
+                              open: playback.isOpen, seeking: playback.isSeeking, scrubbing: playback.isScrubbing),
+              !document.isReadOnly, document.index(of: request.pageID) != nil,
+              document.manifest.owlVideoLibrary?.sources.contains(where: { $0.id == request.sourceID }) == true else {
+            issue = "原页面、视频或播放位置已变化，请重新记录。"
+            return false
+        }
+        return true
     }
 
-    /// Confirm the 手工输入 alert: "03:21.800" stores 201800 ms exactly;
-    /// reopening floors the request to t=201 (F08). Time-only, no frame.
-    func recordManualTime(_ text: String, session: EditorSession) async {
+    func cancelManualTime() {
         manualTimePrompt = false
-        guard let context = manualTimeContext else { return }
         manualTimeContext = nil
+    }
+
+    func recordManualTime(_ text: String, session: EditorSession) {
+        guard let request = manualTimeContext else { return }
+        cancelManualTime()
         guard let milliseconds = OwlVideoTime.parseManualTime(text) else {
-            issue = "时间格式不对。请按播放器显示的时间输入，例如 03:21.800 或 3:21。"
+            issue = "时间格式不对。请输入 03:21.800 或 3:21 这样的时间。"
             return
         }
-        let placed = await placeBookmark(
-            session: session, sourceID: context.sourceID, episode: context.episode,
-            pageID: context.pageID, milliseconds: milliseconds,
-            frameMilliseconds: nil, origin: "manual", picture: nil, videoID: context.videoID)
-        if placed, context.capture {
-            issue = "已按手工输入的时间记录时间点（没有截图）。点页面上的时间标签可以跳回这一刻。"
+        busy = true
+        session.document.perform { [self] in
+            defer { busy = false }
+            let message = request.destination == .insert(capture: true) ? "手工输入的时间点没有截图。" : nil
+            await saveTime(request, session: session, milliseconds: milliseconds, origin: "manual", failure: message)
+        }
+    }
+
+    private func saveTime(_ request: OwlVideoNoteRequest, session: EditorSession,
+                          milliseconds: Int64, origin: String, picture: UIImage? = nil,
+                          frameMilliseconds: Int64? = nil, cmTime: CMTime? = nil, failure: String? = nil) async {
+        let document = session.document
+        guard valid(request, document) else { return }
+        switch request.destination {
+        case .insert:
+            let placed = await placeBookmark(session: session, sourceID: request.sourceID,
+                episode: request.clock.episode, pageID: request.pageID, milliseconds: milliseconds,
+                frameMilliseconds: frameMilliseconds, origin: origin, picture: picture,
+                videoID: request.clock.videoID, cmTime: cmTime)
+            if placed, let failure { issue = failure + " 已保留时间点。" }
+        case .bind(let ids):
+            guard editable(ids, pageID: request.pageID, document: document, removing: false) else { return }
+            let anchor = TimeAnchor(sourceID: request.sourceID, episode: request.clock.episode,
+                                    milliseconds: milliseconds, origin: origin, videoID: request.clock.videoID)
+            appendAnchor(anchor, itemIDs: ids, pageID: request.pageID, document: document)
+            session.owlNotice("已关联 " + OwlVideoTime.preciseLabel(milliseconds: milliseconds))
         }
     }
 
@@ -925,51 +944,57 @@ final class OwlNotebookVideo: ObservableObject {
                   let source = object["source"]?.stringValue
                       .flatMap(UUID.init(uuidString:)),
                   let ms = object["ms"]?.doubleValue, ms.isFinite, (0...315_360_000_000).contains(ms) else { return nil }
+            var part: Int?
+            if let field = object["episode"] {
+                guard let value = field.doubleValue, (1...10_000).contains(value),
+                      let number = Int(exactly: value) else { return nil }
+                part = number
+            }
             return TimeAnchor(
                 sourceID: source,
-                episode: object["episode"]?.intValue,
+                episode: part,
                 milliseconds: Int64(ms),
                 origin: object["origin"]?.stringValue ?? "auto", videoID: object["videoID"]?.stringValue)
         }
     }
 
-    /// 选手写/文字/图像 -> 关联当前时间 (append; never replaces the
-    /// object's existing anchors, and unbinding keeps the object).
-    func bindCurrentTime(session: EditorSession, itemIDs: [UUID],
-                         pageID: UUID) async {
-        guard let source = sourceID, !itemIDs.isEmpty else {
-            issue = "先打开一个视频，再选要关联时间的笔记。"
-            return
-        }
-        let token = playback.markSession
-        let videoID = playback.markVideoID
-        let part = episode
-        guard !playback.isSeeking, !playback.isScrubbing else {
-            issue = "请等待播放定位完成再关联。"
-            return
-        }
-        let frozen = playback.immediateTime()
-        let current: Double?
-        if let frozen { current = frozen }
-        else { current = await playback.currentTime() }
-        guard let current, current.isFinite, current >= 0 else {
-            issue = "读不到播放器时间，可用手工输入时间点后再关联。"
-            return
-        }
-        guard token == playback.markSession, videoID == playback.markVideoID,
-              part == episode, source == sourceID else {
-            issue = "课程已切换，请重新关联。"
-            return
-        }
-        let anchor = TimeAnchor(
-            sourceID: source, episode: part,
-            milliseconds: OwlVideoTime.milliseconds(seconds: current),
-            origin: "auto", videoID: videoID)
-        appendAnchor(anchor, itemIDs: itemIDs, pageID: pageID,
-                     document: session.document)
+    func anchorLabel(_ anchor: TimeAnchor, document: NotebookDocument) -> String {
+        let title = document.manifest.owlVideoLibrary?.sources.first { $0.id == anchor.sourceID }?.displayTitle ?? "原视频已移除"
+        let part = anchor.episode.map { "第\($0)集 · " } ?? ""
+        let origin = anchor.origin == "manual" ? "手工" : "自动"
+        return part + OwlVideoTime.preciseLabel(milliseconds: anchor.milliseconds) + "（" + origin + "）" + title
     }
 
-    func appendAnchor(_ anchor: TimeAnchor, itemIDs: [UUID],
+    func editAnchors(session: EditorSession, remove: Bool) {
+        guard session.inkSelectionCount == 0, let target = session.owlTargets() else {
+            issue = "请在同一页选择文字、图片或形状等对象。暂不支持直接关联手写笔画。"
+            return
+        }
+        let ids = Set(target.items.map(\.id))
+        guard editable(ids, pageID: target.pageID, document: session.document, removing: remove) else { return }
+        if remove {
+            unbindAnchors(itemIDs: ids, pageID: target.pageID, document: session.document)
+            session.owlNotice("已解除所选对象的全部视频时间关联")
+        } else {
+            requestTime(session, pageID: target.pageID, destination: .bind(ids))
+        }
+    }
+
+    private func editable(_ ids: Set<UUID>, pageID: UUID, document: NotebookDocument, removing: Bool) -> Bool {
+        guard !document.isReadOnly, !ids.isEmpty, let index = document.index(of: pageID) else { return false }
+        let page = document.pages[index]
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        guard ids.isSubset(of: PageItem.owlPageEditIDs(page.items, layers: layers)),
+              page.items.filter({ ids.contains($0.id) }).allSatisfy({
+                  removing || (!$0.isLocalVideo && $0.link == nil && $0.attachedLink == nil && $0.tape == nil)
+              }) else {
+            issue = "所选对象已变化、受保护或有其他点击操作。未更改任何关联。"
+            return false
+        }
+        return true
+    }
+
+    private func appendAnchor(_ anchor: TimeAnchor, itemIDs: Set<UUID>,
                       pageID: UUID, document: NotebookDocument) {
         var entry: [String: JSONValue] = [
             "source": .string(anchor.sourceID.uuidString),
@@ -990,7 +1015,7 @@ final class OwlNotebookVideo: ObservableObject {
     }
 
     /// 解除绑定保留截图/笔迹: only the anchors go.
-    func unbindAnchors(itemIDs: [UUID], pageID: UUID,
+    private func unbindAnchors(itemIDs: Set<UUID>, pageID: UUID,
                        document: NotebookDocument) {
         document.updateItems(onPage: pageID, actionName: "解除时间关联") { items in
             for i in items.indices where itemIDs.contains(items[i].id) {

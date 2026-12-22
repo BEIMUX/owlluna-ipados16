@@ -2577,6 +2577,15 @@ private struct OwlEditMenuContent: View {
 
     private var propertiesSection: some View {
         section("属性") {
+            row("关联当前视频时间", "play.rectangle", enabled: hasSelection) {
+                close()
+                session.editVideoAnchors?(false)
+            }
+            row("解除全部视频时间关联", "link.badge.minus",
+                enabled: targets.contains { $0.raw["owlTimeAnchors"] != nil }) {
+                close()
+                session.editVideoAnchors?(true)
+            }
             row("编辑图片…", "photo.badge.gearshape", enabled: hasImage) { handOff(.imageEdit) }
             row("编辑表格…", "tablecells", enabled: hasTable) { handOff(.table) }
             row("符号库…", "face.smiling") { handOff(.symbols) }

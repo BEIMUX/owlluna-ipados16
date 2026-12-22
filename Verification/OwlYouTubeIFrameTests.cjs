@@ -80,6 +80,10 @@ Object.assign(api, {
   getOption: () => { throw Error("no captions"); }
 });
 const snapshot = () => context.window.owlYT.snapshot();
+const originalData = api.getVideoData;
+api.getVideoData = () => ({video_id: '00000000000'});
+assert.equal(snapshot().ready, false, 'a reordered playlist must start at the bookmarked video');
+api.getVideoData = originalData;
 assert.equal(snapshot().ready,true);
 assert.equal(snapshot().time,69.75);
 assert.equal(snapshot().videoID,config.videoID);
@@ -108,6 +112,10 @@ via.onReady({target:session.player});
 assert.equal(session.snapshot().ready,false, 'ignore the previous episode while the cue takes effect');
 part = 2;
 assert.equal(session.snapshot().videoID,null, 'a stale video ID must not claim the new index');
+videoID = null;
+assert.equal(session.snapshot().ready,false,'list position alone cannot identify a clock');
+videoID = 'bad';
+assert.equal(session.snapshot().videoID,null);
 videoID = videos[part];
 assert.equal(session.snapshot().ready,true);
 assert.equal(session.snapshot().videoID,videos[2]);

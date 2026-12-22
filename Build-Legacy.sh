@@ -67,9 +67,9 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
 if [[ "${OWL_STAGE_IPA:-0}" == 1 || "${GITHUB_ACTIONS:-}" == true ]]; then
-    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 22
+    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 23
 else
-    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 22
+    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 23
 fi
 if [[ "${CI:-false}" == true || "${OWL_RUN_EDITOR_SMOKE:-0}" == 1 ]]; then
     python3 -u Verification/Run-EditorSmoke.py 2>&1
