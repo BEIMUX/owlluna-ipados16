@@ -87,6 +87,7 @@ if device is not None:
                     "testMediaScopeAndSharedPayload",
                     "testVisibleVideoTimesInExport",
                     "testMixedReplacementUndoAndRedo",
+                    "testInterruptedRecordingRetainsPartsWhenMergeFails",
                     "testExpandedPaperExportAndSparseRefresh",
                     "testNonDestructiveImageAttributesRoundTrip",
                     "testClonedStrokeRetainsGeometryButHasIndependentLayerKey",

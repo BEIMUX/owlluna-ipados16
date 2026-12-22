@@ -1,6 +1,7 @@
 import XCTest
 import PencilKit
 import PDFKit
+import AVFoundation
 @testable import OwlLuna
 
 final class OwlSelectionEditingTests: XCTestCase {
@@ -301,15 +302,91 @@ final class OwlSelectionEditingTests: XCTestCase {
         let changed = document.updateLasso(ink: [page.id: next], items: [page.id: [replacement]], actionName: "粘贴替换")
         undo.endUndoGrouping()
         XCTAssertTrue(changed)
+        defer { OwlUserReadOnly.set(false, for: document.id) }
+        XCTAssertTrue(undo.canUndo)
+        OwlUserReadOnly.set(true, for: document.id)
+        XCTAssertFalse(undo.canUndo)
+        undo.undo()
+        document.replaceInk(page.id, with: PKDrawing())
+        OwlUserReadOnly.set(false, for: document.id)
+        XCTAssertTrue(undo.canUndo)
         XCTAssertEqual(document.pages.first?.items.first?.id, replacement.id)
         XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), next.strokes.map(InkLasso.key))
         undo.undo()
         XCTAssertEqual(document.pages.first?.items.first?.id, original.id)
         XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), first.strokes.map(InkLasso.key))
         XCTAssertFalse(undo.canUndo)
+        XCTAssertTrue(undo.canRedo)
+        OwlUserReadOnly.set(true, for: document.id)
+        XCTAssertFalse(undo.canRedo)
+        undo.redo()
+        XCTAssertEqual(document.pages.first?.items.first?.id, original.id)
+        OwlUserReadOnly.set(false, for: document.id)
+        XCTAssertTrue(undo.canRedo)
         undo.redo()
         XCTAssertEqual(document.pages.first?.items.first?.id, replacement.id)
         XCTAssertEqual(document.loadedInk(page.id)?.strokes.map(InkLasso.key), next.strokes.map(InkLasso.key))
+    }
+
+    @MainActor
+    func testInterruptedRecordingRetainsPartsWhenMergeFails() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        try FileManager.default.createDirectory(at: package.assetsDirectory, withIntermediateDirectories: true)
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "Test", defaults: defaults, pages: [defaults.newPage()])
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        var parts: [RecordingEntry] = []
+        func makeAudio(_ file: String) throws {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410))
+            buffer.frameLength = 4410
+            let channel = try XCTUnwrap(buffer.floatChannelData)[0]
+            for i in 0..<4410 { channel[i] = sin(Float(i) * 0.1) * 0.25 }
+            let audio = try AVAudioFile(forWriting: package.assetURL(file), settings: format.settings)
+            try audio.write(from: buffer)
+        }
+        for index in 0..<3 {
+            var part = RecordingEntry(id: UUID(), file: "\(index).caf", createdAt: .now, duration: 0)
+            try makeAudio(part.file)
+            document.beginRecording(part)
+            part.duration = 0.1
+            part.marksMs = [Int64(index + 1)]
+            document.checkpointRecordingPart(part)
+            parts.append(part)
+        }
+        XCTAssertEqual(document.manifest.unfinishedRecordings.map(\.file), parts.map(\.file))
+        XCTAssertEqual(document.manifest.unfinishedRecordings.last?.marksMs, [3])
+        let expected = parts.map(\.file)
+        document.finishRecording(parts[0], parts: parts) { files, _ in
+            XCTAssertEqual(files, expected)
+            await Task.yield()
+            return nil
+        }
+        await document.finishPendingWork()
+        XCTAssertTrue(document.manifest.unfinishedRecordings.isEmpty)
+        let saved = document.manifest.recordings
+        XCTAssertEqual(saved.map(\.id), parts.map(\.id))
+        XCTAssertEqual(saved.map(\.file), expected)
+        XCTAssertEqual(saved.map(\.marksMs), parts.map(\.marksMs))
+        var note = PageItem(content: .text(TextBox(string: "voice")), center: .zero,
+                            size: CGSize(width: 80, height: 44))
+        note.raw["owlRecAnchors"] = .array([
+            .object(["recording": .string(parts[0].id.uuidString), "ms": .number(220),
+                     "part": .string(parts[2].id.uuidString), "partMs": .number(20)]),
+            .object(["recording": .string(parts[0].id.uuidString), "ms": .number(1e30)])
+        ])
+        XCTAssertEqual(NotebookRecorder.anchors(of: note, recordings: saved),
+                       [.init(recordingID: parts[2].id, milliseconds: 20)])
+        XCTAssertEqual(NotebookRecorder.anchors(of: note, recordings: [parts[0]]),
+                       [.init(recordingID: parts[0].id, milliseconds: 220)])
+        XCTAssertTrue(NotebookRecorder.anchors(of: note, recordings: [saved[0]]).isEmpty)
+        for item in saved {
+            XCTAssertEqual(item.duration, 0.1, accuracy: 0.01)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: package.assetURL(item.file).path))
+        }
+        _ = await document.flush()
     }
 
     @MainActor

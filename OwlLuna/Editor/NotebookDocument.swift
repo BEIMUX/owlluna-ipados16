@@ -137,6 +137,10 @@ final class NotebookDocument: ObservableObject {
         if load.manifest.library.extra[OwlUserReadOnly.manifestKey]?.boolValue == true {
             OwlUserReadOnly.set(true, for: id)
         }
+        undoManager.editingAllowed = { [weak self] in
+            guard let self else { return false }
+            return !self.isReadOnly && !self.isSetAside
+        }
         undoManager.levelsOfUndo = UndoBudget.levels.upperBound
         if manifest.pages.isEmpty, !isReadOnly {
             manifest.pages = [manifest.defaults.newPage()]
@@ -365,6 +369,7 @@ final class NotebookDocument: ObservableObject {
     /// Replaces a page's ink from the model side and tells a live canvas to show it. The copy matters: given an
     /// earlier version of a drawing it has seen, PencilKit brings the later strokes back with the next stroke.
     func replaceInk(_ pageID: UUID, with drawing: PKDrawing) {
+        guard !isReadOnly, !isSetAside, index(of: pageID) != nil else { return }
         setInk(pageID, PKDrawing(strokes: drawing.strokes))
         inkObserver?.document(self, didReplaceInkOf: pageID)
         inkChanged()
@@ -554,6 +559,7 @@ final class NotebookDocument: ObservableObject {
         let chosen = Set(ids)
         var loaded: [UUID: PKDrawing] = [:]
         for page in manifest.pages where chosen.contains(page.id) { loaded[page.id] = await ink(page.id) }
+        guard !isReadOnly, !isSetAside else { return nil }
         // The whole set is mapped before any copy is made, so links
         // between copied pages are rewritten to the copies (B05) and
         // links out of the set keep their original target. One insert,
@@ -662,10 +668,11 @@ final class NotebookDocument: ObservableObject {
         guard !isReadOnly, manifest.pages.indices.contains(index) else { return nil }
         let original = manifest.pages[index]
         let drawing = await ink(original.id)
-        guard let position = self.index(of: original.id) else { return nil }
-        var copy = original.duplicated(pageMap: [original.id: UUID()], notebookID: id)
+        guard !isReadOnly, !isSetAside, let position = self.index(of: original.id) else { return nil }
+        var copy = manifest.pages[position].duplicated(pageMap: [original.id: UUID()], notebookID: id)
         copy.inkHash = nil
-        insertPages([copy], at: position + 1, ink: drawing.strokes.isEmpty ? [:] : [copy.id: drawing], actionName: String(localized: "Duplicate Page"))
+        let drawingToCopy = inks[original.id]?.drawing ?? drawing
+        insertPages([copy], at: position + 1, ink: drawingToCopy.strokes.isEmpty ? [:] : [copy.id: drawingToCopy], actionName: String(localized: "Duplicate Page"))
         return position + 1
     }
 
@@ -1132,14 +1139,53 @@ final class NotebookDocument: ObservableObject {
         scheduleSave(after: .zero)
     }
 
-    /// The recording joins the list once its audio is a finished file; closing waits for that.
-    func finishRecording(_ recording: RecordingEntry) {
-        guard !isReadOnly else { return }
-        let package = package
+    func checkpointRecordingPart(_ part: RecordingEntry) {
+        guard !fileReadOnly, !isSetAside,
+              let index = manifest.unfinishedRecordings.firstIndex(where: { $0.id == part.id }) else { return }
+        var copy = part
+        copy.device = package.root.deviceID
+        manifest.unfinishedRecordings[index] = copy
+        manifestVersion += 1
+        scheduleSave(after: .zero)
+    }
+
+    /// Finish an already accepted recording even if read-only was toggled
+    /// after Stop. Keep every part named until the whole batch is ready.
+    func finishRecording(_ recording: RecordingEntry, parts: [RecordingEntry],
+                         merge: @escaping @MainActor ([String], NotebookPackage) async -> String?) {
+        guard !fileReadOnly, !isSetAside, !parts.isEmpty,
+              parts.first?.id == recording.id else { return }
+        let ids = Set(parts.map(\.id))
+        guard ids.count == parts.count,
+              ids.isSubset(of: Set(manifest.unfinishedRecordings.map(\.id))) else { return }
         perform { [self] in
-            let finished = await package.finishRecording(recording, keepingUnreadable: true)
-            manifest.unfinishedRecordings.removeAll { $0.id == recording.id }
-            if let finished { manifest.recordings.append(finished) }
+            var candidates = [recording]
+            if parts.count > 1 {
+                if let file = await merge(parts.map(\.file), package) {
+                    candidates[0].file = file
+                } else {
+                    candidates = parts.enumerated().map { index, part in
+                        var copy = part
+                        copy.extra["owlPartOf"] = .string(recording.id.uuidString)
+                        copy.title = "\(recording.name) · 第 \(index + 1) 段"
+                        return copy
+                    }
+                }
+            }
+            var completed: [RecordingEntry] = []
+            for candidate in candidates {
+                if let item = await package.finishRecording(candidate, keepingUnreadable: true) {
+                    completed.append(item)
+                }
+            }
+            guard !isSetAside else { return }
+            manifest.unfinishedRecordings.removeAll { ids.contains($0.id) }
+            manifest.recordings.append(contentsOf: completed)
+            if completed.count < candidates.count {
+                noteRecordingStopped("有录音片段缺少数据。已保留能找到的 \(completed.count) 段，请在录音列表核对。")
+            } else if candidates.count > 1 {
+                noteRecordingStopped("未能合成完整录音，已分成 \(completed.count) 段保留。请在录音列表逐段回听。")
+            }
             structureChanged()
         }
     }

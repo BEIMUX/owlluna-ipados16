@@ -3,6 +3,15 @@ import Foundation
 /// Undo registrations whose target is not the document are dropped, so PencilKit's own per-canvas undo
 /// never lands on the shared stack and nothing on the stack points at a canvas that may be recycled.
 final class DocumentUndoManager: UndoManager {
+    // Block the operation before UndoManager pops the group. Guarding
+    // individual closures alone would consume undo or redo while locked.
+    var editingAllowed: () -> Bool = { true }
+    override var canUndo: Bool { editingAllowed() && super.canUndo }
+    override var canRedo: Bool { editingAllowed() && super.canRedo }
+    override func undo() { if editingAllowed() { super.undo() } }
+    override func redo() { if editingAllowed() { super.redo() } }
+    override func undoNestedGroup() { if editingAllowed() { super.undoNestedGroup() } }
+
     private(set) var droppedRegistrations = 0
     /// Goes up with every step taken on, an undo's and a redo's too, so a run of changes can tell nothing has come since its own.
     private(set) var registrations = 0

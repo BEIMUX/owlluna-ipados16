@@ -48,6 +48,7 @@ run_suite OwlTextAndPhotoGeometry OwlLuna/Editor/TextPlacement.swift OwlLuna/Edi
 bash Verification/Verify-PenCollections.sh
 python3 Verification/Verify-VideoExport.py
 python3 Verification/Verify-HTMLBudget.py
+python3 Verification/Verify-Recording.py
 run_suite OwlPressureProfile OwlLuna/Canvas/OwlPressureProfile.swift
 # Exclude only the PageItem adaptor. This suite tests cell geometry and numbers.
 mkdir "$scratch/input"

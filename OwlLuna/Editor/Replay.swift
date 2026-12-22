@@ -31,7 +31,14 @@ extension RecordingEntry {
 
     /// F04 标记, effective milliseconds.
     var marksMs: [Int64] {
-        get { (extra["marksMs"]?.arrayValue ?? []).compactMap { $0.doubleValue.map(Int64.init) } }
+        get {
+            var seen = Set<Int64>()
+            return (extra["marksMs"]?.arrayValue ?? []).compactMap { value in
+                guard let number = value.doubleValue, let ms = Int64(exactly: number),
+                      ms >= 0, seen.insert(ms).inserted else { return nil }
+                return ms
+            }
+        }
         set { extra["marksMs"] = newValue.isEmpty ? nil
             : .array(newValue.map { .number(Double($0)) }) }
     }

@@ -367,6 +367,7 @@ fileprivate struct EditorContent: View {
                 keyboardFrame = nil
             }
             .onReceive(NotificationCenter.default.publisher(for: .owlUserReadOnlyDidChange)) { _ in
+                session.refreshUndoState()
                 userReadOnlyTick += 1
                 if !OwlUserReadOnly.isOn(document.id) { readOnlyNotice = nil }
             }

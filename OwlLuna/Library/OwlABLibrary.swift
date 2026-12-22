@@ -433,6 +433,20 @@ struct OwlDocumentPropertiesView: View {
 
     private var manifest: NotebookManifest { document.manifest }
 
+    private func changeReadOnly(_ on: Bool) {
+        guard !document.fileReadOnly else { return }
+        if on && document.recorder?.isRecording == true {
+            notice = "请先完成录音，再打开只读。"
+            return
+        }
+        readOnly = on
+        OwlUserReadOnly.set(on, for: document.id)
+        document.updateLibraryState { state in
+            state.extra[OwlUserReadOnly.manifestKey] = on ? .bool(true) : nil
+        }
+        notice = on ? "已设为只读。暂停撤销与重做，关闭只读后可以继续。" : "只读已关，可以正常编辑。"
+    }
+
     private var shareStateText: String {
         guard let sync = app?.sync else { return "未共享（本机文档）" }
         if sync.isShareRevoked(document.id) { return "共享已收回（本地保留）" }
@@ -459,14 +473,18 @@ struct OwlDocumentPropertiesView: View {
                     }
                 }
                 Section {
-                    Toggle("只读", isOn: $readOnly)
+                    Toggle("只读", isOn: Binding(get: { readOnly }, set: changeReadOnly))
+                        .disabled(document.fileReadOnly)
                         .accessibilityIdentifier("properties.readOnly")
+                    if document.recorder?.isRecording == true {
+                        Text("请先完成录音，再打开只读。").font(.footnote).foregroundStyle(Color.textSecondary)
+                    }
                     Text(readOnly
                          ? "只读中：拖入图片、改名、批量移动都会被拒绝并说明原因，修订号不变。关掉即可恢复编辑。"
                          : "只读只挡修改，不挡打开和阅读；它和访问锁（打开要验证）、新版文件保护（旧版不能改）是三回事。")
                         .font(.footnote).foregroundStyle(Color.textSecondary)
                     LabeledContent("访问锁", value: manifest.library.isLocked ? "已锁（后台预览遮正文，搜索只返标题）" : "未锁")
-                    LabeledContent("文件保护", value: document.isReadOnly ? "新版文件，本版只读" : "正常")
+                    LabeledContent("文件保护", value: document.fileReadOnly ? "新版文件，本版只读" : "正常")
                     LabeledContent("共享状态", value: shareStateText)
                     if let sync = app?.sync {
                         LabeledContent("同步状态", value: sync.itemStatus(document.id).state.title)
@@ -525,13 +543,8 @@ struct OwlDocumentPropertiesView: View {
                     placeName = place.name
                 }
             }
-            .legacyOnChange(of: readOnly) { _, on in
-                OwlUserReadOnly.set(on, for: document.id)
-                document.updateLibraryState { state in
-                    state.extra[OwlUserReadOnly.manifestKey] = on ? .bool(true) : nil
-                }
-                notice = on ? "已设为只读。回到页面后拖入、书写等修改会被拒绝并说明原因。"
-                            : "只读已关，可以正常编辑。"
+            .onReceive(NotificationCenter.default.publisher(for: .owlUserReadOnlyDidChange)) { _ in
+                readOnly = OwlUserReadOnly.isOn(document.id)
             }
         }
         .accessibilityIdentifier("properties.page")

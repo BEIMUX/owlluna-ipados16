@@ -71,7 +71,9 @@ final class NotebookRecorder: NSObject, ObservableObject {
     var onRecordingWillStart: (() -> Void)?
     private var pauseStartedAt: Date?
     private var pauseIntervals: [(start: Date, end: Date)] = []
-    private var sealedSegments: [(file: String, duration: TimeInterval)] = []
+    private var sealedSegments: [RecordingEntry] = []
+    private var activePart: RecordingEntry?
+    private var partMarkIndex = 0
     private var segmentBaseDuration: TimeInterval = 0
     /// Whole seconds recorded, all the record button shows, so it is redrawn once a second.
     @Published private(set) var elapsed: TimeInterval = 0
@@ -174,13 +176,14 @@ final class NotebookRecorder: NSObject, ObservableObject {
     }
 
     func startRecording() {
-        guard !document.isReadOnly, !isRecording else { return }
+        guard !document.isReadOnly, !document.isSetAside, !isRecording, startingRecording == nil else { return }
         onRecordingWillStart?()
         NotificationCenter.default.post(
             name: Notification.Name("OwlRecordingWillStart"), object: self)
         let request = UUID()
         startingRecording = request
         Task {
+            defer { if startingRecording == request { startingRecording = nil } }
             guard await legacyRecordPermission() else {
                 errorMessage = (Device.isMac
                     ? String(localized: "Microphone access is off. Turn it on in System Settings › Privacy & Security › Microphone.")
@@ -188,7 +191,7 @@ final class NotebookRecorder: NSObject, ObservableObject {
                 return
             }
             do {
-                guard startingRecording == request else { return }
+                guard startingRecording == request, !document.isReadOnly, !document.isSetAside else { return }
                 endPlayer()
                 let claimed = try await AudioSessionOwner.shared.claimRecording(for: self)
                 stopPlayback()
@@ -197,7 +200,7 @@ final class NotebookRecorder: NSObject, ObservableObject {
                     errorMessage = String(localized: "Only one notebook can record at a time. Stop the other recording first.")
                     return
                 }
-                if document.isSetAside { startingRecording = nil }
+                if document.isSetAside || document.isReadOnly { startingRecording = nil }
                 guard startingRecording == request, recorder == nil else {
                     if startingRecording == nil, recorder == nil { AudioSessionOwner.shared.releaseRecording(by: self) }
                     return
@@ -211,6 +214,8 @@ final class NotebookRecorder: NSObject, ObservableObject {
                 var entry = RecordingEntry(id: UUID(), file: file, createdAt: .now, duration: 0)
                 entry.startedAt = entry.createdAt
                 unfinished = entry
+                activePart = entry
+                partMarkIndex = 0
                 document.beginRecording(entry)
                 inkedPages = []
                 recordingPaused = false
@@ -268,7 +273,8 @@ final class NotebookRecorder: NSObject, ObservableObject {
     }
 
     func resumeRecording() {
-        guard isRecording, recordingPaused || interruptionSealed else { return }
+        guard isRecording, !document.isReadOnly, !document.isSetAside,
+              recordingPaused || interruptionSealed else { return }
         if interruptionSealed {
             // A sealed segment cannot be appended to; the next
             // segment is a new file, merged on 完成.
@@ -276,7 +282,12 @@ final class NotebookRecorder: NSObject, ObservableObject {
                 let (next, file) = try makeRecorder()
                 next.delegate = self
                 recorder = next
-                unfinished?.file = file
+                var part = RecordingEntry(id: UUID(), file: file, createdAt: .now, duration: 0)
+                part.startedAt = part.createdAt
+                part.extra["owlPartOf"] = unfinished.map { .string($0.id.uuidString) }
+                activePart = part
+                partMarkIndex = recordingMarks.count
+                document.beginRecording(part)
                 interruptionSealed = false
                 sealedMessage = nil
                 recordingPaused = false
@@ -303,25 +314,38 @@ final class NotebookRecorder: NSObject, ObservableObject {
     func addRecordingMark() -> Int64? {
         guard isRecording else { return nil }
         let ms = effectiveMilliseconds
-        recordingMarks.append(ms)
+        if recordingMarks.last != ms { recordingMarks.append(ms) }
         return ms
+    }
+
+    private func sealPart(duration: TimeInterval) {
+        guard var part = activePart else { return }
+        activePart = nil
+        part.duration = duration.isFinite ? max(0, duration) : 0
+        part.createdAt = .now
+        part.extra["owlPartOf"] = unfinished.map { .string($0.id.uuidString) }
+        part.inkedPages = Array(inkedPages)
+        let offset = Int64(segmentBaseDuration * 1000 + 0.5)
+        part.marksMs = recordingMarks.dropFirst(partMarkIndex).map { max(0, $0 - offset) }
+        let start = part.startedAt
+        part.pauseIntervals = pauseIntervals.filter { $0.start >= start }
+        sealedSegments.append(part)
+        document.checkpointRecordingPart(part)
+        segmentBaseDuration += part.duration
     }
 
     /// Seal the current segment after an interruption. The entry
     /// stays unfinished, the mic is off, and the user chooses
     /// 继续录音 (new segment) or 完成 (stopRecording).
     func sealInterruption(because reason: RecordingStop) {
-        guard isRecording, let recorder, let entry = unfinished else {
-            stopRecording(because: reason)
-            return
-        }
+        // Duplicate interruption notifications do not mean "finish".
+        guard isRecording, !interruptionSealed, let recorder, activePart != nil else { return }
         let duration = recorder.isRecording || recordingPaused
             ? recorder.currentTime : elapsed - segmentBaseDuration
         recorder.delegate = nil
         recorder.stop()
         self.recorder = nil
-        sealedSegments.append((entry.file, max(0, duration)))
-        segmentBaseDuration += max(0, duration)
+        sealPart(duration: duration)
         elapsed = segmentBaseDuration.rounded(.down)
         recordingPaused = true
         interruptionSealed = true
@@ -337,13 +361,13 @@ final class NotebookRecorder: NSObject, ObservableObject {
         startingRecording = nil
         guard var entry = unfinished, recorder != nil || interruptionSealed
         else { return }
-        var segments = sealedSegments
         if let recorder {
             let duration = recorder.currentTime
             recorder.delegate = nil
             recorder.stop()
-            segments.append((entry.file, max(0, duration)))
+            sealPart(duration: duration)
         }
+        let segments = sealedSegments
         self.recorder = nil
         unfinished = nil
         isRecording = false
@@ -363,26 +387,11 @@ final class NotebookRecorder: NSObject, ObservableObject {
         entry.marksMs = recordingMarks
         entry.pauseIntervals = pauseIntervals
         if let reason { document.noteRecordingStopped(reason.message(at: duration)) }
-        if segments.count > 1 {
-            // Interrupted recording: merge sealed segments into one
-            // file, then finish. The entry is only published whole.
-            let package = document.package
-            Task { [weak self] in
-                if let merged = await Self.mergeSegments(
-                    segments.map(\.file), in: package) {
-                    entry.file = merged
-                } else if let first = segments.first {
-                    entry.file = first.file
-                    entry.duration = first.duration
-                }
-                self?.document.finishRecording(entry)
-                self?.saveStoppedRecording()
-            }
-        } else {
-            if let only = segments.first { entry.file = only.file }
-            document.finishRecording(entry)
-            saveStoppedRecording()
+        document.finishRecording(entry, parts: segments) { files, package in
+            await Self.mergeSegments(files, in: package)
         }
+        // Hold background time during the merge as well as the final save.
+        saveStoppedRecording()
         sealedSegments = []
         segmentBaseDuration = 0
         recordingMarks = []
@@ -403,13 +412,13 @@ final class NotebookRecorder: NSObject, ObservableObject {
             guard let source = try? await asset.loadTracks(
                 withMediaType: .audio).first,
                   let range = try? await asset.load(.duration),
-                  range.seconds > 0 else { continue }
+                  range.seconds.isFinite, range.seconds > 0 else { return nil }
             do {
                 try track.insertTimeRange(
                     CMTimeRange(start: .zero, duration: range),
                     of: source, at: cursor)
                 cursor = CMTimeAdd(cursor, range)
-            } catch { continue }
+            } catch { return nil }
         }
         guard cursor.seconds > 0,
               let exporter = AVAssetExportSession(
@@ -423,7 +432,13 @@ final class NotebookRecorder: NSObject, ObservableObject {
                 continuation.resume()
             }
         }
-        return exporter.status == .completed ? name : nil
+        guard exporter.status == .completed,
+              let seconds = RecordingFile.duration(of: package.assetURL(name)),
+              abs(seconds - cursor.seconds) <= 0.25 else {
+            try? FileManager.default.removeItem(at: package.assetURL(name))
+            return nil
+        }
+        return name
     }
 
     /// Letting go of the audio session lets iPadOS suspend an app in the background, so the recording is saved under a background task.
@@ -596,13 +611,26 @@ final class NotebookRecorder: NSObject, ObservableObject {
         var milliseconds: Int64
     }
 
-    static func anchors(of item: PageItem) -> [Anchor] {
+    static func anchors(of item: PageItem, recordings: [RecordingEntry]) -> [Anchor] {
         (item.raw["owlRecAnchors"]?.arrayValue ?? []).compactMap { value in
             guard let object = value.objectValue,
                   let id = object["recording"]?.stringValue
                       .flatMap(UUID.init(uuidString:)),
-                  let ms = object["ms"]?.doubleValue else { return nil }
-            return Anchor(recordingID: id, milliseconds: Int64(ms))
+                  let value = object["ms"]?.doubleValue, let ms = Int64(exactly: value), ms >= 0 else { return nil }
+            // A successful merge owns the original timeline. Split recovery
+            // keeps separate files, including when the first one was lost.
+            if let part = object["part"]?.stringValue.flatMap(UUID.init(uuidString:)), part != id,
+               let offset = object["partMs"]?.doubleValue, let local = Int64(exactly: offset), local >= 0 {
+                if recordings.contains(where: {
+                    $0.id == part && $0.extra["owlPartOf"]?.stringValue == id.uuidString
+                }) {
+                    return Anchor(recordingID: part, milliseconds: local)
+                }
+                if recordings.contains(where: { $0.id == id && $0.extra["owlPartOf"] != nil }) {
+                    return nil // the referenced segment was deleted
+                }
+            }
+            return Anchor(recordingID: id, milliseconds: ms)
         }
     }
 
@@ -610,13 +638,20 @@ final class NotebookRecorder: NSObject, ObservableObject {
     /// (text first input / image confirm / ink already dates itself).
     func stamp(itemIDs: [UUID], pageID: UUID) {
         guard let stamp = currentStamp, !itemIDs.isEmpty else { return }
+        var fields: [String: JSONValue] = [
+            "recording": .string(stamp.recordingID.uuidString),
+            "ms": .number(Double(stamp.milliseconds))
+        ]
+        if let part = activePart ?? sealedSegments.last, part.id != stamp.recordingID {
+            fields["part"] = .string(part.id.uuidString)
+            let local = activePart == nil ? part.duration : (recorder?.currentTime ?? 0)
+            fields["partMs"] = .number((max(0, local) * 1000).rounded())
+        }
+        let value = JSONValue.object(fields)
         document.updateItems(onPage: pageID, actionName: "关联录音时间") { items in
             for i in items.indices where itemIDs.contains(items[i].id) {
                 var anchors = items[i].raw["owlRecAnchors"]?.arrayValue ?? []
-                anchors.append(.object([
-                    "recording": .string(stamp.recordingID.uuidString),
-                    "ms": .number(Double(stamp.milliseconds)),
-                ]))
+                anchors.append(value)
                 items[i].raw["owlRecAnchors"] = .array(anchors)
             }
         }
@@ -627,7 +662,8 @@ final class NotebookRecorder: NSObject, ObservableObject {
     /// caller can ask which source first.
     @discardableResult
     func locatePlay(items: [PageItem]) -> [UUID] {
-        let anchors = items.flatMap(Self.anchors(of:))
+        let recordings = self.recordings
+        let anchors = items.flatMap { Self.anchors(of: $0, recordings: recordings) }
             .filter { anchor in recordings.contains { $0.id == anchor.recordingID } }
         let sources = Array(Set(anchors.map(\.recordingID)))
         guard sources.count == 1,
@@ -645,7 +681,7 @@ final class NotebookRecorder: NSObject, ObservableObject {
         for page in document.pages {
             for item in page.items {
                 if item.link?.owlRecordingID == recordingID { count += 1 }
-                count += Self.anchors(of: item)
+                count += Self.anchors(of: item, recordings: recordings)
                     .filter { $0.recordingID == recordingID }.count
             }
         }

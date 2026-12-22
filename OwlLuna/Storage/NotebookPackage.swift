@@ -465,7 +465,7 @@ actor NotebookPackage {
         guard !mine.isEmpty else { return load }
         var load = load
         for entry in mine {
-            guard var adopted = await finishRecording(entry) else { continue }
+            guard var adopted = await finishRecording(entry, keepingUnreadable: true) else { continue }
             adopted.createdAt = adopted.startedAt.addingTimeInterval(adopted.duration)
             load.manifest.recordings.append(adopted)
             load.adoptedRecordings.append(adopted)
