@@ -45,6 +45,19 @@ enum OwlYouTubeEmbedTests {
         }
         precondition(config["byIndex"] as? Bool == false)
         let list = "PLBKwx9iS-Lun2CjFOlSDek5ra73qja0n0"
+        let watch = OwlYouTubeEmbed.publicURL(videoID: "xHLFdWDxDhA", playlistID: list, start: 201)!
+        let watchItems = URLComponents(url: watch, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(watch.host == "m.youtube.com" && watch.path == "/watch")
+        precondition(watchItems.contains(.init(name: "v", value: "xHLFdWDxDhA")))
+        precondition(watchItems.contains(.init(name: "t", value: "201s")))
+        precondition(watchItems.contains(.init(name: "list", value: list)))
+        precondition(!watchItems.contains { $0.name == "index" })
+        let chooser = OwlYouTubeEmbed.publicURL(videoID: nil, playlistID: list, start: 201)!
+        precondition(chooser.path == "/playlist" && !chooser.absoluteString.contains("v="))
+        let chooserItems = URLComponents(url: chooser, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(!chooserItems.contains { ["t", "index", "v"].contains($0.name) })
+        precondition(OwlYouTubeEmbed.publicURL(videoID: nil, playlistID: nil, start: 201) == nil)
+        precondition(OwlYouTubeEmbed.publicURL(videoID: "bad&v=1", playlistID: list, start: 201) == nil)
         let lesson = OwlYouTubeEmbed.embedURL(videoID: "xHLFdWDxDhA", playlistID: list,
                                               start: 201, origin: origin, javascript: true)!
         precondition(lesson.path == "/embed/xHLFdWDxDhA")

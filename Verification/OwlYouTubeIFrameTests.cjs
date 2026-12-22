@@ -6,7 +6,7 @@ const script = src.match(/<script>([\s\S]*?)<\/script>/)[1];
 const config = JSON.parse(script.match(/const config = (.+);/)[1]);
 let options, cue, plays = 0;
 const api = {cuePlaylist: x => { cue = {...x}; }, loadPlaylist: x => { cue = {...x}; }, playVideo: () => { plays++; }};
-const context = {window:{}, YT:{Player:function(id, params) {
+const context = {window:{}, URL, YT:{Player:function(id, params) {
   assert.equal(id, 'owl-player'); options = params; return api;
 }}};
 vm.runInNewContext(script, context);
@@ -28,7 +28,7 @@ assert.equal(cue, undefined, 'a specific watch ID must not be replaced by the pl
 assert.equal(plays, Number(config.autoplay));
 for (const autoplay of [true, false]) {
   let indexedEvents, method, payload;
-  const indexed = {window:{}, YT:{Player:function(id, options) { indexedEvents = options.events; }}};
+  const indexed = {window:{}, URL, YT:{Player:function(id, options) { indexedEvents = options.events; }}};
   vm.runInNewContext(script.replace(/const config = (.+);/, 'const config = ' +
       JSON.stringify({...config, byIndex:true, autoplay}) + ';'), indexed);
   indexed.window.onYouTubeIframeAPIReady();
@@ -81,6 +81,18 @@ Object.assign(api, {
 });
 const snapshot = () => context.window.owlYT.snapshot();
 const originalData = api.getVideoData;
+api.getVideoData = () => { throw Error('unavailable'); };
+for (const address of ['https://youtube.com.example.org/watch?v=' + config.videoID,
+                      'https://other.invalid@youtube.com/watch?v=' + config.videoID,
+                      'https://m.youtube.com/watch?v=wrong', 'http://www.youtube.com/watch?v=' + config.videoID]) {
+  api.getVideoUrl = () => address;
+  assert.equal(snapshot().ready, false);
+}
+api.getVideoUrl = () => 'https://www.youtube.com/watch?v=' + config.videoID;
+assert.equal(snapshot().videoID, config.videoID, 'official getVideoUrl is enough when metadata is missing');
+assert.equal(snapshot().time, seconds);
+delete api.getVideoUrl;
+context.window.owlYT.indexConfirmed = false;
 api.getVideoData = () => ({video_id: '00000000000'});
 assert.equal(snapshot().ready, false, 'a reordered playlist must start at the bookmarked video');
 api.getVideoData = originalData;
@@ -99,7 +111,7 @@ assert.equal(snapshot().ready,true);
 
 let part = 0, videoID = '11111111111', via;
 const videos = ['11111111111','22222222222','33333333333'];
-const byIndex = {window:{}, YT:{Player:function(id, args) {
+const byIndex = {window:{}, URL, YT:{Player:function(id, args) {
   via = args.events;
   return {...api, getVideoData:() => ({video_id:videoID}),
     getPlaylist:() => videos, getPlaylistIndex:() => part, cuePlaylist:()=>{}};
@@ -110,6 +122,12 @@ byIndex.window.onYouTubeIframeAPIReady();
 const session = byIndex.window.owlYT;
 via.onReady({target:session.player});
 assert.equal(session.snapshot().ready,false, 'ignore the previous episode while the cue takes effect');
+assert.equal(session.snapshot().listedID, videos[2], 'use the requested slot only for external navigation');
+via.onError({data:101});
+assert.equal(session.snapshot().listedID, videos[2]);
+assert.equal(session.snapshot().videoID, null, 'blocked embedding does not provide a clock');
+assert.equal(session.snapshot().ready, false);
+via.onStateChange({data:1});
 part = 2;
 assert.equal(session.snapshot().videoID,null, 'a stale video ID must not claim the new index');
 videoID = null;
@@ -119,6 +137,7 @@ assert.equal(session.snapshot().videoID,null);
 videoID = videos[part];
 assert.equal(session.snapshot().ready,true);
 assert.equal(session.snapshot().videoID,videos[2]);
+assert.equal(session.snapshot().listedID,null, 'the first selection cannot override later episode changes');
 part = 1;
 assert.equal(session.snapshot().ready,false);
 videoID = videos[part];

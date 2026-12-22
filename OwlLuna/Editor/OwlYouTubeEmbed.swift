@@ -25,6 +25,30 @@ enum OwlYouTubeEmbed {
             && parts.queryItems?.contains(where: { $0.name == "v" && $0.value.map(OwlVideoSource.validYouTubeID) == true }) == true
     }
 
+    /// A confirmed video ID survives reordering. If the player has not
+    /// resolved a playlist slot, offer the list without a guessed video/time.
+    static func publicURL(videoID: String?, playlistID: String?, start: Int) -> URL? {
+        var info = URLComponents()
+        info.scheme = "https"
+        info.host = "m.youtube.com"
+        var items = [URLQueryItem(name: "hl", value: "zh-Hans")]
+        if let videoID {
+            guard OwlVideoSource.validYouTubeID(videoID) else { return nil }
+            info.path = "/watch"
+            items.insert(URLQueryItem(name: "v", value: videoID), at: 0)
+            if start > 0 { items.append(URLQueryItem(name: "t", value: String(min(start, 315_360_000)) + "s")) }
+        } else {
+            guard playlistID != nil else { return nil }
+            info.path = "/playlist"
+        }
+        if let playlistID {
+            guard OwlVideoSource.validPlaylistID(playlistID) else { return nil }
+            items.append(URLQueryItem(name: "list", value: playlistID))
+        }
+        info.queryItems = items
+        return info.url
+    }
+
     static func allowsIdentityRetry(_ code: Int) -> Bool { code == 153 || code == -1 }
 
     /// Main-frame hosts the YouTube routes may navigate to: YouTube
@@ -154,7 +178,22 @@ enum OwlYouTubeEmbed {
             const index = read('getPlaylistIndex', -1);
             const slot = Number.isInteger(index) && index >= 0 && index < 10000 ? index : -1;
             const data = read('getVideoData', {});
-            const id = /^[a-zA-Z0-9_-]{11}$/.test(data.video_id || '') ? data.video_id : null;
+            const validID = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id);
+            let id = validID(data.video_id) ? data.video_id : null;
+            // getVideoData may be unavailable. The official getVideoUrl
+            // accessor identifies the currently loaded video independently
+            // of list order. Never use an ordinal alone for a clock sample.
+            if (!id) {
+              try {
+                const url = new URL(read('getVideoUrl', ''));
+                const v = url.searchParams.get('v');
+                if (url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+                    ['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname) &&
+                    url.pathname === '/watch' && validID(v)) id = v;
+              } catch (_) {}
+            }
+            const listed = config.byIndex && !state.indexConfirmed && config.index >= 0 &&
+              config.index < total ? list[config.index] : null;
             const fromList = slot >= 0 && slot < total ? list[slot] : null;
             const duration = read('getDuration', 0), time = read('getCurrentTime', null);
             // A newly cued list may briefly report the previous episode's
@@ -177,6 +216,7 @@ enum OwlYouTubeEmbed {
                     playing:!!loaded && status === 1, ended:!!loaded && status === 0,
                     rate:read('getPlaybackRate', 1), total:total,
                     index:loaded ? slot : -1, caption:track && track.languageCode ? 1 : 0,
+                    listedID:validID(listed) ? listed : null,
                     videoID:loaded ? id : null};
           };
           state.player = new YT.Player('owl-player', {

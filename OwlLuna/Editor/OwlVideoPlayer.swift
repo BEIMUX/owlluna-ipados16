@@ -157,10 +157,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         return OwlVideoTime.startSecond(seconds: value)
     }
     fileprivate var youTubeLink: URL? {
-        guard case .youtube(let id, let list, let index, _)? = target else { return nil }
-        return Self.youtubeWatchURL(videoID: webVideoID ?? id, playlistID: list, index: episode ?? index,
-                                    start: linkSeconds)
+        guard case .youtube(_, let list, _, _)? = target else { return nil }
+        return OwlYouTubeEmbed.publicURL(videoID: markVideoID ?? youtubeListedID, playlistID: list, start: linkSeconds)
     }
+    // Used only to open an official watch page. A list entry alone never
+    // establishes the identity of the lesson whose clock we sampled.
+    private var youtubeListedID: String?
     private var youtubePageToken = UUID()
     private var youtubeNavigation: WKNavigation?
     /// YouTube route: IFrame API in a local page (main, keeps time
@@ -324,6 +326,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         seekReadySince = nil
         seekRetried = false
         self.target = target
+        youtubeListedID = nil
         showsBilibiliOriginal = original
         showsBilibiliEmbed = embed
         embedRestricted = false
@@ -797,8 +800,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 // Fallback only (author disabled embedding, or the user
                 // asked): the watch page in the persistent cookie jar.
                 view.customUserAgent = nil
-                youtubeNavigation = view.load(URLRequest(url: Self.youtubeWatchURL(
-                    videoID: webVideoID ?? videoID, playlistID: playlistID, index: episode ?? index, start: start)))
+                guard let resolved = markVideoID ?? youtubeListedID,
+                      let watch = OwlYouTubeEmbed.publicURL(videoID: resolved, playlistID: playlistID, start: start) else {
+                    error = "未确认这一集的视频，请在原站选择分集。"
+                    return
+                }
+                youtubeNavigation = view.load(URLRequest(url: watch))
             } else if let origin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
                       let html = OwlYouTubeEmbed.page(videoID: videoID, playlistID: playlistID,
                                                       index: index, start: start, origin: origin,
@@ -827,7 +834,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
               case .youtube(let id, let list, let index, let byIndex)? = target,
               let origin = OwlYouTubeEmbed.origin(bundleID: Bundle.main.bundleIdentifier),
               let url = OwlYouTubeEmbed.embedURL(videoID: webVideoID ?? id, playlistID: list,
-                                               start: linkSeconds, origin: origin, javascript: false,
+                                               start: linkSeconds, origin: origin, javascript: false, autoplay: playIntent,
                                                playlistIndex: byIndex && webVideoID == nil ? index : nil)
         else { return }
         var request = URLRequest(url: url)
@@ -859,6 +866,15 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// the Safari sheet / external app.
     fileprivate func tryWatchYouTube(reason: String? = nil) {
         guard isOpen, isYouTube, youtubeRoute != .watch, webView != nil else { return }
+        guard markVideoID != nil || youtubeListedID != nil else {
+            playIntent = false
+            isSeeking = false
+            ready = false
+            youtubeNeedsSafari = true
+            let message = "未能确认播放列表中的这一集。请点「原站播放」选择分集，或重试播放。已保留原时间点。"
+            if error != message { error = message }
+            return
+        }
         let requested = pendingSeek ?? seekFailure ?? (everReady ? position : youtubeRequestedStart)
         youtubeRoute = .watch
         youtubeNeedsSafari = false
@@ -973,24 +989,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 ? "B 站未进入网页全屏。可用原页的「网页全屏」，或在 B 站打开。"
                 : "当前仍是 B 站网页全屏；可使用画面里的退出按钮。"
         }
-    }
-
-    static func youtubeWatchURL(videoID: String, playlistID: String?,
-                                index: Int, start: Int) -> URL {
-        var info = URLComponents()
-        info.scheme = "https"
-        info.host = "m.youtube.com"
-        info.path = "/watch"
-        // Keep the native WebKit identity and the original playlist context.
-        var items = [URLQueryItem(name: "v", value: videoID),
-                     URLQueryItem(name: "hl", value: "zh-Hans")]
-        if let playlistID {
-            items.append(URLQueryItem(name: "list", value: playlistID))
-            items.append(URLQueryItem(name: "index", value: String(max(1, index))))
-        }
-        if start > 0 { items.append(URLQueryItem(name: "t", value: "\(start)s")) }
-        info.queryItems = items
-        return info.url!
     }
 
     // MARK: Transport controls
@@ -2150,12 +2148,17 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 // IFrame API bridge: p is the YT.Player.
                 return await youtubeJS("if (!p) return null; \(yt)")
             }
-            // Watch-page bridge: adapt the page's <video> to the small
-            // player surface the transport code already speaks.
+            // A navigation can leave the old document live while the next
+            // video loads. Never deliver a pending seek to a different ID.
+            let pinned = (!everReady || pendingSeek != nil) ? (markVideoID ?? youtubeListedID) : nil
+            let requiredVideo = pinned.flatMap { OwlVideoSource.validYouTubeID($0) ? $0 : nil } ?? ""
             let script = """
             (() => {
               if (location.pathname !== '/watch' || !location.hostname.endsWith('.youtube.com')
                   && location.hostname !== 'youtube.com') return null;
+              const watchID = new URLSearchParams(location.search).get('v');
+              const requiredID = "\(requiredVideo)";
+              if (!/^[a-zA-Z0-9_-]{11}$/.test(watchID || '') || (requiredID && requiredID !== watchID)) return null;
               const v = document.querySelector('#movie_player video, #player video') || document.querySelector('video');
               if (!v || document.querySelector('#movie_player.ad-showing')) return null;
               v.setAttribute('playsinline', '');
@@ -2307,6 +2310,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     """) as? [String: Any]
                 guard isOpen, loadToken == expectedLoad, generation == seekGeneration, youtubeRoute == .iframe,
                       youtubePageToken == pageToken else { return }
+                if markVideoID == nil {
+                    youtubeListedID = (object?["listedID"] as? String).flatMap {
+                        OwlVideoSource.validYouTubeID($0) ? $0 : nil
+                    }
+                }
                 if let total = (object?["total"] as? NSNumber)?.intValue, (1...10_000).contains(total),
                    total != playlistTotal { playlistTotal = total }
                 if let id = object?["videoID"] as? String, OwlVideoSource.validYouTubeID(id),
@@ -2812,6 +2820,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
 
     private func handleNavigationFailure(_ webView: WKWebView, failure: Error) {
         guard webView === self.webView, (failure as NSError).code != NSURLErrorCancelled else { return }
+        if isYouTube, youtubeDirect, (failure as? URLError)?.code != .notConnectedToInternet {
+            tryWatchYouTube(reason: "官方内嵌播放器载入失败，已尝试原网页。")
+            return
+        }
         if error == nil {
             error = kind == .youtube ? "YouTube 页面加载失败。可以检查网络后重开。"
                 : kind == .web ? "网页加载失败。卡片已保留，可检查网络后重试，或在浏览器打开原站。"

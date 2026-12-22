@@ -47,9 +47,9 @@ assert.ok(!embed.includes('no-referrer') && !embed.includes('noreferrer'));
 assert.ok(player.includes('config.websiteDataStore = .default()'));
 assert.ok(!player.includes('.nonPersistent()'));
 assert.ok(player.includes('view.customUserAgent = nil'));
-assert.ok(player.includes('info.host = "m.youtube.com"'),
+assert.ok(embed.includes('info.host = "m.youtube.com"') && player.includes('OwlYouTubeEmbed.publicURL('),
   'watch fallback stays on the mobile host');
-assert.ok(player.includes('URLQueryItem(name: "hl", value: "zh-Hans")'));
+assert.ok(embed.includes('URLQueryItem(name: "hl", value: "zh-Hans")'));
 // Direct route sends the bundle-ID Referer, never youtube.com.
 assert.ok(player.includes('request.setValue(origin.absoluteString, forHTTPHeaderField: "Referer")'));
 
@@ -109,3 +109,23 @@ assert.ok(player.includes('code == 101 || code == 150'));
 assert.ok(player.includes('SFSafariViewController(url: url)'));
 
 console.log('PASS: corner hot zones invisible, embed URL/identity, navigation whitelist, stall degrade chain');
+
+// Exercise the actual WKWebView watch-page guard. A pending seek for A
+// may run only after A is loaded and never on an advertisement or B.
+const vm = require('node:vm');
+const bridge = player.split('let requiredVideo = pinned.flatMap')[1].split('let script = """')[1].split('"""')[0];
+function seekOn(id, required, ad = false) {
+  const script = bridge.replace('\\(requiredVideo)', required)
+                       .replace('\\(yt)', 'p.seekTo(42); return true');
+  const video = {currentTime: 0, setAttribute() {}};
+  const document = {querySelector: s => s.endsWith('.ad-showing') ? ad : video};
+  const location = new URL('https://m.youtube.com/watch?v=' + id);
+  vm.runInNewContext(script, {document, location, URLSearchParams});
+  return video.currentTime;
+}
+assert.equal(seekOn('AAAAAAAAAAA', 'AAAAAAAAAAA'), 42);
+assert.equal(seekOn('BBBBBBBBBBB', 'AAAAAAAAAAA'), 0);
+assert.equal(seekOn('BBBBBBBBBBB', ''), 42);
+assert.equal(seekOn('bad', ''), 0);
+assert.equal(seekOn('AAAAAAAAAAA', 'AAAAAAAAAAA', true), 0);
+console.log('PASS: watch-page bridge pins pending seeks to the requested video');
