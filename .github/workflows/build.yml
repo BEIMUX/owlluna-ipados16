@@ -2,7 +2,9 @@ name: Build OwlLuna iPadOS 16.6
 
 on:
   push:
-    branches: [build19-zoomnotes-fix]
+    branches:
+      - build19-zoomnotes-fix
+      - 'codex/ipad16-build*'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode
@@ -40,7 +42,7 @@ jobs:
       - name: Extract binary assets from source zip
         run: |
           set -euo pipefail
-          unzip -n owlluna-video16-cn-source.zip '*.png' '*.ttf'
+          unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
           png_count="$(find OwlLuna/Assets.xcassets -name '*.png' | wc -l | tr -d ' ')"
           ttf_count="$(find OwlLuna/Resources/Fonts -name '*.ttf' | wc -l | tr -d ' ')"
           echo "Extracted $png_count PNGs, $ttf_count TTFs"
@@ -48,18 +50,62 @@ jobs:
             echo "::error::Binary asset extraction produced no PNGs or no TTFs"
             exit 1
           fi
-      - name: Run video model tests
+      - name: Build and verify unsigned device IPA
+        env:
+          OWL_DEVICE_ONLY: "1"
+          OWL_STAGE_IPA: "1"
         run: |
           set -euo pipefail
-          swiftc OwlLuna/Editor/OwlVideoModels.swift Verification/OwlVideoModelsTests.swift -o "$RUNNER_TEMP/owl-video-tests"
-          "$RUNNER_TEMP/owl-video-tests"
-      - name: Build unsigned IPA
-        run: bash Build-Legacy.sh
-      - name: Upload IPA
+          git rev-parse HEAD > source-revision.txt
+          bash Build-Legacy.sh
+      - name: Publish verified IPA to ipa-build branch
+        if: success() && startsWith(github.ref_name, 'codex/ipad16-build')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          meta="$(ls release/OwlLuna-Build*-unsigned.json | head -n 1)"
+          ipa="$(ls release/OwlLuna-Build*-unsigned.ipa | head -n 1)"
+          test -f "$meta" && test -f "$ipa"
+          build="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"])' "$meta")"
+          sha256="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$meta")"
+          size="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bytes"])' "$meta")"
+          filename="$(basename "$ipa")"
+          branch="ipa-build-${build}"
+          work="$RUNNER_TEMP/ipa-publish"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cp "$ipa" "$work/$filename"
+          printf '%s  %s\n' "$sha256" "$filename" > "$work/SHA256.txt"
+          (cd "$work" && shasum -a 256 -c SHA256.txt)
+          cat > "$work/README.md" <<EOF
+          # OwlLuna Build ${build}（iPadOS 16.6 未签名 IPA）
+
+          - 源码分支：\`${GITHUB_REF_NAME}\`
+          - 源码提交：\`${GITHUB_SHA}\`
+          - 文件名：\`${filename}\`
+          - 大小：${size} 字节
+          - SHA-256：\`${sha256}\`
+          - 签名状态：未签名（ARM64，最低系统 iPadOS 16.6，请使用 AltStore / SideStore 等自签安装，先保留原应用并用副本测试）
+          - 直接下载链接：https://github.com/${GITHUB_REPOSITORY}/raw/refs/heads/${branch}/${filename}
+          EOF
+          cd "$work"
+          git init -b "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$filename" SHA256.txt README.md
+          git commit -m "Distribute verified unsigned OwlLuna Build ${build} for iPadOS 16.6 from ${GITHUB_SHA:0:12}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin "HEAD:refs/heads/${branch}"
+      - name: Upload staged IPA and metadata
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: OwlLuna-iPadOS16.6-unsigned-ipa
-          path: OwlLuna-original16-unsigned.ipa
+          path: |
+            release/*.ipa
+            release/*.json
+            source-revision.txt
           if-no-files-found: error
           retention-days: 14
       - name: Upload build log
@@ -88,6 +134,13 @@ jobs:
             echo "- Run attempt: ${GITHUB_RUN_ATTEMPT}"
             if [ -f xcode-version.txt ]; then
               echo "- Xcode: $(tr '\n' ' ' < xcode-version.txt)"
+            fi
+            if ls release/OwlLuna-Build*-unsigned.json >/dev/null 2>&1; then
+              echo
+              echo "## Staged IPA Metadata"
+              echo '```json'
+              cat release/OwlLuna-Build*-unsigned.json
+              echo '```'
             fi
             echo
             if [ -f legacy-build.log ]; then

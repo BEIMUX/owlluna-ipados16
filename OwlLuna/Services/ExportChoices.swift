@@ -59,6 +59,18 @@ struct ExportChoices: View {
                         Toggle("子页", isOn: $job.extra.includeSubpages)
                         Toggle("展开子文档（入口+返回链接）", isOn: $job.extra.expandSubdocuments)
                             .disabled(!job.extra.includeSubpages)
+                        if job.extra.includeSubpages && !job.extra.expandSubdocuments && job.preview.unexpandedSubpages > 0 {
+                            Text("当前默认仅导出子文档入口预览，另有 \(job.preview.unexpandedSubdocs) 个子文档（共 \(job.preview.unexpandedSubpages) 页）未展开；如需一并导出请开启「展开子文档」。")
+                                .font(.footnote).foregroundStyle(Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("export.subdoc.unexpanded")
+                        }
+                        if job.extra.includeSubpages && job.extra.expandSubdocuments && !job.preview.omittedSubdocuments.isEmpty {
+                            Text("部分子文档超出展开上限未纳入：" + job.preview.omittedSubdocuments.map { "\($0.title)（\($0.pageCount) 页，\($0.reason.rawValue)）" }.joined(separator: "、"))
+                                .font(.footnote).foregroundStyle(Color.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("export.subdoc.omitted")
+                        }
                         Toggle("可用链接", isOn: $job.extra.includeLinks)
                         Text("分享前逐类取消").font(.footnote).foregroundStyle(Color.textSecondary)
                         Toggle("位置信息", isOn: $job.extra.includeLocation)

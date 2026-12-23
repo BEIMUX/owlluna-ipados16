@@ -30,6 +30,7 @@ run_suite OwlPrimaryToolTaps "$scratch/taps/OwlPrimaryToolTaps.swift"
 run_suite OwlSubdocumentTree OwlLuna/Editor/OwlSubdocumentTree.swift
 python3 Verification/Verify-SubdocumentNavigation.py
 python3 Verification/Verify-SubdocumentTransferCopy.py
+python3 Verification/Verify-ExportSubdocumentExpansion.py
 run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 # Compile the production geometry without the UIKit views or NotebookPage adapter.

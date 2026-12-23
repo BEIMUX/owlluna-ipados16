@@ -548,7 +548,9 @@ extension NotebookExporter.Input {
     init(document: NotebookDocument, pages: [NotebookPage]? = nil) {
         let chosen = pages ?? document.pages
         var inMemory: [UUID: PKDrawing] = [:]
-        for page in chosen { if let ink = document.loadedInk(page.id) { inMemory[page.id] = ink } }
+        // Keep loaded ink for every page in the notebook so E06 subdocument
+        // expansion can pull in child pages without losing unsaved handwriting.
+        for page in document.pages { if let ink = document.loadedInk(page.id) { inMemory[page.id] = ink } }
         self.init(title: document.title, pages: chosen, inMemoryInk: inMemory, package: document.package, recordings: document.manifest.recordings, videos: document.manifest.owlVideoLibrary,
                   notebook: pages == nil ? nil : document.pages)
     }
@@ -561,7 +563,6 @@ extension NotebookExporter.Input {
         var copy = self
         copy.pages = Array(all[range])
         copy.notebook = all
-        copy.inMemoryInk = inMemoryInk.filter { id, _ in copy.pages.contains { $0.id == id } }
         return copy
     }
 }

@@ -255,6 +255,53 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testExportSubdocumentPreviewExpandAndInkPreservation() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        let size = CGSize(width: 600, height: 800)
+        var a = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        let a2 = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        var b1 = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        b1.owlParentID = a.id
+        b1.owlSubDocID = b1.id
+        b1.owlSubTitle = "子页"
+        let hiddenBase = OwlLayer(name: "隐藏底", visible: false)
+        let visibleTop = OwlLayer(name: "可见层", visible: true)
+        b1.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue([hiddenBase, visibleTop]))
+        let entry = PageItem(content: .subpage(b1.id), center: CGPoint(x: 120, y: 120), size: OwlSubpageArt.defaultSize)
+        a.items = [entry]
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "展开导出", defaults: defaults, pages: [a, a2, b1])
+        try await package.create(manifest)
+        let doc = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        _ = await doc.ink(b1.id)
+        let pts = [10, 20].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 50), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: pts, creationDate: Date()))
+        XCTAssertTrue(doc.updateInk([b1.id: PKDrawing(strokes: [stroke])], actionName: "子页笔迹"))
+
+        let input = NotebookExporter.Input(document: doc).narrowed(to: 0...0)
+        // Default: preview-only, must not broaden selection
+        let defaultOptions = OwlExportOptions()
+        XCTAssertFalse(defaultOptions.expandSubdocuments)
+        let previewOut = defaultOptions.applied(to: input)
+        XCTAssertEqual(previewOut.pages.map(\.id), [a.id])
+        XCTAssertEqual(defaultOptions.subdocumentPlan(for: input).unexpandedPageCount, 1)
+
+        // Expanded: pulls in b1 with unsaved in-memory ink preserved and return link on visibleTop layer
+        var expandOptions = OwlExportOptions()
+        expandOptions.expandSubdocuments = true
+        let expandedOut = expandOptions.applied(to: input)
+        XCTAssertEqual(expandedOut.pages.map(\.id), [a.id, b1.id])
+        XCTAssertEqual(expandedOut.inMemoryInk[b1.id]?.strokes.count, 1)
+        let back = try XCTUnwrap(expandedOut.pages[1].items.first { $0.link?.target == a.id && $0.link?.label == "返回父页" })
+        XCTAssertEqual(back.raw["layer"]?.uuidValue, visibleTop.id)
+    }
+
+    @MainActor
     func testIndependentLayerUndoAndMasterVisibility() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: root.url) }

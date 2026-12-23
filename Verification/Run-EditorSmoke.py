@@ -91,6 +91,7 @@ if device is not None:
                     "testIndependentLayerUndoAndMasterVisibility",
                     "testSubdocumentPreviewAndDeleteUndo",
                     "testSubdocumentTransferAndPDFCopyRoundTrip",
+                    "testExportSubdocumentPreviewExpandAndInkPreservation",
                     "testZoomWindowContinuationAndMargins",
                     "testHeaderReservesBothControlGroups",
                     "testMediaScopeAndSharedPayload",

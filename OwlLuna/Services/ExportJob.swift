@@ -183,12 +183,16 @@ final class ExportJob: Identifiable, ObservableObject {
         return !htmlEstimate.overBudget || htmlChoice != .ask
     }
 
+    private func narrowedSelection(_ input: NotebookExporter.Input) -> NotebookExporter.Input {
+        guard state == .choosing else { return input }
+        if !choosesPages { return input }
+        if selectedIndices.isEmpty { return input.narrowed(to: range) }
+        return input.narrowed(toIndices: pageOrder.indices(inTapOrder: useTapOrder))
+    }
+
     private func selection(_ input: NotebookExporter.Input) -> NotebookExporter.Input {
         guard state == .choosing else { return input }
-        let narrowed: NotebookExporter.Input
-        if !choosesPages { narrowed = input }
-        else if selectedIndices.isEmpty { narrowed = input.narrowed(to: range) }
-        else { narrowed = input.narrowed(toIndices: pageOrder.indices(inTapOrder: useTapOrder)) }
+        let narrowed = narrowedSelection(input)
         var filters = extra
         filters.scopeRect = scopeRect
         return filters.applied(to: narrowed)
@@ -196,14 +200,16 @@ final class ExportJob: Identifiable, ObservableObject {
 
     var isSeveral: Bool { max(inputs.count, notebookCount) + skipped > 1 }
 
-    /// Export preview (spec H01 范围）: output pages in order, objects
-    /// outside the paper, hidden layers excluded, affected links.
+    /// Export preview (spec H01 范围 / E06 未展开与超限提示): output pages in order,
+    /// objects outside the paper, hidden layers excluded, affected links, and subdoc state.
     var preview: OwlExportPreview {
         guard inputs.count == 1 else {
             return OwlExportPreview(outputPages: inputs.reduce(0) { $0 + $1.pages.count },
                                     outsideObjects: 0, hiddenLayers: 0, affectedLinks: outsideLinkCount,
                                     order: [])
         }
+        let narrowed = narrowedSelection(inputs[0])
+        let plan = extra.subdocumentPlan(for: narrowed)
         let input = selection(inputs[0])
         let numbers = input.numbers
         var outside = 0
@@ -214,7 +220,10 @@ final class ExportJob: Identifiable, ObservableObject {
         let hidden = OwlLayers.layers(notebook: input.package.id).count { !$0.visible }
         return OwlExportPreview(outputPages: input.pages.count, outsideObjects: outside,
                                 hiddenLayers: hidden, affectedLinks: outsideLinkCount,
-                                order: input.pages.map { numbers[$0.id] ?? 0 })
+                                order: input.pages.map { numbers[$0.id] ?? 0 },
+                                unexpandedSubdocs: plan.unexpandedSubdocCount,
+                                unexpandedSubpages: plan.unexpandedPageCount,
+                                omittedSubdocuments: plan.omitted)
     }
 
     /// The notebook's pages, when one notebook is being exported.
@@ -296,10 +305,17 @@ final class ExportJob: Identifiable, ObservableObject {
             let extra = frozenOptions
             if let refresh, let fresh = await refresh(), let frozen = prepared.first {
                 // A flush may reorder the document. Never broaden a sparse
-                // choice of pages back to a continuous range after that wait.
-                guard let selected = fresh.matchingPages(of: frozen) else {
+                // choice of pages back to a continuous range after that wait,
+                // and preserve any temporary expansion entry/return links.
+                guard var selected = fresh.matchingPages(of: frozen) else {
                     if self?.state == .running { self?.state = .failed("选中的页面已发生变化，请重新选择。") }
                     return
+                }
+                let frozenByID = Dictionary(frozen.pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for i in selected.pages.indices {
+                    guard let prev = frozenByID[selected.pages[i].id], prev.hasItems else { continue }
+                    let synthetic = prev.items.filter { $0.raw["owlExportTempLink"]?.boolValue == true }
+                    if !synthetic.isEmpty { selected.pages[i].items += synthetic }
                 }
                 var filters = extra
                 filters.expandSubdocuments = false
@@ -429,12 +445,22 @@ struct OwlExportPreview: Equatable, Sendable {
     var affectedLinks: Int
     /// Original page numbers in output order.
     var order: [Int]
+    var unexpandedSubdocs: Int = 0
+    var unexpandedSubpages: Int = 0
+    var omittedSubdocuments: [OwlSubdocumentExportPlan.OmittedSubdocument] = []
     var summary: String {
-        "输出 \(outputPages) 页（原页 \(order.map(String.init).joined(separator: "、"))）· 纸外对象 \(outsideObjects) 个 · 隐藏图层 \(hiddenLayers) 个（已排除）· 受影响链接 \(affectedLinks) 条"
+        var base = "输出 \(outputPages) 页（原页 \(order.map(String.init).joined(separator: "、"))）· 纸外对象 \(outsideObjects) 个 · 隐藏图层 \(hiddenLayers) 个（已排除）· 受影响链接 \(affectedLinks) 条"
+        if unexpandedSubpages > 0 {
+            base += " · 未展开子页 \(unexpandedSubpages) 页（仅预览）"
+        }
+        if !omittedSubdocuments.isEmpty {
+            base += " · 超限跳过子文档 \(omittedSubdocuments.count) 个"
+        }
+        return base
     }
 }
 
-/// Include/exclude switches and privacy categories (spec H01 选项）.
+/// Include/exclude switches and privacy categories (spec H01 选项 / E06 展开）.
 /// Applied to the frozen input before generation, so every format agrees.
 struct OwlExportOptions: Equatable, Sendable {
     var includeMaster = true
@@ -442,12 +468,12 @@ struct OwlExportOptions: Equatable, Sendable {
     var includeComments = true
     var includeAgenda = true
     var includeSubpages = true
-    /// E06 展开子文档： sub-document pages a chosen parent points at are
-    /// pulled into the export right after the parent (recursively), with
-    /// an entry link on the parent and a return link on the first child,
-    /// so a parent-only selection still exports a reachable whole.
-    /// `includeSubpages == false` wins over this.
-    var expandSubdocuments = true
+    /// E06 展开子文档： defaults to `false` (preview-only) so partial exports
+    /// never silently broaden scope. When switched on, referenced subdocuments
+    /// are inserted depth-first right after their parent, deduplicated by
+    /// subdocument ID, capped against deep/large trees, with visible entry and
+    /// return links. `includeSubpages == false` wins over this.
+    var expandSubdocuments = false
     var includeLinks = true
     /// Privacy categories that can each be cancelled before sharing.
     var includeLocation = true
@@ -464,8 +490,32 @@ struct OwlExportOptions: Equatable, Sendable {
     /// left out of this export.
     var scopeRect: CGRect?
 
+    func subdocumentPlan(for input: NotebookExporter.Input) -> OwlSubdocumentExportPlan.Result {
+        let notebookID = input.package.id
+        let nodes = input.allPages.map { page -> OwlSubdocumentExportPlan.PageNode in
+            var refs: [UUID] = []
+            if page.hasItems {
+                let layers = OwlLayers.layers(forPage: page, notebook: notebookID)
+                for item in page.items {
+                    guard let child = item.subpageID,
+                          !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else { continue }
+                    if !refs.contains(child) { refs.append(child) }
+                }
+            }
+            return OwlSubdocumentExportPlan.PageNode(
+                id: page.id, parentID: page.owlParentID, subDocID: page.owlSubDocID,
+                title: page.owlSubTitle, referencedSubpages: refs)
+        }
+        return OwlSubdocumentExportPlan.plan(
+            selected: input.pages.map(\.id),
+            all: nodes,
+            includeSubpages: includeSubpages,
+            expand: includeSubpages && expandSubdocuments)
+    }
+
     func applied(to input: NotebookExporter.Input) -> NotebookExporter.Input {
         var input = input
+        let notebookID = input.package.id
         input.includeObjectLinks = input.includeObjectLinks && includeLinks
         input.includeObjectMedia = input.includeObjectMedia && includeMedia
         input.includeEntireMediaLibrary = input.includeEntireMediaLibrary && shareEntireMediaLibrary && scopeRect == nil
@@ -473,9 +523,8 @@ struct OwlExportOptions: Equatable, Sendable {
         if !includeSubpages {
             input.pages = input.pages.filter { $0.owlParentID == nil }
         } else if expandSubdocuments {
-            input.pages = Self.expandingSubdocuments(in: input)
+            input.pages = Self.expandingSubdocuments(in: input, plan: subdocumentPlan(for: input))
         }
-        let notebookID = input.package.id
         func filterPage(_ original: NotebookPage) -> NotebookPage {
             var page = original
             if !includeBookmarks { page.bookmark = nil }
@@ -509,6 +558,9 @@ struct OwlExportOptions: Equatable, Sendable {
             return page
         }
         input.pages = input.pages.map(filterPage)
+        // Trim in-memory ink only AFTER expansion so pulled-in subpages keep unsaved ink.
+        let finalIDs = Set(input.pages.map(\.id))
+        input.inMemoryInk = input.inMemoryInk.filter { finalIDs.contains($0.key) }
         // The exporter also looks at other pages for master objects.
         // Apply the same exclusions to those copies before merging them.
         input.notebook = input.notebook?.map(filterPage)
@@ -517,65 +569,49 @@ struct OwlExportOptions: Equatable, Sendable {
     }
 
     /// E06 expansion: same page identities (ink lookup and existing
-    /// links keep working), descendants inserted after their parent.
-    private static func expandingSubdocuments(in input: NotebookExporter.Input) -> [NotebookPage] {
-        let all = input.allPages
-        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var included = Set(input.pages.map(\.id))
-        var result: [NotebookPage] = []
-        func children(of parent: NotebookPage) -> [NotebookPage] {
-            // Sub-document pages this parent points at, plus pages whose
-            // parent pointer names it, in notebook order.
-            var ids: [UUID] = []
-            if parent.hasItems {
-                for item in parent.items {
-                    if let child = item.subpageID, !ids.contains(child) { ids.append(child) }
-                }
-            }
-            var pages: [NotebookPage] = []
-            for id in ids {
-                guard let child = byID[id] else { continue }
-                if let docID = child.owlSubDocID {
-                    pages += all.filter { $0.owlSubDocID == docID }
-                } else {
-                    pages.append(child)
-                }
-            }
-            pages += all.filter { $0.owlParentID == parent.id }
-            var seen = Set<UUID>()
-            return pages.filter { seen.insert($0.id).inserted }
+    /// links keep working), descendants inserted depth-first right after their
+    /// parent, deduplicated by subdocument ID, with temporary links placed on a
+    /// visible non-master layer so hidden base layers never erase them.
+    private static func expandingSubdocuments(in input: NotebookExporter.Input,
+                                              plan: OwlSubdocumentExportPlan.Result) -> [NotebookPage] {
+        let notebookID = input.package.id
+        let byID = Dictionary(input.allPages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func visibleLayerTag(on page: NotebookPage) -> String? {
+            OwlLayers.layers(forPage: page, notebook: notebookID)
+                .first(where: { $0.visible && !$0.isMaster })?.id.uuidString
         }
-        func append(_ page: NotebookPage, returnTo parent: NotebookPage?) {
-            var page = page
-            if let parent, !page.items.contains(where: {
-                $0.link?.target == parent.id && $0.link?.label == "返回父页"
-            }) {
-                page.items.append(PageItem(
-                    content: .link(PageLink(target: parent.id, label: "返回父页")),
-                    center: CGPoint(x: 120, y: 60), size: CGSize(width: 160, height: 36)))
+        var result: [NotebookPage] = []
+        for id in plan.pageIDs {
+            guard var page = byID[id] else { continue }
+            let layerTag = visibleLayerTag(on: page)
+            if let parentID = plan.returnTargetByPage[id],
+               !page.items.contains(where: { $0.link?.target == parentID && $0.link?.label == "返回父页" }) {
+                var back = PageItem(
+                    content: .link(PageLink(target: parentID, label: "返回父页")),
+                    center: CGPoint(x: min(120, page.size.width / 2), y: 60),
+                    size: CGSize(width: min(160, page.size.width), height: 36))
+                if let layerTag { back.raw["layer"] = .string(layerTag) }
+                back.raw["owlExportTempLink"] = .bool(true)
+                page.items.append(back)
+            }
+            if let entries = plan.entryTargetsByParent[id] {
+                for (offset, targetID) in entries.enumerated() {
+                    let hasEntry = page.items.contains {
+                        $0.subpageID == targetID
+                            || ($0.link?.target == targetID && $0.link?.label == "展开版入口")
+                    }
+                    guard !hasEntry else { continue }
+                    var entry = PageItem(
+                        content: .link(PageLink(target: targetID, label: "展开版入口")),
+                        center: CGPoint(x: page.size.width / 2, y: 80 + CGFloat(offset) * 44),
+                        size: CGSize(width: min(180, page.size.width), height: 36))
+                    if let layerTag { entry.raw["layer"] = .string(layerTag) }
+                    entry.raw["owlExportTempLink"] = .bool(true)
+                    page.items.append(entry)
+                }
             }
             result.append(page)
-            let kids = children(of: page).filter { !included.contains($0.id) }
-            if let first = kids.first {
-                // Entry link on the parent to the first expanded page,
-                // unless the sub-page preview already hotspots there.
-                let hasEntry = result[result.count - 1].items.contains {
-                    $0.subpageID == first.id
-                        || ($0.link?.target == first.id && $0.link?.label == "展开版入口")
-                }
-                if !hasEntry {
-                    result[result.count - 1].items.append(PageItem(
-                        content: .link(PageLink(target: first.id, label: "展开版入口")),
-                        center: CGPoint(x: page.size.width / 2, y: 80),
-                        size: CGSize(width: 180, height: 36)))
-                }
-            }
-            for kid in kids {
-                guard included.insert(kid.id).inserted else { continue }
-                append(kid, returnTo: page)
-            }
         }
-        for page in input.pages { append(page, returnTo: nil) }
         return result
     }
 
@@ -612,7 +648,6 @@ extension NotebookExporter.Input {
         var seen = Set<Int>()
         copy.pages = indices.filter { all.indices.contains($0) && seen.insert($0).inserted }.map { all[$0] }
         copy.notebook = all
-        copy.inMemoryInk = inMemoryInk.filter { id, _ in copy.pages.contains { $0.id == id } }
         return copy
     }
 }
