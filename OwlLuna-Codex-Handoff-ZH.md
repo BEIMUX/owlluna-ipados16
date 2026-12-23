@@ -13,7 +13,7 @@
 | 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）。经用户真机实测暴露出导入/插图/导出失灵、橡皮擦与笔刷退化、视频浮窗与 YouTube 问题、UI 布局与 ZoomNotes 偏离等 **30 项待修问题**。 |
 | 当前工作 | **已按用户“单次触达即对标 ZoomNotes、拒绝重复返工”要求，重构为 Build 48 → Build 51 四阶段一步到位排期**，等待用户确认后立即从 **Build 48** 启动执行，每完成一个大阶段均打包发布已验真 IPA。 |
 | 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`；实机已验出 30 项待修复项）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
-| 构建 | 优先使用公开仓库的免费 **GitHub Actions**（`.github/workflows/build.yml`，默认 `macos-15-intel` 4 核独立池避开 arm64 队列拥堵，支持手动切 `macos-26-intel`/`macos-26`/`macos-15`，推送 `codex/ipad16-build*` 自动交叉编译 iOS 16.6 ARM64 并发布至 `ipa-build-XX`）；免费 Codemagic 保留为备用。不开通付费。 |
+| 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **2026-12-23 Build 47 真机实测 30 项反馈 + 防返工铁律（最高优先级）**：① 功能逻辑/弹窗结构/入口位置按 ZoomNotes 完整移植、仅视觉皮肤与原版笔感保留 OwlLuna；② **每动一个界面或问题就直接对标 ZoomNotes 操作逻辑一步到位改好，禁止先修旧版后续再推翻重做**（如导出面板与画笔绑定图层均在首次触达该模块时一步改完）。 |
 
 **47 的验证进度** · ① 源码/语法检查：`git diff --check`、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（2/2）、完整 `Verify-Portable.sh` 与 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51372756602` 与本机二次 `verify_release_ipa.py` 通过；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测（用户已测）**：检出 30 项回归与适配偏差，已全部建账并排入 Build 48 → Build 51 一步到位排期。
@@ -152,7 +152,7 @@
 
 **给下一个会话的起始指令**
 
-> 继续维护 BEIMUX/owlluna-ipados16，请先读仓库 codex/owlluna-handoff 分支的 OwlLuna-Codex-Handoff-ZH.md，尤其是首页和最后一条日志。先核对实际工作分支和文件，再从未完成项继续。保留 OwlLuna UI 和笔感，目标 iPadOS 16.6。每步开始前登记要做什么和操作方法，完成后补结果。每个阶段推到私库，构建只用已配置的免费 Codemagic，IPA 发 GitHub 链接。
+> 继续维护 BEIMUX/owlluna-ipados16，请先读仓库 codex/owlluna-handoff 分支的 OwlLuna-Codex-Handoff-ZH.md，尤其是首页和最后一条日志。先核对实际工作分支和文件，再从未完成项继续。保留 OwlLuna UI 和笔感，目标 iPadOS 16.6。每步开始前登记要做什么和操作方法，完成后补结果。开发持续推送，每个大阶段仅用公开仓库的免费标准运行器集中编译一次，不补旧包，IPA 发 GitHub 链接。
 
 首次在新目录接手时，可按以下顺序检查。已有工作区时先检查本地状态，只在新目录执行克隆。
 
@@ -163,17 +163,17 @@ cd OwlLuna-resume
 git status -sb
 git log -6 --oneline --decorate
 tail -15 OwlLuna-Codex-Handoff-ZH.md
-git diff --stat origin/codex/ipad16-build42...HEAD
+git diff --stat origin/codex/ipad16-build47...HEAD
 ~~~
 
-在上面的新克隆中，如果日志仍指向 43，且与远端一致，可用 `git switch --track origin/codex/ipad16-build43`。若已有同名本地分支，直接切换并先比较本地和远端。接手前将日志记录、远端与工作区三者对照。遇到分叉先检查两侧提交，不强制重置。GitHub 打不开时先检查登录与私库授权，勿把 404 当成项目丢失。
+以固定交接和远端最新工作为准。新阶段在最新交接提交上创建相应工作分支，已有工作分支先比较两侧提交。不要回到 Build 43 的旧工作区继续写。远端有新增提交时先整合，不得覆盖。
 
 **来源和优先级**
 
 - 用户最新反馈优先，其次为本页验收要求与 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf`。规格书第 2–6 页为索引，7–61 页为功能，62–73 页为工程，第 74 页资料，第 75 页起为手册附册。
 - 旧交接文件名为 `OwlLuna-Codex-Handoff-ZH.md`。原文 2026-12-22 的 ZIP 基线现已过时。历史源码包 `OwlLuna-Selection.zip` 的 4d5d497 快照已经纳入 [48eda2f](https://github.com/BEIMUX/owlluna-ipados16/commit/48eda2fef1807d27d79ed08fe94274d054c39dd0)。不要重放旧补丁或重新覆盖分支。
-- 当前文档可单独转交。原 PDF、ZIP、真实笔记和私人课程地址均未随本文上传。未拿到原 PDF 时可先用本页的 67 项索引和阶段复核单继续，只有查具体原图或未摘录细节时才需用户补原文件。
-- 未完成代码快照为 [c8a31bc](https://github.com/BEIMUX/owlluna-ipados16/commit/c8a31bc)。[与 42 对照](https://github.com/BEIMUX/owlluna-ipados16/compare/b51cd7e...c8a31bc)。如需单独回归已完成阶段，在新目录检出 b51cd7e，不在用户工作区回退。
+- 当前文档可单独转交。已核实原 PDF 共 153 页，7,357,481 字节，SHA-256 为 `08faa21c3d8748208ee6e9e5319d07b5cae38aefbe36c0fed73fd76f7208953a`。原 PDF、ZIP、真实笔记和私人课程地址均未随本文上传。未拿到原 PDF 时可先用本页的 67 项索引和阶段复核单继续，只有查具体原图或未摘录细节时才需用户补原文件。
+- 历史 Build 43 中间快照为 [c8a31bc](https://github.com/BEIMUX/owlluna-ipados16/commit/c8a31bc)。[与 42 对照](https://github.com/BEIMUX/owlluna-ipados16/compare/b51cd7e...c8a31bc)。 后续阶段已包含进一步更新。
 
 ## 交付与复核顺序
 
@@ -209,7 +209,7 @@ python3 Verification/Run-EditorSmoke.py
 
 解析只能检查语法。可移植测试包含真实逻辑、替身和静态检查。最后一项需要 Xcode 和 iPad 模拟器，输出 SKIP 或 BLOCKED 时不能记为通过。设备包编译、模拟器、签名、安装和真机操作分别记录。检查 [复核脚本](Verification/Run-EditorSmoke.py) 的必跑用例和日志里的断言。
 
-**仅限免费 Codemagic。** 先在 [账号用量](https://codemagic.io/billing/user) 确认剩余免费分钟与未开启付费，再在 [应用列表](https://codemagic.io/apps) 选 OwlLuna、对应源码分支和 [工作流](codemagic.yaml)。没有充足免费额度时继续源码、测试与交接，不开新付费项目。不要手动运行 GitHub Actions。旧分支 build19-zoomnotes-fix 存在推送触发器。
+**只用免费编译。** 新阶段沿用交接分支的 [GitHub Actions 工作流](.github/workflows/build.yml)。普通提交、交接和文档不打包。仅在公开的本仓库中，等大阶段完成并验证版本与源码后，向相应的 `codex/ipad16-build编号` 分支推送一次标题以 `[ipa] ` 开头的提交。不要重复发起手动任务。旧分支仍有各自的旧触发器，勿向它们推送。若改用 Codemagic，先核对[免费用量](https://codemagic.io/billing/user)和[工作流](codemagic.yaml)，不并行重复打包，不开启付费。
 
 | 工作流 | 最大分钟 | 用途 |
 |---|---:|---|
@@ -221,9 +221,9 @@ python3 Verification/Run-EditorSmoke.py
 **发包检查顺序**
 
 1. 从成功构建下载 IPA、release 中的 JSON、source-revision.txt 和构建日志。比对工作流、完整源提交、版本、最低系统、主程序与小组件。使用实际构建号运行 `python3 Verification/verify_release_ipa.py "$IPA" "$BUILD"`。核对 SHA-256，勿将凭据、临时签名链接或日志原件上传。
-2. 将通过验证的 IPA、SHA256.txt 和中文 README 单独放在同一私库的 ipa-build-对应编号 分支，沿用 [38 的示例](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-38)。回读该分支，核对 `sha256sum -c SHA256.txt` 和原始字节。登录有权限的 GitHub 账号可在文件页选择 Download raw file。
+2. 将通过验证的 IPA、SHA256.txt 和中文 README 单独放在同一仓库的 ipa-build-对应编号 分支，沿用 [38 的示例](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-38)。回读该分支，核对 `sha256sum -c SHA256.txt` 和原始字节。可在文件页选择 Download raw file。
 3. 给用户真实 GitHub 下载链接、源码提交、是否签名、未验证项和精简测试步骤。编译失败或没有额度时明确说明，旧包不可改名冒充新版本。不要索取密码、私钥或验证码。
-4. 每次工作节点把源码和日志推到工作分支，固定交接分支同步快进。示例为 `git push --atomic origin HEAD:refs/heads/codex/ipad16-build43 HEAD:refs/heads/codex/owlluna-handoff`。换阶段须更新工作分支。回读两条远端引用并对照 HEAD。出现非快进先检查远端新增工作。
+4. 每次工作节点把源码和日志推到对应工作分支，固定交接分支同步快进。只改交接文件时仅推送固定交接分支。逐一核对目标分支和远端提交，遇到分叉先查新增工作，禁止强推。
 
 ## 版本记录
 
@@ -468,3 +468,20 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 18:20–18:23 | [Antigravity] 按用户进一步指示“每修改一个界面或问题就必须直接一步到位对标 ZoomNotes 操作逻辑，杜绝先修旧版后续推翻重做引发二次回归”，在 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md` 中写入「单次触达即对标 ZoomNotes，严禁二次返工」铁律，并将排期合并精简为无返工的 **Build 48 → Build 51 四阶段一步到位排期**。 | 已提交推送至 `codex/owlluna-handoff`（`7984b44`）。 |
 | 2026-12-23 18:24–18:28 | [Antigravity] 应用户要求结合源码对排期与工作逻辑做深度自检，查出并修正 4 处隐患：① **消除依赖倒置**：将 `#22 隐藏图层可写` 与 `#14 图层去空白` 提前至 Build 48，为同阶段 `#15 画笔指定图层` 提供正确底座；② **消除跨阶段重复改同一界面**：将 `EditorView` 顶栏全部改动（`#16 右置图层/#17 竖屏藏标题/#18 三点热区/#20 常用功能下移`）与 `ToolTray`（`#19/#20/#29 去缩放条`）、`ShortcutOptions`（`#21/#25`）及统一弹窗调度（`#13 导入/#27 插图/#28 完整导出`）全部集中到 Build 49 一次封板，把 `#23 调色板取色与去文字` 归入 Build 48 画笔面板一次封板，实现 4 个阶段文件域完全正交（8+11+10+1=30 项零重零漏）；③ **补上 ZoomNotes 界面结构先行核对与有歧义先问机制**；④ **补上防静态测试假绿灯契约**（串行弹窗队列单测、实时与落盘线宽同源单测、≥44pt 热区断言）。 | 已更新 `AGENTS.md`、`OwlLuna-Codex-Handoff-ZH.md` 并推送至 `codex/owlluna-handoff`。待用户确认后立即开工。 |
 | 2026-12-23 18:32–18:36 | [Antigravity] 应用户“使用 ZoomNotes 布局/逻辑/全部功能 + 保持 OwlLuna 皮肤与额外功能，并出多 Agent 详细指导”的要求，新增 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md)（上位协作文档）：①诚实结论——旧四舱只覆盖 30 个已知 bug，**未覆盖**外层设置界面、全弹窗系统性对标、首页/书架对标、多 Agent 协作；②新流程：阶段0基线采集→G0地基（OwlPresenter串行呈现器、面板注册表、皮肤Kit、测试基建）→A–G七车道文件互斥并行→集成IPA→真机回归；③规格卡模板、变更请求、分支/合并顺序、门禁、启动指令模板、M0–M5里程碑（Build 48=G0+A+C，49=B+E，50=D+F，51=余下弹窗+回归）；④待用户提供 ZoomNotes 截图/录屏与优先级。本次仅文档，无源码改动。 |
+| 2026-12-23 12:07 | 收到新的构建安排。停止补编旧版，大阶段集中一次编译。核对 Codemagic 额度、GitHub 工作流及公开源码的影响。 | 用户要求免费额度不足时转为公开构建，后续按最新要求修订旧交接条款。 |
+| 2026-12-23 12:08 | 已核实 Codemagic 剩余免费额度不足一次正常构建。读取 GitHub 仓库权限、公开影响和现有构建运行状态。 | 未启动构建。按新的大阶段频率安排。 |
+| 2026-12-23 19:31 | 用户询问 153 页规格书。此前命令行查询因自动审批服务不可用未执行，恢复后通过 GitHub 连接器回读仓库状态为 public。 | 不再更改可见性。核对规格书文件、页数、可能的私人信息和最新远端版本，防止覆盖他人提交。 |
+| 2026-12-23 19:31 | 两份 PDF 附件 SHA-256 一致。pdfinfo 确认 153 页、7,357,481 字节，抽取文本未命中私人样本名或账户标识。 | 通过 git ls-remote 核对固定交接分支、主分支和开发分支，查明公开后的更新情况。 |
+| 2026-12-23 19:31 | 沙箱网络代理未连接，首次读取远端引用失败。按网络权限要求重新申请只读访问。 | 只查询分支名和提交号，不修改项目设置。 |
+| 2026-12-23 19:31 | 远端显示已推进到 Build 47，固定交接也有新提交，本地 43 记录不作当前版本依据。 | 读取远端新分支与全部 PDF 路径，保留其他人提交及本地记录。 |
+| 2026-12-23 19:31 | 已获取远端分支，检查 fd2732d 交接说明、Build 47 和该 PDF 原件的 Git 对象记录。 | 仅按远端最新交接更新资料。 |
+| 2026-12-23 19:32 | 确认公开远端已包含 Build 47 和后续交接修订，所有已拉取分支历史未找到该 PDF 文件。 | 检查最新交接及协作指南对规格书来源、存放与发包的说明，单独核对原件 Git 对象。 |
+| 2026-12-23 19:32 | 规格书的 Git 对象 a255bca 不在本地已获取历史，最新版交接第 175 行也记明原件未附。 | 补查 GitHub Releases 附件和标签，排除单独发在发布页的情况。 |
+| 2026-12-23 19:32 | GitHub Releases 未查到 PDF，远端没有标签。因公开仓库将允许所有人保存原件，已询问用户是否公开发布该规格书。 | 为避免旧工作区覆盖其他人新增的交接，单独检出最新远端交接快照，核对文档与工作流并在本地准备已验原件。 |
+| 2026-12-23 19:32 | 最新工作流会在推送 codex/ipad16-build* 时自动编译。此次仅基于固定交接分支整理资料，避免触发旧版本构建。 | 建立独立工作树，保留之前的操作记录。 |
+| 2026-12-23 19:32 | 已在 fd2732d 上建立独立工作区。核对新分支发布条件、自动发包逻辑及旧文档中互相冲突的构建指令。 | 计划仅大阶段集成完成后显式启动一次免费编译，文档和日常提交不启动 macOS。 |
+| 2026-12-23 19:33 | 已确认新工作流在 build 分支成功后自行发布 IPA。检查脚本原文和协作指南，为显式触发条件选取一致的标记。 | 不会重推历史版本或重跑旧任务。 |
+| 2026-12-23 19:33 | 开始更新后续阶段的编译规则。在工作流里给 macOS 作业加公开仓库、分支与大阶段标记判断，并把并发控制移入作业。 | 普通推送不消耗 macOS 分钟，也不打断已开始的大阶段构建。同步修订旧交接中关于 43 和私库的过时命令。 |
+| 2026-12-23 19:33 | 检查了 build.yml 与现有手动运行选项。设置推送提交标题前缀 [ipa]，手动启动保留显式选择，限标准 macOS 运行器。 | 在 codex/owlluna-handoff 上修改，不回写历史构建分支。 |
+| 2026-12-23 19:34 | 已修改工作流、AGENTS.md、交接与协作指南。准备运行 YAML 解析、分支和事件条件模拟、Git 差异检查。 | 仅在本地模拟触发条件，未占用云端编译分钟。原 PDF 在本地准备并核对字节。 |
+| 2026-12-23 19:34 | YAML 解析、10 组本地条件模拟和 git diff --check 均通过。已在仓库外准备并核验同一份 PDF。整理公开日志中的账号信息。 | 只提交构建条件与交接说明到固定交接分支。PDF 暂不纳入公开提交，等待用户确认。 |

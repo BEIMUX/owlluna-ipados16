@@ -3,24 +3,37 @@ name: Build OwlLuna iPadOS 16.6
 on:
   push:
     branches:
-      - build19-zoomnotes-fix
       - 'codex/ipad16-build*'
   workflow_dispatch:
     inputs:
       runner:
         description: 'macOS runner label (e.g. macos-15-intel, macos-26-intel, macos-26, macos-15)'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-26
+          - macos-15
         required: false
         default: 'macos-15-intel'
 
 permissions:
   contents: write
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
+    # 普通推送只保存进度。仅在大阶段集成完成后，以 [ipa] 开头的提交申请编译。
+    if: >-
+      github.repository == 'BEIMUX/owlluna-ipados16' &&
+      github.event.repository.visibility == 'public' &&
+      startsWith(github.ref, 'refs/heads/codex/ipad16-build') &&
+      ((github.event_name == 'push' && !github.event.deleted &&
+        startsWith(github.event.head_commit.message, '[ipa] ')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        contains(fromJSON('["macos-15-intel","macos-26-intel","macos-26","macos-15"]'), inputs.runner)))
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 35
     steps:

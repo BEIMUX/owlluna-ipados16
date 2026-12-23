@@ -204,7 +204,7 @@ OwlLuna 额外加的功能保留；ZoomNotes 有而我们没有的功能补上�
 
 **里程碑门禁（车道 G）**
 1. `python3 -B Verification/test_stage_ipa.py`、`bash Verification/Verify-Portable.sh`、`python3 Verification/run_all_j.py`
-2. 推送 → GitHub Actions（`macos-15-intel`）真编译；失败则把**真实编译错误**分派给对应车道修复（如 Build 45 的 `OwlSymbolShelf.swift:280`）
+2. 只在大阶段合并并通过本地检查后，在对应构建分支推送标题以 `[ipa] ` 开头的提交。普通推送不编译，旧版本不补编。GitHub Actions（`macos-15-intel`）真编译；失败则把**真实编译错误**分派给对应车道修复（如 Build 45 的 `OwlSymbolShelf.swift:280`）
 3. 取 `ipa-build-XX`：`sha256sum -c SHA256.txt` + `python3 Verification/verify_release_ipa.py "$ipa" <build>`
 4. 更新台账、给用户：**中文总结 + IPA 链接 + 真机测试清单**；源码/契约测试/CI/真机**分层汇报**，不混说"已验证"。
 
