@@ -9,6 +9,14 @@ import Foundation
                      originX: x, width: 400, dx: dx, dy: dy)
         }
         precondition(pan(false) == .move)
+        precondition(pan(false, false, true, 399, 900, 0) == .move)
+        for duration: Double? in [nil, 0, -1, .infinity, .nan, 200] {
+            precondition(Rule.barAction(armed: false, fullscreen: false, ready: true, duration: duration) == .move)
+            precondition(Rule.barAction(armed: false, fullscreen: true, ready: true, duration: duration) == .none)
+            precondition(Rule.barAction(armed: true, fullscreen: false, ready: false, duration: duration) == .none)
+            let expected: Rule.Pan = duration == 200 ? .seek : .none
+            precondition(Rule.barAction(armed: true, fullscreen: false, ready: true, duration: duration) == expected)
+        }
         precondition(pan(false, false, false, 380, 20, 48) == .move)
         precondition(pan(false, true) == .none)
         precondition(pan(true, true, false) == .none)

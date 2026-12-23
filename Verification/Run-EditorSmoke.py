@@ -94,6 +94,7 @@ if device is not None:
                     "testVisibleVideoTimesInExport",
                     "testManualPlaylistLessonSurvivesExport",
                     "testVideoPanelCopiesAndSingleAnchorUndo",
+                    "testEditorFilePlacementAndScreenshotPair",
                     "testMixedReplacementUndoAndRedo",
                     "testInterruptedRecordingRetainsPartsWhenMergeFails",
                     "testExpandedPaperExportAndSparseRefresh",

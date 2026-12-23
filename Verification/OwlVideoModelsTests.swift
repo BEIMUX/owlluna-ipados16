@@ -378,6 +378,13 @@ struct OwlVideoModelsTests {
         checkpoint(1261)
         precondition(OwlBilibiliEmbed.watchURL(bvid: "BV1qW4y1a7fU", episode: 0, start: 1) == nil)
         let embed = OwlBilibiliEmbed.url(bvid: "BV1qW4y1a7fU", episode: 7, start: 96, autoplay: false)!
+        precondition(OwlBilibiliEmbed.matchesEmbed(embed, video: "BV1qW4y1a7fU", episode: 7))
+        precondition(!OwlBilibiliEmbed.matchesEmbed(embed, video: "BV1qW4y1a7fU", episode: 8))
+        precondition(!OwlBilibiliEmbed.matchesEmbed(embed, video: "BV1GR4y1e7yB", episode: 7))
+        for bad in [embed.absoluteString + "&p=7", embed.absoluteString + "&bvid=BV1qW4y1a7fU",
+                    embed.absoluteString.replacingOccurrences(of: "bilibili.com", with: "bilibili.com.evil.test")] {
+            precondition(!OwlBilibiliEmbed.matchesEmbed(URL(string: bad)!, video: "BV1qW4y1a7fU", episode: 7))
+        }
         let embedParts = URLComponents(url: embed, resolvingAgainstBaseURL: false)!
         checkpoint(1264)
         precondition(embedParts.host == "player.bilibili.com" && embedParts.path == "/player.html")

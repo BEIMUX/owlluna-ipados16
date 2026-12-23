@@ -76,3 +76,18 @@ assert.deepEqual(focus({wanted:true, noPlayer:true}), ["pending", 0]);
 assert.match(source, /OwlBilibiliEmbed\.watchURL\(bvid: bvid, episode: episode, start: start\)/);
 assert.match(source.match(/func captureFrame\(at[\s\S]*?private struct WebCaptureSample/)[0], /bilibiliMP4Frame/);
 console.log("PASS: official watch-page web fullscreen uses only site's public mode toggle; MP4 frame composite for black-layer captures");
+
+// Run the actual bridge with a plain embed and a watch page. A hidden
+// video (e.g. a preloaded next episode) must not supply the clock.
+const bridge = source.match(/const selector = location\.hostname === 'player\.bilibili\.com'[\s\S]*?(?=\n        \}\)\(\))/)[0];
+const sampleClock = new Function("location", "document", "getComputedStyle", bridge.replace("\\(bili)", "return v.currentTime"));
+for (const hostname of ["player.bilibili.com", "www.bilibili.com"]) {
+  const v = (time, width, display) => ({currentTime: time, display, getBoundingClientRect: () => ({height:100, width}), setAttribute() {}});
+  const clock = sampleClock({hostname}, {querySelectorAll(selector) {
+    if (hostname === "player.bilibili.com") assert.equal(selector, "video");
+    else assert.ok(selector.includes("#bilibili-player video"));
+    return [v(999,1000,"none"), v(22,40,"block"), v(73.42,800,"block")];
+  }}, video => video);
+  assert.equal(clock, 73.42);
+}
+console.log("PASS: Bilibili watch and embed select the visible player clock");

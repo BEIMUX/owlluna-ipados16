@@ -203,15 +203,29 @@ final class LibraryStore: ObservableObject {
         return try await importPages(folder: folder) { package in
             let source = try await package.importAsset(from: url, ext: url.pathExtension.lowercased())
             let title = url.deletingPathExtension().lastPathComponent
+            let imported = try await Self.officePages(source: source, title: title, in: package, progress: progress)
+            return BroughtNotebook(title: title, pages: imported.pages, sourceFile: source,
+                                    sourceName: url.lastPathComponent, sourceNotes: imported.notes)
+        }
+    }
+
+    static func officePages(source: String, title: String, in package: NotebookPackage,
+                            progress: PDFImport.Progress?) async throws -> (pages: [NotebookPage], pdf: String, notes: String) {
+        var generated: String?
+        do {
             let result = try await OwlDocumentImport.convert(package.assetURL(source), title: title, progress: progress)
             let pdf = try await package.writeAsset(result.pdf, ext: "pdf")
+            generated = pdf
+            try Task.checkCancellation()
             var pages = try await PDFImport.pages(in: package, file: pdf, password: nil) { part in
                 progress?(0.8 + part * 0.2)
             }
-            guard pages.count == result.titles.count else { throw OwlDocumentError("转换页数不符，已取消本次导入") }
+            guard !pages.isEmpty, pages.count == result.titles.count else { throw OwlDocumentError("转换页数不符，已取消本次导入") }
             for i in pages.indices where !result.titles[i].isEmpty { pages[i].bookmark = result.titles[i] }
-            return BroughtNotebook(title: title, pages: pages, sourceFile: source,
-                                    sourceName: url.lastPathComponent, sourceNotes: result.notes)
+            return (pages, pdf, result.notes)
+        } catch {
+            if let generated { try? FileManager.default.removeItem(at: package.assetURL(generated)) }
+            throw error
         }
     }
 

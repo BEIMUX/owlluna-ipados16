@@ -183,26 +183,111 @@ enum OwlDocumentImport {
 }
 
 struct OwlDocumentSourceSection: View {
-    let document: NotebookDocument
+    @ObservedObject var document: NotebookDocument
     @State private var preview: URL?
+
+    private struct Source: Identifiable {
+        let id: String
+        let title: String
+        let note: String?
+    }
+
+    private var sources: [Source] {
+        var seen = Set<String>()
+        return ([document.manifest.extra] + document.pages.map(\.extra)).compactMap { extra in
+            guard let name = extra["owlSourceDocument"]?.stringValue,
+                  name == (name as NSString).lastPathComponent,
+                  UUID(uuidString: (name as NSString).deletingPathExtension) != nil,
+                  OwlDocumentImport.accepts(document.package.assetURL(name)),
+                  seen.insert(name).inserted else { return nil }
+            return Source(id: name, title: extra["owlSourceName"]?.stringValue ?? name,
+                          note: extra["owlSourceNotes"]?.stringValue)
+        }
+    }
+
     var body: some View {
-        let extra = document.manifest.extra
-        if let name = extra["owlSourceDocument"]?.stringValue,
-           name == (name as NSString).lastPathComponent,
-           UUID(uuidString: (name as NSString).deletingPathExtension) != nil,
-           OwlDocumentImport.accepts(document.package.assetURL(name)) {
-            let file = document.package.assetURL(name)
+        ForEach(sources) { source in
+            let file = document.package.assetURL(source.id)
             Section("导入原件") {
-                Text(extra["owlSourceName"]?.stringValue ?? name)
-                if let note = extra["owlSourceNotes"]?.stringValue, !note.isEmpty {
+                Text(source.title)
+                if let note = source.note, !note.isEmpty {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
                 if QLPreviewController.canPreview(file as NSURL) {
-                    Button("预览原件") { preview = file }.quickLookPreview($preview)
+                    Button("预览原件") { preview = file }
                 }
                 ShareLink(item: file) { Label("导出原件", systemImage: "square.and.arrow.up") }
                 Text("手写批注保存在笔记页。原件为导入时的副本，随笔记一起备份和共享。").font(.footnote)
             }
         }
+        .quickLookPreview($preview)
+    }
+}
+
+enum OwlPageFile {
+    case pdf, office, image, video, unsupported
+
+    static func classify(_ url: URL) -> Self {
+        guard url.isFileURL else { return .unsupported }
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" { return .pdf }
+        if OwlDocumentImport.accepts(url) { return .office }
+        if ["mp4", "mov", "m4v"].contains(ext) { return .video }
+        if UTType(filenameExtension: ext)?.conforms(to: .image) == true { return .image }
+        return .unsupported
+    }
+}
+
+extension EditorSession {
+    /// Coordinate the provider read once. Until the page edit commits, the
+    /// only assets we may remove are the fresh UUIDs created by this call.
+    @MainActor
+    func insertPageFile(_ url: URL, kind: OwlPageFile, pageID: UUID, password: @escaping PDFImport.Password,
+                        progress: @escaping PDFImport.Progress) async throws {
+        let package = document.package
+        @MainActor func position() throws -> Int {
+            try Task.checkCancellation()
+            guard !document.isReadOnly, !document.isSetAside, let index = document.index(of: pageID) else {
+                throw OwlDocumentError("原页面已移除或不可编辑，已取消导入")
+            }
+            return index
+        }
+        _ = try position()
+        let file = try await package.importAsset(from: url, ext: url.pathExtension.lowercased())
+        var staged = [file]
+        defer {
+            for name in staged { try? FileManager.default.removeItem(at: package.assetURL(name)) }
+        }
+        try Task.checkCancellation()
+        var pages: [NotebookPage]
+        switch kind {
+        case .image:
+            let local = package.assetURL(file)
+            let image = try await Task.detached(priority: .userInitiated) {
+                guard let image = UIImage(contentsOfFile: local.path(percentEncoded: false)) else {
+                    throw ImportError.unreadable
+                }
+                return image
+            }.value
+            try await addPicture(image, onPage: position())
+            return // addPicture wrote its own scaled asset
+        case .pdf:
+            pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
+        case .office:
+            let imported = try await LibraryStore.officePages(source: file, title: url.deletingPathExtension().lastPathComponent,
+                                                              in: package, progress: progress)
+            staged.append(imported.pdf)
+            pages = imported.pages
+            for i in pages.indices {
+                pages[i].extra["owlSourceDocument"] = .string(file)
+                pages[i].extra["owlSourceName"] = .string(url.lastPathComponent)
+                pages[i].extra["owlSourceNotes"] = .string(imported.notes)
+            }
+        default:
+            throw ImportError.unreadable
+        }
+        guard !pages.isEmpty else { throw ImportError.empty }
+        insert(pages, at: try position() + 1, actionName: kind == .pdf ? String(localized: "Insert PDF") : "导入文件")
+        staged.removeAll()
     }
 }

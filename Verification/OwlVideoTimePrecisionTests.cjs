@@ -90,3 +90,15 @@ assert.match(player, /tryWatchYouTube\(reason:/);
 assert.match(player, /youtubeAutoDegraded/);
 
 console.log('PASS: F05-F08 freeze/floor/manual/resume/chrome wiring + spec arithmetic');
+
+// The progress track is drawn even in move mode. Only an intentional tap
+// can arm it. Opening, switching and errors must never arm seeking.
+assert.equal((player.match(/controlsVisible = true/g) || []).length, 1);
+assert.match(player, /armedAtTouchDown = gestures\.controlsVisible/);
+assert.match(player, /controlsVisible: armed && controlsVisible/);
+assert.match(player, /barAction = OwlVideoGestureRules\.barAction\(armed: controlsVisible/);
+assert.match(player, /if barAction == \.seek, let position = sliderPosition, playback\.ready/);
+assert.match(player, /if barAction == \.move, dragStart != nil/);
+assert.match(player, /close\(\)\s*\}\s*previousSession = fallback/);
+assert.equal((player.match(/switchingPlayer: true/g) || []).length, 2);
+console.log("PASS: floating progress drag gate, touch-down mode and both Bilibili switch paths");

@@ -103,7 +103,13 @@ enum OwlMediaCapabilityEngine {
             } else {
                 deny(.readTime, Copy.enterShownTime)
             }
-            deny(.capture, Copy.cannotCapture)
+            // Native AVPlayer, the watch page and the public embed all have
+            // a capture path. A verified clock authorises an attempt only.
+            if state.progressCallback && state.playerReady && state.decodable {
+                granted.insert(.capture)
+            } else {
+                deny(.capture, Copy.cannotCapture)
+            }
             deny(.subtitles, Copy.chooseSubtitlesInPlayer)
         case .youtube:
             if let code = state.embedErrorCode {
@@ -119,7 +125,11 @@ enum OwlMediaCapabilityEngine {
                 deny(.readTime, "播放器还没准备好")
                 deny(.seek, "播放器还没准备好")
             }
-            deny(.capture, Copy.cannotCapture)
+            if state.playerReady && state.decodable {
+                granted.insert(.capture)
+            } else {
+                deny(.capture, Copy.cannotCapture)
+            }
             if state.hasSubtitleTrack {
                 granted.insert(.subtitles)
             } else {

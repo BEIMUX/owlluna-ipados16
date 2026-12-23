@@ -265,6 +265,57 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testEditorFilePlacementAndScreenshotPair() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let package = NotebookPackage(root: StorageRoot(url: folder), id: UUID())
+        let size = CGSize(width: 500, height: 600)
+        let first = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        let other = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "插入文件", defaults: defaults, pages: [first, other])
+        try await package.create(manifest)
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let session = EditorSession(document: document, initialPageID: other.id)
+        let pdf = folder.appending(path: "test.PDF")
+        let bounds = CGRect(origin: .zero, size: size)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: pdf) { context in
+            context.beginPage()
+            context.beginPage()
+        }
+        try await session.insertPageFile(pdf, kind: .classify(pdf), pageID: first.id,
+                                         password: { _ in nil }, progress: { _ in })
+        XCTAssertEqual(document.pages.count, 4)
+        XCTAssertEqual(document.pages.last?.id, other.id)
+        if case .pdf(_, let index) = document.pages[2].background { XCTAssertEqual(index, 1) }
+        else { XCTFail("Missing second PDF page") }
+        let picture = UIGraphicsImageRenderer(size: size).image { renderer in
+            UIColor.blue.setFill()
+            renderer.fill(bounds)
+        }
+        let image = folder.appending(path: "test.png")
+        try XCTUnwrap(picture.pngData()).write(to: image)
+        try await session.insertPageFile(image, kind: .classify(image), pageID: first.id,
+                                         password: { _ in nil }, progress: { _ in })
+        XCTAssertEqual(document.pages[0].items.count, 1)
+        let link = PageLink.owlVideo(UUID(), label: "01:13")
+        let placed = try await session.addVideoMark(picture: picture, link: link, pageID: first.id)
+        XCTAssertTrue(placed)
+        let items = document.pages[0].items
+        XCTAssertEqual(items.count, 3)
+        let shotID = try XCTUnwrap(items.last?.owlVideoShotID)
+        let shot = try XCTUnwrap(items.first { $0.id == shotID })
+        let name = try XCTUnwrap(shot.assetFile)
+        XCTAssertNotNil(UIImage(contentsOfFile: package.assetURL(name).path(percentEncoded: false)))
+        do {
+            try await session.insertPageFile(pdf, kind: .pdf, pageID: UUID(), password: { _ in nil }, progress: { _ in })
+            XCTFail("Removed target should not redirect to the current page")
+        } catch is OwlDocumentError {}
+        XCTAssertEqual(document.pages.count, 4)
+    }
+
+    @MainActor
     func testVideoPanelCopiesAndSingleAnchorUndo() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())

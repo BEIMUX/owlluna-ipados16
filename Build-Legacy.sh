@@ -9,6 +9,13 @@ xcodebuild -version
 # The distributed source snapshot stores fonts and artwork in this archive.
 # Preserve any newer artwork already present in the working tree.
 /usr/bin/unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
+# Only the explicit time-limited device workflow uses preflight results
+# from the same checkout. Keep regular release and simulator jobs intact.
+compiler_flags=(SWIFT_OPTIMIZATION_LEVEL=-O)
+if [[ "${OWL_QUICK_DEVICE:-0}" == 1 && "${OWL_DEVICE_ONLY:-0}" == 1 ]]; then
+    echo 'DEVICE_REVIEW=unoptimized; run Verification/Verify-Portable.sh before triggering'
+    compiler_flags=(SWIFT_OPTIMIZATION_LEVEL=-Onone DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO)
+else
 bash Verification/Verify-PenCollections.sh
 python3 Verification/Verify-VideoExport.py
 python3 Verification/Verify-PDFNavigation.py
@@ -46,12 +53,13 @@ if command -v node >/dev/null; then
     node Verification/OwlBilibiliPlayerTests.cjs
     node Verification/OwlHTMLPlayerTests.cjs
 fi
+fi
 set +e
 xcodebuild -project OwlLuna.xcodeproj -scheme OwlLuna -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$scratch/build" \
     -resultBundlePath "$scratch/LegacyBuild.xcresult" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_VERSION=5.0 build 2>&1
+    IPHONEOS_DEPLOYMENT_TARGET=16.6 SWIFT_COMPILATION_MODE=incremental "${compiler_flags[@]}" SWIFT_VERSION=5.0 build 2>&1
 build_status=$?
 set -e
 {
@@ -69,9 +77,9 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
 if [[ "${OWL_STAGE_IPA:-0}" == 1 || "${GITHUB_ACTIONS:-}" == true ]]; then
-    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 37
+    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 38
 else
-    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 37
+    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 38
 fi
 if [[ "${OWL_DEVICE_ONLY:-0}" == 1 ]]; then
     echo 'SIM_EDITOR_SMOKE=SKIP (device-only workflow)'

@@ -64,6 +64,14 @@ import Darwin
         precondition(bili.disabledReason(for: .readTime) == "请输入播放器里显示的时间")
         precondition(!bili.contains(.capture))
         precondition(bili.disabledReason(for: .subtitles) == "请在平台播放器中选择字幕")
+        var measured = OwlMediaSessionState(kind: .bilibili, playerReady: true, progressCallback: true)
+        let still = OwlMediaCapabilityEngine.capabilities(for: measured)
+        precondition(still.contains(.capture) && still.contains(.readTime))
+        measured.decodable = false
+        precondition(!OwlMediaCapabilityEngine.capabilities(for: measured).contains(.capture))
+        measured.decodable = true
+        measured.playerReady = false
+        precondition(!OwlMediaCapabilityEngine.capabilities(for: measured).contains(.capture))
         // YouTube 101/150 与 153。
         var yt = OwlMediaSessionState(kind: .youtube, playerReady: true)
         yt.embedErrorCode = 150
@@ -72,7 +80,9 @@ import Darwin
         precondition(blocked.disabledReason(for: .play) == "发布者未允许嵌入，打开原站")
         yt.embedErrorCode = nil
         let ready = OwlMediaCapabilityEngine.capabilities(for: yt)
-        precondition(ready.contains(.readTime) && ready.contains(.seek))
+        precondition(ready.contains(.readTime) && ready.contains(.seek) && ready.contains(.capture))
+        yt.decodable = false
+        precondition(!OwlMediaCapabilityEngine.capabilities(for: yt).contains(.capture))
         // 本地受保护：可保留时间点，不能截帧。
         var local = OwlMediaSessionState(kind: .localFile, playerReady: true)
         local.decodable = false

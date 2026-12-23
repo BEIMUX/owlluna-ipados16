@@ -5,6 +5,14 @@ import Foundation
 enum OwlVideoGestureRules {
     enum Pan: Equatable { case move, seek, brightness, volume, none }
 
+    /// A permanently visible progress indicator isn't a seek control
+    /// until a completed picture tap has armed the controls.
+    static func barAction(armed: Bool, fullscreen: Bool, ready: Bool, duration: Double?) -> Pan {
+        guard armed else { return fullscreen ? .none : .move }
+        guard ready, let duration, duration.isFinite, duration > 0 else { return .none }
+        return .seek
+    }
+
     static func pan(controlsVisible: Bool, fullscreen: Bool, ready: Bool,
                     originX: Double, width: Double, dx: Double, dy: Double) -> Pan {
         guard width > 0, width.isFinite, originX.isFinite, dx.isFinite, dy.isFinite else { return .none }

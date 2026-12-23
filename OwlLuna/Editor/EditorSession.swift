@@ -938,10 +938,22 @@ final class EditorSession: ObservableObject {
             owlEditNotice = OwlUserReadOnly.reason(title: document.title)
             return
         }
+        let initial = index ?? currentPage
+        guard document.pages.indices.contains(initial) else { throw OwlDocumentError("原页面已移除") }
+        let targetID = document.pages[initial].id
         let picture = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(image) }.value
+        try Task.checkCancellation()
         let file = try await document.package.writeAsset(picture.data, ext: picture.ext)
-        let index = index ?? currentPage
-        guard document.pages.indices.contains(index) else { return }
+        guard !Task.isCancelled, !document.isReadOnly, !document.isSetAside,
+              let index = document.index(of: targetID) else {
+            try? FileManager.default.removeItem(at: document.package.assetURL(file))
+            try Task.checkCancellation()
+            throw OwlDocumentError("原页面已移除或不可编辑")
+        }
+        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+            try? FileManager.default.removeItem(at: document.package.assetURL(file))
+            throw OwlDocumentError("当前图层已锁定或隐藏，请先选择可写图层")
+        }
         let page = document.pages[index].sheetSize
         let fit = min(page.width * 0.55 / picture.size.width, page.height * 0.4 / picture.size.height)
         addItem(.image(file: file), size: CGSize(width: (picture.size.width * fit).rounded(), height: (picture.size.height * fit).rounded()),
@@ -960,9 +972,13 @@ final class EditorSession: ObservableObject {
                            duration: Double?, pageID: UUID) async throws -> Bool {
         guard !document.isReadOnly, document.index(of: pageID) != nil else { return false }
         let stored = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(poster) }.value
-        guard !document.isReadOnly, let index = document.index(of: pageID) else { return false }
+        guard !document.isReadOnly, document.index(of: pageID) != nil else { return false }
         let file = try await document.package.writeAsset(stored.data, ext: stored.ext)
-        guard !document.isReadOnly, let index = document.index(of: pageID) else { return false }
+        guard !document.isReadOnly, !document.isSetAside, let index = document.index(of: pageID),
+              OwlLayers.currentIsWritable(notebook: document.id) else {
+            try? FileManager.default.removeItem(at: document.package.assetURL(file))
+            return false
+        }
         let page = document.pages[index].sheetSize
         let fit = min(page.width * 0.55 / stored.size.width, page.height * 0.4 / stored.size.height)
         addItem(.image(file: file),

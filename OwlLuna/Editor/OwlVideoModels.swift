@@ -1051,6 +1051,19 @@ enum OwlBilibiliEmbed {
         return OwlVideoSource.validVideoID(videoID) ? videoID : nil
     }
 
+    static func matchesEmbed(_ url: URL, video: String, episode: Int) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "player.bilibili.com",
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.path == "/player.html",
+              OwlVideoSource.validVideoID(video), OwlVideoSource.validEpisode(episode) else { return false }
+        let query = parts.queryItems ?? []
+        let ids = query.filter { $0.name == "bvid" }
+        let positions = query.filter { $0.name == "p" }
+        guard ids.count == 1, ids.first?.value == video else { return false }
+        if positions.isEmpty { return episode == 1 }
+        return positions.count == 1 && positions.first?.value == String(episode)
+    }
+
     /// https://player.bilibili.com/ documents p (1-based), t (seconds) and
     /// the standalone public player. Never return a /video/ watch page here.
     static func url(bvid: String, episode: Int, start: Int, autoplay: Bool) -> URL? {

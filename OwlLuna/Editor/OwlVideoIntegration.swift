@@ -688,28 +688,39 @@ final class OwlNotebookVideo: ObservableObject {
             issue = "请选择 MP4、MOV 或 M4V 视频。"
             return
         }
+        guard !busy else { issue = "正在处理另一个视频，请稍后再试。"; return }
         busy = true
         defer { busy = false }
         do {
-            let asset = AVURLAsset(url: incoming)
+            let file = try await document.package.importAsset(from: incoming, ext: ext)
+            var keepFile = false
+            defer {
+                if !keepFile { try? FileManager.default.removeItem(at: document.package.assetURL(file)) }
+            }
+            let asset = AVURLAsset(url: document.package.assetURL(file))
+            let playable = try await asset.load(.isPlayable)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            guard playable, !tracks.isEmpty else {
+                issue = "这段影片无法在本机播放，未导入。"
+                return
+            }
             let duration = try? await asset.load(.duration).seconds
             let poster = await Self.posterFrame(of: asset, duration: duration)
-            let file = try await document.package.importAsset(
-                from: incoming, ext: ext)
             let source = try OwlVideoSource.local(
                 filename: file,
                 title: incoming.deletingPathExtension().lastPathComponent)
-            guard document.index(of: pageID) != nil,
+            guard !document.isSetAside, document.index(of: pageID) != nil,
                   change(document, { $0.sources.append(source) }) else {
                 issue = "原页面已不可写，没有导入视频。"
                 return
             }
+            keepFile = true
             let placed = (try? await session.addLocalVideoItem(
                 poster: poster, videoFile: file, sourceID: source.id,
                 title: source.displayTitle, duration: duration,
                 pageID: pageID)) ?? false
             if !placed {
-                _ = change(document) {
+                keepFile = !change(document) {
                     $0.sources.removeAll { $0.id == source.id }
                 }
                 issue = "未能在原页面插入视频。"

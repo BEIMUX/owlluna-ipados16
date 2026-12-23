@@ -148,7 +148,6 @@ fileprivate struct EditorContent: View {
     /// the card hangs beside that button, not the page top.
     @State private var panelTriggerFrame: CGRect?
     @State private var showingOwlEpisodes = false
-    @State private var importingOwlVideo = false
     @State private var addingOwlVideoLink = false
     @State private var owlVideoLinkText = ""
     @State private var owlManualTimeText = ""
@@ -156,7 +155,17 @@ fileprivate struct EditorContent: View {
     @State private var showingRecordingsSheet = false
     @State private var showingPages = false
     @State private var showingRecordings = false
-    @State private var importingPDF = false
+    private enum FileTarget: Equatable {
+        case libraryVideo, pageVideo(UUID), pageFile(UUID)
+
+        var types: [UTType] {
+            if case .pageFile = self { return [.pdf, .image, .movie, .video] + OwlDocumentImport.types }
+            return [.movie, .video]
+        }
+    }
+    @State private var queuedFile: FileTarget?
+    @State private var fileTarget: FileTarget = .libraryVideo
+    @State private var showingFilePicker = false
     @State private var pdfImport: PDFImportRun?
     @State private var showingPhotoPicker = false
     @State fileprivate var photoItem: PhotosPickerItem?
@@ -973,9 +982,6 @@ fileprivate struct EditorContent: View {
                 .presentationDetents([.large])
                 .legacyPageSheet()
         }
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
-            insertPDF(result, at: session.currentPage + 1)
-        }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $photoItem, matching: .any(of: [.images, .videos]))
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
@@ -1240,11 +1246,11 @@ fileprivate struct EditorContent: View {
     }
 
     private var isPresentingModal: Bool {
-        showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
+        showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || showingFilePicker || queuedFile != nil || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || editingNotes != nil || readingInk != nil
             || showingTable || editingTable != nil || showingSymbols || showingWorkspaces || attachingLink || namingSubpage || renamingSubpage
             || showingLayers || showingLayerSheet
-            || showingOwlVideos || showingOwlEpisodes || importingOwlVideo || addingOwlVideoLink || owlVideos.fullscreen
+            || showingOwlVideos || showingOwlEpisodes || showingMediaInsert || addingOwlVideoLink || owlVideos.fullscreen
             || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
     }
 
@@ -1622,12 +1628,20 @@ fileprivate struct EditorContent: View {
 
     private func owlVideoSheets<V: View>(_ base: V) -> some View {
         base
-            .fileImporter(isPresented: $importingOwlVideo, allowedContentTypes: [.movie, .video]) { result in
-                switch result {
-                case .success(let selected):
-                    document.perform { await owlVideos.importFile(selected, document: document) }
-                case .failure(let error): owlVideos.issue = error.localizedDescription
-                }
+            // Keep one presenter alive when the add panel or its compact sheet goes away.
+            .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: fileTarget.types) { result in
+                receiveFile(result, for: fileTarget)
+            }
+            .task(id: queuedFile) {
+                guard let request = queuedFile else { return }
+                // Allow the native menu / compact sheet to finish dismissing on iPadOS 16.
+                do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+                guard !Task.isCancelled, queuedFile == request else { return }
+                queuedFile = nil
+                guard !showingMediaInsert, !showingCameraDenied, !showingOwlVideos,
+                      !document.isReadOnly, !document.isSetAside, !isCovered else { return }
+                fileTarget = request
+                showingFilePicker = true
             }
             .owlClampedAlert("添加视频链接", isPresented: $addingOwlVideoLink,
                              message: "粘贴 B 站视频页、b23.tv 短链接、av 号链接或 YouTube 链接，分集会自动识别。") {
@@ -1698,7 +1712,7 @@ fileprivate struct EditorContent: View {
         let pending = owlVideoInput
         owlVideoInput = nil
         switch pending {
-        case .file: importingOwlVideo = true
+        case .file: queuedFile = .libraryVideo
         case .link: owlVideoLinkText = ""; addingOwlVideoLink = true
         case nil: break
         }
@@ -3164,12 +3178,18 @@ fileprivate struct EditorContent: View {
     /// menu (photo/video/camera/scan/file/web/map/clipboard) and the
     /// page-object rows. Nothing the old menu offered is dropped.
     private var addMenu: some View {
-        Button { showingMediaInsert = true } label: {
+        insertPanels(on: Button { showingMediaInsert = true } label: {
             Label("Add", systemImage: "plus")
+                .frame(minWidth: 32, minHeight: 44).contentShape(Rectangle())
         }
+        .accessibilityIdentifier("editor.add")
         .disabled(document.isReadOnly)
         .recordsPanelTrigger()
-        .focused($chromeFocus, equals: .add)
+        .focused($chromeFocus, equals: .add))
+    }
+
+    private func insertPanels<V: View>(on anchor: V) -> some View {
+        anchor
         .panel("添加", isPresented: $showingMediaInsert, adapts: true) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x2) {
@@ -3181,10 +3201,10 @@ fileprivate struct EditorContent: View {
                     Divider()
                     OwlMediaInsertMenu(
                         addPhoto: { showingMediaInsert = false; photoBecomesPage = false; showingPhotoPicker = true },
-                        addVideo: { showingMediaInsert = false; importingOwlVideo = true },
+                        addVideo: { queuePageFile(videoOnly: true) },
                         takePhoto: { showingMediaInsert = false; startPhotos() },
                         scan: { showingMediaInsert = false; startScan() },
-                        file: { showingMediaInsert = false; importingPDF = true },
+                        file: { queuePageFile() },
                         web: { showingMediaInsert = false; owlVideoLinkText = ""; addingOwlVideoLink = true },
                         map: { showingMediaInsert = false; insertMapSnapshotHere() },
                         clipboard: { showingMediaInsert = false; insertClipboardHere() })
@@ -3212,7 +3232,7 @@ fileprivate struct EditorContent: View {
         }
         .owlClampedSheet("相机", isPresented: $showingCameraDenied) {
             OwlCameraDeniedView(
-                chooseFile: { showingCameraDenied = false; importingPDF = true },
+                chooseFile: { queuePageFile() },
                 choosePhoto: { showingCameraDenied = false; photoBecomesPage = false; showingPhotoPicker = true },
                 openSettings: {
                     showingCameraDenied = false
@@ -3274,13 +3294,26 @@ fileprivate struct EditorContent: View {
 
     /// System menu: a dismissed submenu must not leave a full-screen touch
     /// catcher over the editor. Keep custom panel styles for actual tools.
+    @ViewBuilder
     private var moreMenu: some View {
+        if compactHeader && !inStrip {
+            // The compact navigation bar does not mount addMenu.
+            insertPanels(on: moreButton)
+        } else {
+            moreButton
+        }
+    }
+
+    private var moreButton: some View {
         Menu {
             Button { session.owlPanelRequest = .editMenu } label: {
                 Label("编辑菜单", systemImage: "list.bullet.rectangle")
             }
             .keyboardShortcut(shortcut("e", [.command, .shift]))
             .accessibilityIdentifier("editor.more.editMenu")
+            Button { queuePageFile() } label: { Label("导入文件…", systemImage: "folder") }
+                .accessibilityIdentifier("editor.more.importFile")
+                .disabled(document.isReadOnly)
             if compactHeader {
                 // A06: what the slim bar put away stays reachable here.
                 Button { showingLayers = true } label: { Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol) }
@@ -3468,25 +3501,46 @@ fileprivate struct EditorContent: View {
 
     // MARK: Import
 
-    /// A locked PDF is asked for its password, and one that doesn't come in leaves nothing in the notebook.
-    private func insertPDF(_ result: Result<URL, Error>, at position: Int) {
+    private func queuePageFile(videoOnly: Bool = false) {
+        showingMediaInsert = false
+        showingCameraDenied = false
+        guard !document.isReadOnly, let page = session.shownPage else {
+            errorMessage = "请先打开可编辑的笔记页。"
+            return
+        }
+        queuedFile = videoOnly ? .pageVideo(page.id) : .pageFile(page.id)
+    }
+
+    private func receiveFile(_ result: Result<URL, Error>, for target: FileTarget) {
         do {
-            let url = try result.get(), package = document.package, session = session
-            let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
-            pdfImport = run
-            document.perform {
-                run.add([url]) { url, password, progress in
-                    let file = try await package.importAsset(from: url, ext: "pdf")
-                    do {
-                        let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
-                        session.insert(pages, at: position, actionName: String(localized: "Insert PDF"))
-                    } catch {
-                        try? FileManager.default.removeItem(at: package.assetURL(file))
-                        throw error
-                    }
+            let url = try result.get()
+            guard !document.isReadOnly, !document.isSetAside, !isCovered else { return }
+            switch target {
+            case .libraryVideo:
+                document.perform { await owlVideos.importFile(url, document: document) }
+            case .pageVideo(let id):
+                document.perform { await owlVideos.importFileOnPage(url, pageID: id, session: session) }
+            case .pageFile(let id):
+                let kind = OwlPageFile.classify(url)
+                if kind == .video {
+                    document.perform { await owlVideos.importFileOnPage(url, pageID: id, session: session) }
+                    return
                 }
-                await run.finish()
+                guard kind != .unsupported else {
+                    throw OwlDocumentError("请选择 PDF、Office、Markdown、CSV、TSV、图片或 MP4/MOV/M4V 视频。")
+                }
+                let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun(noun: .files)
+                pdfImport = run
+                document.perform {
+                    run.add([url], cancellable: true) { url, password, progress in
+                        try await session.insertPageFile(url, kind: kind, pageID: id,
+                                                         password: password, progress: progress)
+                    }
+                    await run.finish()
+                }
             }
+        } catch is CancellationError {
+        } catch let error as CocoaError where error.code == .userCancelled {
         } catch {
             errorMessage = error.localizedDescription
         }

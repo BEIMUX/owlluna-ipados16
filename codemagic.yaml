@@ -40,6 +40,27 @@ workflows:
       - release/*.json
       - legacy-build.log
       - source-revision.txt
+  ipad16-quick-device:
+    name: OwlLuna iPadOS 16.6 quick device review
+    instance_type: mac_mini_m2
+    max_build_duration: 4
+    environment:
+      xcode: latest
+      vars:
+        OWL_DEVICE_ONLY: "1"
+        OWL_QUICK_DEVICE: "1"
+        OWL_STAGE_IPA: "1"
+    scripts:
+      - name: Build and verify unsigned device review IPA
+        script: |
+          set -eu
+          git rev-parse HEAD > source-revision.txt
+          bash Build-Legacy.sh
+    artifacts:
+      - release/*.ipa
+      - release/*.json
+      - legacy-build.log
+      - source-revision.txt
   ipad-editor-tests:
     name: OwlLuna iPad simulator tests
     instance_type: mac_mini_m2

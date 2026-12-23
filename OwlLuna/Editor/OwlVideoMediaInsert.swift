@@ -238,6 +238,8 @@ struct OwlMediaInsertMenu: View {
             row("拍照", "camera", action: takePhoto)
             row("扫描（落到当前页）", "doc.viewfinder", action: scan)
             row("文件…", "folder", action: file)
+                .accessibilityIdentifier("editor.insert.file")
+                .accessibilityHint("选择 PDF、Office 文档、Markdown、表格、图片或视频")
             row("网页快照…", "globe", action: web)
             row("地图快照…", "map", action: map)
             row("剪贴板", "doc.on.clipboard", action: clipboard)

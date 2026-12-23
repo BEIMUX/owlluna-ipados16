@@ -45,6 +45,7 @@ for test in OwlBilibiliPlayer OwlHTMLPlayer OwlVideoTimePrecision OwlYouTubeRout
 done
 run_suite OwlPageSelection OwlLuna/Editor/PageSelection.swift
 python3 Verification/Verify-PDFNavigation.py
+python3 Verification/Verify-EditorImport.py
 run_suite OwlJEngineering OwlLuna/Services/{OwlMediaAdapter,OwlCommandRouter,OwlDocumentStore,OwlUndoPolicy,OwlGestureArbiter,OwlOperationLog,OwlPerformance}.swift
 run_suite OwlVideoGesture OwlLuna/Editor/OwlVideoGestureRules.swift
 run_suite OwlLayerLogic OwlLuna/Editor/OwlLayerLogic.swift

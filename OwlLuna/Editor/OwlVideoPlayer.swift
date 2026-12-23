@@ -93,9 +93,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// F08 switch fallback: the session before a player-mode switch,
     /// restorable when the new view does not become ready in 12 s.
     @Published private(set) var canRestorePrevious = false
-    private var previousSession: (target: OwlPlaybackTarget, title: String,
+    private typealias SwitchSession = (target: OwlPlaybackTarget, title: String,
                                   seconds: Double, rate: Double, playing: Bool,
-                                  original: Bool, embed: Bool)?
+                                  original: Bool, embed: Bool)
+    private var previousSession: SwitchSession?
     private var switchWatchdog: Task<Void, Never>?
     /// F07 local captions (imported SRT/VTT or an embedded legible
     /// track) and the screenshot caption switches.
@@ -146,7 +147,14 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published private(set) var wantsBiliFocus = true
     @Published private(set) var biliFocusHint: String?
     private var biliFocusTask: Task<Void, Never>?
-    fileprivate var usesUncoveredPlayer: Bool { isYouTube || showsBilibiliOriginal }
+    fileprivate var usesUncoveredPlayer: Bool { isYouTube || showsBilibiliOriginal || showsBilibiliEmbed }
+
+    private func matchesBiliPlayer(_ view: WKWebView) -> Bool {
+        guard case .bilibili(let bvid, let part)? = target, let page = view.url else { return false }
+        return showsBilibiliEmbed
+            ? OwlBilibiliEmbed.matchesEmbed(page, video: bvid, episode: part)
+            : OwlBilibiliEmbed.isOfficialWatch(page, expectedVideoID: bvid, expectedEpisode: part)
+    }
     fileprivate var bilibiliLink: URL? {
         guard case .bilibili(let id, let episode)? = target else { return nil }
         return Self.bilibiliPageURL(bvid: id, episode: episode, start: linkSeconds)
@@ -273,7 +281,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
               autoplay: Bool = true, bilibiliOriginal: Bool? = nil,
               bilibiliEmbed: Bool? = nil,
               initialRate: Double? = nil, resumePlaylist: UUID? = nil,
-              playlistSource: UUID? = nil) {
+              playlistSource: UUID? = nil, switchingPlayer: Bool = false) {
+        // close() clears the outgoing player's state. Carry a snapshot
+        // across that teardown only for a deliberate, same-lesson switch.
+        let fallback: SwitchSession? = switchingPlayer && self.target == target
+            ? (target, self.title, seconds ?? position, rate, autoplay, showsBilibiliOriginal, showsBilibiliEmbed)
+            : nil
         let original: Bool
         if case .bilibili = target {
             original = bilibiliOriginal ?? UserDefaults.standard.bool(forKey: "owlVideo.bilibiliOriginal")
@@ -326,6 +339,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         } else {
             close()
         }
+        previousSession = fallback
+        canRestorePrevious = false
         seekGeneration += 1
         seekReadySince = nil
         seekRetried = false
@@ -424,6 +439,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         previousSession = nil
         canRestorePrevious = false
         switchWatchdog?.cancel()
+        UserDefaults.standard.set(previous.original, forKey: "owlVideo.bilibiliOriginal")
+        UserDefaults.standard.set(previous.embed, forKey: "owlVideo.bilibiliEmbed")
         open(target: previous.target, title: previous.title,
              at: previous.seconds > 0 ? previous.seconds : nil,
              autoplay: previous.playing,
@@ -432,24 +449,15 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
              initialRate: previous.rate)
     }
 
-    private func snapshotForSwitch() {
-        guard let target else { return }
-        previousSession = (target, title, pendingSeek ?? position, rate,
-                           playing || playIntent,
-                           showsBilibiliOriginal, showsBilibiliEmbed)
-        canRestorePrevious = false
-    }
-
     fileprivate func toggleBilibiliOriginal() {
         guard let target, case .bilibili = target else { return }
         let original = !showsBilibiliOriginal
-        let seconds = pendingSeek ?? position
+        let seconds = pendingSeek ?? immediateTime() ?? position
         let currentTitle = title
-        snapshotForSwitch()
         UserDefaults.standard.set(original, forKey: "owlVideo.bilibiliOriginal")
         if original { UserDefaults.standard.set(false, forKey: "owlVideo.bilibiliEmbed") }
         open(target: target, title: currentTitle, at: seconds, autoplay: playing || playIntent,
-             bilibiliOriginal: original, bilibiliEmbed: false)
+             bilibiliOriginal: original, bilibiliEmbed: false, switchingPlayer: true)
     }
 
     /// F08: switch to/from the official embed player
@@ -458,14 +466,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     fileprivate func toggleBilibiliEmbed() {
         guard let target, case .bilibili = target else { return }
         let embed = !showsBilibiliEmbed
-        let seconds = pendingSeek ?? position
+        let seconds = pendingSeek ?? immediateTime() ?? position
         let currentTitle = title
-        snapshotForSwitch()
         UserDefaults.standard.set(embed, forKey: "owlVideo.bilibiliEmbed")
         if embed { UserDefaults.standard.set(false, forKey: "owlVideo.bilibiliOriginal") }
         open(target: target, title: currentTitle, at: seconds,
              autoplay: playing || playIntent,
-             bilibiliOriginal: false, bilibiliEmbed: embed)
+             bilibiliOriginal: false, bilibiliEmbed: embed, switchingPlayer: true)
     }
 
     private func openWeb() {
@@ -1624,10 +1631,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// A requested seek target is not a measured time.
     func currentTime() async -> Double? {
         guard isOpen, pendingSeek == nil, !isSeeking, !isScrubbing else { return nil }
-        if showsBilibiliOriginal {
-            guard case .bilibili(let bvid, let part)? = target, let page = webView?.url,
-                  OwlBilibiliEmbed.isOfficialWatch(page, expectedVideoID: bvid, expectedEpisode: part),
-                  pendingSeek == nil else { return nil }
+        if showsBilibiliOriginal || showsBilibiliEmbed {
+            guard let view = webView, matchesBiliPlayer(view), pendingSeek == nil else { return nil }
             // Never stamp a previous poll or requested position on the new
             // watch-page playback session.
             return await run(bili: "return v.readyState >= 1 && !v.seeking && Number.isFinite(v.currentTime) ? v.currentTime : null",
@@ -1662,7 +1667,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             return seconds
         }
-        if isWebCard || showsBilibiliEmbed {
+        if isWebCard {
             // Only a plain <video> the page itself exposes counts as
             // a clock; otherwise nil -> 手工输入 (F08/F09).
             guard pendingSeek == nil else { return nil }
@@ -1768,22 +1773,19 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return nil
         }
         if let target, case .bilibili(let bvid, let episode) = target, isWeb {
-            // Bilibili original page. takeSnapshot returns the video
+            guard let view = webView, matchesBiliPlayer(view) else { return nil }
+            // Bilibili watch page and official embed. takeSnapshot returns the video
             // layer black with only the subtitle DOM on top, so never
             // trust the snapshot first: composite a real decoded frame
             // (canvas draw, else the playurl MP4 segment) with the
             // caption text read in the same sample.
-            if let sample = await webCaptureSample(), token == loadToken {
-                if selectedCaptionID != nil && (captionLoading || captionTimeline == nil)
-                    && sample.caption == nil {
-                    lastCaptureDiagnostic = "所选字幕还没有载入"
-                    return nil
-                }
-                let frozen = targetSeconds ?? sample.seconds
+            let sample = await webCaptureSample()
+            guard token == loadToken, matchesBiliPlayer(view) else { return nil }
+            if let frozen = targetSeconds ?? sample?.seconds, frozen.isFinite, frozen >= 0 {
                 let caption = (captureWithCaptions && !burnedInCaptions)
-                    ? (captionTimeline?.text(at: frozen) ?? sample.caption)
+                    ? (captionTimeline?.text(at: frozen) ?? sample?.caption)
                     : nil
-                if let raw = sample.image, !Self.isMostlyBlack(raw) {
+                if let sample, let raw = sample.image, !Self.isMostlyBlack(raw) {
                     return CapturedFrame(image: Self.renderCaption(caption, on: raw),
                                          seconds: frozen, frameSeconds: sample.seconds)
                 }
@@ -1792,7 +1794,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 // so accept it even if the scene itself is dark.
                 if let raw = await bilibiliMP4Frame(bvid: bvid, episode: episode,
                                                     seconds: frozen),
-                   token == loadToken {
+                   token == loadToken, matchesBiliPlayer(view) {
                     return CapturedFrame(image: Self.renderCaption(caption, on: raw.image),
                                          seconds: frozen,
                                          frameSeconds: raw.frameSeconds ?? frozen)
@@ -1800,7 +1802,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                 guard token == loadToken else { return nil }
             }
             // Last resort: the visible surface, strict black check only.
-            if let shot = await webSnapshotCapture(), token == loadToken {
+            guard token == loadToken, matchesBiliPlayer(view) else { return nil }
+            if let shot = await webSnapshotCapture(), token == loadToken, matchesBiliPlayer(view) {
                 return CapturedFrame(image: shot.image,
                                      seconds: targetSeconds ?? shot.seconds,
                                      frameSeconds: shot.frameSeconds ?? shot.seconds)
@@ -1811,15 +1814,13 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return nil
         }
 
-        if isWebCard || showsBilibiliEmbed {
+        if isWebCard {
             if let shot = await webSnapshotCapture(), token == loadToken {
                 return CapturedFrame(image: shot.image,
                                      seconds: targetSeconds ?? shot.seconds,
                                      frameSeconds: shot.frameSeconds ?? shot.seconds)
             }
-            lastCaptureDiagnostic = isWebCard
-                ? "这个网页截不到画面（可能是黑屏保护），只记录时间文字"
-                : "官方外链播放器截不到画面，只记录时间文字；切回自带播放器可截图带字幕"
+            lastCaptureDiagnostic = "这个网页截不到画面（可能是黑屏保护），只记录时间文字"
             return nil
         }
         guard let item = localPlayer.currentItem, item.status == .readyToPlay else { return nil }
@@ -1835,10 +1836,6 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             within = item.currentTime().seconds
             guard within.isFinite, within >= 0 else { return nil }
             seconds = within + (index.map(segmentStart) ?? 0)
-        }
-        guard selectedCaptionID == nil || (!captionLoading && captionTimeline != nil) else {
-            lastCaptureDiagnostic = "所选字幕还没有载入"
-            return nil
         }
         // F07: synthesise only when 字幕开 + 截图带字幕 and the frame
         // is not already burned-in; local SRT/VTT counts the same.
@@ -2203,12 +2200,12 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             guard token == loadToken, page == youtubePageToken, isOpen, youtubeRoute == .watch else { return nil }
             return result
         }
-        guard case .bilibili(let bvid, let part)? = target,
-              view.url.map({ OwlBilibiliEmbed.isOfficialWatch($0, expectedVideoID: bvid, expectedEpisode: part) }) == true
-        else { return nil }
+        guard matchesBiliPlayer(view) else { return nil }
         let script = """
         (() => {
-          const nodes = Array.from(document.querySelectorAll('#bilibili-player video, .bpx-player-container video, .bilibili-player-video video')).map(v => {
+          const selector = location.hostname === 'player.bilibili.com' ? 'video'
+            : '#bilibili-player video, .bpx-player-container video, .bilibili-player-video video';
+          const nodes = Array.from(document.querySelectorAll(selector)).map(v => {
             const r = v.getBoundingClientRect(), s = getComputedStyle(v);
             return [v, s.visibility === 'hidden' || s.display === 'none' ? 0 : r.width * r.height];
           }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
@@ -2219,7 +2216,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         })()
         """
         let output = try? await view.evaluateJavaScript(script)
-        guard token == loadToken, isOpen else { return nil }
+        guard token == loadToken, isOpen, matchesBiliPlayer(view) else { return nil }
         return output
     }
 
@@ -2320,7 +2317,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         let expectedLoad = loadToken
         let generation = seekGeneration
         let sampled = seekApplied ? generation : nil
-        if kind == .web || showsBilibiliEmbed {
+        if kind == .web {
             await refreshGenericWeb(expectedLoad: expectedLoad, generation: generation, sampled: sampled)
             return
         }
@@ -2506,6 +2503,10 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             // episode switch.
             if firstReady, rate != 1 { setRate(rate) }
             if firstReady, volume != 1 { applyVolume(volume) }
+            if canRestorePrevious {
+                canRestorePrevious = false
+                if error?.hasPrefix("切换后的播放器") == true { error = nil }
+            }
             if error?.hasPrefix("B 站播放器还未就绪") == true
                 || error?.hasPrefix("B 站页面已切换") == true || (isYouTube && firstReady) {
                 publishIfDifferent(\.error, nil)
@@ -2580,10 +2581,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             if error?.contains("没有就绪") == true { error = nil }
         } else if !everReady, Date().timeIntervalSince(openDate) > 12,
                   error == nil {
-            error = showsBilibiliEmbed
-                ? "B 站官方外链播放器 12 秒内没有就绪。可恢复切换前的播放，或在 B 站打开。"
-                : "网页 12 秒内没有载入。可检查网络后重试，或在浏览器打开原站。"
-            if previousSession != nil { canRestorePrevious = true }
+            error = "网页 12 秒内没有载入。可检查网络后重试，或在浏览器打开原站。"
         }
         if (object["hasVideo"] as? Bool) == true {
             if ready { acceptWebTime(object, sampled: sampled) }
@@ -2647,7 +2645,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         let value = min(requested, duration ?? requested)
         if isWeb {
             let done: Bool?
-            if isWebCard || showsBilibiliEmbed {
+            if isWebCard {
                 done = try? await webView?.evaluateJavaScript("""
                 (() => { const v = document.querySelector('video');
                   if (!v || v.readyState < 1) return false;
@@ -2859,7 +2857,8 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             return
         }
-        if isWebCard || showsBilibiliEmbed {
+        if showsBilibiliEmbed { return } // page load alone is not a usable video clock
+        if isWebCard {
             ready = true
             everReady = true
             return
@@ -2966,7 +2965,7 @@ private struct OwlVideoPictureGestures {
     let official: Bool
     let onTap: () -> Void
     let onDoubleTap: () -> Void
-    let onPan: (CGSize, CGPoint, PanPhase) -> Void
+    let onPan: (CGSize, CGPoint, PanPhase, Bool) -> Void
     let onPinch: (CGFloat, Bool) -> Void
     let browsingBiliPage: Bool
     let controlsVisible: Bool
@@ -2977,6 +2976,7 @@ private struct OwlVideoPictureGestures {
         var gestures: OwlVideoPictureGestures?
         private var panStart: CGPoint = .zero
         private var trackingPan = false
+        private var armedAtTouchDown = false
         private var panRecognizer: UIPanGestureRecognizer?
         private var pinchRecognizer: UIPinchGestureRecognizer?
         private weak var configuredScrollView: UIScrollView?
@@ -3002,6 +3002,7 @@ private struct OwlVideoPictureGestures {
             // page scrub, scroll, or click at the same time.
             tap.cancelsTouchesInView = false
             double.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = true
             pan.cancelsTouchesInView = true
             pinch.cancelsTouchesInView = true
             tap.require(toFail: double)
@@ -3032,6 +3033,7 @@ private struct OwlVideoPictureGestures {
             if gestureRecognizer is UIPanGestureRecognizer {
                 // No middle-band limit: a drag starting anywhere on the
                 // picture moves/swipes, and cancels the web touch.
+                armedAtTouchDown = gestures.controlsVisible
                 return OwlVideoGestureRules.panActs(
                     controlsVisible: gestures.controlsVisible,
                     fullscreen: gestures.fullscreen,
@@ -3077,14 +3079,14 @@ private struct OwlVideoPictureGestures {
             case .began:
                 panStart = recognizer.location(in: view)
                 trackingPan = true
-                gestures?.onPan(translation, panStart, .began)
+                gestures?.onPan(translation, panStart, .began, armedAtTouchDown)
             case .changed:
-                if trackingPan { gestures?.onPan(translation, panStart, .changed) }
+                if trackingPan { gestures?.onPan(translation, panStart, .changed, armedAtTouchDown) }
             case .ended:
-                if trackingPan { gestures?.onPan(translation, panStart, .ended) }
+                if trackingPan { gestures?.onPan(translation, panStart, .ended, armedAtTouchDown) }
                 trackingPan = false
             case .cancelled, .failed:
-                if trackingPan { gestures?.onPan(translation, panStart, .cancelled) }
+                if trackingPan { gestures?.onPan(translation, panStart, .cancelled, armedAtTouchDown) }
                 trackingPan = false
             default:
                 break
@@ -3141,7 +3143,10 @@ struct OwlVideoFloatingPlayer: View {
     @State private var liveWidth: CGFloat?
     @State private var sliderPosition: Double?
     @State private var showStatus = true
+    // Only an explicit tap may enable dragging to seek or adjust levels.
     @State private var controlsVisible = false
+    @State private var barAction: OwlVideoGestureRules.Pan?
+    @GestureState private var barDragging = false
     @State private var picturePan: OwlVideoGestureRules.Pan?
     @State private var panStartState: PanStartState?
     @State private var pinchStartWidth: CGFloat?
@@ -3252,7 +3257,10 @@ struct OwlVideoFloatingPlayer: View {
         }
         .onChange(of: playback.error) { error in
             showStatus = true
-            if error != nil { controlsVisible = true }
+            if error != nil {
+                controlsVisible = false
+                cancelPictureInteraction()
+            }
             scheduleControlsHide()
         }
         .onChange(of: controlsVisible) { _ in scheduleControlsHide() }
@@ -3288,6 +3296,8 @@ struct OwlVideoFloatingPlayer: View {
         }
         .onChange(of: fullscreen) { value in
             if !value { restoreBrightness() }
+            controlsVisible = false
+            cancelPictureInteraction()
             scheduleControlsHide()
         }
         .onDisappear {
@@ -3327,7 +3337,8 @@ struct OwlVideoFloatingPlayer: View {
               !showingEpisodes.wrappedValue, !showingList.wrappedValue else { return }
         controlsHideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
-            guard !Task.isCancelled, playback.error == nil, !showingCaptions,
+            guard !Task.isCancelled, panStartState == nil, barAction == nil,
+                  playback.error == nil, !showingCaptions,
                   !showingEpisodes.wrappedValue, !showingList.wrappedValue else { return }
             controlsVisible = false
         }
@@ -3378,7 +3389,7 @@ struct OwlVideoFloatingPlayer: View {
         // behind a tap; allocate them before the tap-revealed header.
         let progressVisible = !playback.youtubeDirect && room >= 32
         if progressVisible { room -= 32 }
-        let headerVisible = controlsVisible && room >= 38
+        let headerVisible = (controlsVisible || playback.error != nil) && room >= 38
         let chromeHeight: CGFloat = 40 + (headerVisible ? 38 : 0) + (progressVisible ? 32 : 0) + (statusVisible ? 31 : 0)
         let availableHeight = max(0, container.height - chromeHeight)
         if fullscreen {
@@ -3438,7 +3449,7 @@ struct OwlVideoFloatingPlayer: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: frame.videoHeight)
                     }
-                    bottomChrome(frame)
+                    bottomChrome(frame, container: container)
                 }
             }
         }
@@ -3462,8 +3473,8 @@ struct OwlVideoFloatingPlayer: View {
                     guard playback.ready, playback.error == nil else { return }
                     playback.togglePlay()
                 },
-                onPan: { translation, start, phase in
-                    handlePicturePan(translation, start: start, phase: phase, size: CGSize(width: width, height: height),
+                onPan: { translation, start, phase, armed in
+                    handlePicturePan(translation, start: start, phase: phase, armed: armed, size: CGSize(width: width, height: height),
                                      container: container)
                 },
                 onPinch: { scale, ended in handlePinch(scale: scale, ended: ended, container: container) },
@@ -3535,7 +3546,7 @@ struct OwlVideoFloatingPlayer: View {
                             : "切到 B 站官方外链播放器", width: 32) {
                     showStatus = true
                     playback.toggleBilibiliEmbed()
-                    DispatchQueue.main.async { controlsVisible = true }
+                    controlsVisible = false
                 }
                 changeBilibiliPlayer(width: 32)
                 if playback.showsBilibiliOriginal {
@@ -3626,27 +3637,29 @@ struct OwlVideoFloatingPlayer: View {
         }
     }
 
-    private func handlePicturePan(_ translation: CGSize, start: CGPoint, phase: OwlVideoPictureGestures.PanPhase,
+    private func handlePicturePan(_ translation: CGSize, start: CGPoint, phase: OwlVideoPictureGestures.PanPhase, armed: Bool,
                                   size: CGSize, container: CGSize) {
         guard phase != .cancelled else {
             endPicturePan()
+            scheduleControlsHide()
             if pinchStartWidth == nil {
                 dragStart = nil
                 liveOrigin = nil
             }
             return
         }
-        guard pinchStartWidth == nil else { return }
+        guard pinchStartWidth == nil, barAction == nil else { return }
 
         if phase == .began {
-            panStartState = PanStartState(controlsVisible: controlsVisible, fullscreen: fullscreen,
+            controlsHideTask?.cancel()
+            panStartState = PanStartState(controlsVisible: armed && controlsVisible, fullscreen: fullscreen,
                                          ready: playback.ready && playback.error == nil,
                                          position: playback.position, volume: playback.volume,
                                          brightness: Double(UIScreen.main.brightness))
         }
         if picturePan == nil, let panStartState {
             if panStartState.controlsVisible, max(abs(translation.width), abs(translation.height)) < 4 {
-                if phase == .ended { endPicturePan() }
+                if phase == .ended { endPicturePan(); scheduleControlsHide() }
                 return
             }
             picturePan = OwlVideoGestureRules.pan(
@@ -3710,6 +3723,7 @@ struct OwlVideoFloatingPlayer: View {
     }
 
     private func cancelPictureInteraction() {
+        barAction = nil
         endPicturePan()
         dragStart = nil
         liveOrigin = nil
@@ -3844,7 +3858,7 @@ struct OwlVideoFloatingPlayer: View {
 
     // MARK: Status / progress / bottom controls
 
-    private func bottomChrome(_ frame: PanelLayout) -> some View {
+    private func bottomChrome(_ frame: PanelLayout, container: CGSize) -> some View {
         VStack(spacing: 0) {
             if frame.statusVisible {
                 HStack(spacing: 4) {
@@ -3881,7 +3895,7 @@ struct OwlVideoFloatingPlayer: View {
             }
             if frame.progressVisible {
                 HStack(spacing: 6) {
-                    progressSlider
+                    progressSlider(container: container)
                     Text(swipeIndicator ?? clockText).monospacedDigit().font(.caption2)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
@@ -3918,9 +3932,7 @@ struct OwlVideoFloatingPlayer: View {
                 playback.showsBilibiliOriginal ? "切回自带播放器" : "切到 B 站官方网页播放器", width: width) {
             showStatus = true
             playback.toggleBilibiliOriginal()
-            // The source change normally hides the top strip again; when
-            // the user explicitly switches player, keep its links reachable.
-            DispatchQueue.main.async { controlsVisible = true }
+            controlsVisible = false
         }
     }
 
@@ -4234,8 +4246,17 @@ struct OwlVideoFloatingPlayer: View {
         .accessibilityLabel(title)
     }
 
-    /// Slim progress bar with a small thumb; drag anywhere on it to scrub.
-    private var progressSlider: some View {
+    private func finishBarDrag() {
+        guard barAction != nil else { return }
+        barAction = nil
+        sliderPosition = nil
+        playback.isScrubbing = false
+        dragStart = nil
+        liveOrigin = nil
+        scheduleControlsHide()
+    }
+
+    private func progressSlider(container: CGSize) -> some View {
         GeometryReader { geo in
             let length = playback.duration ?? 0
             let fraction = length > 0
@@ -4246,25 +4267,47 @@ struct OwlVideoFloatingPlayer: View {
                     .frame(width: max(geo.size.width * fraction, 0), height: 3)
                 Circle().fill(Color.accentColor)
                     .frame(width: 10, height: 10)
+                    .opacity(controlsVisible ? 1 : 0)
                     .offset(x: min(max(geo.size.width * fraction - 5, 0), max(0, geo.size.width - 10)))
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($barDragging) { _, active, _ in active = true }
                 .onChanged { value in
-                    guard playback.ready, length > 0 else { return }
-                    // F07 拖进度时禁用标记,松手定位成功后恢复。
-                    playback.isScrubbing = true
-                    let f = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
-                    sliderPosition = f * length
+                    guard panStartState == nil, pinchStartWidth == nil else { return }
+                    if barAction == nil {
+                        controlsHideTask?.cancel()
+                        barAction = OwlVideoGestureRules.barAction(armed: controlsVisible,
+                            fullscreen: fullscreen, ready: playback.ready, duration: length)
+                    }
+                    if barAction == .move {
+                        if max(abs(value.translation.width), abs(value.translation.height)) > 4 {
+                            movePanel(value.translation, container: container, finished: false)
+                        }
+                    } else if barAction == .seek {
+                        playback.isScrubbing = true
+                        let x = value.location.x - geo.frame(in: .global).minX
+                        sliderPosition = Double(min(max(x / max(geo.size.width, 1), 0), 1)) * length
+                    }
                 }
-                .onEnded { _ in
-                    if let value = sliderPosition { playback.seek(to: value) }
-                    sliderPosition = nil
-                    playback.isScrubbing = false
-                    scheduleControlsHide()
+                .onEnded { value in
+                    defer { finishBarDrag() }
+                    if barAction == .seek, let position = sliderPosition, playback.ready {
+                        playback.seek(to: position)
+                    } else if barAction == .move, dragStart != nil {
+                        movePanel(value.translation, container: container, finished: true)
+                    } else if barAction != nil, !controlsVisible,
+                              max(abs(value.translation.width), abs(value.translation.height)) <= 4 {
+                        controlsVisible = true
+                    }
                 })
-            .accessibilityLabel("播放进度")
+            .onChange(of: barDragging) { active in
+                if !active { finishBarDrag() }
+            }
+            .accessibilityLabel(controlsVisible ? "拖动调整进度" : "播放进度，轻点启用调整")
         }
         .padding(.horizontal, 2)
         .frame(height: 30)
