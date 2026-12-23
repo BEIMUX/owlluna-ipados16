@@ -4,34 +4,118 @@
 
 ## 首先看这里
 
-**Build 47（Build 43→47 四阶段全部完成 + 修复 Codex Build 40 遗留 Xcode 编译阻断）已完成全套本地验证、公开 GitHub Actions（`macos-15-intel`）真实 Xcode Release ARM64 编译与本机二次 SHA-256/Mach-O 核验，已发布 [Build 47 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)。** 2026-12-23 用户明确本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 原 UI/笔感与 iPadOS 16.6）。任一方发现前任错误或与最终目标冲突时可直接修正，并在下文「双 Agent 协作复核与讨论」章节写清原因与讨论点。向用户展示的所有内容均使用中文。新会话先读本页及文末最后一条操作记录。
+**2026-12-23 用户已完成 Build 47 真机实测并一次性反馈 30 项具体问题与核心产品纠偏，现已完成归类总结、代码根因核查、ZoomNotes 适配规范定调与 Build 48 → Build 52 五阶段排期（均已固化在本页下方），待用户确认后立即按排期逐阶段修复并出 IPA。** 本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是完整移植 ZoomNotes 功能（保留 OwlLuna 视觉皮肤、原版笔感与 iPadOS 16.6）。向用户展示的所有内容均使用中文。新会话先读本页、下方「30 项实机反馈总账与 Build 48→52 排期」及文末最后一条操作记录。
 
 | 项目 | 接手状态 |
 |---|---|
-| 目标 | 在 OwlLuna 现有中文界面和原有书写手感下，逐项实现 **ZoomNotes** 的功能。用户说的 Room Notes 指 ZoomNotes。设备固定为 iPadOS 16.6，用户没有 Mac。 |
+| 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）：涵盖 Build 43 子文档 4 项审查修复、Build 44 E06 外导展开与 CI 流水线、Build 45 E07/E08 会话链接栈与关系网络、Build 46 G02 插入空隙与 B05/B06 旋转/跨本/相邻页、Build 47 修复 `OwlSymbolShelf.swift:280` Xcode 编译阻断 + D07 公式树重构 + 编辑菜单稳定性收口。 |
-| 当前工作 | 四阶段目标（Build 43→47）已全部闭环并交付经独立二次核验的 Build 47 IPA；等待用户在 iPadOS 16.6 真机安装副本复测并反馈下一阶段优先级。 |
-| 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`，主程序与小组件均已由 `verify_release_ipa.py` 验真为 iOS 16.6 / ARM64 / build 47）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
+| 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）。经用户真机实测暴露出导入/插图/导出失灵、橡皮擦与笔刷退化、视频浮窗与 YouTube 问题、UI 布局与 ZoomNotes 偏离等 **30 项待修问题**。 |
+| 当前工作 | **已整理完 30 项真机反馈总账、ZoomNotes 适配工作规范与 Build 48 → Build 52 五阶段排期**，等待用户确认排期后立即从 **Build 48（紧急止血）** 启动执行，每完成一个大阶段均打包发布已验真 IPA。 |
+| 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`；实机已验出 30 项待修复项）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
 | 构建 | 优先使用公开仓库的免费 **GitHub Actions**（`.github/workflows/build.yml`，默认 `macos-15-intel` 4 核独立池避开 arm64 队列拥堵，支持手动切 `macos-26-intel`/`macos-26`/`macos-15`，推送 `codex/ipad16-build*` 自动交叉编译 iOS 16.6 ARM64 并发布至 `ipa-build-XX`）；免费 Codemagic 保留为备用。不开通付费。 |
-| 最后用户反馈 | 1）2026-12-23：批准四阶段计划，明确要求将仓库改为公开以用 GitHub Actions 解决 IPA 编译，并在每个大完成阶段打包推送 IPA；全程中文展示、双 Agent 互审纠偏并写入交接文档。2）Build 30 实机反馈已在 Build 38 修改，待真机复测。 |
+| 最后用户反馈 | **2026-12-23 Build 47 真机实测 30 项反馈（最高优先级）**：涵盖视频截图时间点位置与尺寸记忆、B 站/YouTube 浮窗按钮/手势/去重/铺满/截图、笔刷还原与细笔无缝无跳变、橡皮擦还原、导入/插图/导出失灵修复、图层顶部空白/隐藏层可写/画笔绑定图层、ZoomNotes 布局对齐（右置图层/下移常用功能/竖屏隐藏标题/三点按钮灵敏/固定工具与常用功能紧凑排布/自定义工具顶部裁切）、取色完整度与去文字、取消缩放提示条、双击回内容区与双指双击冲突，以及**核心原则纠偏：功能逻辑与弹窗结构按 ZoomNotes 完整移植，仅视觉皮肤沿用 OwlLuna**。 |
 
-**47 的验证进度** · ① 源码/语法检查：`git diff --check`、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（2/2）、完整 `Verify-Portable.sh`（含 43–47 全部新增专项套件）与 `run_all_j.py`（7/7）全部通过；③ 设备 IPA 编译：GitHub Actions run `51372756602`（`macos-15-intel`）Release ARM64 编译与 `stage_ipa.py` 通过，且本机已独立拉取 `ipa-build-47` 原始字节通过 `sha256sum -c SHA256.txt` 与 `verify_release_ipa.py` 二次校验；④ iPad 模拟器：Linux 容器无 `xcrun`（`Run-EditorSmoke.py` 输出 `SIM_EDITOR_SMOKE=SKIP`），未运行；⑤ 真机实测：尚未真机安装，待用户自签复核。工作日志在本页末尾。
+**47 的验证进度** · ① 源码/语法检查：`git diff --check`、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（2/2）、完整 `Verify-Portable.sh` 与 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51372756602` 与本机二次 `verify_release_ipa.py` 通过；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测（用户已测）**：检出 30 项严重回归与适配偏差，已全部建账并排入 Build 48 → Build 52。
 
-[双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [接手续写](#接手续写) · [每版改动](#版本记录) · [67 项索引](#规格书逐项核验) · [如何发包](#检查构建和发包) · [操作日志](#操作日志)
+[ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [Build 48→52 排期](#build-48--build-52-五阶段修复与重构排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
 ## 如果此刻中断
 
 1. 在有权限的 GitHub 账号下查看固定交接入口和工作分支。先查 `git status`、`git log` 与远端分支。若当前已有未提交文件，先保留并对照差异。不要用 `main`、Build 19 或旧 ZIP 覆盖已推进的源码。
-2. 核对最新工作分支（`codex/ipad16-build47` 及后续阶段）与 `codex/owlluna-handoff` 是否指向同一最新提交；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
+2. 核对最新工作分支（当前最新源码为 `codex/ipad16-build47`，后续按排期依次建 `codex/ipad16-build48` → `build52`）与 `codex/owlluna-handoff` 的提交关系；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
 3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送分支，核对远端提交号。写日志不写入密钥、个人笔记、临时下载地址或账号会话。
-4. 接续开发优先阅读下方「双 Agent 协作复核与讨论」，确认本轮修复的依据与待讨论项后再推进。
+4. 接续开发**必须先读下方三大章节**（适配原则与工作流程、30 项实机总账、Build 48→52 排期），严格按状态表销账，绝不偏离用户最新要求。
+
+## ZoomNotes 适配最高原则与防退化工作流程（Antigravity & Codex 强制遵守）
+
+### 一、产品适配四条铁律（彻底纠偏）
+1. **结构按 ZoomNotes，皮肤按 OwlLuna（最高准则）**：
+   - **ZoomNotes 决定**：功能完整逻辑、弹窗内部结构、中间展示区域、设置项全集、交互操作方式、主要功能入口位置（如图层在右侧、常用功能在下方工具区、符号库完整分组网格与管理区、导出弹窗完整多维度设置项）。
+   - **OwlLuna 决定**：底图/底色（`Color.board` / `Color.paper` / `Color.well`）、配色体系、字体层级、圆角与顶部标题栏视觉样式，以及原版自带笔刷和橡皮的自然手写手感。
+   - **严禁反模式**：不得以“保持 OwlLuna 简洁风格”为借口把 ZoomNotes 功能阉割成两三个简陋按钮（如把导出简化为“当前页/整本”，或把符号库做成极简列表）。
+2. **用户最新真机反馈高于一切旧文档**：
+   - 优先级固定为：**用户最新实机反馈 > 本交接文档最新规范 > 旧 153 页规格书 > 历史代码**。
+   - 特别声明：用户已明确要求**第 22 条（隐藏图层允许设为当前图层，并可正常添加对象与书写；仅锁定才阻止修改）**、**第 11 条（删掉多余新增笔刷，还原原 fork 自带笔刷并降低宽度下限）**、**第 9 条（YouTube 直接默认使用 YouTube 播放器不经内置二次跳转）**。双方后续均须严格执行，不得再按旧规格书改回。
+3. **禁止“越改越回去”的四大工程红线**：
+   - **iPadOS 16.6 SwiftUI 弹窗红线**：严禁在同一帧内同时关闭一个 popover/menu/sheet 并打开另一个 `fileImporter`/`photosPicker`/`sheet`/`fullScreenCover`（UIKit 会静默丢弃新弹窗，导致导入、插图、导出集体失灵）。必须先完成前一个弹窗关闭，再经统一调度队列延迟/或由稳定顶层容器（或 UIKit `UIViewController` 桥接）弹出。
+   - **原版书写与橡皮红线**：改动笔刷或橡皮前必须对照原始基线（`fd0cf76` Build 19），禁止破坏原版压感大小、实时橡皮光标圆圈、禁止在抬笔瞬间篡改笔画宽度或质感造成“书写时与写完后突变”。
+   - **触控与布局红线**：所有功能按钮最小触控热区 ≥ 44×44pt 并加 `.contentShape(Rectangle())`；严禁顶部标题/图标被裁切、角落多图标重叠、或透明覆盖层吃掉点击事件（如右上角 `...` 按钮）。
+   - **视频浮窗隔离红线**：未点入控制态前，手指拖动浮窗**只允许移动浮窗**，严禁穿透或误触发音量/亮度/进度调节，且不显示底部进度条；四角缩放手势必须独占拦截，严禁穿透到网页误触切集。
+4. **合规与边界红线**：
+   - YouTube 播放优化仅使用官方支持参数、合法播放器铺满/裁剪与正常会话能力；若服务端对特定视频或 IP 施加人机验证或版权禁止嵌入，必须如实说明并提示，不做任何反机器人/CAPTCHA 违规绕过。
+
+### 二、双 Agent 标准化六步工作流程（每个 Build 阶段强制执行）
+1. **第一步 · 查账开工**：阅读本页「30 项实机总账」与「排期表」，选定当前 Build 阶段，先在文末操作日志登记 UTC 时间、目标问题编号与改动方案，基于最新稳定分支新建 `codex/ipad16-buildXX`。
+2. **第二步 · 先溯源再修改**：凡涉及既有能力修复（如橡皮擦、笔刷、导入/插图/导出、视频手势），必须先用 `git show` / `rg` 查清原版实现与引入回归的根因，禁止盲目叠加补丁或掩盖式重写。
+3. **第三步 · 最小精准改动 + 自动化防回归**：把纯逻辑（布局计算、取色、图层可写规则、手势仲裁、导出计划等）抽离为可独立编译的 Foundation 模块并补写可移植测试；对 UI 关键契约（如弹窗时序分离、无顶部裁切、无重复进度条）补源码不变量测试并接入 `Verify-Portable.sh`。
+4. **第四步 · 本地全套验证**：必须全部通过 `git diff --check`、全仓 `swiftc -frontend -parse`、`python3 -B Verification/test_stage_ipa.py`、`bash Verification/Verify-Portable.sh`、`python3 Verification/run_all_j.py`（严格区分 Linux 跳过模拟器的边界）。
+5. **第五步 · 公开 Actions 真实编译 + 本机二次验真**：推送 `codex/ipad16-buildXX` 触发 `.github/workflows/build.yml`（默认 `macos-15-intel`），监控直至全部步骤 `success` 发布至 `ipa-build-XX`；本机独立拉取 `ipa-build-XX` 原始字节跑通 `sha256sum -c SHA256.txt` 与 `python3 Verification/verify_release_ipa.py "$IPA" "$BUILD"`。
+6. **第六步 · 销账交接与真机交付**：在下方 30 项总账中将本阶段条目更新为 `已修待真机验`（绝不提前标为真机通过），把改动依据、关键取舍与待讨论点写入交接文档并推送 `codex/owlluna-handoff`；向用户输出**中文改动说明 + 真实 IPA 下载链接 + 对应的精简真机复测步骤**，收集实机反馈后再闭环或纠偏。
+
+## 2026-12-23 Build 47 真机实测 30 项问题总账与根因定位
+
+> 状态定义：`待修` → `开发中` → `已修待真机验` → `真机已通过`（仅在用户实机确认后方可标为真机已通过）。
+
+| 编号 | 分类 | 用户实机问题与明确要求 | 初步源码定位 / 根因 | 排期 | 状态 |
+|---:|---|---|---|---|---|
+| 1 | 视频截图 | B 站已可截带字幕图，但附着的时间点掉进了截图**内部**遮挡画面；必须还原到截图**左上角外侧（不遮挡）并吸附联动** | `OwlVideoItemPairs.swift:143` `labelCenter` 用了 `corner.y + 6 + label.height/2` 落入图内；需改回外侧正上方（`corner.y - 2 - label.height/2`）并同步插入/拖拽逻辑 | Build 49 | 待修 |
+| 2 | B 站浮窗 | 左上角现有 3 个图标且重叠难辨，改为**只留 1 个「网页打开」图标**；右下角用**「切换播放器」替换无效的「字幕」按钮**（除非真能直接控 B 站字幕）；并适配**小窗也能看到和操作 B 站控制按钮**（不必先放大） | `OwlVideoPlayer.swift` 顶部工具条与底部控制栏布局、小窗紧凑隐藏阈值 | Build 49 | 待修 |
+| 3 | B 站手势 | 未点入控制态时手指拖动浮窗虽然能移动，但**仍会误触发音量调节**（尤其 B 站原站播放器下）；必须做到未点入前拖动**只能移动浮窗**，绝不触发音量/亮度/进度 | `OwlVideoPlayer.swift` 移动层与网页/音量手势拦截未彻底隔离 | Build 49 | 待修 |
+| 4 | B 站去重 | B 站播放器拖动进度条显示**两个进度条**、调音量显示**两个音量提示**（与 B 站原站重叠）；在 B 站原生播放器下应协调去重，优先使用原站原生显示/控制 | `OwlVideoPlayer.swift` 在原站模式下未关闭 OwlLuna 自绘进度/音量覆盖层 | Build 49 | 待修 |
+| 5 | B 站缩放 | B 站播放器拖动**四个角放大缩小时常无反应，或误触发自动切换集数**；必须稳定缩放绝不穿透切集 | `OwlVideoCorners.swift` + `OwlVideoPlayer.swift` 角热区事件穿透到 WKWebView / 手势竞争 | Build 49 | 待修 |
+| 6 | 视频截图 | 视频截图需**记住用户上一次调整过的截图大小**作为下次默认大小（首次沿用当前默认，按画面比例适配） | `OwlVideoGrab.swift` / `OwlVideoIntegration.swift` / `PageItem` 缩放回调未持久化用户最近截图尺寸 | Build 49 | 待修 |
+| 7 | 视频浮窗 | **未点入控制态前绝不显示底部进度条**，只需要下面这一行控制按钮 | `OwlVideoPlayer.swift` 未点入态仍渲染了进度条视图 | Build 49 | 待修 |
+| 8 | YouTube | YouTube 仍提示“禁止外部播放”并跳网页要求登录验证非机器人；且网页版登录后无法铺满浮窗、露出整张网页和大量无关控件极易误触；要求像 B 站那样纯净铺满播放器画面（合规前提下排查嵌入与全屏铺满，平台级人机验证如实说明） | `OwlYouTubeEmbed.swift`、`OwlVideoPlayer.swift` 嵌入参数与原站播放器网页全屏/视口铺满 | Build 49 | 待修 |
+| 9 | YouTube | YouTube **不要先走内置播放器再二次跳转**，直接**默认使用 YouTube 播放器** | `OwlVideoPlayer.swift:183` 默认路由 `youtubeRoute` 与初始化切换逻辑 | Build 49 | 待修 |
+| 10 | YouTube | YouTube 截图目前无法截到视频画面，退化为只记录时间点；要求像 B 站一样正常截取视频画面（及可见字幕） | `OwlVideoPlayer.swift` / `OwlVideoGrab.swift` YouTube 截帧与快照链路 | Build 49 | 待修 |
+| 11 | 笔刷 | 删掉多余的新增笔刷，**完全改回原 fork 软件（原版 OwlLuna）自带的笔刷**；同时**放低笔宽下限**，支持比原自带下限更细的笔宽 | 对照早期基线 `fd0cf76` 与当前 `ToolPreset.swift`、`PenRoll.swift`、`OwlPenKindRoll.swift` | Build 48 | 待修 |
+| 12 | 笔刷手感 | 从最细到更粗全宽度调整均须保持原版笔刷正常效果，不因调细篡改效果；**严禁书写中是一个宽度/效果、抬笔后突然跳变成另一种宽度/效果**，做到无缝一致 | `ToolPreset.swift:325` + `FineInkSample.swift` + `PageStack.swift` 抬笔后重采样/改写宽度导致跳变 | Build 48 | 待修 |
+| 13 | 导入回归 | **导入功能实机依旧无法导入**（点击无法正常导入文件） | `EditorView.swift:1641` 等处 `fileImporter` 挂载位置与菜单/popover 同帧关闭抢占 UIKit presenter | Build 48 | 待修 |
+| 14 | 图层 UI | 图层面板**上方有很大一块异常空白**，需去除多余空白恢复紧凑布局 | `OwlExtras.swift:1187` `OwlLayersPanel` 弹窗高度/顶部间距/外层容器布局 | Build 50 | 待修 |
+| 15 | 画笔图层 | 参照 ZoomNotes 原生功能，在**画笔设置中增加「指定图层」设置**（跟随当前图层或绑定指定图层，用该笔书写自动写入目标层） | `ToolPreset.swift`、`PenRoll.swift` / 画笔设置面板、`NotebookDocument.swift` / `OwlLayers` 落笔归层逻辑 | Build 50 | 待修 |
+| 16 | 布局对齐 | 保持 OwlLuna 风格，但**功能位置按 ZoomNotes 排布**——明确将**图层入口移至右侧**（不要放在左边），并核对其他主功能入口位置 | `EditorView.swift`、`OwlCollectionStrips.swift`、`ToolTray.swift` | Build 50 | 待修 |
+| 17 | 横竖屏 | 竖屏/横屏切换空间不足时，应**优先隐藏中间的笔记本名称（标题）**，而**不要把左侧的功能按钮隐藏掉** | `EditorView.swift` 顶栏紧凑布局折叠优先级 | Build 50 | 待修 |
+| 18 | 顶栏触控 | **右侧三个点（`...`）设置/更多按钮极不灵敏**，经常点不到或无反应 | `EditorView.swift:2553,3412` 顶栏右侧按钮热区、相邻视图重叠或手势拦截 | Build 48 | 待修 |
+| 19 | 常用功能 | 常用功能集合**每项单独占一整行，列表过长**；改为紧凑排布（多列网格/紧凑流式） | `OwlFavoritesBar` / 常用功能面板视图 | Build 50 | 待修 |
+| 20 | 常用功能 | 常用功能集合**不应放在右上角**，应移至**下方工具区** | `EditorView.swift:1883` `OwlFavoritesBar` 停靠与入口位置 | Build 50 | 待修 |
+| 21 | 自定义工具 | 自定义工具面板里的**「固定工具」目前每项占一整行**，必须改成与下方「撤销、视图、书写…」等分类**一致的紧凑格状排版** | `ShortcutOptions.swift:187` `fixedSection` 使用逐行 `HStack` 而非 `OwlFlowLayout` 格块 | Build 50 | 待修 |
+| 22 | 图层规则 | **隐藏的图层也应允许设为当前图层，并可正常添加对象和书写**，不应受隐藏状态限制（仅锁定限制修改） | `OwlLayerLogic.swift:90` `isProtected` 与 `OwlLayers` / `NotebookDocument.writableLayer` 把 `!visible` 判为不可写 | Build 50 | 待修 |
+| 23 | 调色板 | 调色板「从图片提取」**提取颜色不全**（漏掉图片中实际存在的颜色），需提升全图取色准确度与完整度；且「图标 + 从图片提取」折成两行难看，**去掉文字只留图标** | `OwlEyedropper.swift:49` 取色量化算法；`OwlPenPaletteViews.swift:481` `Label("从图片提取", ...)` | Build 50 | 待修 |
+| 24 | 橡皮回归 | **原版好用的橡皮擦被改坏**：压感变大变小没了、无法控制大小、擦除时不显示橡皮圆圈光标；必须还原原版正常橡皮体验，仅无侵入保留“抬笔回到上一支笔” | 对照早期基线与 `PressureEraser.swift`、`ToolPreset.swift:768`、`PageStack.swift` 橡皮路径 | Build 48 | 待修 |
+| 25 | 自定义工具 | **「自定义工具」弹窗顶部被裁切**，图标和「自定义工具」四个字上半部分看不见 | `ShortcutOptions.swift` 弹窗容器 `PanelChrome` / `frame` / 顶部内边距裁切 | Build 50 | 待修 |
+| 26 | 核心原则 | **多个功能弹窗（特别是符号库）未按 ZoomNotes 结构和逻辑移植**；必须以**ZoomNotes 弹窗内容结构、展示区域、使用方式 + OwlLuna 视觉配色皮肤**全面重构 | `OwlSymbolShelf.swift`、`OwlInsertTools.swift`、`OwlEHub.swift` 等各核心面板 | Build 51–52 | 待修 |
+| 27 | 插图回归 | **插入图片功能彻底失效，点击没有任何反应** | `EditorView.swift:994,3230` 关闭菜单同帧置 `showingPhotoPicker = true` 被 iPadOS 16.6 吞掉 | Build 48 | 待修 |
+| 28 | 导出回归 | **导出点击无反应/无法导出**（严重回归）；且导出面板只简单归为“当前页/整本”，远不如 ZoomNotes 丰富——需先修通可用性，再完整移植 ZoomNotes 导出设置体系 | `ExportChoices.swift`、`ExportJob.swift`、`EditorView.swift` 弹窗触发链路 + ZoomNotes 全设置重构 | Build 48(通) + Build 51(全) | 待修 |
+| 29 | 缩放 UI | **取消缩放时上方弹出的「缩放」界面及「缩放」字样显示** | `ToolTray.swift:140` / `EditorView.swift` 缩放提示浮条 | Build 48 | 待修 |
+| 30 | 画布手势 | 期望双击按 ZoomNotes 逻辑**回到有内容的区域**，且首页设置了**双指双击屏幕**；但目前双击要么无反应、要么**误呼出文字输入和键盘** | `PageStack.swift:2344,6075,6135`、`PencilGestures.swift:196` 双击/双指双击与文字双击手势冲突 | Build 48 | 待修 |
+
+## Build 48 → Build 52 五阶段修复与重构排期
+
+> 每完成一个大阶段均执行完整可移植测试 + GitHub Actions（`macos-15-intel`）真实编译 + 本机二次 SHA-256/Mach-O 验真，并推送对应 `ipa-build-XX` 下载链接给用户实机复测。
+
+| 阶段 | 分支 & 交付包 | 核心目标 | 覆盖问题编号 | 关键验收判据 |
+|---|---|---|---|---|
+| **阶段一 · Build 48** | `codex/ipad16-build48` → `ipa-build-48` | **紧急止血：恢复原版书写/橡皮/导入/插图/导出/触控与手势** | **#11, #12, #13, #18, #24, #27, #28(先修通导出), #29, #30** | ① 还原原版 OwlLuna 自带笔刷并降低细笔下限，落笔与抬笔完全无缝无跳变；② 还原原版橡皮压感变大变小、大小调节与实时圆圈光标，保留抬笔回原笔；③ 导入文件、插入图片、导出文件 100% 稳定弹出并成功执行；④ 右上角 `...` 灵敏一触即开；⑤ 移除缩放时上方「缩放」条；⑥ 双击回内容区、双指双击生效且绝不误弹文字键盘。 |
+| **阶段二 · Build 49** | `codex/ipad16-build49` → `ipa-build-49` | **视频笔记浮窗彻底重构（B 站 + YouTube + 截图）** | **#1, #2, #3, #4, #5, #6, #7, #8, #9, #10** | ① 截图时间卡回到左上角外侧正上方不遮图且吸附，记住上次用户调整的截图大小；② 未点入控制态不显示进度条、拖动浮窗绝不误触音量/亮度/进度；③ B 站左上角仅留「网页打开」，右下角以「切换播放器」替换无效字幕按钮，小窗也能显示/点控按钮；④ B 站原站去重无双进度条/双音量提示，四角缩放稳定不穿透切集；⑤ YouTube 默认直连 YouTube 播放器、纯净铺满画面、修复截图出图。 |
+| **阶段三 · Build 50** | `codex/ipad16-build50` → `ipa-build-50` | **ZoomNotes 位置对齐 + 图层升级 + 工具区与调色板** | **#14, #15, #16, #17, #19, #20, #21, #22, #23, #25** | ① 图层入口右置、常用功能下移至底部工具区、竖屏优先隐藏中间标题保留左侧按钮；② 去除图层面板顶部大空白；③ 隐藏图层可设为当前层并正常添对象与书写；④ 画笔设置新增「指定图层」；⑤ 修复自定义工具顶部裁切，「固定工具」与常用功能改为紧凑格状排版；⑥ 图片取色全面准确且按钮去掉文字只留图标。 |
+| **阶段四 · Build 51** | `codex/ipad16-build51` → `ipa-build-51` | **按 ZoomNotes 核心原则重构「导出面板」与「符号库」** | **#26(标杆), #28(完整 ZoomNotes 导出)** | ① 完整移植 ZoomNotes 导出面板（多格式、页码范围、纸张/隐藏层/子文档/批注/超链接/纸外内容/质量等设置项全部真实生效）+ OwlLuna 皮肤；② 完整重构 ZoomNotes 符号库弹窗（分类分组、可视化网格预览、新建/覆盖/拖放/连续放置/搜索管理）+ OwlLuna 皮肤。 |
+| **阶段五 · Build 52** | `codex/ipad16-build52` → `ipa-build-52` | **ZoomNotes 全量功能弹窗对齐审查与回归收口** | **#26(全量收口) + 30 项复盘** | 逐一核查剩余核心弹窗（页面设置、表格、形状、连接线、书签、子文档、编辑菜单子面板）均符合“ZoomNotes 结构逻辑 + OwlLuna 皮肤”，全量可移植与 J 工程回归绿灯，交付阶段终版 IPA。 |
 
 ## 双 Agent 协作复核与讨论（Antigravity ↔ Codex）
 
-> 协作原则：双方共享同一最终目标（ZoomNotes 功能 + 保留 OwlLuna 原 UI 与笔感 + iPadOS 16.6）。每轮接手先复核前任改动，发现缺陷或偏离目标直接修复并在此记录依据，有设计取舍则列出讨论项由下一任回应。
+> 协作原则：双方共享同一最终目标（ZoomNotes 的完整功能、弹窗结构与功能位置 + OwlLuna 视觉皮肤与原版笔感 + iPadOS 16.6）。每轮接手先复核前任改动，发现缺陷或偏离目标直接修复并在此记录依据，有设计取舍则列出讨论项由下一任回应。
 
-### 2026-12-23 Antigravity 复核与推进（Build 43 → 47）
+### 2026-12-23 Antigravity 与用户实机复盘后的统一决议（请 Codex 接手时重点核对）
+
+1. **已推翻的旧假设（必须同步，严禁回退）**：
+   - **隐藏图层可写（#22）**：此前 Build 41–47 将 `!layer.visible` 统一算进 `OwlLayerLogic.isProtected` 禁止设为当前层与写入；用户已明确要求**隐藏图层也可以设为当前图层，并可正常添加对象和书写**，仅锁定限制修改。后续在 Build 50 重构 `isProtected` 拆分 `isLocked` 与 `isHidden` 时，相关测试同步更新。
+   - **笔刷范围与抬笔重绘（#11, #12）**：此前 C01/C02 新增多类笔刷并在抬笔后通过 `FineInkSample` 改写细笔宽，造成用户实机“多余笔刷难用 + 落笔与抬笔宽度效果跳变”；必须还原原 fork 自带笔刷、降低最小宽度下限并保证写中与写后无缝一致。
+   - **视频截图时间卡位置（#1）**：`OwlVideoItemPairs.labelCenter` 把标签放到图片内部左上角（`+6`），实机遮挡截图；必须还原至左上角**外侧**紧贴吸附。
+   - **YouTube 默认路线（#9）**：用户明确要求不要再先走内置再二次跳转，默认直接走 YouTube 播放器并铺满纯净视频画面。
+   - **ZoomNotes 移植原则（#26, #28）**：不是“保留极简 UI 顺带塞两个开关”，而是**完整移植 ZoomNotes 的功能弹窗结构、中间展示区、设置项与功能位置，仅套用 OwlLuna 视觉皮肤**。
+
+### 2026-12-23 Antigravity 复核与推进（Build 43 → 47，历史记录）
 
 1. **已修正（Build 43）· `OwlSubdocumentCopy.swift` 母版源对象剔除时机导致悬空引用**：改为在 `duplicated()` 前滤除跨页母版源对象（保留 `masterCopy` 本地副本），已在 `Verify-SubdocumentTransferCopy.py` 验证。
 2. **已修正（Build 43）· `OwlSubdocumentTree.swift` + `OwlSubdocumentCopy.swift` 嵌套层级防环降级遗漏**：新增 `forbiddenSubpageTargets(from:)` 覆盖父页同组兄弟页与祖先链，统一降级为 `.link`。
@@ -371,3 +455,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 15:00–15:09 | [Antigravity] 基于 `71872ca` 新建 `codex/ipad16-build46`，完成阶段三（G02 插入空隙保护 + B05/B06 旋转与跨本搬运修复）：新增 `OwlGapAndRotationLogic.swift`，更新 `PDFText.swift`、`OwlABPages.swift`、`Build-Legacy.sh`、`project.pbxproj`，编写 `Verify-GapAndPageOps.py`（接入 `Verify-Portable.sh`）与 `Build46-ZH.md`。验证期间测试抓出上方对象/笔迹一方为空时 `aboveBottom` 误回退 `boundaryY` 截断压缩空间的缺陷，以及静态核对排除 `Removal` 不存在属性调用，均即时修复。 | 已通过 `git diff --check`、全项目 `swiftc -frontend -parse`、`test_stage_ipa.py`（2/2）与完整 `Verify-Portable.sh`（退出码 0）。代码已提交至 `0e347a3`，已原子推送至 `codex/ipad16-build46` 与 `codex/owlluna-handoff`（`9642351`）。 |
 | 2026-12-23 15:11–15:18 | [Antigravity] 完成阶段四 Build 47：根据 Build 45 公开 Actions（run `51362620031`，Xcode 26.3）真实编译日志定位并修复全项目唯一编译阻断错误（`OwlSymbolShelf.swift:280` `UILongPressGestureRecognizer.numberOfTouchesRequired`）；拆出纯 Foundation `OwlFormulaNode.swift` 并修复 D07 公式编辑器 6 项缺陷及 `TypeStrip.swift` 原地替换；加固 `OwlEditMenu.swift`（抓图插入/分享与全屏弹窗互斥、识别关窗、`onDisappear` 清理、`handOff` 守卫、`owlMergeSelectedText` 只读/锁定/受保护层校验）；版本号升至 47，新增 `Verify-FormulaAndStability.py`（接入 `Verify-Portable.sh`）与 `Build47-ZH.md`。取消排队中的 Build 46 任务释放免费队列。 | 已通过 `git diff --check`、全项目 `swiftc -frontend -parse`、`test_stage_ipa.py`（2/2）、完整 `Verify-Portable.sh` 及 `run_all_j.py`（7/7）；`Run-EditorSmoke.py` 输出 `SIM_EDITOR_SMOKE=SKIP`。代码提交 `a9ee782`、交接提交 `3c8c196` 已原子推送。 |
 | 2026-12-23 15:33–16:04 | [Antigravity] Build 47 首次排队 `macos-15`（run `51366883886`）因 GitHub macOS arm64 队列拥堵 15 分钟自动取消；尝试 `macos-14` 确认该镜像已退役；`macos-26` 同属 arm64 拥堵池。随即将 `.github/workflows/build.yml` 默认切换为独立 4 核 `macos-15-intel`（保留 `inputs.runner` 手动切换，`cd0511a`），3 秒内秒分配节点并触发 run `51372756602`，约 17 分钟后全部步骤 `success`，自动发布至 `ipa-build-47`。本机独立 `git fetch origin ipa-build-47` 并执行 `sha256sum -c SHA256.txt` 与 `python3 Verification/verify_release_ipa.py "$ipa" 47` 二次验真。 | 验真全部通过：`OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa`（`28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`），主程序与小组件均为 `iOS 16.6 / ARM64 / build 47`（未签名）。仅推送本条最终交接记录至 `codex/owlluna-handoff` 以保持 `codex/ipad16-build47` 严格停留在出包提交 `cd0511a`。下一步待用户 iPadOS 16.6 真机安装复测后开启 Build 48（或由 Codex 接手响应本页讨论项）。 |
+| 2026-12-23 17:57–18:01 | [Antigravity] 完整记录用户对 Build 47 的 30 项真机实测反馈，并通过只读代码勘察核实核心根因（`OwlVideoItemPairs.labelCenter` 图内坐标、`ToolPreset`+`FineInkSample` 抬笔跳变、`EditorView` 同帧弹窗关闭抢占导致导入/插图/导出失灵、`OwlLayerLogic.isProtected` 误禁隐藏层写入、`ShortcutOptions.fixedSection` 逐行排版等）；在 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md` 中固化「ZoomNotes 结构逻辑/功能位置 + OwlLuna 视觉皮肤」最高原则、四大防退化红线、六步双 Agent 工作流程、30 项实机总账表及 Build 48→52 五阶段排期。 | 已同步写入 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md` 并推送至 `codex/owlluna-handoff`。待用户确认排期后立即基于最新基线开建 `codex/ipad16-build48` 启动阶段一紧急止血。 |
