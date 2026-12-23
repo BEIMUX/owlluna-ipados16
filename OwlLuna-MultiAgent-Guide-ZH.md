@@ -1,6 +1,6 @@
 # OwlLuna × ZoomNotes 全量对标 · 多 Agent 协作指导文档
 
-[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [交接与操作日志](OwlLuna-Codex-Handoff-ZH.md)
+[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [交接与操作日志](OwlLuna-Codex-Handoff-ZH.md)
 
 **Antigravity 与 Codex 共用的资料入口**
 

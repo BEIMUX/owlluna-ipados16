@@ -1,6 +1,6 @@
 # OwlLuna 开发交接与操作日志
 
-[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
+[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
 [固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build47)
 
@@ -496,3 +496,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 19:37 | 四个文档入口已写入，git diff --check 通过。暂存五个指定文件，核对文档链接、PDF 对象、提交范围和工作流触发条件。 | 文档提交不使用打包前缀。 |
 | 2026-12-23 19:38 | 暂存检查误把 PDF 的交叉引用表当作文本，报告行尾空格。仅为这份原件增加 Git 二进制标记，重新检查链接与暂存字节。 | 保留 PDF 内部格式，阻止自动换行转换。 |
 | 2026-12-23 19:38 | 暂存区四处链接、原件字节与格式检查通过。提交规格书和协作入口，快进推送固定交接分支，再从 GitHub 回读 PDF 和工作流状态。 | 仅含原件、对应的二进制标记及四份说明文档。 |
+| 2026-12-23 19:38 | GitHub 已收到 03b0f11。按该提交的公开原件链接下载，cmp 逐字节一致，153 页、7,357,481 字节，SHA-256 与首页记录一致。该提交的 push 工作流运行数为 0。 | 将已验证的固定版本下载链接加到两个首页，提交并同步验证记录，再核对远端分支和构建状态。 |
