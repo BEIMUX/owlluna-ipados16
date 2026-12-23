@@ -5,6 +5,7 @@ struct ExportSheet: View {
     @ObservedObject var job: ExportJob
     @Environment(\.dismiss) private var dismiss
     @State private var sharing = false
+    @State private var savingFiles = false
 
     var body: some View {
         NavigationStack {
@@ -41,7 +42,8 @@ struct ExportSheet: View {
     }
 
     private var title: Text {
-        switch job.format {
+        if job.state == .choosing { return Text("导出与分享") }
+        return switch job.format {
         case .pdf: job.isSeveral ? Text("Export PDFs") : Text("Export PDF")
         case .html: Text("导出 HTML")
         case .images: Text("Export Images")
@@ -86,18 +88,8 @@ struct ExportSheet: View {
                             .frame(maxWidth: 380)
                             .accessibilityIdentifier("export.outsideLinks.done")
                     }
-                    if job.offersRecordings { recordingsToggle }
-                    HStack(spacing: Space.x3) {
-                        Button { sharing = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
-                            .buttonStyle(.owlLuna(.primary))
-                            .disabled(job.shared.isEmpty)
-                            .accessibilityIdentifier("export.share")
-                        if job.format == .pdf || job.format == .images {
-                            Button { print(urls) } label: { Label(String(localized: "export.print", defaultValue: "Print"), systemImage: "printer") }
-                                .buttonStyle(.owlLuna)
-                        }
-                    }
-                    .sheet(isPresented: $sharing) { ShareSheet(items: job.shared).presentationCornerRadius(Radius.sheet).appModels() }
+                    if job.offersRecordings && job.target != .print { recordingsToggle }
+                    outputActions(urls)
                     if job.format == .html {
                         Text("分享这一个 HTML 文件即可。请用浏览器打开，部分文件或聊天预览不支持播放。")
                             .font(.footnote)
@@ -168,6 +160,31 @@ struct ExportSheet: View {
         }
     }
 
+    private func outputActions(_ urls: [URL]) -> some View {
+        VStack(spacing: Space.x3) {
+            Button {
+                switch job.target {
+                case .share: sharing = true
+                case .files: savingFiles = true
+                case .print: print(urls)
+                }
+            } label: {
+                Label(job.target.rawValue, systemImage: job.target == .files ? "folder" :
+                        (job.target == .print ? "printer" : "square.and.arrow.up"))
+            }
+            .buttonStyle(.owlLuna(.primary))
+            .disabled(job.shared.isEmpty)
+            .accessibilityIdentifier("export.share")
+            if job.target != .share {
+                Button("其他分享方式") { sharing = true }.disabled(job.shared.isEmpty)
+            }
+        }
+        .sheet(isPresented: $sharing) {
+            ShareSheet(items: job.shared).presentationCornerRadius(Radius.sheet).appModels()
+        }
+        .sheet(isPresented: $savingFiles) { ExportFileDestination(urls: job.shared) }
+    }
+
     private func print(_ urls: [URL]) {
         guard let first = urls.first else { return }
         let controller = UIPrintInteractionController.shared
@@ -206,5 +223,23 @@ struct LoopingVideo: UIViewRepresentable {
     static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
         (view.layer as? AVPlayerLayer)?.player?.pause()
         view.looper = nil
+    }
+}
+
+/// Export copies. Never hand a provider the original notebook or move the staging file.
+private struct ExportFileDestination: UIViewControllerRepresentable {
+    let urls: [URL]
+    final class Coordinator {
+        let files: [URL]
+        init(files: [URL]) { self.files = files }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(files: urls) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        ExportFolder.beginReading(context.coordinator.files)
+        return UIDocumentPickerViewController(forExporting: context.coordinator.files, asCopy: true)
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    static func dismantleUIViewController(_ controller: UIDocumentPickerViewController, coordinator: Coordinator) {
+        ExportFolder.endReading(coordinator.files)
     }
 }

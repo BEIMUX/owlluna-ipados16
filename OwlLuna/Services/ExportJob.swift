@@ -1,5 +1,6 @@
 import Combine
 import UIKit
+import PencilKit
 import os
 
 @MainActor
@@ -12,7 +13,92 @@ final class ExportJob: Identifiable, ObservableObject {
     enum Bundle: Equatable { case making, made(URL), failed(String) }
 
     let id = UUID()
-    let format: Format
+    @Published private(set) var format: Format
+    @Published var target = OwlExportTarget.share
+    @Published var outputName = ""
+    @Published private(set) var scope = OwlExportScope.all
+    @Published private(set) var annotatedIndices: [Int] = []
+    private var beforeVideo: (OwlExportScope, Set<Int>)?
+    var exportLayers: [OwlLayer] {
+        guard let input = inputs.first, inputs.count == 1 else { return [] }
+        var seen = Set<UUID>()
+        var result: [OwlLayer] = []
+        for page in input.allPages {
+            for layer in OwlLayers.layers(forPage: page, notebook: input.package.id)
+                where layer.visible && seen.insert(layer.id).inserted { result.append(layer) }
+        }
+        return result
+    }
+    var suggestedName: String { inputs.first?.title.orUntitled ?? "笔记" }
+    var supportsNativeFile: Bool { file != nil && inputs.count == 1 }
+
+    func enableNotebookFile(store: LibraryStore, id: UUID) {
+        guard inputs.count == 1, inputs[0].package.id == id, !isSeveral else { return }
+        file = { try await store.makeNotebookFile(of: [id], progress: $0) }
+    }
+
+    func chooseFormat(_ value: Format) {
+        guard value != format, state == .choosing, !isSeveral, inputs.count == 1,
+              value != .notebook || supportsNativeFile else { return }
+        estimateTask?.cancel()
+        outsideCountTask?.cancel()
+        outsideLinkCount = 0
+        htmlEstimate = nil
+        htmlChoice = .ask
+        canShareLibrary = false
+        extra.shareEntireMediaLibrary = false
+        if format == .timelapse, let previous = beforeVideo {
+            scope = previous.0
+            selectedIndices = previous.1
+            beforeVideo = nil
+        }
+        format = value
+        extra.excludedLayers = []
+        options.fitToPaper = false
+        if value == .timelapse {
+            beforeVideo = (scope, selectedIndices)
+            if currentPage != nil { setScope(.current) }
+            else { selectPages([selectedIndices.min() ?? 0]) }
+        }
+        if target == .print && value != .pdf && value != .images { target = .share }
+        recordingCount = value == .pdf ? inputs[0].recordings.count : 0
+        notebookCount = value == .notebook ? 1 : 0
+        scheduleOutsideLinkCount()
+    }
+
+    func setScope(_ value: OwlExportScope) {
+        guard state == .choosing else { return }
+        scope = value
+        if value == .annotated, let input = inputs.first {
+            annotatedIndices = input.allPages.indices.filter { i in
+                let page = input.allPages[i]
+                let ink = input.inMemoryInk[page.id].map { !$0.strokes.isEmpty } ?? (page.inkHash != nil)
+                return ink || (page.hasItems && !page.items.isEmpty) || !page.owlPDFNotes.isEmpty
+            }
+        }
+        if value != .selected { selectedIndices = [] }
+        switch value {
+        case .current: if let i = currentPage { range = i...i }
+        case .all: range = 0...max(0, pages.count - 1)
+        case .selected, .annotated: break
+        }
+        scheduleOutsideLinkCount()
+    }
+
+    func selectPages(_ indices: Set<Int>) {
+        scope = .selected
+        selectedIndices = indices
+    }
+
+    var outputIndices: [Int] {
+        let effective: OwlExportScope = selectedIndices.isEmpty ? scope : .selected
+        if effective == .all && range != 0...max(0, pages.count - 1) {
+            return range.filter { pages.indices.contains($0) }
+        }
+        return effective.indices(count: pages.count, current: currentPage,
+                                 picked: pageOrder.indices(inTapOrder: useTapOrder), annotated: annotatedIndices)
+    }
+
     /// The first page's width over its height, for showing a film of it.
     let shape: CGFloat
     /// Locked notebooks left out of an export of several, because nobody unlocked them.
@@ -64,12 +150,12 @@ final class ExportJob: Identifiable, ObservableObject {
     /// It asked what to export before it started.
     let asks: Bool
     /// The recordings that can go with a single notebook's PDF; none for any other export.
-    let recordingCount: Int
+    private(set) var recordingCount: Int
     @Published private(set) var includesRecordings = false
     @Published private(set) var bundle: Bundle?
     /// How many notebooks a file of notebooks holds.
-    let notebookCount: Int
-    private let file: (@MainActor (@escaping LibraryBackup.Report) async throws -> URL)?
+    private(set) var notebookCount: Int
+    private var file: (@MainActor (@escaping LibraryBackup.Report) async throws -> URL)?
     private var inputs: [NotebookExporter.Input]
     private let refresh: (@MainActor () async -> NotebookExporter.Input?)?
     private var task: Task<Void, Never>?
@@ -84,7 +170,7 @@ final class ExportJob: Identifiable, ObservableObject {
         let ids = Set(input.pages.map(\.id))
         // Words are read from what is saved, so the text waits for the editor's ink to be written.
         var refresh: (@MainActor () async -> NotebookExporter.Input?)?
-        if format == .text {
+        if format == .text || choosing {
             refresh = { [weak document] () async -> NotebookExporter.Input? in
                 guard let document else { return nil }
                 _ = await document.flush()
@@ -163,20 +249,19 @@ final class ExportJob: Identifiable, ObservableObject {
         asks = choosing
         recordingCount = format == .pdf && inputs.count == 1 && skipped == 0 ? inputs[0].recordings.count : 0
         shape = inputs.first?.pages.first.map { $0.size.width / max($0.size.height, 1) } ?? 0.77
+        if thisPage, currentPage != nil { scope = .current }
         refreshOutsideLinkCount()
         if !choosing { run() }
     }
 
     var readyToStart: Bool {
+        if format == .notebook { return file != nil }
+        if inputs.isEmpty { return false }
         if state == .choosing, inputs.count == 1 {
-            // Check identifiers only. Rebuilding master objects and subdocuments
-            // here on every SwiftUI update is costly for large notebooks.
             let all = inputs[0].allPages
-            let hasPage = all.indices.contains { index in
-                let chosen = selectedIndices.isEmpty ? range.contains(index) : selectedIndices.contains(index)
-                return chosen && (extra.includeSubpages || all[index].owlParentID == nil)
-            }
-            if !hasPage { return false }
+            let chosen = outputIndices
+            if format == .timelapse && chosen.count != 1 { return false }
+            guard chosen.contains(where: { extra.includeSubpages || all[$0].owlParentID == nil }) else { return false }
         }
         guard format == .html, inputs.count == 1 else { return true }
         guard let htmlEstimate else { return false }
@@ -185,9 +270,11 @@ final class ExportJob: Identifiable, ObservableObject {
 
     private func narrowedSelection(_ input: NotebookExporter.Input) -> NotebookExporter.Input {
         guard state == .choosing else { return input }
-        if !choosesPages { return input }
-        if selectedIndices.isEmpty { return input.narrowed(to: range) }
-        return input.narrowed(toIndices: pageOrder.indices(inTapOrder: useTapOrder))
+        if inputs.count != 1 { return input }
+        if selectedIndices.isEmpty && (scope == .all || scope == .current) {
+            return input.narrowed(to: range)
+        }
+        return input.narrowed(toIndices: outputIndices)
     }
 
     private func selection(_ input: NotebookExporter.Input) -> NotebookExporter.Input {
@@ -236,7 +323,17 @@ final class ExportJob: Identifiable, ObservableObject {
         guard state == .choosing, readyToStart else { return }
         outsideCountTask?.cancel()
         estimateTask?.cancel()
+        if format == .notebook {
+            state = .running
+            writeFile()
+            return
+        }
+        if format == .timelapse { extra.expandSubdocuments = false }
+        if target == .print { extra.imagesToFolder = false }
         inputs = inputs.map { selection($0) }
+        if inputs.count == 1 {
+            inputs[0].title = OwlExportNaming.title(outputName, fallback: inputs[0].title)
+        }
         frozenRevision = OwlExportOptions.revision(of: inputs)
         options.evenHighlights = EvenHighlights.isOn
         state = .running
@@ -299,11 +396,11 @@ final class ExportJob: Identifiable, ObservableObject {
         let frozenOptions = extra
         let choice = htmlChoice
         let count = Double(max(prepared.count, 1))
-        if recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
+        if format == .pdf, recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
         task = Task { [weak self] in
             var inputs = prepared
             let extra = frozenOptions
-            if let refresh, let fresh = await refresh(), let frozen = prepared.first {
+            if format == .text, let refresh, let fresh = await refresh(), let frozen = prepared.first {
                 // A flush may reorder the document. Never broaden a sparse
                 // choice of pages back to a continuous range after that wait,
                 // and preserve any temporary expansion entry/return links.
@@ -319,6 +416,7 @@ final class ExportJob: Identifiable, ObservableObject {
                 }
                 var filters = extra
                 filters.expandSubdocuments = false
+                selected.title = frozen.title
                 inputs = [filters.applied(to: selected)]
             }
             let chosen = inputs
@@ -373,13 +471,23 @@ final class ExportJob: Identifiable, ObservableObject {
     /// Writing can't be stopped part-way, so a file finished after its sheet closed is thrown away.
     private func writeFile() {
         guard let file else { return }
+        let requestedName = OwlExportNaming.title(outputName, fallback: "")
         task = Task { [weak self] in
             do {
                 let url = try await file { step in
                     let value = step.step == .writing ? Double(step.done) / Double(max(step.total, 1)) * 0.9 : 0.95
                     Task { @MainActor in self?.progress = max(self?.progress ?? 0, value) }
                 }
-                if let self, state == .running { state = .finished([url]) } else { ExportFolder.discard([url]) }
+                var result = url
+                if !requestedName.isEmpty {
+                    let named = url.deletingLastPathComponent().appendingPathComponent(
+                        NotebookExporter.fileName(requestedName, extension: url.pathExtension))
+                    if named != url {
+                        do { try FileManager.default.moveItem(at: url, to: named); result = named }
+                        catch { ExportFolder.discard([url]); throw error }
+                    }
+                }
+                if let self, state == .running { state = .finished([result]) } else { ExportFolder.discard([result]) }
             } catch {
                 OwlSaveLog.logFailure(kind: "exportFile", error: error)
                 if self?.state == .running {
@@ -464,6 +572,8 @@ struct OwlExportPreview: Equatable, Sendable {
 /// Applied to the frozen input before generation, so every format agrees.
 struct OwlExportOptions: Equatable, Sendable {
     var includeMaster = true
+    var includeRuling = true
+    var excludedLayers: Set<UUID> = []
     var includeBookmarks = true
     var includeComments = true
     var includeAgenda = true
@@ -499,6 +609,8 @@ struct OwlExportOptions: Equatable, Sendable {
                 for item in page.items {
                     guard let child = item.subpageID,
                           !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else { continue }
+                    if let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers),
+                       excludedLayers.contains(layer.id) { continue }
                     if !refs.contains(child) { refs.append(child) }
                 }
             }
@@ -516,6 +628,7 @@ struct OwlExportOptions: Equatable, Sendable {
     func applied(to input: NotebookExporter.Input) -> NotebookExporter.Input {
         var input = input
         let notebookID = input.package.id
+        input.excludedLayers = excludedLayers
         input.includeObjectLinks = input.includeObjectLinks && includeLinks
         input.includeObjectMedia = input.includeObjectMedia && includeMedia
         input.includeEntireMediaLibrary = input.includeEntireMediaLibrary && shareEntireMediaLibrary && scopeRect == nil
@@ -527,10 +640,15 @@ struct OwlExportOptions: Equatable, Sendable {
         }
         func filterPage(_ original: NotebookPage) -> NotebookPage {
             var page = original
+            if !includeRuling, page.template != nil { page.background = .template(.blank) }
             if !includeBookmarks { page.bookmark = nil }
             if !includeComments { page.owlPDFNotes = [] }
             if page.hasItems {
+                let layers = excludedLayers.isEmpty ? [] : OwlLayers.layers(forPage: page, notebook: notebookID)
                 page.items = page.items.compactMap { item in
+                    if !excludedLayers.isEmpty,
+                       let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers),
+                       excludedLayers.contains(layer.id) { return nil }
                     var item = item
                     if !includeLinks {
                         if item.link != nil { return nil }
@@ -676,7 +794,7 @@ enum OwlImageExport {
                 let image = autoreleasepool {
                     let whole = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                     return PageRenderer.image(of: whole, ink: ink, assets: assets, width: whole.size.width,
-                                              scale: Whiteboard.scale(for: whole.size, wanted: 2),
+                                              scale: Whiteboard.scale(for: whole.size, wanted: options.imageScale),
                                               links: links, paper: options.paper,
                                               evenHighlights: options.evenHighlights, originalPaper: exported.size)
                 }

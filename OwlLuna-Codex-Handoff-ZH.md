@@ -15,7 +15,7 @@
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）。经用户真机实测暴露出导入/插图/导出失灵、橡皮擦与笔刷退化、视频浮窗与 YouTube 问题、UI 布局与 ZoomNotes 偏离等 **30 项待修问题**。 |
-| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，Build 48 开发中，已接入文件与相册调度，最新可安装包仍为 Build 47。最新阶段表取代此前的四阶段方案。 |
+| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，Build 48 开发中，已接入文件、相册、相机、扫描和导出调度，最新可安装包仍为 Build 47。最新阶段表取代此前的四阶段方案。 |
 | 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`；实机已验出 30 项待修复项）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 每次新增反馈都要记录出处、编号、阶段、验收步骤和实际验证结果。 |
@@ -34,7 +34,7 @@
 | 2. 上一棒已完成项 | 第 0 阶段静态盘点完成。141 处调用，另列 24 种动态请求和 16 个设置区。用户反馈 30 项均有对应阶段，专项记录见首页。 |
 | 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47） |
 | 4. 当前目标 | 见[入口盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)、[导入](Docs/ZoomNotesParity/REF-A.md)、[工具](Docs/ZoomNotesParity/REF-B.md)、[设置与导出](Docs/ZoomNotesParity/REF-C.md)。Build 48 优先处理 #13 笔记内及资料库导入、#27 插图、#28 导出与编辑器布局。 |
-| 5. 中途断点说明 | Build 48 WIP。先查 #13、#27 及 Feedback.md。OwlPresenter 已接入编辑器和资料库导入，未在 iPad 运行。接续相机与扫描、通用弹窗外壳、#28 完整导出和编辑器顶栏、收藏与工具格，集成后再打一次包。 |
+| 5. 中途断点说明 | Build 48 WIP。已接入相机和扫描、导出选项与目标、PDF 图层及坐标处理。待真机验证 #13、#27、#28。未实现 ZND 写出，保留 OwlLuna 整本文件。接续通用面板、编辑器顶栏、收藏与工具格，集成后再打一次包。 |
 | 6. 已确认边界 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 |
 
 ## 如果此刻中断
@@ -112,7 +112,7 @@
 | 25 | 自定义工具 | **「自定义工具」弹窗顶部被裁切**，图标和「自定义工具」四个字上半部分看不见 | `ShortcutOptions.swift` 弹窗容器顶部安全间距与高度限制修正 | Build 48 | 待修 |
 | 26 | 核心原则 | **多个功能弹窗（特别是符号库）未按 ZoomNotes 结构和逻辑移植**；每触达一个界面就直接按 **ZoomNotes 弹窗内容结构、展示区域、操作逻辑 + OwlLuna 视觉配色皮肤**一步到位重构 | 导出由 #28 在 Build 48 一步重做；符号库及插入/页面/表格/形状等核心弹窗在 Build 51 集中一次重做 | Build 51 | 待修 |
 | 27 | 插图回归 | **插入图片功能彻底失效，点击没有任何反应** | Build 47 同帧唤起可能受转场影响。相册改为排队，原页定位与系统权限待真机核验 | Build 48 | 开发中 |
-| 28 | 导出重构 | **导出点击无反应/无法导出**，且现在 `EditorView.swift:2270` 仅简陋分为 `This Page` / 整本；**直接在 Build 48 结合顶栏弹窗调度一步重构为完整 ZoomNotes 多设置项导出面板** | `EditorView.swift:2270`、`ExportChoices.swift`、`ExportJob.swift`、`NotebookExporter.swift` | Build 48 | 待修 |
+| 28 | 导出重构 | **导出点击无反应/无法导出**，且现在 `EditorView.swift:2270` 仅简陋分为 `This Page` / 整本；**直接在 Build 48 结合顶栏弹窗调度一步重构为完整 ZoomNotes 多设置项导出面板** | `EditorView.swift:2270`、`ExportChoices.swift`、`ExportJob.swift`、`NotebookExporter.swift` | Build 48 | 开发中 |
 | 29 | 缩放 UI | **取消缩放时上方弹出的「缩放」界面及「缩放」字样显示** | `ToolTray.swift:140` / 缩放浮条（与 Build 48 `ToolTray` 改造一次性完成） | Build 48 | 待修 |
 | 30 | 画布手势 | 期望双击按 ZoomNotes 逻辑**回到有内容的区域**，且首页设置了**双指双击屏幕**；但目前双击要么无反应、要么**误呼出文字输入和键盘** | `PageStack.swift:2344,6075,6135`、`PencilGestures.swift:196` 双击/双指双击与文字双击手势冲突 | Build 49 | 待修 |
 
@@ -546,3 +546,10 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 20:29 | [Codex] Verify-Portable.sh 全部通过，含 DOCX、PPTX、XLSX、Markdown、CSV、TSV 文档模型以及空文件和损坏输入。复查首页、交接卡、原始编号和待推送范围。 | 模型结果不代表真机排版或文件导入成功。尚未 Xcode 编译，不产生 IPA。 |
 | 2026-12-23 20:29 | [Codex] 将反馈检查接入日常可移植回归，在隔离副本中模拟遗漏、重复和错排第 13 项，确认三种错误均会使检查失败。补正 #27 的旧原因表述。 | 校验只保护已登记的反馈。新反馈仍须在接手时主动登记。 |
 | 2026-12-23 20:29 | [Codex] 基准检查通过，删除、重复或错排 #13 均按预期失败。提交 Build 48 文件导入 WIP 和测试，快进同步 codex/owlluna-handoff 并核对远端提交与构建状态。 | 第 0 阶段已完成。下次从 #13、#27 继续，未经真机验证不要销账。 |
+| 2026-12-23 20:38 | [Codex] 确认本地与 GitHub 均为 122be90，未见新接力提交。继续单主线 Build 48，查 #13、#27 相机和扫描权限，#28 导出面板与实际格式支持。 | 继续保留首页。尚未打包。 |
+| 2026-12-23 20:39 | [Codex] 导出入口仍延迟 0.4 秒，页面管理部分格式直接生成。将相机、扫描、编辑器与资料库导出纳入串行展示。检查原始页面，避免删除后把照片或扫描件插到其他页。 | 编辑器只读时允许导出。保留真机确认项。 |
+| 2026-12-23 20:40 | [Codex] 相机、扫描、编辑器、资料库及页面多选改为排队展示，集中处理文件生成前的选项。检查页选、格式、外部目标、文件名及现有格式写入器。 | 原格式只有 ZND 读取代码，不输出伪 ZND。保留原生 OwlLuna 整本导出，单列兼容缺口。 |
+| 2026-12-23 20:42 | [Codex] 导出模型增加四种范围、文件名、格式切换和纸张格线、图片像素倍率。接入设置与目标界面、原件提示、系统文件导出。 | 检查空选、子集导出、媒体隐私、播放影片与整本导出的边界。 |
+| 2026-12-23 20:44 | [Codex] 导出设置界面已接入文件、打印、系统分享目标。继续实现 PDF 适配纸张、实边笔迹、可见图层筛选，并同步变换原 PDF 链接、内部跳转和批注坐标。 | 仅影响导出副本。对中文第 57 页及官方第 120–121 页的选项做功能验证。 |
+| 2026-12-23 20:44 | [Codex] 项目语法检查通过。增加导出范围、空选、命名和 PDF 适配几何的可执行测试。复跑 PDF 链接、跨页展开、HTML 预算和导入验证。 | 设置开关已接入生成过程，外部阅读器与打印仍须 Apple 设备验证。 |
+| 2026-12-23 20:45 | [Codex] 导出范围与 PDF 坐标测试、PDF 导航、子文档、HTML、文件路由和弹窗状态测试通过。更新交接与 EXP-01，提交不触发编译的 WIP 节点。 | 仅完成部分 Build 48。下一项为统一面板、顶栏和收藏。保留原生整本导出提醒，ZND 写出仍待解决。 |

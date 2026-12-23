@@ -11,169 +11,19 @@ struct ExportChoices: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
-                    if job.choosesPages, let package = job.package {
-                        ProofStrip(pages: job.pages, package: package, range: $job.range, current: job.currentPage)
-                    }
-                    if job.choosesPages {
-                        VStack(alignment: .leading, spacing: Space.x2) {
-                            Text("点按页码可选取或取消。全部取消后使用上方的连续范围。")
-                                .font(.footnote).foregroundStyle(Color.textSecondary)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: Space.x2) {
-                                    ForEach(job.pages.indices, id: \.self) { index in
-                                        Button("\(index + 1)") {
-                                            if job.selectedIndices.contains(index) {
-                                                job.selectedIndices.remove(index)
-                                            } else {
-                                                job.selectedIndices.insert(index)
-                                            }
-                                        }
-                                        .buttonStyle(.owlLuna(job.selectedIndices.contains(index) ? .primary : .secondary, compact: true))
-                                        .accessibilityIdentifier("export.pick.\(index)")
-                                    }
-                                }
-                            }
-                            if !job.selectedIndices.isEmpty {
-                                HStack {
-                                    Toggle("按点选顺序导出", isOn: $job.useTapOrder)
-                                        .toggleStyle(.owlLuna)
-                                        .accessibilityIdentifier("export.tapOrder")
-                                    Button("清空选页") { job.selectedIndices.removeAll() }
-                                        .buttonStyle(.owlLuna(.secondary, compact: true))
-                                        .accessibilityIdentifier("export.resetPages")
-                                }
-                                .font(.subheadline)
-                            }
-                            Text(job.preview.summary)
-                                .font(.footnote).foregroundStyle(Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("export.preview.summary")
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: Space.x2) {
-                        Text("包含内容（隐藏层默认排除）").font(.footnote).foregroundStyle(Color.textSecondary)
-                        Toggle("母版", isOn: $job.extra.includeMaster)
-                        Toggle("书签", isOn: $job.extra.includeBookmarks)
-                        Toggle("评论批注", isOn: $job.extra.includeComments)
-                        Toggle("日程快照", isOn: $job.extra.includeAgenda)
-                        Toggle("子页", isOn: $job.extra.includeSubpages)
-                        Toggle("展开子文档（入口+返回链接）", isOn: $job.extra.expandSubdocuments)
-                            .disabled(!job.extra.includeSubpages)
-                        if job.extra.includeSubpages && !job.extra.expandSubdocuments && job.preview.unexpandedSubpages > 0 {
-                            Text("当前默认仅导出子文档入口预览，另有 \(job.preview.unexpandedSubdocs) 个子文档（共 \(job.preview.unexpandedSubpages) 页）未展开；如需一并导出请开启「展开子文档」。")
-                                .font(.footnote).foregroundStyle(Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("export.subdoc.unexpanded")
-                        }
-                        if job.extra.includeSubpages && job.extra.expandSubdocuments && !job.preview.omittedSubdocuments.isEmpty {
-                            Text("部分子文档超出展开上限未纳入：" + job.preview.omittedSubdocuments.map { "\($0.title)（\($0.pageCount) 页，\($0.reason.rawValue)）" }.joined(separator: "、"))
-                                .font(.footnote).foregroundStyle(Color.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("export.subdoc.omitted")
-                        }
-                        Toggle("可用链接", isOn: $job.extra.includeLinks)
-                        Text("分享前逐类取消").font(.footnote).foregroundStyle(Color.textSecondary)
-                        Toggle("位置信息", isOn: $job.extra.includeLocation)
-                        Toggle("私人日历", isOn: $job.extra.includePrivateCalendar)
-                        Toggle("音视频资源", isOn: $job.extra.includeMedia)
-                        if job.format == .html && job.extra.includeMedia && job.canShareLibrary {
-                            Toggle("附上整个音视频库", isOn: $job.extra.shareEntireMediaLibrary)
-                                .accessibilityIdentifier("export.html.library")
-                            Text("开启后也会包含未在页面显示的录音和课程。")
-                                .font(.footnote).foregroundStyle(Color.textSecondary)
-                        }
-                    }
-                    .font(.subheadline).toggleStyle(.owlLuna)
-                    if job.format == .images {
-                        VStack(alignment: .leading, spacing: Space.x2) {
-                            Picker("图片格式", selection: $job.extra.imageFormat) {
-                                Text("PNG（透明）").tag(OwlExportOptions.ImageFormat.png)
-                                Text("JPEG").tag(OwlExportOptions.ImageFormat.jpeg)
-                            }.pickerStyle(.segmented)
-                            if job.extra.imageFormat == .jpeg {
-                                HStack {
-                                    Text("JPEG 质量 \(Int(job.extra.jpegQuality * 100))%").font(.footnote)
-                                    Slider(value: $job.extra.jpegQuality, in: 0.3...1)
-                                }
-                            }
-                            Toggle("多页图片放进一个文件夹", isOn: $job.extra.imagesToFolder)
-                                .font(.subheadline).toggleStyle(.owlLuna)
-                        }
-                    }
-                    if job.format == .timelapse {
-                        Toggle("演示影片（按书签时间轴）", isOn: $job.extra.presentationFilm)
-                            .font(.subheadline).toggleStyle(.owlLuna)
-                    }
-                    if job.outsideLinkCount > 0 {
-                        Label("有 \(job.outsideLinkCount) 条页链接无法跳转。请将目标页一起导出。若原 PDF 页缺失或有多个副本，请先在笔记里重新指定目标页。",
-                              systemImage: "link.badge.plus")
-                            .font(.footnote)
-                            .foregroundStyle(Color.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("export.outsideLinks")
-                    }
-                    if job.format == .text {
-                        PlatePair(title: "Text", selection: $job.options.markdown, first: (false, "Plain Text"), second: (true, "Markdown"),
-                                  identifier: "export.markdown")
-                        note("Markdown gives the notebook and each page a heading.")
+                    destinationControls
+                    if job.format == .notebook {
+                        Text("将导出完整的 OwlLuna 笔记包，包含隐藏层、原始附件、录音及视频。这里的页范围和过滤设置不适用于整本备份。")
+                            .font(.subheadline).foregroundStyle(Color.textSecondary)
+                            .accessibilityIdentifier("export.native.warning")
                     } else {
-                        PlatePair(title: "Paper", selection: $job.options.paper, first: (true, "Paper On"), second: (false, "No Paper"),
-                                  identifier: "export.paper")
-                        note(job.options.paper ? "Pages keep their colour and ruling." : "Leaves out the colour and ruling. Imported PDF pages and photos stay.")
-                    }
-                    if job.format == .html || job.format == .pdf || job.format == .images {
-                        PlatePair(title: "导出区域", selection: $job.options.area,
-                                  first: (.pageOnly, "仅页面框内"), second: (.everything, "含周围全部"),
-                                  identifier: "export.area")
-                        note(job.options.area == .pageOnly
-                             ? "按纸张边缘裁切。白板按内容范围导出。"
-                             : "保留原纸张比例，并扩展到四周的笔迹和对象。")
-                    }
-                    if job.format == .html {
-                        if let estimate = job.htmlEstimate {
-                            Text(estimate.summary)
-                                .font(.footnote)
-                                .foregroundStyle(estimate.overBudget ? Color.red : Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("export.html.estimate")
-                            if estimate.overBudget {
-                                Picker("超过预算时", selection: $job.htmlChoice) {
-                                    ForEach(NotebookHTML.OverBudget.allCases, id: \.rawValue) {
-                                        Text($0.title).tag($0)
-                                    }
-                                }.pickerStyle(.segmented)
-                                note("请先选择处理方式，或减少选页。压缩副本会降低页面和视频清晰度。排除媒体会保留时间文字和在线链接。")
-                            }
+                        pageControls
+                        if job.format == .timelapse {
+                            note("每次导出一页的书写过程，需有手写笔迹。")
                         } else {
-                            ProgressView("正在估算所选页面与音视频大小…")
+                            contentControls
+                            formatControls
                         }
-                        if !job.extra.includeMedia {
-                            note("不附带音视频。普通照片和截图仍保留在页面上。")
-                        } else if job.htmlChoice == .excludeMedia {
-                            note("此文件不附带本地音视频。在线课程仍需联网打开。")
-                        } else {
-                            note("单个 HTML 文件，无需解压。默认只附带选中页面可见内容引用的音视频。本地资源可离线播放，在线课程受平台和网络限制。")
-                        }
-                    }
-                    if job.format == .svg {
-                        note("Each stroke is a shape of its own that other apps can edit. Everything else goes in as pictures.")
-                    }
-                    if job.format == .pdf {
-                        PlatePair(title: "Quality", selection: $job.options.quality, first: (.smaller, "Smaller File"), second: (.sharper, "Sharper Ink"),
-                                  identifier: "export.quality")
-                        note(job.options.quality == .smaller ? "Pencil, highlighter, photos and scans go in at screen sharpness."
-                                                             : "Pencil, highlighter, photos and scans go in as fine as they are.")
-                        Toggle(isOn: $job.options.searchable) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Searchable Handwriting").foregroundStyle(Color.ink)
-                                Text("Words read from your writing lie under it, so any PDF reader can find and select them.")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .toggleStyle(.owlLuna)
-                        .accessibilityIdentifier("export.searchable")
                     }
                 }
                 .padding(Space.x5)
@@ -183,8 +33,7 @@ struct ExportChoices: View {
             .scrollBounceBehavior(.basedOnSize)
             Rectangle().fill(Color.hairline).frame(height: 1)
             HStack(spacing: Space.x3) {
-                Button("Cancel", role: .cancel) { cancel() }
-                    .buttonStyle(.owlLuna)
+                Button("取消", role: .cancel) { cancel() }.buttonStyle(.owlLuna)
                 Spacer(minLength: 0)
                 Button(startTitle) { job.start() }
                     .disabled(!job.readyToStart)
@@ -197,6 +46,268 @@ struct ExportChoices: View {
         }
     }
 
+    private var destinationControls: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            Text("发送到").font(.subheadline.weight(.semibold))
+            Picker("发送到", selection: $job.target) {
+                Text("系统分享").tag(OwlExportTarget.share)
+                Text("存到文件").tag(OwlExportTarget.files)
+                if job.format == .pdf || job.format == .images {
+                    Text("打印").tag(OwlExportTarget.print)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("export.target")
+            if !job.isSeveral && !job.pages.isEmpty {
+                HStack {
+                    Text("格式")
+                    Spacer()
+                    Picker("格式", selection: Binding(get: { job.format }, set: { job.chooseFormat($0) })) {
+                        Text("PDF").tag(ExportJob.Format.pdf)
+                        Text("图片（PNG / JPEG）").tag(ExportJob.Format.images)
+                        Text("矢量图（SVG）").tag(ExportJob.Format.svg)
+                        Text("书写影片（MP4）").tag(ExportJob.Format.timelapse)
+                        Text("单文件 HTML").tag(ExportJob.Format.html)
+                        Text("文本 / Markdown").tag(ExportJob.Format.text)
+                        if job.supportsNativeFile {
+                            Text("OwlLuna 笔记包（整本）").tag(ExportJob.Format.notebook)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("export.format")
+                }
+                HStack {
+                    Text("文件名").fixedSize()
+                    TextField(job.suggestedName, text: $job.outputName)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                        .accessibilityIdentifier("export.filename")
+                }
+                Text("扩展名按格式自动添加。ZND 暂仅支持导入。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }.font(.subheadline)
+    }
+
+    @ViewBuilder private var pageControls: some View {
+        if !job.isSeveral && !job.pages.isEmpty {
+            let single = job.format == .timelapse
+            VStack(alignment: .leading, spacing: Space.x2) {
+                Text("页面范围").font(.subheadline.weight(.semibold))
+                Picker("页面范围", selection: Binding(get: { job.scope }, set: { scope in
+                    if single && scope == .selected { job.selectPages([job.currentPage ?? 0]) }
+                    else { job.setScope(scope) }
+                })) {
+                    ForEach(OwlExportScope.allCases, id: \.self) { scope in
+                        if (scope != .current || job.currentPage != nil) && (!single || scope == .current || scope == .selected) {
+                            Text(scope.rawValue).tag(scope)
+                        }
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("export.scope")
+                if job.scope == .selected {
+                    if let package = job.package, !single {
+                        ProofStrip(pages: job.pages, package: package, range: Binding(get: { job.range }, set: { range in
+                            job.range = range
+                            job.selectPages(Set(range))
+                        }), current: job.currentPage)
+                        Text("拖动预览框选连续页，或点下方页码单独选择。").font(.footnote)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: Space.x2) {
+                            ForEach(job.pages.indices, id: \.self) { index in
+                                Button("\(index + 1)") {
+                                    if single { job.selectPages([index]) }
+                                    else if job.selectedIndices.contains(index) { job.selectedIndices.remove(index) }
+                                    else { job.selectedIndices.insert(index) }
+                                }
+                                .buttonStyle(.owlLuna(job.selectedIndices.contains(index) ? .primary : .secondary, compact: true))
+                                .accessibilityIdentifier("export.pick.\(index)")
+                            }
+                        }
+                    }
+                    if !single {
+                        HStack {
+                            Toggle("按点选顺序导出", isOn: $job.useTapOrder)
+                                .toggleStyle(.owlLuna)
+                                .accessibilityIdentifier("export.tapOrder")
+                            Button("清空选页") { job.selectedIndices.removeAll() }
+                                .buttonStyle(.owlLuna(.secondary, compact: true))
+                                .accessibilityIdentifier("export.resetPages")
+                        }.font(.subheadline)
+                    }
+                }
+                if job.scope == .annotated {
+                    Text("按含笔迹、添加的对象或 PDF 批注筛选，导出仍受可见图层和下方选项限制。").font(.footnote)
+                }
+                if job.outputIndices.isEmpty {
+                    Text("没有符合条件的页面，请调整范围。").foregroundStyle(Color.red)
+                } else {
+                    Text(job.preview.summary)
+                        .font(.footnote).foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("export.preview.summary")
+                }
+            }
+        }
+    }
+
+    private var contentControls: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("包含内容（隐藏层默认排除）").font(.footnote).foregroundStyle(Color.textSecondary)
+            if job.format == .pdf && !job.isSeveral {
+                DisclosureGroup("选择可见图层") {
+                    ForEach(job.exportLayers) { layer in
+                        Toggle(layer.name, isOn: Binding(get: {
+                            !job.extra.excludedLayers.contains(layer.id)
+                        }, set: { included in
+                            if included { job.extra.excludedLayers.remove(layer.id) }
+                            else { job.extra.excludedLayers.insert(layer.id) }
+                        }))
+                    }
+                }
+            }
+            Toggle("母版图层", isOn: $job.extra.includeMaster)
+            if job.format != .text && job.options.paper {
+                Toggle("纸张格线", isOn: $job.extra.includeRuling)
+            }
+            Toggle("书签", isOn: $job.extra.includeBookmarks)
+            Toggle("评论批注", isOn: $job.extra.includeComments)
+            Toggle("日程快照", isOn: $job.extra.includeAgenda)
+            Toggle("子页", isOn: $job.extra.includeSubpages)
+            Toggle("展开子文档（入口+返回链接）", isOn: $job.extra.expandSubdocuments)
+                .disabled(!job.extra.includeSubpages)
+            if job.extra.includeSubpages && !job.extra.expandSubdocuments && job.preview.unexpandedSubpages > 0 {
+                Text("当前默认仅导出子文档入口预览，另有 \(job.preview.unexpandedSubdocs) 个子文档（共 \(job.preview.unexpandedSubpages) 页）未展开；如需一并导出请开启「展开子文档」。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("export.subdoc.unexpanded")
+            }
+            if job.extra.includeSubpages && job.extra.expandSubdocuments && !job.preview.omittedSubdocuments.isEmpty {
+                Text("部分子文档超出展开上限未纳入：" + job.preview.omittedSubdocuments.map { "\($0.title)（\($0.pageCount) 页，\($0.reason.rawValue)）" }.joined(separator: "、"))
+                    .font(.footnote).foregroundStyle(Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("export.subdoc.omitted")
+            }
+            Toggle("可用链接", isOn: $job.extra.includeLinks)
+            Text("分享前逐类取消").font(.footnote).foregroundStyle(Color.textSecondary)
+            Toggle("位置信息", isOn: $job.extra.includeLocation)
+            Toggle("私人日历", isOn: $job.extra.includePrivateCalendar)
+            Toggle("音视频资源", isOn: $job.extra.includeMedia)
+            if job.format == .html && job.extra.includeMedia && job.canShareLibrary {
+                Toggle("附上整个音视频库", isOn: $job.extra.shareEntireMediaLibrary)
+                    .accessibilityIdentifier("export.html.library")
+                Text("开启后也会包含未在页面显示的录音和课程。")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
+        .font(.subheadline).toggleStyle(.owlLuna)
+    }
+
+    @ViewBuilder private var formatControls: some View {
+        if job.format == .images {
+            Picker("导出倍率", selection: $job.options.imageScale) {
+                ForEach([1, 2, 3, 4], id: \.self) { n in
+                    Text("\(n)×").tag(CGFloat(n))
+                }
+            }.pickerStyle(.segmented)
+            Text("图片长边最多 6000 像素。").font(.footnote)
+            VStack(alignment: .leading, spacing: Space.x2) {
+                Picker("图片格式", selection: $job.extra.imageFormat) {
+                    Text("PNG").tag(OwlExportOptions.ImageFormat.png)
+                    Text("JPEG").tag(OwlExportOptions.ImageFormat.jpeg)
+                }.pickerStyle(.segmented)
+                if job.extra.imageFormat == .jpeg {
+                    HStack {
+                        Text("JPEG 质量 \(Int(job.extra.jpegQuality * 100))%").font(.footnote)
+                        Slider(value: $job.extra.jpegQuality, in: 0.3...1)
+                    }
+                }
+                Toggle("多页图片放进一个文件夹", isOn: $job.extra.imagesToFolder).disabled(job.target == .print)
+                    .font(.subheadline).toggleStyle(.owlLuna)
+            }
+        }
+        if job.outsideLinkCount > 0 {
+            Label("有 \(job.outsideLinkCount) 条页链接无法跳转。请将目标页一起导出。若原 PDF 页缺失或有多个副本，请先在笔记里重新指定目标页。",
+                  systemImage: "link.badge.plus")
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("export.outsideLinks")
+        }
+        if job.format == .text {
+            PlatePair(title: "Text", selection: $job.options.markdown, first: (false, "Plain Text"), second: (true, "Markdown"),
+                      identifier: "export.markdown")
+            note("Markdown gives the notebook and each page a heading.")
+        } else {
+            PlatePair(title: "Paper", selection: $job.options.paper, first: (true, "Paper On"), second: (false, "No Paper"),
+                      identifier: "export.paper")
+            note(job.options.paper ? "Pages keep their colour and ruling." : "Leaves out the colour and ruling. Imported PDF pages and photos stay.")
+        }
+        if job.format == .html || job.format == .pdf || job.format == .images {
+            PlatePair(title: "导出区域", selection: $job.options.area,
+                      first: (.pageOnly, "仅页面框内"), second: (.everything, "含周围全部"),
+                      identifier: "export.area")
+            note(job.options.area == .pageOnly
+                 ? "按纸张边缘裁切。白板按内容范围导出。"
+                 : "保留原纸张比例，并扩展到四周的笔迹和对象。")
+        }
+        if job.format == .html {
+            if let estimate = job.htmlEstimate {
+                Text(estimate.summary)
+                    .font(.footnote)
+                    .foregroundStyle(estimate.overBudget ? Color.red : Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("export.html.estimate")
+                if estimate.overBudget {
+                    Picker("超过预算时", selection: $job.htmlChoice) {
+                        ForEach(NotebookHTML.OverBudget.allCases, id: \.rawValue) {
+                            Text($0.title).tag($0)
+                        }
+                    }.pickerStyle(.segmented)
+                    note("请先选择处理方式，或减少选页。压缩副本会降低页面和视频清晰度。排除媒体会保留时间文字和在线链接。")
+                }
+            } else {
+                ProgressView("正在估算所选页面与音视频大小…")
+            }
+            if !job.extra.includeMedia {
+                note("不附带音视频。普通照片和截图仍保留在页面上。")
+            } else if job.htmlChoice == .excludeMedia {
+                note("此文件不附带本地音视频。在线课程仍需联网打开。")
+            } else {
+                note("单个 HTML 文件，无需解压。默认只附带选中页面可见内容引用的音视频。本地资源可离线播放，在线课程受平台和网络限制。")
+            }
+        }
+        if job.format == .svg {
+            note("Each stroke is a shape of its own that other apps can edit. Everything else goes in as pictures.")
+        }
+        if job.format == .pdf {
+            Toggle("将纸外内容缩放至原纸张", isOn: Binding(get: {
+                job.options.fitToPaper && job.options.area == .everything
+            }, set: { enabled in
+                job.options.fitToPaper = enabled
+                if enabled { job.options.area = .everything }
+            })).toggleStyle(.owlLuna)
+            Toggle("实边墨迹（将软笔边缘转为实线）", isOn: $job.options.solidInk).toggleStyle(.owlLuna)
+            PlatePair(title: "Quality", selection: $job.options.quality, first: (.smaller, "Smaller File"), second: (.sharper, "Sharper Ink"),
+                      identifier: "export.quality")
+            note(job.options.quality == .smaller ? "Pencil, highlighter, photos and scans go in at screen sharpness."
+                                                 : "Pencil, highlighter, photos and scans go in as fine as they are.")
+            Toggle(isOn: $job.options.searchable) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("可搜索手写文字").foregroundStyle(Color.ink)
+                    Text("在 PDF 中加入可搜索、选择的文字层。")
+                        .font(.footnote)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.owlLuna)
+            .accessibilityIdentifier("export.searchable")
+        }
+    }
+
     private func note(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(.footnote)
@@ -206,12 +317,9 @@ struct ExportChoices: View {
     }
 
     private var startTitle: String {
-        guard job.choosesPages else { return String(localized: "Export") }
-        if !job.selectedIndices.isEmpty {
-            return "导出所选 " + String(job.selectedIndices.count) + " 页"
-        }
-        let count = job.range.count
-        return count == 1 ? String(localized: "Export Page \(job.range.lowerBound + 1)") : String(localized: "Export \(count) Pages")
+        if job.format == .notebook { return "导出整本笔记包" }
+        if !job.choosesPages { return "生成文件" }
+        return "导出 \(job.outputIndices.count) 页"
     }
 }
 

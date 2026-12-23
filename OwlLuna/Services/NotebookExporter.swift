@@ -16,6 +16,9 @@ enum NotebookExporter {
         enum Quality: Sendable, Equatable { case smaller, sharper }
 
         var paper = true
+        var imageScale: CGFloat = 2
+        var fitToPaper = false
+        var solidInk = false
         var quality = Quality.sharper
         var searchable = true
         var markdown = false
@@ -41,6 +44,7 @@ enum NotebookExporter {
         /// The whole notebook when `pages` is some of it, so links and bookmarks keep the numbers their pages have in it.
         var notebook: [NotebookPage]?
         // Master objects may be added after the initial page filtering.
+        var excludedLayers: Set<UUID> = []
         var includeObjectLinks = true
         var includeObjectMedia = true
         var includeEntireMediaLibrary = true
@@ -126,6 +130,7 @@ enum NotebookExporter {
         // H02: pages carrying PDF notes to write back, and pages standing
         // on an original PDF whose own links must be preserved.
         var origins: [UUID: CGPoint] = [:]
+        var placements: [UUID: OwlPDFPlacement] = [:]
         var notePages: [(index: Int, notes: [OwlPDFNote], size: CGSize)] = []
         var originalPages: [(index: Int, file: String, sourceIndex: Int,
                               size: CGSize, hotspots: [CGRect])] = []
@@ -145,7 +150,14 @@ enum NotebookExporter {
                         let bounds = CGRect(origin: .zero, size: page.size)
                         let origin = page.cut ?? .zero
                         origins[page.id] = origin
-                        context.beginPage(withBounds: bounds, pageInfo: [:])
+                        let placement = OwlPDFPlacement(content: page.size,
+                            fitTo: options.fitToPaper && !exported.isBoard ? exported.size : nil)
+                        placements[page.id] = placement
+                        context.beginPage(withBounds: CGRect(origin: .zero, size: placement.size), pageInfo: [:])
+                        context.cgContext.saveGState()
+                        context.cgContext.translateBy(x: placement.offset.x, y: placement.offset.y)
+                        context.cgContext.scaleBy(x: placement.scale, y: placement.scale)
+                        context.cgContext.clip(to: bounds)
                         // E05: background without objects, then objects and
                         // ink interleaved layer by layer (bottom first), so
                         // a lower layer's ink never covers an upper layer's
@@ -154,6 +166,10 @@ enum NotebookExporter {
                         drawInterleaved(page: page, original: exported, ink: ink,
                                         notebook: input.package.id, assets: assets,
                                         links: links, options: options, in: context.cgContext)
+                        if options.searchable {
+                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil || !input.excludedLayers.isEmpty, originalPaper: exported.size), in: context.cgContext)
+                        }
+                        context.cgContext.restoreGState()
                         var hotspotBoxes: [CGRect] = []
                         if page.hasItems {
                             for item in page.items {
@@ -165,7 +181,7 @@ enum NotebookExporter {
                                        let url = ExportLinks.webVideo(source, mark: mark),
                                        let box = ExportLinks.visibleBox(item, pageSize: page.size),
                                        let area = ExportLinks.pdfRect(box, crop: bounds) {
-                                        context.setURL(url, for: area)
+                                        context.setURL(url, for: placement.map(area))
                                         hotspotBoxes.append(box)
                                     }
                                     continue
@@ -189,10 +205,10 @@ enum NotebookExporter {
                                                       width: region.width * targetPage.size.width,
                                                       height: region.height * targetPage.size.height)
                                     }
-                                    jumps.append((index, area, target, viewport))
-                                case .web(let url): context.setURL(url, for: area)
+                                    jumps.append((index, placement.map(area), target, viewport))
+                                case .web(let url): context.setURL(url, for: placement.map(area))
                                 case .video(let source, let mark):
-                                    if let url = ExportLinks.webVideo(source, mark: mark) { context.setURL(url, for: area) }
+                                    if let url = ExportLinks.webVideo(source, mark: mark) { context.setURL(url, for: placement.map(area)) }
                                 // A target outside the exported pages (or a
                                 // recording, which a PDF can't carry) degrades
                                 // to its drawn appearance with no jump. It must
@@ -203,16 +219,13 @@ enum NotebookExporter {
                                 }
                             }
                         }
-                        if options.searchable {
-                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil, originalPaper: exported.size), in: context.cgContext)
-                        }
                         if !exported.owlPDFNotes.isEmpty {
                             let shifted = exported.owlPDFNotes.map { source in
                                 var note = source
-                                note.lines = source.lines.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+                                note.lines = source.lines.map { placement.map($0.offsetBy(dx: -origin.x, dy: -origin.y)) }
                                 return note
                             }
-                            notePages.append((index, shifted, page.size))
+                            notePages.append((index, shifted, placement.size))
                         }
                         // After import the editable items own the links. Reading
                         // the PDF again would undo a deletion, move or hidden layer.
@@ -248,7 +261,10 @@ enum NotebookExporter {
             annotation.color = .clear
             // H02: land on the saved viewport when the link carries one.
             let cut = origins[jump.target] ?? .zero
-            let viewport = jump.viewport?.offsetBy(dx: -cut.x, dy: -cut.y)
+            let viewport = jump.viewport.map { box in
+                let shifted = box.offsetBy(dx: -cut.x, dy: -cut.y)
+                return placements[jump.target]?.map(shifted) ?? shifted
+            }
             let point = ExportLinks.pdfDestinationPoint(viewport: viewport,
                                                         targetPageSize: paper.size)
             annotation.action = PDFActionGoTo(destination: PDFDestination(page: targetPage, at: point))
@@ -293,7 +309,7 @@ enum NotebookExporter {
                 guard !duplicate,
                       let area = ExportLinks.pdfRect(box, crop: CGRect(origin: .zero, size: entry.size))
                 else { continue }
-                let annotation = PDFAnnotation(bounds: area, forType: .link, withProperties: nil)
+                let annotation = PDFAnnotation(bounds: placements[sheet.id]?.map(area) ?? area, forType: .link, withProperties: nil)
                 let border = PDFBorder()
                 border.lineWidth = 0
                 annotation.border = border
@@ -399,7 +415,7 @@ enum NotebookExporter {
     static func inkStyle(for page: NotebookPage, options: Options) -> InkVectors.Style {
         let dark = options.paper && page.effectivePaperColor.isDark
         return InkVectors.Style(appearance: options.paper ? page.effectivePaperColor.inkAppearance : .light, multipliesHighlighter: !dark,
-                                pictureScale: options.inkScale, evenHighlights: options.evenHighlights)
+                                pictureScale: options.inkScale, evenHighlights: options.evenHighlights, solidInk: options.solidInk)
     }
 
     /// Under the file system's 255 bytes for a name, with room for the " 2" a copy saved beside it is given.
@@ -445,7 +461,7 @@ enum NotebookExporter {
                 let (exported, ink) = input.exportContent(for: page)
                 let data = autoreleasepool {
                     let page = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
-                    return PageRenderer.image(of: page, ink: ink, assets: assets, width: page.size.width, scale: Whiteboard.scale(for: page.size, wanted: 2), links: links,
+                    return PageRenderer.image(of: page, ink: ink, assets: assets, width: page.size.width, scale: Whiteboard.scale(for: page.size, wanted: options.imageScale), links: links,
                                               paper: options.paper, evenHighlights: options.evenHighlights, originalPaper: exported.size).pngData()
                 }
                 guard let data else { throw ImportError.unreadable }
@@ -534,8 +550,19 @@ extension NotebookExporter.Input {
     /// A page and its ink as exports carry them: master objects included (exclusions
     /// honoured), hidden-layer objects and strokes left out, opacity applied.
     func exportContent(for page: NotebookPage, ink: PKDrawing? = nil) -> (page: NotebookPage, ink: PKDrawing) {
-        let exported = OwlLayers.exportPage(page, allPages: allPages, notebook: package.id)
-        return (exported, OwlLayers.exportInk(ink ?? self.ink(for: page), page: page, notebook: package.id))
+        var exported = OwlLayers.exportPage(page, allPages: allPages, notebook: package.id)
+        var drawing = ink ?? self.ink(for: page)
+        if !excludedLayers.isEmpty {
+            let layers = OwlLayers.layers(forPage: page, notebook: package.id)
+            func allowed(_ tag: String?) -> Bool {
+                guard let layer = OwlLayerLogic.resolve(tagged: tag, in: layers) else { return true }
+                return !excludedLayers.contains(layer.id)
+            }
+            exported.items = exported.items.filter { allowed($0.raw["layer"]?.stringValue) }
+            let map = OwlLayers.inkLayerMap(of: page)
+            drawing = PKDrawing(strokes: drawing.strokes.filter { allowed(map[OwlLayers.strokeKey($0)]) })
+        }
+        return (exported, OwlLayers.exportInk(drawing, page: page, notebook: package.id))
     }
 
     /// The ink the editor holds for a page, unsaved, or else what is saved.

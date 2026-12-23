@@ -166,6 +166,9 @@ fileprivate struct EditorContent: View {
     private enum EditorPicker {
         case file(FileTarget)
         case photos(page: UUID, asPage: Bool)
+        case scan(UUID, CGPoint?)
+        case camera(EditorSession.CameraTarget)
+        case export(UUID?)
     }
     @State private var pickerQueue = OwlPresenter<EditorPicker>()
     @State private var photoTarget: UUID?
@@ -925,7 +928,7 @@ fileprivate struct EditorContent: View {
         case .pages: showingPages = true
         case .find: enter(.finding)
         case .focusMode: enter(session.mode == .focus ? .writing : .focus)
-        case .exportNotebook: export = ExportJob(document: document, choosing: true, current: session.currentPage)
+        case .exportNotebook: requestExport()
         case .documentProperties: showingProperties = true
         case .penCollections: toggleCollectionTray()
         case .penColor: break // This card is anchored to its tray shortcut.
@@ -2259,82 +2262,17 @@ fileprivate struct EditorContent: View {
         .accessibilityIdentifier("editor.title")
     }
 
-    /// In the bar where there is room for it, and a row of More where there isn't.
+    private func requestExport() {
+        pickerQueue.enqueue(.export(session.shownPage?.id), busy: pickerBusy || export != nil)
+    }
+
     private var exportMenu: some View {
-        OwlLunaMenu { exportRows } label: { Label("Export", systemImage: "square.and.arrow.up") }
-            .accessibilityIdentifier("editor.export")
-    }
-
-    /// What can be exported: common actions under either style of menu.
-    @ViewBuilder
-    private var exportRows: some View {
-        let here = session.shownPage == nil ? nil : session.currentPage
-        if let page = session.shownPage {
-            LegacyPanelSection { exportPageRows(page, here: here) } header: { Text("This Page") }
+        Button(action: requestExport) {
+            Label("导出与分享", systemImage: "square.and.arrow.up")
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
-        LegacyPanelSection { exportNotebookRows(here: here) } header: { Text("Whole Notebook") }
-    }
-
-    @ViewBuilder
-    private var nativeExportRows: some View {
-        let here = session.shownPage == nil ? nil : session.currentPage
-        if let page = session.shownPage {
-            Section { exportPageRows(page, here: here) } header: { Text("This Page") }
-        }
-        Section { exportNotebookRows(here: here) } header: { Text("Whole Notebook") }
-    }
-
-    @ViewBuilder
-    private func exportPageRows(_ page: NotebookPage, here: Int?) -> some View {
-        exportRow("PDF…", "doc", spoken: "This Page as a PDF…") {
-            export = ExportJob(document: document, choosing: true, current: here, thisPage: true)
-        }
-        exportRow("HTML…", "globe", spoken: "将本页导出为 HTML…") {
-            export = ExportJob(document: document, format: .html, choosing: true, current: here, thisPage: true)
-        }
-        .accessibilityIdentifier("editor.export.page.html")
-        exportRow("Image…", "photo", spoken: "This Page as an Image…") { export = ExportJob(document: document, format: .images, pages: [page]) }
-        exportRow("SVG…", "scribble", spoken: "This Page as an SVG…") {
-            export = ExportJob(document: document, format: .svg, choosing: true, current: here, thisPage: true)
-        }
-        exportRow("Time-lapse Video…", "film", spoken: "This Page as a Time-lapse Video…") {
-            export = ExportJob(document: document, format: .timelapse, pages: [page])
-        }
-        .disabled(document.loadedInk(page.id)?.strokes.isEmpty ?? (page.inkHash == nil))
-    }
-
-    @ViewBuilder
-    private func exportNotebookRows(here: Int?) -> some View {
-        exportRow("PDF…", "doc.richtext", spoken: "Notebook as a PDF…") { export = ExportJob(document: document, choosing: true, current: here) }
-        exportRow("HTML…", "globe", spoken: "将笔记本导出为 HTML…") {
-            export = ExportJob(document: document, format: .html, choosing: true, current: here)
-        }
-        .accessibilityIdentifier("editor.export.notebook.html")
-        exportRow("Images…", "photo.on.rectangle", spoken: "Every Page as an Image…") {
-            export = ExportJob(document: document, format: .images, choosing: true, current: here)
-        }
-        exportRow("SVG…", "scribble.variable", spoken: "Every Page as an SVG…") {
-            export = ExportJob(document: document, format: .svg, choosing: true, current: here)
-        }
-        exportRow("Text…", "doc.plaintext", spoken: "Notebook as Text…") {
-            export = ExportJob(document: document, format: .text, choosing: true, current: here)
-        }
-        exportRow("OwlLuna Notebook…", "book.closed", spoken: "Notebook as an OwlLuna File…") {
-            let id = document.id, store = store
-            export = ExportJob(notebooks: 1) { try await store.makeNotebookFile(of: [id], progress: $0) }
-        }
-        .accessibilityIdentifier("editor.export.notebook")
-    }
-
-    /// A row named in short under a band that says the rest: read out in full, and answering to either name.
-    private func exportRow(_ shown: LocalizedStringKey, _ symbol: String, spoken: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        // Present the export sheet after the menu has fully dismissed;
-        // setting it in the same turn as the menu close drops the sheet.
-        Button {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { action() }
-        } label: { Label(shown, systemImage: symbol) }
-            .accessibilityLabel(Text(spoken))
-            .accessibilityInputLabels([Text(shown), Text(spoken)])
+        .accessibilityIdentifier("editor.export")
     }
 
     private var cameraButton: some View {
@@ -3366,7 +3304,7 @@ fileprivate struct EditorContent: View {
                     }
                     .disabled(document.isReadOnly)
                     tabsToggleButton
-                    Menu { nativeExportRows } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                    exportMenu
                 }
             }
             Button { enter(.finding) } label: { Label("Find in Notebook…", systemImage: "magnifyingglass") }
@@ -3538,7 +3476,7 @@ fileprivate struct EditorContent: View {
     }
 
     private var pickerBusy: Bool {
-        showingFilePicker || showingPhotoPicker || photoItem != nil
+        showingFilePicker || showingPhotoPicker || photoItem != nil || checkingCamera || photoCoverActive || nativePhotoBusy
     }
 
     private var pickerBlocked: Bool {
@@ -3562,11 +3500,40 @@ fileprivate struct EditorContent: View {
     }
 
     private func presentPicker(_ request: EditorPicker) {
+        if case .export(let id) = request {
+            guard !document.isSetAside else { return }
+            let current = id.flatMap { document.index(of: $0) }
+            guard id == nil || current != nil else {
+                errorMessage = "导出前页面已移除，请重新选择。"
+                return
+            }
+            let job = ExportJob(document: document, choosing: true, current: current, thisPage: current != nil)
+            job.enableNotebookFile(store: store, id: document.id)
+            export = job
+            return
+        }
         guard !document.isReadOnly, !document.isSetAside else {
             errorMessage = "笔记已关闭或不可编辑，已取消导入。"
             return
         }
         switch request {
+        case .export: return
+        case .camera(let target): openCamera(target)
+        case .scan(let pageID, let point):
+            guard document.index(of: pageID) != nil else {
+                errorMessage = "原页面已移除，请重新选择扫描位置。"
+                return
+            }
+            scanTarget = (pageID, point)
+            #if DEBUG
+            if LaunchOptions.arguments.contains("-fakeScan") { return insertScan(DocumentScan.samples()) }
+            #endif
+            guard DocumentScan.isAvailable else {
+                scanTarget = nil
+                errorMessage = "当前设备无法扫描，请改用相册或文件。"
+                return
+            }
+            scanning = true
         case .file(let target):
             switch target {
             case .pageFile(let id), .pageVideo(let id):
@@ -3689,16 +3656,12 @@ extension EditorContent {
     }
 
     fileprivate func startScan() {
-        // F: freeze where the scan lands before the scanner opens.
-        if let page = session.shownPage {
-            let point = owlVideos.nextDropPoint?.pageID == page.id ? owlVideos.nextDropPoint?.point : nil
-            scanTarget = (page.id, point)
-            owlVideos.nextDropPoint = nil
-        } else { scanTarget = nil }
-        #if DEBUG
-        if LaunchOptions.arguments.contains("-fakeScan") { return insertScan(DocumentScan.samples()) }
-        #endif
-        scanning = true
+        guard let page = session.shownPage, !document.isReadOnly else {
+            errorMessage = "请先打开可编辑的笔记页。"
+            return
+        }
+        let point = owlVideos.nextDropPoint?.pageID == page.id ? owlVideos.nextDropPoint?.point : nil
+        if pickerQueue.enqueue(.scan(page.id, point), busy: pickerBusy) { owlVideos.nextDropPoint = nil }
     }
 
     fileprivate func startPhotos() {
@@ -3706,6 +3669,14 @@ extension EditorContent {
         session.canvas?.select(nil)
         guard let target = session.cameraTarget() else {
             errorMessage = "当前页面不能插入照片。"
+            return
+        }
+        pickerQueue.enqueue(.camera(target), busy: pickerBusy)
+    }
+
+    private func openCamera(_ target: EditorSession.CameraTarget) {
+        guard document.index(of: target.pageID) != nil else {
+            errorMessage = "拍摄位置已移除。"
             return
         }
         if SystemStillCamera.isAvailable {
@@ -3720,7 +3691,7 @@ extension EditorContent {
                     showingCameraDenied = true
                     return
                 }
-                guard !document.isSetAside, document.index(of: target.pageID) != nil else {
+                guard !document.isSetAside, !document.isReadOnly, !isCovered, document.index(of: target.pageID) != nil else {
                     errorMessage = "拍摄时的页面已不可用。"
                     return
                 }
@@ -3729,7 +3700,7 @@ extension EditorContent {
                 photoCoverActive = true
                 takingPhotos = true
             }
-        } else if session.beginPhotos() {
+        } else if session.shownPage?.id == target.pageID && session.beginPhotos() {
             photoCoverActive = true
             takingPhotos = true
         } else {
@@ -3796,32 +3767,23 @@ extension EditorContent {
         }
     }
 
-    /// F: scanned sheets land on the frozen page (insertOnPage), not
-    /// as new pages; without a target they become pages as before.
     fileprivate func insertScan(_ images: [UIImage]) {
-        guard !images.isEmpty else { return }
         let target = scanTarget
         scanTarget = nil
-        if let target, document.index(of: target.pageID) != nil {
-            let visible = session.canvas?.visibleRect(ofPage: session.currentPage)
-                ?? CGRect(origin: .zero, size: session.shownPage?.sheetSize ?? CGSize(width: 600, height: 800))
-            document.perform {
-                do {
-                    try await DocumentScan.insertOnPage(images, document: document,
-                                                        pageID: target.pageID,
-                                                        point: target.point, visible: visible)
-                } catch { errorMessage = error.localizedDescription }
-            }
+        guard !images.isEmpty else { return }
+        guard let target, let index = document.index(of: target.pageID),
+              !document.isReadOnly, !document.isSetAside else {
+            errorMessage = "原页面已移除或不可编辑，扫描件未插入。"
             return
         }
-        let position = session.currentPage + 1
+        let visible = session.canvas?.visibleRect(ofPage: index)
+            ?? CGRect(origin: .zero, size: document.pages[index].sheetSize)
         document.perform {
             do {
-                let pages = try await DocumentScan.pages(from: images, in: document.package)
-                session.insert(pages, at: position, actionName: String(localized: "Scan Documents"))
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+                try await DocumentScan.insertOnPage(images, document: document,
+                                                     pageID: target.pageID,
+                                                     point: target.point, visible: visible)
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 

@@ -18,11 +18,13 @@
 | IMP-06 | #13、#27，48 | 文件图片、相册、相机拍照均验插入位置及重开。MP4、MOV、M4V 经文件入口加到目标页。播放器手势与截图另验 Build 50 | 开发中 |
 | IMP-07 | 原交接，48 | 大文件进度与取消、加密 PDF 密码重试、空文件、损坏、权限、空间不足、只读、切换页或关闭文档。失败须说明原因，清理临时文件，原笔记和原件完好 | 待验 |
 | IMP-08 | B03，48 | 逐项核对中文规格第 15 页的 PDF 导入分流与实际入口，区分新本、插页、背景等用途。单一 PDF 路径可用不代表完整支持 | 开发中 |
-| EXP-01 | #28 与原交接，48 | 导出范围、格式、纸面与纸外、背景/图层、链接、PDF 目录和单文件 HTML 媒体均验外部打开与回跳 | 待修 |
+| EXP-01 | #28 与原交接，48 | 导出范围、格式、纸面与纸外、背景/图层、链接、PDF 目录和单文件 HTML 媒体均验外部打开与回跳 | 开发中 |
 
 ### Build 48 开发记录
 
-文件和相册请求现在由 `OwlPresenter` 检查宿主窗口和前一个弹窗的转场，按原页 ID 定位。资料库普通 PDF、选页和选去向改为独立模式，侧栏与新建菜单共用调度。`Verification/Verify-EditorImport.py` 覆盖文件分流、重复点击、等待、取消重试及超时。`OwlEditorTouchSmokeTests.testImportPickerFromMoreAndInsertCanReopenAfterCancel` 待 iPad 运行。上述项目尚未真机验收，原格式迁移与通用文件保真度仍需逐类测试。
+文件、相册、相机、扫描和导出请求现在由 `OwlPresenter` 检查宿主窗口和前一个弹窗的转场，按原页 ID 定位。资料库普通 PDF、选页和选去向改为独立模式，侧栏与新建菜单共用调度。`Verification/Verify-EditorImport.py` 覆盖文件分流、重复点击、等待、取消重试及超时。`OwlEditorTouchSmokeTests.testImportPickerFromMoreAndInsertCanReopenAfterCancel` 待 iPad 运行。上述项目尚未真机验收，原格式迁移与通用文件保真度仍需逐类测试。
+
+**EXP-01**　编辑器、页面管理和资料库进入设置。测试当前／全部／选页／有批注、空选、文件名与生成内容、PDF 纸外缩放及链接坐标、图层过滤、JPEG/PNG 分辨率、HTML 媒体隐私、单页影片和原生笔记包。Xcode 和设备验证待做。当前 ZND 仅读取，原生整本包不可当作 ZND。
 
 ## 本次确认及历史回归
 

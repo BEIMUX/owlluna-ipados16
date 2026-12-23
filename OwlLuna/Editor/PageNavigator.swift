@@ -24,6 +24,7 @@ struct PageNavigator: View {
     @State private var landings = 0
     /// An export of just the ticked pages, on its way.
     @State private var exportJob: ExportJob?
+    @State private var pendingExport = OwlPresenter<ExportJob>()
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var pageClipboard = OwlPageClipboard.shared
     @State private var pickingMoveTarget = false
@@ -166,6 +167,10 @@ struct PageNavigator: View {
                     message: Text(pageActionNotice ?? "")) {
                 Button("好", role: .cancel) { pageActionNotice = nil }
             }
+            .owlPresenter($pendingExport, blocked: exportJob != nil || pickingMoveTarget, timeout: { job in
+                job.close()
+                pageActionNotice = "导出面板暂时无法打开，请重试。"
+            }, present: { exportJob = $0 })
             .sheet(item: $exportJob) { job in
                 ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels()
             }
@@ -432,18 +437,11 @@ struct PageNavigator: View {
     private func exportPicked(_ format: ExportJob.Format) {
         let ids = Set(picked())
         guard !ids.isEmpty else { return }
-        if format == .html {
-            // Keep the ticks from the page list, and give large notebooks
-            // the same media and budget choices as the main export panel.
-            let job = ExportJob(document: document, format: .html, choosing: true)
-            job.selectedIndices = Set(document.pages.indices.filter { ids.contains(document.pages[$0].id) })
-            guard !job.selectedIndices.isEmpty else { return }
-            job.extra.expandSubdocuments = false
-            exportJob = job
-        } else {
-            exportJob = ExportJob(document: document, format: format,
-                                  pages: document.pages.filter { ids.contains($0.id) })
-        }
+        let job = ExportJob(document: document, format: format, choosing: true, current: session.currentPage)
+        let pickedIndices = Set(document.pages.indices.filter { ids.contains(document.pages[$0].id) })
+        guard !pickedIndices.isEmpty else { return }
+        job.selectPages(pickedIndices)
+        if !pendingExport.enqueue(job, busy: exportJob != nil) { job.close() }
     }
 
     private func insertBesidePicked(before: Bool) {

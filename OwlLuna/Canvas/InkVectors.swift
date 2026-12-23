@@ -12,6 +12,7 @@ enum InkVectors {
         /// How finely the inks drawn as pictures are drawn, in pixels a point.
         var pictureScale: CGFloat = 3
         var evenHighlights = EvenHighlights.isOn
+        var solidInk = false
 
         /// Highlights are lightened into paper the highlighter isn't multiplied into.
         var highlightsOnDark: Bool { !multipliesHighlighter }
@@ -47,7 +48,7 @@ enum InkVectors {
             run.removeAll()
         }
         for stroke in drawing.strokes where stroke.renderBounds.intersects(rect) && !(even && stroke.ink.inkType == .marker) {
-            if let nib = nib(for: stroke) {
+            if let nib = nib(for: stroke) ?? (style.solidInk && stroke.ink.inkType != .marker ? Nib.round : nil) {
                 flush()
                 fill(stroke, nib: nib, toPage: toPage, in: ctx, appearance: style.appearance)
             } else {

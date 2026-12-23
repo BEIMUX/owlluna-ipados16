@@ -60,7 +60,7 @@ struct ShelfView: View {
     @State private var selection: Set<UUID> = []
     private enum ShelfPicker {
         case pdf(OwlPDFPickerMode), office, zoomNotes, notebooks
-        case confirmPDF(URL), pages(URL), insertTarget(URL), confirmOffice
+        case confirmPDF(URL), pages(URL), insertTarget(URL), confirmOffice, scanner, export(ExportJob)
     }
     @State private var importQueue = OwlPresenter<ShelfPicker>()
     @State private var pdfMode = OwlPDFPickerMode.document
@@ -292,11 +292,12 @@ struct ShelfView: View {
             receivePDF(result)
         }
         .owlPresenter($importQueue, blocked: isCovered || scanning, timeout: { route in
+            if case .export(let job) = route { job.close() }
             if case .confirmOffice = route {
                 for file in queuedDocuments { IncomingPDFs.discard(file) }
                 queuedDocuments.removeAll()
             }
-            errorMessage = "导入窗口暂时无法打开，请关闭其他弹窗后重试。"
+            errorMessage = "操作窗口暂时无法打开，请关闭其他弹窗后重试。"
         }, present: presentImport)
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
@@ -1012,7 +1013,7 @@ struct ShelfView: View {
     private func exportSelection(_ chosen: [NotebookRecord]) {
         Task {
             do {
-                export = try await ExportJob.pdfs(of: chosen, root: store.root, choosing: true)
+                queueExport(try await ExportJob.pdfs(of: chosen, root: store.root, choosing: true))
                 endSelection()
             } catch {
                 errorMessage = error.localizedDescription
@@ -1359,7 +1360,11 @@ struct ShelfView: View {
         let id = record.id, title = record.title, locked = record.isLocked
         Task {
             if locked, !(await NotebookLock.shared.confirm(String(localized: "Export “\(title)”"))) { return }
-            do { export = try await ExportJob.forNotebook(id, root: store.root, format: format, choosing: true) } catch { errorMessage = error.localizedDescription }
+            do {
+                let job = try await ExportJob.forNotebook(id, root: store.root, format: format, choosing: true)
+                job.enableNotebookFile(store: store, id: id)
+                queueExport(job)
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 
@@ -1368,7 +1373,7 @@ struct ShelfView: View {
         Task {
             let job = await ExportJob.notebookFile(of: records, store: store)
             guard job.notebookCount > 0 || records.count > 1 else { return }
-            export = job
+            queueExport(job)
             if isSelecting { endSelection() }
         }
     }
@@ -1483,7 +1488,7 @@ struct ShelfView: View {
         #if DEBUG
         if LaunchOptions.arguments.contains("-fakeScan") { return importScan(DocumentScan.samples()) }
         #endif
-        scanning = true
+        queueImport(.scanner)
     }
 
     private func importScan(_ images: [UIImage]) {
@@ -1507,6 +1512,14 @@ struct ShelfView: View {
         queueImport(.zoomNotes)
     }
 
+    private func queueExport(_ job: ExportJob) {
+        guard importQueue.enqueue(.export(job), busy: export != nil || isCovered) else {
+            job.close()
+            errorMessage = "请先关闭其他窗口，再次导出。"
+            return
+        }
+    }
+
     private func queueImport(_ route: ShelfPicker) {
         let busy = importingOffice || importingPDF || importingZoomNotes ||
             requests?.presentNotebookPicker == true || confirmingDocuments ||
@@ -1519,6 +1532,8 @@ struct ShelfView: View {
 
     private func presentImport(_ route: ShelfPicker) {
         switch route {
+        case .scanner: scanning = true
+        case .export(let job): export = job
         case .pdf: importingPDF = true
         case .zoomNotes: importingZoomNotes = true
         case .office: importingOffice = true
