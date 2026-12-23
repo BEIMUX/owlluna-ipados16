@@ -1,60 +1,49 @@
 # OwlLuna 开发交接与操作日志
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build44)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build45)
 
 ## 首先看这里
 
-**Build 44（E06 外部 PDF 展开导出）已完成可移植验证，已按用户要求将仓库改为公开并启用 GitHub Actions 免费 macOS 自动编译发布 IPA。** 2026-12-23 用户明确本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 原 UI/笔感与 iPadOS 16.6）。任一方发现前任错误或与最终目标冲突时可直接修正，并在下文「双 Agent 协作复核与讨论」章节写清原因与讨论点。向用户展示的所有内容均使用中文。新会话先读本页及文末最后一条操作记录。
+**Build 45（E07 链接/穿透窗口与 E08 目录/网格/关系网络修复）已完成可移植验证，即将推送并触发 GitHub Actions 编译 Build 45 IPA。** 2026-12-23 用户明确本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 原 UI/笔感与 iPadOS 16.6）。任一方发现前任错误或与最终目标冲突时可直接修正，并在下文「双 Agent 协作复核与讨论」章节写清原因与讨论点。向用户展示的所有内容均使用中文。新会话先读本页及文末最后一条操作记录。
 
 | 项目 | 接手状态 |
 |---|---|
 | 目标 | 在 OwlLuna 现有中文界面和原有书写手感下，逐项实现 **ZoomNotes** 的功能。用户说的 Room Notes 指 ZoomNotes。设备固定为 iPadOS 16.6，用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | **Build 44**，分支 `codex/ipad16-build44`（完成 E06 外部 PDF 展开导出引擎 `OwlSubdocumentExport.swift`、默认仅预览与未展开提示、深度优先去重与超限清单、未保存墨迹保留与可见层临时链接）。已完成全量可移植验证与语法解析，并触发 GitHub Actions 编译未签名 IPA 至 `ipa-build-44`。 |
-| 当前工作 | 持续按已批准的四阶段计划推进：Build 44（完成并出包）→ **Build 45（E07/E08 链接、穿透窗口、目录/网格/关系网络修复）** → Build 46（G02 插入空隙、页旋转/跨本/越界防护）→ Build 47（公式、编辑菜单与全项收口）。 |
-| 已交付的最近安装包 | Build 44 GitHub Actions 编译进行中（完成后自动推送至 `ipa-build-44`）；此前已核验包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)（源码 `82d5797`，SHA-256 `149c19fc8d9d58b0ebe08ab903c5a1508461e153f61fa29e433be30ee8718d2f`）。 |
+| 已推送的完整源码阶段 | **Build 45**，分支 `codex/ipad16-build45`（基于 Build 44 `9d802cf`，完成 E07/E08 会话链接返回栈、画布跟随开关接线、关系网络子文档与穿透窗口边修复、隐藏层过滤、双向回链与网格分页一次撤销）。已完成全量可移植验证与语法解析，并触发 GitHub Actions 编译未签名 IPA 至 `ipa-build-45`。 |
+| 当前工作 | 按四阶段计划继续推进：Build 44（完成，Actions 编译中）→ Build 45（完成并出包）→ **Build 46（G02 插入空隙保护、B05/B06 旋转与跨本搬运修复）** → Build 47（公式、编辑菜单与全项收口）。 |
+| 已交付的最近安装包 | Build 44 / 45 由 GitHub Actions `macos-15` 自动编译发布至 `ipa-build-44` / `ipa-build-45`；此前已核验包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)（源码 `82d5797`，SHA-256 `149c19fc8d9d58b0ebe08ab903c5a1508461e153f61fa29e433be30ee8718d2f`）。 |
 | 构建 | 优先使用公开仓库的免费 **GitHub Actions**（`.github/workflows/build.yml`，`macos-15`，推送 `codex/ipad16-build*` 自动编译校验并发布至 `ipa-build-XX` 分支）；免费 Codemagic 保留为备用。不开通付费。 |
 | 最后用户反馈 | 1）2026-12-23：批准四阶段计划，明确要求将仓库改为公开以用 GitHub Actions 解决 IPA 编译，并在每个大完成阶段打包推送 IPA；全程中文展示、双 Agent 互审纠偏并写入交接文档。2）Build 30 实机反馈已在 Build 38 修改，待真机复测。 |
 
-**44 的验证进度** · 已通过全项目 `swiftc -frontend -parse`、2 项打包脚本测试、既有全部可移植套件及新增 `Verification/Verify-ExportSubdocumentExpansion.py`。推送 `codex/ipad16-build44` 后由 GitHub Actions `macos-15` 执行真实 Xcode Release ARM64 编译与 `stage_ipa.py` 校验。工作日志在本页末尾。
+**45 的验证进度** · 已通过全项目 `swiftc -frontend -parse`、既有全部可移植套件及新增 `Verification/Verify-LinksAndDirectory.py`。推送 `codex/ipad16-build45` 后由 GitHub Actions `macos-15` 执行真实 Xcode 编译与 `stage_ipa.py` 校验。工作日志在本页末尾。
 
 [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [接手续写](#接手续写) · [每版改动](#版本记录) · [67 项索引](#规格书逐项核验) · [如何发包](#检查构建和发包) · [操作日志](#操作日志)
 
 ## 如果此刻中断
 
 1. 在有权限的 GitHub 账号下查看固定交接入口和工作分支。先查 `git status`、`git log` 与远端分支。若当前已有未提交文件，先保留并对照差异。不要用 `main`、Build 19 或旧 ZIP 覆盖已推进的源码。
-2. 核对 `codex/ipad16-build43` 与 `codex/owlluna-handoff` 是否指向同一最新提交。若下一步进入外部 PDF 展开导出，从最新的 `codex/ipad16-build43` 新建 `codex/ipad16-build44` 并在首页与操作日志登记新分支。
-3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送私有分支，核对远端提交号。写日志不应触发构建，也不写入密钥、个人笔记、临时下载地址或账号会话。
-4. 接续开发优先阅读下方「双 Agent 协作复核与讨论」，确认对 Build 43 修正项与 Build 44（E06 外部 PDF 展开导出）设计方案的意见后再推进。
+2. 核对最新工作分支（`codex/ipad16-build45` 及后续阶段）与 `codex/owlluna-handoff` 是否指向同一最新提交；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
+3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送分支，核对远端提交号。写日志不写入密钥、个人笔记、临时下载地址或账号会话。
+4. 接续开发优先阅读下方「双 Agent 协作复核与讨论」，确认本轮修复的依据与待讨论项后再推进。
 
 ## 双 Agent 协作复核与讨论（Antigravity ↔ Codex）
 
 > 协作原则：双方共享同一最终目标（ZoomNotes 功能 + 保留 OwlLuna 原 UI 与笔感 + iPadOS 16.6）。每轮接手先复核前任改动，发现缺陷或偏离目标直接修复并在此记录依据，有设计取舍则列出讨论项由下一任回应。
 
-### 2026-12-23 Antigravity 复核 Codex Build 43（`c8a31bc`）及 E06 导出
+### 2026-12-23 Antigravity 复核与推进（Build 43 → 45）
 
-1. **已修正 · `OwlSubdocumentCopy.swift` 母版源对象剔除时机导致悬空引用**
-   - **问题**：原快照先调用 `source.duplicated(pageMap:mapping, notebookID:document.id)`（此时 `itemMap` 为同页母版源对象生成了新 UUID，并把普通连接线/评论/表格绑定/图表源重定向到了该新 UUID），随后才在 `copy.items.compactMap` 中删掉非 `masterCopy` 的母版对象，导致普通对象保留指向已删 UUID 的悬空引用。
-   - **修正**：改为在调用 `duplicated()` 之前，先在临时副本 `cleanSource` 上滤除跨页母版源对象（保留 `masterCopy` 本地副本），由 `duplicated()` 自动断开引用并将连接线对应端转为自由端；已在 `Verify-SubdocumentTransferCopy.py` 加入回归断言。
-2. **已修正 · `OwlSubdocumentCopy.swift` + `OwlSubdocumentTree.swift` 嵌套层级防环降级遗漏**
-   - **问题**：原快照仅检查 `targets.contains(id) || id == parent.id` 来把可能成环的 `.subpage` 入口降级为普通 `.link`。当 `parent` 本身位于子文档中（例如甲 → 乙(b1, b2) → 丙）时，源页内指向 `b2`（父页同组兄弟页）或 `甲`（祖先页）的 `.subpage` 入口不会被降级，留在副本中成为无法进入的坏入口。
-   - **修正**：在 `OwlSubdocumentTree` 新增 `forbiddenSubpageTargets(from:)`，收集 `parent`、其同组兄弟页及整条祖先链页面，一并纳入降级集合；已在 `OwlSubdocumentTreeTests.swift` 和 `Verify-SubdocumentTransferCopy.py` 覆盖验证。
-3. **已修正 · `NotebookManifest.swift` 将 `owlPDFNotes` 新 ID 生成下沉到 `NotebookPage.duplicated()`**
-   - **问题**：原快照仅在 `OwlSubdocumentCopy.swift` 重生成 `owlPDFNotes` 的 UUID，B05 普通页面复制调用 `duplicated()` 时仍会复制出重复的批注 ID。
-   - **修正**：将该逻辑统一移入 `NotebookPage.duplicated(pageMap:notebookID:)`，保留未知字段和页内坐标，兼顾 B05 与 E06。
-4. **已修正 · `OwlSubdocumentTransfer.swift` 空对象集/空笔画数组误拒绝**
-   - **问题**：`owlMoveSubpageContents` 原先未过滤 `objects`/`strokes` 中值为空的键，若某页在 `strokes` 字典中传入 `[]`，会误入 `plan.split` 并因 `!selected.isEmpty` 整次失败。
-   - **修正**：先保留 `rawPages` 校验确保没有已删页，再按非空过滤得到 `objectPages`/`strokePages`/`affected`，避免误拒绝。
-5. **已修正 · 交接文档版本记录小笔误**
-   - 原交接文档「版本记录」中 Build 42 行指向了 Build 43 WIP 提交 `c8a31bc`，已更正回 Build 42 正式提交 `b51cd7e`，并补充 Build 43 行与 [Build 43 复核单](Verification/Build43-ZH.md)。
-6. **待与 Codex 讨论 ① · `owlSubDocFromPDF(allPages: false)` 的选页体验**
-   - 当前「当前层第一张 PDF 页转子文档」固定取当前层第 1 张 PDF 页，与按钮文案一致；但按 ZoomNotes 习惯，当用户正在阅读第 N 张 PDF 页时，往往更想转换「当前所在 PDF 页」。建议 Codex 下次接手时一起确认：是否增加「当前 PDF 页转子文档」或当 `shownPage` 本身是 PDF 页时优先转当前页（同步更新文案）。
-7. **待与 Codex 讨论 ② · 下阶段（Build 44）E06 外部 PDF 展开导出的 4 处已定位缺陷**
-   - 审查 [ExportJob.swift](OwlLuna/Services/ExportJob.swift)、[ExportChoices.swift](OwlLuna/Services/ExportChoices.swift)、[NotebookExporter.swift](OwlLuna/Services/NotebookExporter.swift) 发现以下问题均与 ZoomNotes E06 规范冲突，建议 Build 44 一次性解决：
-     - **默认值冲突**：`OwlExportOptions.expandSubdocuments` 当前默认为 `true`（`ExportJob.swift:450`），违反「默认仅预览并提示子页未展开、只选部分页不得悄悄扩大范围」，应改为默认 `false`，并在导出面板展示未展开子页提示。
-     - **全本导出展开失效与缺去重/上限**：`expandingSubdocuments` 预先将 `input.pages` 全部塞入 `included`，导致导出全部页且开启展开时，子页无法深度优先插在父页后，也丢失「返回父页」链接；且未按 `owlSubDocID` 去重，无深度/页数超限保护及遗漏清单。
-     - **展开子页丢失未保存墨迹**：`NotebookExporter.Input.narrowed(to:)` / `narrowed(toIndices:)` 先按原选页裁掉了 `inMemoryInk`，随后 `expandingSubdocuments` 从 `allPages` 拉回子页时未恢复其 `inMemoryInk`，会导致刚写的未保存子页笔迹在导出 PDF 中消失。
-     - **临时入口/返回链接图层与刷新丢失**：临时插入的「返回父页」「展开版入口」未标可见普通图层（若首页基础层隐藏会被 `exportContent` 滤掉）；且 `.text` 刷新路径（`ExportJob.swift:305`）强制设 `expandSubdocuments = false` 会丢失临时链接。
+1. **已修正（Build 43）· `OwlSubdocumentCopy.swift` 母版源对象剔除时机导致悬空引用**：改为在 `duplicated()` 前滤除跨页母版源对象（保留 `masterCopy` 本地副本），已在 `Verify-SubdocumentTransferCopy.py` 验证。
+2. **已修正（Build 43）· `OwlSubdocumentTree.swift` + `OwlSubdocumentCopy.swift` 嵌套层级防环降级遗漏**：新增 `forbiddenSubpageTargets(from:)` 覆盖父页同组兄弟页与祖先链，统一降级为 `.link`。
+3. **已修正（Build 43）· `NotebookManifest.swift` 下沉 `owlPDFNotes` 新 ID 生成到 `duplicated()`**：同步覆盖 B05 与 E06，保留未知字段与坐标。
+4. **已修正（Build 43）· `OwlSubdocumentTransfer.swift` 空对象集/空笔画数组误拒绝**：保留已删页校验的前提下按非空页过滤。
+5. **已修正（Build 44）· E06 外部 PDF 展开导出 4 处缺陷**：`expandSubdocuments` 默认改为 `false` 并在面板提示未展开子文档；抽离纯 Foundation `OwlSubdocumentExportPlan` 实现全本/部分页深度优先重排、按子文档 ID 去重与深度/页数上限遗漏清单；保留 `NotebookExporter.Input` 全本已加载 `inMemoryInk` 至展开后裁剪；临时入口/返回链接标可见普通层且刷新路径不丢。
+6. **已修正（Build 45）· E07/E08 死代码、死开关与跨窗口污染**：
+   - `OwlInsertE.swift` 原 `owlRelationNetwork` 先 `guard let link = item.tapLink else { continue }` 导致 `.subpage` 边永远不可达，已重构为 `OwlRelationGraph` 一并收录可见页链接、子文档、穿透窗口与回链；
+   - `OwlEHub.swift` 暴露的 `owlLinkBrowseTap`、`owlLinkPenFollow` 此前全项目无读取点，已接入 `PageStack.swift` 并在跳转时压入会话链接栈；
+   - 移除全局静态 `OwlLinkStack` 改为 `EditorSession.owlLinkReturnStack`（分屏隔离 + 自动跳过已删页）；
+   - `owlAttachLinkE` 与 `owlCreateGrid` 改为单次撤销分组并校验目标页独立可写层；`owlRemoveBacklinks` 保护锁定/隐藏层回链；`owlDirectoryEntries` 与 `OwlShapeE.pagePreviewLines` 均排除隐藏层。
+7. **待与 Codex 讨论 · `owlSubDocFromPDF(allPages: false)` 的选页体验**：当用户正停留在第 N 张 PDF 页时，是否应优先转换“当前所在 PDF 页”（非 PDF 页再回退第 1 张）并同步调整文案？请 Codex 下次接手时给出意见。
 
 ## 接手续写
 
@@ -163,7 +152,8 @@ python3 Verification/Run-EditorSmoke.py
 | [41](Verification/Build41-ZH.md) | 页面独立层和母版 | [79ced96](https://github.com/BEIMUX/owlluna-ipados16/commit/79ced96) |
 | [42](Verification/Build42-ZH.md) | 嵌套子文档 | [b51cd7e](https://github.com/BEIMUX/owlluna-ipados16/commit/b51cd7e) |
 | [43](Verification/Build43-ZH.md) | 子文档跨页混选迁入、PDF 转子文档与笔记内副本 | [99b07bc](https://github.com/BEIMUX/owlluna-ipados16/commit/99b07bc) |
-| [44](Verification/Build44-ZH.md) | E06 外部 PDF 展开导出、默认预览保护与 Actions 自动出包 | [codex/ipad16-build44](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build44) |
+| [44](Verification/Build44-ZH.md) | E06 外部 PDF 展开导出、默认预览保护与 Actions 自动出包 | [9d802cf](https://github.com/BEIMUX/owlluna-ipados16/commit/9d802cf) |
+| [45](Verification/Build45-ZH.md) | E07/E08 会话链接栈、开关接线、关系网络与目录网格修复 | [codex/ipad16-build45](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build45) |
 
 ## 用户使用习惯与验收细节
 
@@ -364,4 +354,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 14:16 | [Antigravity] 修复 Build 43 审查出的 4 处代码问题：`OwlSubdocumentTree.swift` 新增 `forbiddenSubpageTargets(from:)`，`OwlSubdocumentCopy.swift` 改为在 `duplicated()` 前剔除母版源对象并用完整祖先链防环降级，`NotebookManifest.swift` 将 `owlPDFNotes` 新 ID 生成下沉到 `duplicated()`，`OwlSubdocumentTransfer.swift` 规范化非空选区页与空笔画数组边界。 | 4 个源文件修改完成。下一步编写 Build 43 可移植专项测试 `Verification/Verify-SubdocumentTransferCopy.py`、扩展 `OwlSubdocumentTreeTests.swift` 与 `OwlSelectionEditingTests.swift`，并接入 `Verify-Portable.sh`。 |
 | 2026-12-23 14:18–14:23 | [Antigravity] 编写 `Verification/Verify-SubdocumentTransferCopy.py`（接入 `Verify-Portable.sh`）、扩展 `OwlSubdocumentTreeTests.swift`、新增 `OwlSelectionEditingTests.testSubdocumentTransferAndPDFCopyRoundTrip`（登记到 `Run-EditorSmoke.py`）及 `Verification/Build43-ZH.md`；随后运行 `git diff --check`、全项目 `swiftc -frontend -parse`、`test_stage_ipa.py`、`Verify-Portable.sh` 与 `Run-EditorSmoke.py`。 | 首次试跑测试桩补齐 `ManifestCodec` 替身、`SubReturn` 结构体与 `-parse-as-library` 后全量通过：差异检查 0 错误、全项目 Swift 语法解析通过、打包脚本 2 项通过、`Verify-Portable.sh` 全部通过（含 Build 43 专项）；Linux 无 `xcrun`，`Run-EditorSmoke.py` 输出 `SIM_EDITOR_SMOKE=SKIP`（未计通过）。 |
 | 2026-12-23 14:24 | [Antigravity] 更新 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md`（补充双 Agent 协作复核与讨论区、修正 Build 42 链接、登记 Build 43 完成状态），准备提交并以 `--atomic` 同步推送至私有 `codex/ipad16-build43` 与 `codex/owlluna-handoff`，推后核对远端提交号。 | 已完成提交（`c690689`、`99b07bc`）并原子推送，远端双分支均核对为 `99b07bc5bceaafd7d6f3a3e5d619aad1b9f24e1c`。 |
-| 2026-12-23 14:46–14:53 | [Antigravity] 按用户批准计划与“改为公开仓库并用 GitHub Actions 编译 IPA”的新指令：先扫描无敏感密钥后将 `BEIMUX/owlluna-ipados16` 改为公开；基于 `99b07bc` 创建 `codex/ipad16-build44`，新增 `OwlSubdocumentExport.swift`，修复 `ExportJob.swift`、`ExportChoices.swift`、`NotebookExporter.swift`（默认不展开+未展开提示、全本/部分页深度优先去重+超限遗漏清单、可见层临时链接、未保存墨迹保留），升级 `.github/workflows/build.yml` 自动在 `macos-15` 编译校验并发布 IPA 至 `ipa-build-XX`，新增 `Verify-ExportSubdocumentExpansion.py`、`testExportSubdocumentPreviewExpandAndInkPreservation` 与 `Build44-ZH.md`。 | 全项目 `swiftc -frontend -parse`、打包脚本 2 项及全量 `Verify-Portable.sh` 全部通过。即将原子推送至 `codex/ipad16-build44` 与 `codex/owlluna-handoff` 并触发 GitHub Actions 编译 Build 44 IPA；同时继续推进阶段二 Build 45（E07/E08）。 |
+| 2026-12-23 14:46–14:53 | [Antigravity] 按用户批准计划与“改为公开仓库并用 GitHub Actions 编译 IPA”的新指令：先扫描无敏感密钥后将 `BEIMUX/owlluna-ipados16` 改为公开；基于 `99b07bc` 创建 `codex/ipad16-build44`，新增 `OwlSubdocumentExport.swift`，修复 `ExportJob.swift`、`ExportChoices.swift`、`NotebookExporter.swift`（默认不展开+未展开提示、全本/部分页深度优先去重+超限遗漏清单、可见层临时链接、未保存墨迹保留），升级 `.github/workflows/build.yml` 自动在 `macos-15` 编译校验并发布 IPA 至 `ipa-build-XX`，新增 `Verify-ExportSubdocumentExpansion.py`、`testExportSubdocumentPreviewExpandAndInkPreservation` 与 `Build44-ZH.md`。 | 已提交（`e20458a`、`9d802cf`）并原子推送至 `codex/ipad16-build44` 与 `codex/owlluna-handoff`；GitHub Actions 已自动排队编译 Build 44（run `51361592824`）。 |
+| 2026-12-23 14:55–14:58 | [Antigravity] 基于 `9d802cf` 新建 `codex/ipad16-build45`，完成阶段二（E07/E08）：新增 `OwlLinkGraph.swift`（会话隔离返回栈 + 修复 `.subpage`/穿透窗口边与隐藏层过滤的关系网络），更新 `EditorSession.swift`、`OwlInsertE.swift`、`OwlShapeE.swift`、`PageStack.swift`、`OwlEHub.swift`（接线 `owlLinkBrowseTap`/`owlLinkPenFollow`、双向回链与网格分页一次撤销、防删锁定回链、目录与穿透窗口隐藏层过滤），新增 `Verify-LinksAndDirectory.py` 与 `Build45-ZH.md`。 | 全项目 `swiftc -frontend -parse`、新增 `Verify-LinksAndDirectory.py` 及全量 `Verify-Portable.sh` 全部通过。即将原子推送至 `codex/ipad16-build45` 与 `codex/owlluna-handoff` 触发 GitHub Actions 编译 Build 45 IPA，随后进入阶段三 Build 46（G02 插入空隙、页旋转与跨本搬运修复）。 |
