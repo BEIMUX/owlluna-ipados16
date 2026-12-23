@@ -1,16 +1,7 @@
 import SwiftUI
 import UIKit
+import PencilKit
 
-/// 可复用剪辑库 (D03) plus the clipboard rules around it: duplicate
-/// keeps the video time label jumpable, cut validates its payload
-/// before deleting, missing assets land as named placeholders, and
-/// paste with nothing to paste is unavailable.
-///
-/// Wiring: OwlEditMenu's duplicate should call `OwlClipboard.duplicate`
-/// (it currently clears `owlVideoShotID`), its cut should call
-/// `OwlClipboard.cut` (copy → validate → delete, else keep), and the
-/// long-press menus below should be shown by PageStack/EditorView for
-/// blank-page and in-selection long presses.
 enum OwlClipboard {
     /// 原位副本： new identity, same place, and the video time label
     /// kept, so the copy still jumps the player (D03).
@@ -35,175 +26,219 @@ enum OwlClipboard {
         }
     }
 
-    /// Cut as copy-validate-delete. Returns the items to delete, or nil
-    /// (keep everything) when the payload does not round-trip.
-    static func cut(_ items: [PageItem], copy: ([PageItem]) -> Void) -> [PageItem]? {
-        guard payloadIsSound(items) else { return nil }
-        copy(items)
-        return items
-    }
-
-    /// Whether paste has anything to paste (D03 无内容粘贴不可用）.
-    @MainActor static var canPaste: Bool {
-        UIPasteboard.general.hasImages
-            || !(UIPasteboard.general.string ?? "").isEmpty
-            || !OwlClipLibrary.shared.clips.isEmpty
-    }
-
-    /// A named placeholder for an item whose asset file is missing, so
-    /// the page shows what is gone instead of a blank (D03 资源缺失占位）.
-    static func placeholder(for item: PageItem) -> PageItem {
-        var copy = item
-        copy.id = UUID()
-        let name = item.assetFile ?? "未知文件"
-        copy.content = .text(TextBox(string: "资源缺失：\(name)"))
-        copy.raw["owlMissingAsset"] = .string(name)
-        return copy
-    }
 }
 
-/// One saved clip: its items as JSON (the same shape the clipboard
-/// carries), a thumbnail, a name and the day it was saved.
-struct OwlClip: Identifiable, Codable {
-    var id = UUID()
-    var name: String
-    var itemJSON: [String]
-    var thumbnailPNG: Data?
-    var savedAt = Date()
-
-    var items: [PageItem] {
-        itemJSON.compactMap { text in
-            (try? JSONValue.parse(Data(text.utf8))).flatMap(PageItem.init(json:))
-        }
-    }
+/// A clip request belongs to the presenter that opened it. No competing
+/// notification subscribers in the second pane or another window.
+struct OwlClipDrop: Identifiable, Equatable {
+    let id = UUID()
+    let pageID: UUID
+    let point: CGPoint
 }
 
 @MainActor
 final class OwlClipLibrary: ObservableObject {
     static let shared = OwlClipLibrary()
-    @Published private(set) var clips: [OwlClip] = []
+    @Published private(set) var index = OwlClipIndex()
+    @Published private(set) var problem: String?
+    private let store = OwlClipStore(directory: StorageRoot.live.url.appending(path: "Clips", directoryHint: .isDirectory))
+    private var tail: Task<Void, Never>?
 
-    private static let key = "owlClipLibrary"
-    /// Posted with the clip's id when the reader asks to paste it.
-    /// Wiring: EditorView/PageStack observes and inserts the items.
-    static let pasteNote = Notification.Name("owlluna.clipLibrary.paste")
-    static let clipIDKey = "clipID"
-    static let pasteTokenKey = "pasteToken"
-    private var claimedPasteTokens: Set<UUID> = []
+    private init() {
+        enqueue { self.index = try await self.store.open() }
+    }
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([OwlClip].self, from: data) {
-            clips = saved
+    // Preserve the order of copy / trim / clear even when a large picture
+    // takes longer to serialize than the next selection.
+    private func enqueue(_ operation: @escaping @MainActor () async throws -> Void) {
+        let earlier = tail
+        tail = Task { @MainActor in
+            await earlier?.value
+            do {
+                try await operation()
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 
-    @discardableResult
-    func save(items: [PageItem], name: String, thumbnail: UIImage? = nil) -> OwlClip? {
-        guard OwlClipboard.payloadIsSound(items) else { return nil }
-        let clip = OwlClip(name: name,
-                           itemJSON: items.map {
-                               String(decoding: (try? $0.json.serialized(pretty: false)) ?? Data(),
-                                      as: UTF8.self)
-                           },
-                           thumbnailPNG: thumbnail?.pngData())
-        clips.insert(clip, at: 0)
-        persist()
-        return clip
-    }
-
-    func delete(_ id: UUID) {
-        clips.removeAll { $0.id == id }
-        persist()
-    }
-
-    func clear() {
-        clips = []
-        persist()
-    }
-
-    func requestPaste(_ clip: OwlClip) {
-        NotificationCenter.default.post(name: Self.pasteNote, object: nil,
-                                        userInfo: [Self.clipIDKey: clip.id, Self.pasteTokenKey: UUID()])
-    }
-
-    /// One paste request is claimed by exactly one editor, however many
-    /// panels/windows are listening (D03).
-    func claimPaste(_ note: Notification) -> OwlClip? {
-        guard let token = note.userInfo?[Self.pasteTokenKey] as? UUID,
-              claimedPasteTokens.insert(token).inserted,
-              let id = note.userInfo?[Self.clipIDKey] as? UUID else { return nil }
-        if claimedPasteTokens.count > 64 { claimedPasteTokens = [token] }
-        return clips.first { $0.id == id }
-    }
-
-    private func persist() {
-        if let data = try? JSONEncoder().encode(clips) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+    func save(items: [PageItem], ink: PKDrawing?, history: Bool, session: EditorSession, automatic: Bool) {
+        let notebook = session.document.id
+        let folder = session.document.package.assetsDirectory
+        enqueue { [weak session] in
+            do {
+                let clip = try await Task.detached(priority: .utility) {
+                    try OwlClip.snapshot(items: items, ink: ink, notebook: notebook, folder: folder)
+                }.value
+                self.index = try await self.store.add(clip, history: history)
+                if !automatic { session?.owlNotice(history ? "已记入剪辑历史" : "已存入剪辑库，可反复粘贴") }
+            } catch {
+                let prefix = automatic ? "已拷贝，未记入历史" : "未保存剪辑"
+                session?.owlNotice(prefix + "（" + error.localizedDescription + "）")
+                throw error
+            }
         }
+    }
+
+    func edit(_ change: OwlClipStore.Change) {
+        enqueue { self.index = try await self.store.apply(change) }
+    }
+
+    func fetch(_ id: UUID) async throws -> OwlClip {
+        await tail?.value
+        return try await store.read(id)
     }
 }
 
-/// The clip library panel: thumbnails, paste, delete, clear (D03).
 struct OwlClipLibraryView: View {
     @ObservedObject private var library = OwlClipLibrary.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var history: Bool
+    @State private var query = ""
+    @State private var pending: OwlClipStore.Change?
+    @State private var confirmation = ""
+    @State private var editing: UUID?
+    @State private var draft = ""
+    @State private var movie: OwlClipCard?
+    let session: EditorSession
+    let drop: OwlClipDrop?
+
+    init(session: EditorSession, history: Bool = false, drop: OwlClipDrop? = nil) {
+        self.session = session
+        self.drop = drop
+        _history = State(initialValue: history)
+    }
+
+    private var cards: [OwlClipCard] { library.index.list(history: history) }
+    private var filtered: [OwlClipCard] {
+        query.isEmpty ? cards : cards.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             HStack {
-                Text("剪辑库").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                Text("剪辑库").font(.headline)
                 Spacer()
-                if !library.clips.isEmpty {
-                    Button("清空", role: .destructive) { library.clear() }
-                        .font(.subheadline)
-                        .frame(minHeight: 36)
-                }
+                Button("完成") { dismiss() }.frame(minHeight: 44)
             }
-            if library.clips.isEmpty {
-                Text("还没有剪辑。选中对象后存入剪辑库，可反复粘贴。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: Space.x2)],
-                          alignment: .leading, spacing: Space.x2) {
-                    ForEach(library.clips) { clip in
-                        VStack(spacing: Space.x1) {
-                            Button { library.requestPaste(clip) } label: {
-                                Group {
-                                    if let data = clip.thumbnailPNG, let image = UIImage(data: data) {
-                                        Image(uiImage: image).resizable().scaledToFit()
-                                    } else {
-                                        Image(systemName: "doc.on.clipboard")
-                                            .font(.title2).foregroundStyle(Color.textSecondary)
-                                    }
-                                }
-                                .frame(width: 96, height: 72)
-                                .background(Color.well, in: RoundedRectangle.plate)
-                                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline, lineWidth: 1) }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("粘贴剪辑 \(clip.name)"))
-                            HStack(spacing: Space.x1) {
-                                Text(clip.name).font(.caption).lineLimit(1)
-                                    .foregroundStyle(Color.ink)
-                                Spacer(minLength: 0)
-                                Button { library.delete(clip.id) } label: {
-                                    Image(systemName: "trash").font(.caption)
-                                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Color.textSecondary)
-                                .accessibilityLabel(Text("删除剪辑 \(clip.name)"))
-                            }
-                            .frame(width: 96)
-                        }
+            Picker("剪辑类别", selection: $history) {
+                Text("已保存").tag(false)
+                Text("拷贝历史").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: history) { _ in query = "" }
+            HStack {
+                TextField("搜索剪辑", text: $query).textFieldStyle(.roundedBorder)
+                Button("清空", role: .destructive) {
+                    confirmation = history ? "清空全部拷贝历史？" : "清空全部已保存剪辑？"
+                    pending = .clear(history: history)
+                }
+                .disabled(cards.isEmpty || !query.isEmpty)
+            }
+            if history {
+                Stepper("历史容量 · \(library.index.capacity) 条", value: Binding(get: {
+                    library.index.capacity
+                }, set: { count in
+                    if count < cards.count {
+                        confirmation = "移除最早的 \(cards.count - count) 条历史？"
+                        pending = .capacity(count)
+                    } else {
+                        library.edit(.capacity(count))
                     }
+                }), in: 1...50)
+                .font(.subheadline)
+            }
+            if let error = library.problem {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+            ScrollView {
+                if filtered.isEmpty {
+                    Text(!query.isEmpty ? "没有匹配的剪辑" : history ? "拷贝后可在此再次粘贴。" : "选择笔迹或对象后点「存入剪辑库」，也可从历史中收藏。")
+                        .font(.subheadline).foregroundStyle(Color.textSecondary).padding(.vertical)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: Space.x2)],
+                          alignment: .leading, spacing: Space.x2) {
+                    ForEach(filtered) { clip in tile(clip) }
                 }
             }
+            Text("轻点缩略图粘贴。笔迹和图片可跨笔记使用，音视频和页内链接保留原笔记引用。只清理此处的副本，不会删除页面内容。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
         }
         .padding(Space.x3)
-        .frame(width: 360)
+        .frame(maxWidth: 560, maxHeight: 640)
         .background(Color.board)
+        .confirmationDialog("这个旧剪辑附带影片", isPresented: Binding(get: { movie != nil },
+                             set: { if !$0 { movie = nil } }), titleVisibility: .visible, presenting: movie) { card in
+            Button("连同影片粘贴") { paste(card, includeMovie: true) }
+            Button("仅粘贴封面和其他内容") { paste(card, includeMovie: false) }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("剪辑名称", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+               presenting: editing) { id in
+            TextField("名称", text: $draft)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                library.edit(.rename(id, draft))
+            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert(confirmation, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+               presenting: pending) { action in
+            Button("取消", role: .cancel) {}
+            Button("确认移除", role: .destructive) { library.edit(action) }
+        } message: { _ in Text("此操作不能撤销。已粘贴到笔记里的内容不受影响。") }
+    }
+
+    private func paste(_ clip: OwlClipCard, includeMovie: Bool) {
+        guard let target = drop ?? session.owlClipCentre() else {
+            session.owlNotice("请先打开可编辑的页面")
+            return
+        }
+        session.owlPasteClip(clip.id, at: target, includeMovie: includeMovie)
+        dismiss()
+    }
+
+    private func tile(_ clip: OwlClipCard) -> some View {
+        VStack(spacing: 2) {
+            Button {
+                if clip.containsMovie == true { movie = clip }
+                else { paste(clip, includeMovie: false) }
+            } label: {
+                Group {
+                    if let data = clip.thumbnailPNG, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "doc.on.clipboard").font(.title2).foregroundStyle(Color.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84)
+                .background(Color.well, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline, lineWidth: 1) }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(session.document.isReadOnly)
+            .accessibilityLabel(Text("粘贴剪辑 \(clip.name)"))
+            HStack(spacing: 2) {
+                VStack(alignment: .leading) {
+                    Text(clip.name).font(.caption).lineLimit(1)
+                    Text(clip.savedAt, style: .time).font(.caption2).foregroundStyle(Color.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    if clip.history {
+                        Button("移入已保存") { library.edit(.promote(clip.id)) }
+                    }
+                    Button("重命名") { draft = clip.name; editing = clip.id }
+                    Button("删除", role: .destructive) {
+                        confirmation = "删除「\(clip.name)」？"
+                        pending = .remove(clip.id)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                }.accessibilityLabel("管理剪辑 \(clip.name)")
+            }
+        }
     }
 }
 

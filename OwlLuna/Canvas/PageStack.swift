@@ -2075,6 +2075,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if !view.isChanging { view.show(item) }
         view.onChange = { [weak self] item, final in self?.selectedItemChanged(item, final: final) }
         view.onTap = { [weak self] point in self?.tappedSelection(at: point) }
+        view.onLongPress = { [weak self, id = item.id] _ in
+            guard let self else { return }
+            NotificationCenter.default.post(name: OwlObjectLongPress.note, object: self.session,
+                                            userInfo: [OwlObjectLongPress.itemIDKey: id])
+        }
         view.onLayer = { [weak self] forward in self?.layer(forward: forward) ?? false }
         selectionView = view
         offerArrangeActions(on: slot.itemViews[item.id])
@@ -2446,14 +2451,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard let owner = layout.ownerIndex(at: point), pages.indices.contains(owner) else { return }
         let id = pages[owner].id
         let ink = InkClipboard.hasInk
-        guard ink ? pasteTarget(at: point)?.pageID == id : InkClipboard.pasteboard.hasImages else { return }
+        let picture = !ink && InkClipboard.pasteboard.hasImages
+        let editable = session.owlHasObjectClipboard
+        let hasClips = !OwlClipLibrary.shared.index.cards.isEmpty
+        guard (ink && pasteTarget(at: point)?.pageID == id) || picture || editable || hasClips else { return }
         dropDot(onPage: id)
         for canvas in canvases[id]?.both ?? [] { LoneFingerHoldGuard.cancelHolds(in: canvas) }
         if lassoTap.isEnabled {
             lassoTap.isEnabled = false
             lassoTap.isEnabled = true
         }
-        session.inkMenu = InkMenu(rect: CGRect(origin: gesture.location(in: view), size: .zero), pastePoint: point, picture: !ink)
+        session.inkMenu = InkMenu(rect: CGRect(origin: gesture.location(in: view), size: .zero),
+                                  pastePoint: point, picture: picture,
+                                  clipDrop: OwlClipDrop(pageID: id, point: pagePoint(gesture, onPage: id)))
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -4762,6 +4772,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         settleInkTrial()
         guard objectSelection.isEmpty, let ink = caughtInk() else { return }
         guard InkClipboard.copy(ink) else { session.owlNotice("未能完整拷贝笔迹，原内容已保留"); return }
+        session.owlRememberCopy([], ink: ink)
         LegacyAccessibility.Announcement(String(localized: "Copied")).post()
     }
 
@@ -4769,6 +4780,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         settleInkTrial()
         guard objectSelection.isEmpty, !document.isReadOnly, let ink = caughtInk() else { return }
         guard InkClipboard.copy(ink) else { session.owlNotice("未能完整写入剪贴板，未剪切"); return }
+        session.owlRememberCopy([], ink: ink)
         removeInkSelection(actionName: String(localized: "Cut Ink"))
         if !hasLassoSelection { LegacyAccessibility.Announcement(String(localized: "Cut")).post() }
     }

@@ -9,6 +9,7 @@ struct InkMenu: Equatable {
     /// The clipboard holds a picture, not ink.
     var picture = false
     var hasObjects = false
+    var clipDrop: OwlClipDrop?
 }
 
 /// Where a pasted picture goes: on the page that was held, or on a page of its own beside it.
@@ -19,10 +20,13 @@ enum PicturePlacing {
 /// Lies clear over the pages and hangs the ink's card where the page stack says the ink or the tap is.
 struct InkCard: View {
     @ObservedObject var session: EditorSession
+    @ObservedObject private var library = OwlClipLibrary.shared
     /// Kept while the card closes, so its rows stay as they were until it has gone.
     @State private var last: InkMenu?
     /// The same for how the ink looked, once it has been let go.
     @State private var look: InkLook?
+
+    init(session: EditorSession) { self.session = session }
 
     var body: some View {
         Color.clear
@@ -38,19 +42,29 @@ struct InkCard: View {
 
     @ViewBuilder
     private var rows: some View {
-        if let menu = session.inkMenu ?? last, let point = menu.pastePoint, menu.picture {
+        if let menu = session.inkMenu ?? last, let point = menu.pastePoint {
             if session.owlHasObjectClipboard {
-                Button { session.owlPaste() } label: { Label("粘贴可编辑选区", systemImage: "doc.on.clipboard") }
+                Button { session.owlPaste(at: menu.clipDrop) } label: { Label("粘贴可编辑选区", systemImage: "doc.on.clipboard") }
+                    .accessibilityIdentifier("editor.clipboard.pasteObjects")
             }
-            Button { session.canvas?.pastePicture(at: point, placing: .here) } label: { Label("Paste Here", systemImage: "doc.on.clipboard") }
-                .accessibilityIdentifier("editor.picture.paste")
-            Button { session.canvas?.pastePicture(at: point, placing: .pageBefore) } label: { Label("Paste as Page Before", systemImage: "arrow.up.doc") }
-                .accessibilityIdentifier("editor.picture.pasteBefore")
-            Button { session.canvas?.pastePicture(at: point, placing: .pageAfter) } label: { Label("Paste as Page After", systemImage: "arrow.down.doc") }
-                .accessibilityIdentifier("editor.picture.pasteAfter")
-        } else if let point = (session.inkMenu ?? last)?.pastePoint {
-            Button { session.canvas?.pasteInk(at: point) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
-                .accessibilityIdentifier("editor.ink.paste")
+            if menu.picture {
+                Button { session.canvas?.pastePicture(at: point, placing: .here) } label: { Label("Paste Here", systemImage: "doc.on.clipboard") }
+                    .accessibilityIdentifier("editor.picture.paste")
+                Button { session.canvas?.pastePicture(at: point, placing: .pageBefore) } label: { Label("Paste as Page Before", systemImage: "arrow.up.doc") }
+                    .accessibilityIdentifier("editor.picture.pasteBefore")
+                Button { session.canvas?.pastePicture(at: point, placing: .pageAfter) } label: { Label("Paste as Page After", systemImage: "arrow.down.doc") }
+                    .accessibilityIdentifier("editor.picture.pasteAfter")
+            } else if InkClipboard.hasInk {
+                Button { session.canvas?.pasteInk(at: point) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                    .accessibilityIdentifier("editor.ink.paste")
+            }
+            if let drop = menu.clipDrop, !library.index.cards.isEmpty {
+                Button {
+                    session.inkMenu = nil
+                    session.owlClipDrop = drop
+                } label: { Label("剪辑库…", systemImage: "film.stack") }
+                .accessibilityIdentifier("editor.clipboard.open")
+            }
         } else {
             let containsObjects = (session.inkMenu ?? last)?.hasObjects == true
             if !containsObjects, !session.document.isReadOnly, let look = session.inkLook ?? look {
@@ -64,6 +78,8 @@ struct InkCard: View {
             }
             Button { session.owlCopyTargets() } label: { Label("Copy", systemImage: "doc.on.doc") }
                 .accessibilityIdentifier("editor.ink.copy")
+            Button { session.owlSaveTargetsToClipLibrary() } label: { Label("存入剪辑库", systemImage: "film.stack") }
+                .accessibilityIdentifier("editor.clipboard.save")
             if !session.document.isReadOnly {
                 Button { session.canvas?.duplicateInkSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     .accessibilityIdentifier("editor.ink.duplicate")

@@ -39,7 +39,15 @@ assert "if pieces.count == 1 { return first.ink }" in caught
 assert "pieces.count == inkSelection.count" in caught
 cut = caught.split("func cutInkSelection()")[1]
 assert cut.index("guard InkClipboard.copy(ink)") < cut.index("removeInkSelection(")
-assert "payload" not in between(edit, "func owlPasteItems(", "/// Grab (")
+placement = between(edit, "func owlPasteItems(", "/// Paste as image:")
+assert "payload" not in placement and "UIPasteboard" not in placement
+assert "OwlConnectorLayout.retargeted" in placement and "ids[binding.tableID]" in placement
+assert "chart.sourceTableID = ids[table]" in placement and "ids[shot]" in placement
+assert "owlPasteItems(items, ink: ink" in read("Editor/OwlClipPlacement")
+assert "session.owlPaste(at: menu.clipDrop)" in read("Editor/InkCard")
+assert "origin === session" in edit and "OwlClipLibrary.pasteNote" not in edit
+assert "owlRememberCopy(items, ink: ink)" in edit
+assert "OwlClipLibrary.shared.clips.first" not in edit
 paste = between(edit, "func owlPaste(inPlace:", "/// Paste as image:")
 assert "document.updateLasso(" in paste and "selectPastedLasso(" in paste
 replacement = between(paste, "if replacing {", "guard let current = shownPage")

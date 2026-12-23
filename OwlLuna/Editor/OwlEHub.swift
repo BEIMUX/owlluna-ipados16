@@ -356,12 +356,11 @@ private struct OwlE04Section: View {
     @ObservedObject var session: EditorSession
     @Binding var notice: String?
     @State private var packs: [OwlSymbolPack] = []
-    @State private var clips: [OwlSymbolPack] = []
+    @State private var showingHistory = false
     @State private var symbolName = "我的符号"
     @State private var search = ""
     @State private var continuous = false
     @State private var includeResources = true
-    @State private var capacity = OwlSymbolPacks.clipCapacity
     @State private var previewPack: OwlSymbolPack?
 
     private var shownPacks: [OwlSymbolPack] {
@@ -429,28 +428,9 @@ private struct OwlE04Section: View {
                 .padding(Space.x2)
                 .background(Color.well, in: RoundedRectangle.plate)
             }
-            Text("剪辑历史").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-            Stepper("容量 \(capacity)", value: $capacity, in: 1...50)
-                .font(.subheadline).foregroundStyle(Color.ink)
-                .onChange(of: capacity) { OwlSymbolPacks.clipCapacity = $0 }
-            if clips.isEmpty {
-                OwlEUI.note("拷贝对象后会出现在这里，可再次放置。")
-            }
-            ForEach(clips) { clip in
-                OwlEUI.row("\(clip.name) · \(clip.createdAt.formatted(.dateTime.hour().minute()))",
-                           "doc.on.clipboard") {
-                    session.owlPlacePack(clip, includeResources: includeResources)
-                }
-            }
-            HStack(spacing: Space.x2) {
-                Button("记录选中到剪辑历史") { session.owlRecordClip(); reload() }
-                    .buttonStyle(.owlLuna(.secondary, compact: true))
-                Button("清空剪辑历史", role: .destructive) {
-                    OwlSymbolPacks.clearClips()
-                    reload()
-                }
-                .buttonStyle(.owlLuna(.secondary, compact: true))
-            }
+            OwlEUI.row("剪辑历史与容量…", "doc.on.clipboard") { showingHistory = true }
+                .sheet(isPresented: $showingHistory) { OwlClipLibraryView(session: session, history: true) }
+            OwlEUI.row("记录选中到剪辑历史", "tray.and.arrow.down") { session.owlRecordClip() }
             OwlEUI.row("恢复选中文字的原字体", "textformat") { session.owlRestoreFonts() }
             OwlEUI.row("打开符号库（分组/内置符号）", "face.smiling") {
                 session.owlPanelRequest = .symbols
@@ -461,7 +441,6 @@ private struct OwlE04Section: View {
 
     private func reload() {
         packs = OwlSymbolPacks.packs()
-        clips = OwlSymbolPacks.clips()
     }
 }
 

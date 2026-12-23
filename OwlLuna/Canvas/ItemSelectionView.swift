@@ -315,8 +315,6 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         onLongPress?(gesture.location(in: superview ?? self))
-        NotificationCenter.default.post(name: OwlObjectLongPress.note, object: nil,
-                                        userInfo: [OwlObjectLongPress.itemIDKey: item.id])
     }
 
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {

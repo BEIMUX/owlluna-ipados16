@@ -416,14 +416,7 @@ struct OwlSymbolPack: Codable, Identifiable, Equatable {
 
 enum OwlSymbolPacks {
     private static let key = "owlSymbolPacks"
-    private static let clipKey = "owlClipHistory"
-    static var clipCapacity: Int {
-        get { max(UserDefaults.standard.integer(forKey: "owlClipCapacity"), 5) }
-        set { UserDefaults.standard.set(min(max(newValue, 1), 50), forKey: "owlClipCapacity") }
-    }
-
     static func packs() -> [OwlSymbolPack] { load(key) }
-    static func clips() -> [OwlSymbolPack] { load(clipKey) }
 
     private static func load(_ key: String) -> [OwlSymbolPack] {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -451,10 +444,7 @@ enum OwlSymbolPacks {
             store(list, key)
         }
     }
-    static func addClip(_ pack: OwlSymbolPack) {
-        store(Array(([pack] + clips()).prefix(clipCapacity)), clipKey)
-    }
-    static func clearClips() { store([], clipKey) }
+
 }
 
 extension EditorSession {
@@ -492,11 +482,6 @@ extension EditorSession {
         OwlSymbolPacks.addPack(pack)
         if let setID { OwlSymbolSets.assign(symbolID: pack.id, to: setID) }
         owlEditNotice = "已存入符号库（\(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")，资源自包含）"
-    }
-
-    func owlRecordClip() {
-        guard let (_, items) = owlTransferTargets(), !items.isEmpty else { return }
-        OwlSymbolPacks.addClip(owlMakePack(name: "剪辑 \(items.count) 个对象", items: items))
     }
 
     /// Place a pack: fresh IDs, connectors rebound inside the copy, one

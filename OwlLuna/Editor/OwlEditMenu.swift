@@ -411,7 +411,7 @@ extension EditorSession {
             (try? item.json.serialized(pretty: false)).map { String(decoding: $0, as: UTF8.self) }
         }
         guard texts.count == items.count else { return false }
-        var payload: [String: Any] = ["items": texts]
+        var payload: [String: Any] = ["version": 1, "items": texts]
         if let ink {
             let data = ink.dataRepresentation()
             guard let check = try? PKDrawing(data: data), check.strokes.count == ink.strokes.count else { return false }
@@ -425,6 +425,7 @@ extension EditorSession {
         }
         UIPasteboard.general.setItems([board])
         guard UIPasteboard.general.data(forPasteboardType: Self.owlClipboardType) == data else { return false }
+        owlRememberCopy(items, ink: ink)
         owlNotice("已拷贝 \(items.count) 个对象、\(inkSelectionCount) 笔")
         return true
     }
@@ -440,70 +441,7 @@ extension EditorSession {
         owlDeleteTargets()
     }
 
-    /// Save the working set into the reusable clip library (D03 剪辑库）.
-    func owlSaveTargetsToClipLibrary() {
-        guard let (_, items) = owlTransferTargets(), !items.isEmpty else {
-            owlNotice(String(localized: "先选中对象再存入剪辑库"))
-            return
-        }
-        let bounds = items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
-        let thumb = Self.owlRender(items: items, bounds: bounds,
-                                   assets: document.package.assetsDirectory)
-        if OwlClipLibrary.shared.save(items: items,
-                                      name: "剪辑 \(items.count) 个对象",
-                                      thumbnail: thumb) != nil {
-            owlNotice(String(localized: "已存入剪辑库，可反复粘贴"))
-        } else {
-            owlNotice(String(localized: "没能存入剪辑库：内容不完整"))
-        }
-    }
-
-    /// Paste a clip-library entry (the paste notification's landing, D03):
-    /// fresh identities, group kept together, video time labels kept,
-    /// missing assets land as named placeholders instead of blanks.
-    func owlPasteClip(_ clip: OwlClip) {
-        owlPasteItems(clip.items, actionName: String(localized: "粘贴剪辑"))
-    }
-
-    func owlPasteItems(_ pasted: [PageItem], actionName: String) {
-        guard !document.isReadOnly, let page = shownPage, !pasted.isEmpty else { return }
-        let anchor = pasted.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
-        let centre = canvas?.visibleCenter(ofPage: currentPage)
-            ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
-        let shift = CGSize(width: centre.x - anchor.midX, height: centre.y - anchor.midY)
-        var groupMap: [UUID: UUID] = [:]
-        var copyIDs: [UUID: UUID] = [:]
-        for item in pasted { copyIDs[item.id] = UUID() }
-        let copies: [PageItem] = pasted.map { item in
-            var copy = OwlClipboard.duplicate(item)
-            copy.id = copyIDs[item.id] ?? copy.id
-            copy.center = CGPoint(x: item.center.x + shift.width,
-                                  y: item.center.y + shift.height)
-            if let group = item.owlGroupID {
-                if groupMap[group] == nil { groupMap[group] = UUID() }
-                copy.owlGroupID = groupMap[group]
-            }
-            // A copied screenshot/chip pair stays paired; a lone chip
-            // keeps its video time label so it still jumps (D03).
-            if let shot = copy.raw["owlVideoShotID"]?.uuidValue,
-               let remapped = copyIDs[shot] {
-                copy.raw["owlVideoShotID"] = .string(remapped.uuidString)
-            }
-            if let file = copy.assetFile,
-               !FileManager.default.fileExists(
-                   atPath: document.package.assetURL(file).path(percentEncoded: false)) {
-                var placeholder = OwlClipboard.placeholder(for: copy)
-                placeholder.center = copy.center
-                placeholder.size = copy.size
-                copy = placeholder
-            }
-            tagCurrentLayer(&copy)
-            return copy
-        }
-        document.updateItems(onPage: page.id, actionName: actionName) { $0 += copies }
-        owlReselect(pageID: page.id, ids: Set(copies.map(\.id)))
-        canvas?.refreshItemViews()
-    }
+    func owlSaveTargetsToClipLibrary() { owlRecordClip(history: false) }
 
     /// Grab (ZoomNotes Grab image): the picked region, ink included, as a picture
     /// on the clipboard, ready to paste as image here or anywhere.
@@ -535,6 +473,7 @@ extension EditorSession {
     private func owlClipboardPayload() -> (items: [PageItem], ink: PKDrawing?)? {
         guard let data = UIPasteboard.general.data(forPasteboardType: Self.owlClipboardType),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["version"] == nil || object["version"] as? Int == 1,
               let texts = object["items"] as? [String], !texts.isEmpty else { return nil }
         let parsed: [PageItem] = texts.compactMap { text in
             (try? JSONValue.parse(Data(text.utf8))).flatMap(PageItem.init(json:))
@@ -549,15 +488,15 @@ extension EditorSession {
     var owlHasObjectClipboard: Bool { UIPasteboard.general.contains(pasteboardTypes: [Self.owlClipboardType]) }
 
     var owlCanPaste: Bool {
-        // D03: no content, no paste — the clip library counts as content.
+        // Empty system clipboard never implicitly inserts the newest saved clip.
         UIPasteboard.general.contains(pasteboardTypes: [Self.owlClipboardType])
             || UIPasteboard.general.hasImages || UIPasteboard.general.hasStrings
-            || canvas?.canPasteInk == true || !OwlClipLibrary.shared.clips.isEmpty
+            || canvas?.canPasteInk == true
     }
 
     /// Paste / paste in place / paste as replacement. Objects from this app land
     /// as objects; a picture or words from elsewhere land as a picture / text box.
-    func owlPaste(inPlace: Bool = false, replacing: Bool = false) {
+    func owlPaste(inPlace: Bool = false, replacing: Bool = false, at drop: OwlClipDrop? = nil) {
         guard !document.isReadOnly else { return }
         let payload = owlClipboardPayload()
         if owlHasObjectClipboard && payload == nil { owlNotice("无法读取剪贴板中的完整选区"); return }
@@ -622,6 +561,11 @@ extension EditorSession {
             page = source
             replaced = Set(target.items.map(\.id))
             centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        } else if let drop {
+            guard let i = document.index(of: drop.pageID) else { owlNotice("原页已移除"); return }
+            page = document.pages[i]
+            replaced = []
+            centre = drop.point
         } else {
             guard let current = shownPage else { return }
             page = current
@@ -649,19 +593,28 @@ extension EditorSession {
                 box.fontSize = 17
                 addItem(.text(box), size: CGSize(width: 280, height: box.height(width: 280)),
                         actionName: String(localized: "粘贴"))
-            } else if let clip = OwlClipLibrary.shared.clips.first {
-                owlPasteClip(clip)
             } else {
                 owlNotice(String(localized: "剪贴板里没有可粘贴的内容"))
             }
             return
         }
+        let action = replacing ? String(localized: "粘贴替换") : String(localized: "粘贴")
+        _ = owlPasteItems(pasted, ink: incomingInk, on: page, layerID: active, centre: centre,
+                          actionName: action, inPlace: inPlace && !replacing, replaced: replaced, keptInk: keptInk)
+    }
+
+    /// Library, history and system paste share geometry, pair and undo rules.
+    func owlPasteItems(_ pasted: [PageItem], ink incomingInk: PKDrawing?, on page: NotebookPage,
+                       layerID active: UUID, centre: CGPoint, actionName action: String,
+                       inPlace: Bool = false, replaced: Set<UUID> = [], keptInk: [PKStroke]? = nil) -> Bool {
+        guard !document.isReadOnly, !document.isSetAside, Set(pasted.map(\.id)).count == pasted.count,
+              !pasted.isEmpty || incomingInk?.strokes.isEmpty == false else { return false }
         let anchor = pasted.map(\.owlBounds).reduce(incomingInk?.bounds ?? CGRect.null) { $0.union($1) }
         guard anchor.midX.isFinite, anchor.midY.isFinite, centre.x.isFinite, centre.y.isFinite else {
             owlNotice("无法确定粘贴位置，原内容已保留")
-            return
+            return false
         }
-        let shift = inPlace && !replacing ? CGSize.zero
+        let shift = inPlace ? CGSize.zero
             : CGSize(width: centre.x - anchor.midX, height: centre.y - anchor.midY)
         var groupMap: [UUID: UUID] = [:]
         var ids: [UUID: UUID] = [:]
@@ -679,30 +632,37 @@ extension EditorSession {
                 copy.owlGroupID = groupMap[group]
             }
             copy.raw["layer"] = .string(active.uuidString)
+            if let binding = item.owlCellBinding {
+                copy.owlCellBinding = ids[binding.tableID].map { ($0, binding.row, binding.col, binding.dx, binding.dy) }
+            }
+            if var chart = item.owlChart, let table = chart.sourceTableID {
+                chart.sourceTableID = ids[table]
+                if chart.sourceTableID == nil { chart.sourceCellIDs = [] }
+                copy.owlChart = chart
+            }
             return OwlConnectorLayout.retargeted(copy, copyIDs: ids, offset: shift)
         }
-        let action = replacing ? String(localized: "粘贴替换") : String(localized: "粘贴")
         if incomingInk != nil || keptInk != nil {
-            guard let before = document.loadedInk(page.id) else { owlNotice("请等页面载入后再粘贴"); return }
+            guard let before = document.loadedInk(page.id) else { owlNotice("请等页面载入后再粘贴"); return false }
             let base = keptInk ?? before.strokes
             let moved = incomingInk?.transformed(using: CGAffineTransform(translationX: shift.width, y: shift.height))
             let added = InkLasso.independentCopies(moved?.strokes ?? [], avoiding: before.strokes)
             guard added.count == (incomingInk?.strokes.count ?? 0), !added.isEmpty || !copies.isEmpty else {
                 owlNotice("剪贴板内容不完整，未替换")
-                return
+                return false
             }
             let joined = PKDrawing(strokes: base + added)
             let next = page.items.filter { !replaced.contains($0.id) } + copies
             let changedItems = replaced.isEmpty && copies.isEmpty ? [:] : [page.id: next]
             guard document.updateLasso(ink: [page.id: joined], items: changedItems, actionName: action) else {
                 owlNotice("混合粘贴失败，原内容已保留")
-                return
+                return false
             }
             if !added.isEmpty {
                 canvas?.selectPastedLasso(pageID: page.id, ids: Set(copies.map(\.id)),
                                           strokes: base.count..<joined.strokes.count)
                 canvas?.refreshItemViews()
-                return
+                return true
             }
         } else {
             document.updateItems(onPage: page.id, actionName: action) { items in
@@ -713,6 +673,7 @@ extension EditorSession {
         canvas?.clearInkSelection()
         owlReselect(pageID: page.id, ids: Set(copies.map(\.id)))
         canvas?.refreshItemViews()
+        return true
     }
 
     /// Paste as image: whatever is on the clipboard lands as one picture.
@@ -1252,9 +1213,10 @@ extension String {
 
 extension EditorSession {
     /// The pick drawn on transparency, at twice page size.
-    nonisolated static func owlRender(items: [PageItem], bounds: CGRect, assets: URL, ink: PKDrawing? = nil) -> UIImage? {
+    nonisolated static func owlRender(items: [PageItem], bounds: CGRect, assets: URL, ink: PKDrawing? = nil,
+                                      maximumPixels: CGFloat = 2400) -> UIImage? {
         guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 1, bounds.height > 1 else { return nil }
-        let scale = min(2, 2400 / max(bounds.width, bounds.height))
+        let scale = min(2, maximumPixels / max(bounds.width, bounds.height))
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         let format = UIGraphicsImageRendererFormat(scale: 1, opaque: false)
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
@@ -2304,18 +2266,7 @@ private struct OwlEditMenuContent: View {
             }
         }
         .sheet(isPresented: $showingClipLibrary) {
-            VStack(alignment: .leading, spacing: Space.x2) {
-                HStack {
-                    Text("剪辑库").font(.headline)
-                    Spacer()
-                    Button("完成") { showingClipLibrary = false }
-                }
-                OwlClipLibraryView()
-                Text("点「粘贴」把剪辑插到当前页，视频时间标签保留。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .padding(Space.x3)
-            .frame(idealWidth: 520, maxWidth: 560, maxHeight: 640)
+            OwlClipLibraryView(session: session)
         }
         .sheet(isPresented: $showingGapPanel) {
             OwlInsertGapPanel(session: session, close: { showingGapPanel = false })
@@ -2324,12 +2275,6 @@ private struct OwlEditMenuContent: View {
             owlLongPressMenu(kind)
                 .padding(Space.x3)
                 .frame(idealWidth: 420, maxWidth: 460)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: OwlClipLibrary.pasteNote)) { note in
-            guard let clip = OwlClipLibrary.shared.claimPaste(note) else { return }
-            showingClipLibrary = false
-            session.owlPasteClip(clip)
-            notice = String(localized: "剪辑已粘贴到当前页")
         }
     }
 
@@ -2377,7 +2322,7 @@ private struct OwlEditMenuContent: View {
     private var mainRow: some View {
         HStack(spacing: Space.x2) {
             mainButton("剪切", "scissors") { act { session.owlCutTargets() }; close() }
-            mainButton("拷贝", "doc.on.doc") { act { session.owlCopyTargets(); if session.inkSelectionCount == 0 { session.owlRecordClip() } } }
+            mainButton("拷贝", "doc.on.doc") { act { session.owlCopyTargets() } }
             mainButton("粘贴", "doc.on.clipboard") { act { session.owlPaste() } }
             mainButton("删除", "trash") { act { session.owlDeleteTargets() }; close() }
         }
@@ -2458,7 +2403,7 @@ private struct OwlEditMenuContent: View {
             }
             row("抓图工具（框选本页）", "viewfinder") { openGrabTool() }
             row("原位副本", "plus.square", enabled: hasSelection) { act { session.owlDuplicateInPlaceTargets() } }
-            row("存入剪辑库", "film.stack", enabled: hasTargets) { act { session.owlSaveTargetsToClipLibrary() } }
+            row("存入剪辑库", "film.stack", enabled: hasSelection) { act { session.owlSaveTargetsToClipLibrary() } }
             row("剪辑库…", "film") { showingClipLibrary = true }
             row("长按菜单（选中）", "hand.tap", enabled: hasTargets) { longPressKind = .selection }
             row("长按菜单（空白页）", "hand.tap.fill") { longPressKind = .blank }
@@ -3638,16 +3583,11 @@ struct OwlControllerBox: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }
 
-/// Always-on wiring host (D03/G02): the landing place for notifications
-/// the canvas posts — clip-library paste, object long-press, text-note
-/// requests. Mounted by EditorScreen over the editor, so these work
-/// whether or not the edit menu is open. PageStack posts
-/// OwlObjectLongPress.note (itemID) on a canvas long-press; blank-page
-/// long-press posts it with no itemID.
+/// Present the current session's clip picker, object long press and text
+/// note actions even while the edit menu is closed.
 struct OwlEditorWiringHost: View {
     @ObservedObject var session: EditorSession
     @State private var longPressKind: OwlLongPressKind?
-    @State private var showingClipLibrary = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -3671,32 +3611,17 @@ struct OwlEditorWiringHost: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .allowsHitTesting(longPressKind != nil)
-        .sheet(isPresented: $showingClipLibrary) {
-            VStack(alignment: .leading, spacing: Space.x2) {
-                HStack {
-                    Text("剪辑库").font(.headline)
-                    Spacer()
-                    Button("完成") { showingClipLibrary = false }
-                }
-                OwlClipLibraryView()
-            }
-            .padding(Space.x3)
-            .frame(idealWidth: 520, maxWidth: 560, maxHeight: 640)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: OwlClipLibrary.pasteNote)) { note in
-            guard let clip = OwlClipLibrary.shared.claimPaste(note) else { return }
-            showingClipLibrary = false
-            session.owlPasteClip(clip)
+        .sheet(item: $session.owlClipDrop) { target in
+            OwlClipLibraryView(session: session, drop: target)
         }
         .onReceive(NotificationCenter.default.publisher(for: OwlObjectLongPress.note)) { note in
+            guard let origin = note.object as? EditorSession, origin === session else { return }
             if let itemID = note.userInfo?[OwlObjectLongPress.itemIDKey] as? UUID,
                let page = session.document.pages.first(where: { page in
                    page.hasItems && page.items.contains { $0.id == itemID }
                }) {
                 session.owlReselect(pageID: page.id, ids: [itemID])
                 longPressKind = .selection
-            } else {
-                longPressKind = .blank
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: OwlTextNoteRequest.note)) { note in
@@ -3732,7 +3657,7 @@ struct OwlEditorWiringHost: View {
             OwlBlankLongPressMenu(
                 canPaste: session.owlCanPaste,
                 paste: { session.owlPaste(); longPressKind = nil },
-                insert: { longPressKind = nil; showingClipLibrary = true },
+                insert: { longPressKind = nil; session.owlClipDrop = session.owlClipCentre() },
                 newText: { longPressKind = nil; session.setTextPlacement(true) },
                 pageActions: {
                     longPressKind = nil

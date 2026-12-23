@@ -419,6 +419,83 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testClipKeepsInkPairsAndIndependentCopies() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 600, height: 800))
+        let layer = OwlLayer(name: "剪辑")
+        page.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue([layer]))
+        let source = try OwlVideoSource.fromLink("https://youtu.be/BBBBBBBBBBB")
+        let mark = OwlVideoBookmark(sourceID: source.id, milliseconds: 73420, pageID: page.id)
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        var manifest = NotebookManifest(id: package.id, title: "剪辑", defaults: defaults, pages: [page])
+        let videos = OwlVideoLibrary(sources: [source], bookmarks: [mark])
+        manifest.extra[NotebookManifest.owlVideoKey] = try JSONValue.parse(JSONEncoder().encode(videos))
+        try await package.create(manifest)
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let session = EditorSession(document: document)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        }
+        let file = try await package.writeAsset(image, ext: "png")
+        var shot = PageItem(content: .image(file: file), center: CGPoint(x: 90, y: 100), size: CGSize(width: 120, height: 80))
+        var chip = PageItem(content: .link(.owlVideo(mark.id, label: mark.chipLabel)),
+                            center: CGPoint(x: 90, y: 48), size: CGSize(width: 110, height: 44))
+        shot.source = OwlVideoItemPairs.markSource
+        chip.source = shot.source
+        shot.owlGroupID = UUID()
+        chip.owlGroupID = shot.owlGroupID
+        chip.owlVideoShotID = shot.id
+        let text = PageItem(content: .text(TextBox(string: "第一行\n第二行")),
+                            center: CGPoint(x: 100, y: 200), size: CGSize(width: 150, height: 60))
+        let points = [20, 30, 40].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 250), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        let clip = try OwlClip.snapshot(items: [shot, chip, text], ink: PKDrawing(strokes: [stroke]),
+                                        notebook: document.id, folder: package.assetsDirectory)
+        XCTAssertEqual(clip.resources?[file], image)
+        XCTAssertNotNil(clip.thumbnailPNG)
+        let undo = document.undoManager
+        undo.groupsByEvent = false
+        for x in [170, 420] {
+            let target = OwlClipDrop(pageID: page.id, point: CGPoint(x: CGFloat(x), y: 320))
+            undo.beginUndoGrouping()
+            let partial = try await session.owlPlaceClip(clip, at: target)
+            undo.endUndoGrouping()
+            XCTAssertFalse(partial)
+        }
+        let items = document.pages[0].items
+        XCTAssertEqual(items.count, 6)
+        guard items.count == 6 else { return }
+        XCTAssertEqual(Set(items.map(\.id)).count, 6)
+        XCTAssertEqual(items[0].assetFile, file)
+        XCTAssertEqual(items[3].assetFile, file)
+        XCTAssertEqual(items[1].owlVideoShotID, items[0].id)
+        XCTAssertEqual(items[4].owlVideoShotID, items[3].id)
+        XCTAssertEqual(items[4].link?.owlVideoID, mark.id)
+        XCTAssertEqual(items[4].owlGroupID, items[3].owlGroupID)
+        XCTAssertNotEqual(items[0].owlGroupID, items[3].owlGroupID)
+        XCTAssertEqual(items[3].center.x - items[0].center.x, 250, accuracy: 0.01)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.count, 2)
+        undo.undo()
+        XCTAssertEqual(document.pages[0].items.count, 3)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.count, 1)
+        undo.redo()
+        XCTAssertEqual(document.pages[0].items.count, 6)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.count, 2)
+        var invalid = clip
+        invalid.itemJSON.append("not-json")
+        XCTAssertThrowsError(try invalid.decodeSelection())
+        var repeated = clip
+        repeated.itemJSON.append(clip.itemJSON[0])
+        XCTAssertThrowsError(try repeated.decodeSelection())
+    }
+
+    @MainActor
     func testMixedReplacementUndoAndRedo() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())
