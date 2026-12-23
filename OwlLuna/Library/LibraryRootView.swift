@@ -25,6 +25,7 @@ struct LibraryRootView: View {
     /// presenting the editor while the sheet dismisses crashes on iPadOS 16.6.
     @State private var pendingCreatedID: UUID?
     @State private var quickNoteError: String?
+    @State private var notebookImportError: String?
     @State private var creatingQuickNote = false
     @EnvironmentObject private var app: AppModel
     @LegacyOptionalObject(\.legacyLaunchCurtain) private var curtain
@@ -213,11 +214,19 @@ struct LibraryRootView: View {
         }
         .background {
             // On a view of its own: two file choosers on one view don't both open.
-            Color.clear.fileImporter(isPresented: $shelfRequests.importNotebooks, allowedContentTypes: NotebookFile.importContentTypes,
+            Color.clear.fileImporter(isPresented: $shelfRequests.presentNotebookPicker, allowedContentTypes: NotebookFile.importContentTypes,
                                      allowsMultipleSelection: true) { result in
-                if case .success(let files) = result { incoming.bringIn(files, shelf: folder?.id, store: store) }
+                switch result {
+                case .success(let files):
+                    incoming.bringIn(files, shelf: folder?.id, store: store)
+                case .failure(let error):
+                    if !(error is CancellationError), (error as NSError).code != NSUserCancelledError {
+                        notebookImportError = error.localizedDescription
+                    }
+                }
             }
         }
+        .notice("无法导入笔记", message: $notebookImportError)
         .notice("The note couldn't be created", message: $quickNoteError)
         .legacyOnChange(of: app.sync.question, initial: true) { _, question in syncQuestion = question }
         .notice(Text(SyncQuestion.title(syncQuestion ?? .firstSync)),

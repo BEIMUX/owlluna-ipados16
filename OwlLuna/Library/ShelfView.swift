@@ -58,23 +58,23 @@ struct ShelfView: View {
     @State private var editingCover: NotebookRecord?
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
+    private enum ShelfPicker {
+        case pdf(OwlPDFPickerMode), office, zoomNotes, notebooks
+        case confirmPDF(URL), pages(URL), insertTarget(URL), confirmOffice
+    }
+    @State private var importQueue = OwlPresenter<ShelfPicker>()
+    @State private var pdfMode = OwlPDFPickerMode.document
     @State private var importingPDF = false
     @State private var importingZoomNotes = false
     @State private var importingOffice = false
     @State private var queuedDocuments: [URL] = []
     @State private var confirmingDocuments = false
-    /// The file chooser is for 选页导入: one PDF, then the page picker.
-    @State private var pickingPDFPages = false
     @State private var pdfPagePick: PDFPagePickRequest?
     /// B03: one PDF chosen for the destination confirm sheet.
     @State private var confirmingImport: PDFPagePickRequest?
     @State private var importDestination: OwlPDFDestination = .document
     @State private var importInspection: PDFImport.Inspection?
     @State private var importInspectionFailed = false
-    @State private var pickingDestination = false
-    /// What the one file chooser takes this time: PDFs alone, or a ZoomNotes export (PDF, HTML, zip).
-    /// One chooser, because two on a view don't both open.
-    @State private var importTypes: [UTType] = [.pdf]
     @State private var pdfImport: PDFImportRun?
     /// What is being dragged over the shelf, when the shelf would take it.
     @State private var dropping: ShelfDrop.Kind?
@@ -287,33 +287,17 @@ struct ShelfView: View {
                 importPDFs(result, zoomNotes: true)
             }
         }
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: importTypes,
-                      allowsMultipleSelection: !pickingPDFPages && !pickingDestination) { result in
-            if pickingDestination {
-                pickingDestination = false
-                if let url = try? result.get().first {
-                    importInspection = nil
-                    importInspectionFailed = false
-                    confirmingImport = PDFPagePickRequest(url: url)
-                    Task.detached(priority: .userInitiated) {
-                        let found = try? PDFImport.inspect(url)
-                        await MainActor.run {
-                            importInspection = found
-                            importInspectionFailed = found == nil
-                        }
-                    }
-                }
-            } else if pickingPDFPages {
-                pickingPDFPages = false
-                // Cancelling the picker imports nothing and creates no
-                // half notebook; the file is only copied on confirm.
-                if let url = try? result.get().first {
-                    pdfPagePick = PDFPagePickRequest(url: url)
-                }
-            } else {
-                importPDFs(result)
-            }
+        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf],
+                      allowsMultipleSelection: pdfMode.allowsMultiple) { result in
+            receivePDF(result)
         }
+        .owlPresenter($importQueue, blocked: isCovered || scanning, timeout: { route in
+            if case .confirmOffice = route {
+                for file in queuedDocuments { IncomingPDFs.discard(file) }
+                queuedDocuments.removeAll()
+            }
+            errorMessage = "导入窗口暂时无法打开，请关闭其他弹窗后重试。"
+        }, present: presentImport)
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
                 scanning = false
@@ -388,6 +372,13 @@ struct ShelfView: View {
                                     destination: $importDestination) {
                 dispatchImport(url: pick.url, destination: importDestination)
             }
+            .task(id: pick.id) {
+                let url = pick.url
+                let found = await Task.detached(priority: .userInitiated) { try? PDFImport.inspect(url) }.value
+                guard !Task.isCancelled, confirmingImport?.url == url else { return }
+                importInspection = found
+                importInspectionFailed = found == nil
+            }
             .presentationCornerRadius(Radius.sheet)
             .appModels()
             .presentationDetents([.large])
@@ -421,22 +412,25 @@ struct ShelfView: View {
             if !Task.isCancelled { changes.dismiss() }
         }
         .legacyOnChange(of: isCovered) { _, covered in if covered { changes.dismiss() } }
-        .legacyOnChange(of: requests?.importOffice ?? false) { _, asked in
+        .legacyOnChange(of: requests?.importOffice ?? false, initial: true) { _, asked in
             guard asked else { return }
             requests?.importOffice = false
-            DispatchQueue.main.async { importingOffice = true }
+            queueImport(.office)
         }
-        .legacyOnChange(of: requests?.importZoomNotes ?? false) { _, asked in
+        .legacyOnChange(of: requests?.importZoomNotes ?? false, initial: true) { _, asked in
             guard asked else { return }
             requests?.importZoomNotes = false
             beginZoomNotesImport()
         }
-        .legacyOnChange(of: requests?.importPDF ?? false) { _, asked in
+        .legacyOnChange(of: requests?.importPDF ?? false, initial: true) { _, asked in
             guard asked else { return }
             requests?.importPDF = false
-            importTypes = [.pdf]
-            pickingPDFPages = false
-            importingPDF = true
+            queueImport(.pdf(.document))
+        }
+        .legacyOnChange(of: requests?.importNotebooks ?? false, initial: true) { _, asked in
+            guard asked else { return }
+            requests?.importNotebooks = false
+            queueImport(.notebooks)
         }
         .legacyOnChange(of: requests?.scan ?? false) { _, asked in
             guard asked else { return }
@@ -1176,14 +1170,14 @@ struct ShelfView: View {
                     Button { onQuickNote() } label: { Label("Quick Note", systemImage: "square.and.pencil") }
                     Button { onWhiteboard() } label: { Label("Whiteboard", systemImage: "scribble.variable") }
                         .accessibilityIdentifier("library.new.board")
-                    Button { importTypes = [.pdf]; pickingPDFPages = false; pickingDestination = true; importingPDF = true } label: { Label("导入 PDF（选去向）…", systemImage: "doc.richtext") }
+                    Button { queueImport(.pdf(.destination)) } label: { Label("导入 PDF（选去向）…", systemImage: "doc.richtext") }
                         .accessibilityIdentifier("library.new.importPDFDestination")
-                    Button { importTypes = [.pdf]; pickingPDFPages = false; importingPDF = true } label: { Label("Import PDF…", systemImage: "doc.richtext") }
-                    Button { importTypes = [.pdf]; pickingPDFPages = true; importingPDF = true } label: {
+                    Button { queueImport(.pdf(.document)) } label: { Label("Import PDF…", systemImage: "doc.richtext") }
+                    Button { queueImport(.pdf(.pages)) } label: {
                         Label("选页导入 PDF…", systemImage: "checklist")
                     }
                     .accessibilityIdentifier("library.new.importPDFPages")
-                    Button { DispatchQueue.main.async { importingOffice = true } } label: {
+                    Button { queueImport(.office) } label: {
                         Label("导入 Word、PPT、Excel、Markdown…", systemImage: "doc.text")
                     }
                     .accessibilityIdentifier("library.new.importOffice")
@@ -1478,7 +1472,7 @@ struct ShelfView: View {
             EmptyShelf(title: String(localized: "Your shelf is ready."),
                        message: String(localized: "Create a notebook to start writing, or import a PDF to annotate.")) {
                 Button("New Notebook", action: onCreate).buttonStyle(.owlLuna(.primary))
-                Button("Import PDF") { importTypes = [.pdf]; pickingPDFPages = false; importingPDF = true }.buttonStyle(.owlLuna)
+                Button("Import PDF") { queueImport(.pdf(.document)) }.buttonStyle(.owlLuna)
             } illustration: {
                 ShelfIllustration()
             }
@@ -1510,7 +1504,49 @@ struct ShelfView: View {
     private func beginZoomNotesImport() {
         // Present after the custom menu closes. .data lets Files offer
         // proprietary extensions even when ZoomNotes is not installed.
-        DispatchQueue.main.async { importingZoomNotes = true }
+        queueImport(.zoomNotes)
+    }
+
+    private func queueImport(_ route: ShelfPicker) {
+        let busy = importingOffice || importingPDF || importingZoomNotes ||
+            requests?.presentNotebookPicker == true || confirmingDocuments ||
+            confirmingImport != nil || pdfPagePick != nil || pendingInsert != nil
+        guard importQueue.enqueue(route, busy: busy) else { return }
+        // Commit the mode before toggling isPresented. Cancellation need not
+        // invoke onCompletion, so every request, including plain PDF, sets it.
+        if case .pdf(let mode) = route { pdfMode = mode }
+    }
+
+    private func presentImport(_ route: ShelfPicker) {
+        switch route {
+        case .pdf: importingPDF = true
+        case .zoomNotes: importingZoomNotes = true
+        case .office: importingOffice = true
+        case .notebooks: requests?.presentNotebookPicker = true
+        case .confirmOffice: confirmingDocuments = true
+        case .pages(let url): pdfPagePick = PDFPagePickRequest(url: url)
+        case .insertTarget(let url): pendingInsert = OwlPendingInsert(url: url)
+        case .confirmPDF(let url):
+            importInspection = nil
+            importInspectionFailed = false
+            confirmingImport = PDFPagePickRequest(url: url)
+        }
+    }
+
+    private func receivePDF(_ result: Result<[URL], Error>) {
+        do {
+            let files = try result.get()
+            guard let url = files.first else { return }
+            switch pdfMode {
+            case .document: importPDFs(.success(files))
+            case .destination: importQueue.enqueue(.confirmPDF(url))
+            case .pages: importQueue.enqueue(.pages(url))
+            }
+        } catch is CancellationError {
+        } catch let error as CocoaError where error.code == .userCancelled {
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private var officePresenter: some View {
@@ -1521,6 +1557,9 @@ struct ShelfView: View {
             case .failure(let error):
                 if (error as NSError).code != NSUserCancelledError { errorMessage = error.localizedDescription }
             }
+        }
+        .legacyOnChange(of: canConfirmDocuments, initial: true) { _, ready in
+            if ready { importQueue.enqueue(.confirmOffice) }
         }
         .alert("导入为笔记", isPresented: $confirmingDocuments) {
             Button("导入") {
@@ -1544,7 +1583,15 @@ struct ShelfView: View {
             return
         }
         queuedDocuments += files
-        DispatchQueue.main.async { confirmingDocuments = true }
+    }
+
+    // An external file can arrive while a picker is up. Wait for its dismissal
+    // rather than losing the confirmation or replacing the in-flight request.
+    private var canConfirmDocuments: Bool {
+        !queuedDocuments.isEmpty && !confirmingDocuments && importQueue.token == nil &&
+            !isCovered && !importingOffice && !importingPDF && !importingZoomNotes &&
+            requests?.presentNotebookPicker != true && confirmingImport == nil &&
+            pendingInsert == nil && pdfPagePick == nil
     }
 
     private func importPDFs(_ result: Result<[URL], Error>, zoomNotes: Bool = false, confirmedOffice: Bool = false) {
@@ -1635,7 +1682,7 @@ struct ShelfView: View {
         case .document:
             importPDFs(.success([url]))
         case .pickPages:
-            pdfPagePick = PDFPagePickRequest(url: url)
+            importQueue.enqueue(.pages(url))
         case .paperTemplate:
             Task {
                 do {
@@ -1653,7 +1700,7 @@ struct ShelfView: View {
                 errorMessage = "没有可插入的已有文档（先建一本，或打开一本未只读的）。"
                 return
             }
-            pendingInsert = OwlPendingInsert(url: url)
+            importQueue.enqueue(.insertTarget(url))
         case .journal, .gridBoard, .formFields:
             let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
             pdfImport = run

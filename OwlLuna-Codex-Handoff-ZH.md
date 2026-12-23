@@ -8,14 +8,14 @@
 
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
 
-**文件导入 · Build 48 · 第 13 项 · 待修**　打开笔记后从工具栏和插入菜单导入，另验资料库、侧栏、系统打开及旧笔记迁移。见[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。
+**文件导入 · Build 48 · 第 13 项 · 开发中**　打开笔记后从工具栏和插入菜单导入，另验资料库、侧栏、系统打开及旧笔记迁移。见[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。
 
 | 项目 | 接手状态 |
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）。经用户真机实测暴露出导入/插图/导出失灵、橡皮擦与笔刷退化、视频浮窗与 YouTube 问题、UI 布局与 ZoomNotes 偏离等 **30 项待修问题**。 |
-| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，下一开发版本为 Build 48。最新阶段表取代此前的四阶段方案。 |
+| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，Build 48 开发中，已接入文件与相册调度，最新可安装包仍为 Build 47。最新阶段表取代此前的四阶段方案。 |
 | 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`；实机已验出 30 项待修复项）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 每次新增反馈都要记录出处、编号、阶段、验收步骤和实际验证结果。 |
@@ -34,7 +34,7 @@
 | 2. 上一棒已完成项 | 第 0 阶段静态盘点完成。141 处调用，另列 24 种动态请求和 16 个设置区。用户反馈 30 项均有对应阶段，专项记录见首页。 |
 | 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47） |
 | 4. 当前目标 | 见[入口盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)、[导入](Docs/ZoomNotesParity/REF-A.md)、[工具](Docs/ZoomNotesParity/REF-B.md)、[设置与导出](Docs/ZoomNotesParity/REF-C.md)。Build 48 优先处理 #13 笔记内及资料库导入、#27 插图、#28 导出与编辑器布局。 |
-| 5. 中途断点说明 | 从末尾日志继续。仅在项目外下载参考手册。 |
+| 5. 中途断点说明 | Build 48 WIP。先查 #13、#27 及 Feedback.md。OwlPresenter 已接入编辑器和资料库导入，未在 iPad 运行。接续相机与扫描、通用弹窗外壳、#28 完整导出和编辑器顶栏、收藏与工具格，集成后再打一次包。 |
 | 6. 已确认边界 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 |
 
 ## 如果此刻中断
@@ -97,7 +97,7 @@
 | 10 | YouTube | YouTube 截图目前无法截到视频画面，退化为只记录时间点；要求像 B 站一样正常截取视频画面（及可见字幕） | `OwlVideoPlayer.swift` / `OwlVideoGrab.swift` YouTube 截帧与快照链路 | Build 50 | 待修 |
 | 11 | 笔刷 | 删掉多余的新增笔刷，**完全改回原 fork 软件（原版 OwlLuna）自带的笔刷**；同时**放低笔宽下限**，支持比原自带下限更细的笔宽 | 对照早期基线 `fd0cf76` 与当前 `ToolPreset.swift`、`PenRoll.swift`、`OwlPenKindRoll.swift` | Build 49 | 待修 |
 | 12 | 笔刷手感 | 从最细到更粗全宽度调整均须保持原版笔刷正常效果，不因调细篡改效果；**严禁书写中是一个宽度/效果、抬笔后突然跳变成另一种宽度/效果**，做到无缝一致 | `ToolPreset.swift:325` + `FineInkSample.swift` + `PageStack.swift` 抬笔后重采样/改写宽度导致跳变 | Build 49 | 待修 |
-| 13 | 导入回归 | **导入功能实机依旧无法导入**（点击无法正常导入文件）。Build 30 已明确为打开笔记后的工具栏或插入菜单，Build 47 再次反馈。另验资料库和系统入口 | `EditorView.swift` 的 `queuePageFile` → `queuedFile` → `receiveFile`，固定等待后可能丢请求，需真机定位。见 [文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md) | Build 48 | 待修 |
+| 13 | 导入回归 | **导入功能实机依旧无法导入**（点击无法正常导入文件）。Build 30 已明确为打开笔记后的工具栏或插入菜单，Build 47 再次反馈。另验资料库和系统入口 | Build 47 固定等待后可能丢请求。Build 48 改为 `queuePageFile` → `OwlPresenter` → `receiveFile`，需真机验证。见 [文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md) | Build 48 | 开发中 |
 | 14 | 图层 UI | 图层面板**上方有很大一块异常空白**，需去除多余空白恢复紧凑布局 | `OwlExtras.swift:1187` `OwlLayersPanel` 弹窗高度/顶部间距/外层容器布局 | Build 49 | 待修 |
 | 15 | 画笔图层 | 参照 ZoomNotes 原生功能，在**画笔设置中增加「指定图层」设置**（跟随当前图层或绑定指定图层，用该笔书写自动写入目标层，含隐藏层） | `ToolPreset.swift`、`PenRoll.swift` / 画笔设置面板、`NotebookDocument.swift` / `OwlLayers` 落笔归层逻辑（直接建立在同阶段 #22 新规则之上） | Build 49 | 待修 |
 | 16 | 布局对齐 | 保持 OwlLuna 风格，但**功能位置按 ZoomNotes 排布**——明确将**图层入口移至右侧**（不要放在左边），并核对顶栏主功能入口位置 | `EditorView.swift`、`OwlCollectionStrips.swift`、`ToolTray.swift` 一次摆正 | Build 48 | 待修 |
@@ -111,7 +111,7 @@
 | 24 | 橡皮回归 | **原版好用的橡皮擦被改坏**：压感变大变小没了、无法控制大小、擦除时不显示橡皮圆圈光标；必须还原原版正常橡皮体验，仅无侵入保留“抬笔回到上一支笔” | 对照 `fd0cf76` 基线与 `PressureEraser.swift`、`ToolPreset.swift:768`、`PageStack.swift` 橡皮路径 | Build 49 | 待修 |
 | 25 | 自定义工具 | **「自定义工具」弹窗顶部被裁切**，图标和「自定义工具」四个字上半部分看不见 | `ShortcutOptions.swift` 弹窗容器顶部安全间距与高度限制修正 | Build 48 | 待修 |
 | 26 | 核心原则 | **多个功能弹窗（特别是符号库）未按 ZoomNotes 结构和逻辑移植**；每触达一个界面就直接按 **ZoomNotes 弹窗内容结构、展示区域、操作逻辑 + OwlLuna 视觉配色皮肤**一步到位重构 | 导出由 #28 在 Build 48 一步重做；符号库及插入/页面/表格/形状等核心弹窗在 Build 51 集中一次重做 | Build 51 | 待修 |
-| 27 | 插图回归 | **插入图片功能彻底失效，点击没有任何反应** | `EditorView.swift:994,3230` 关闭菜单同帧置 `showingPhotoPicker = true` 被 UIKit 吞掉 | Build 48 | 待修 |
+| 27 | 插图回归 | **插入图片功能彻底失效，点击没有任何反应** | Build 47 同帧唤起可能受转场影响。相册改为排队，原页定位与系统权限待真机核验 | Build 48 | 开发中 |
 | 28 | 导出重构 | **导出点击无反应/无法导出**，且现在 `EditorView.swift:2270` 仅简陋分为 `This Page` / 整本；**直接在 Build 48 结合顶栏弹窗调度一步重构为完整 ZoomNotes 多设置项导出面板** | `EditorView.swift:2270`、`ExportChoices.swift`、`ExportJob.swift`、`NotebookExporter.swift` | Build 48 | 待修 |
 | 29 | 缩放 UI | **取消缩放时上方弹出的「缩放」界面及「缩放」字样显示** | `ToolTray.swift:140` / 缩放浮条（与 Build 48 `ToolTray` 改造一次性完成） | Build 48 | 待修 |
 | 30 | 画布手势 | 期望双击按 ZoomNotes 逻辑**回到有内容的区域**，且首页设置了**双指双击屏幕**；但目前双击要么无反应、要么**误呼出文字输入和键盘** | `PageStack.swift:2344,6075,6135`、`PencilGestures.swift:196` 双击/双指双击与文字双击手势冲突 | Build 49 | 待修 |
@@ -534,3 +534,15 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 20:22 | [Codex] 三份主题索引已写。验证 141 条链接的源码文件、行号和类型，16 个设置区、24 个教程地址、30 项反馈和未改动的历史日志。同步接力卡。 | 第 0 阶段仅做盘点，明确未逐个运行页面或核验视频字幕。 |
 | 2026-12-23 20:22 | [Codex] 历史原文比对发现 #28 描述内也有旧版号。确认仅目标版本由 49 调至 48，保留变更依据后复核其余文字及链接。 | 执行台账校验和导入路由基线测试。 |
 | 2026-12-23 20:22 | [Codex] 第 0 阶段验收通过。30 项描述核对仅 #13 扩展复现、#28 同步版号，历史日志保留。141 处源码定位、16 个设置分区、24 个教程地址、本地链接和导入路由基线通过。提交推送。 | 继续 Build 48 先查 #13 选择器挂载生命周期。当前无新 IPA。 |
+| 2026-12-23 20:23 | [Codex] fdf702a 已快进推送。Build 48 WIP 开始。查看原版和现有的菜单、文件、相册、书架展示逻辑及 iPadOS 兼容桥。 | 优先用可测试的串行调度替代固定延时，保留单一系统文件选择器和原有文件路由。 |
+| 2026-12-23 20:24 | [Codex] 核查 fd0cf76 旧压缩包及 Build 47。当前编辑器有单一文件选择器，但相册直接同帧触发。书架三个选择器分散，取消后去向标志可能残留。实现 OwlPresenter 和独立状态机回归。 | 只安排请求被挡住时等待，连续可用后才提交。重复点击不可覆盖首个目标。超时应告知用户。 |
+| 2026-12-23 20:25 | [Codex] 新增 OwlPresenter.swift 以请求 ID 和宿主窗口转场状态调度。接入编辑器工具栏、插入面板、相册和文件来源，按原页 ID 保存目标，处理删除或只读。 | 旧版 fd0cf76 展开源码无 fileImporter 调用可直接恢复。复用现有导入及图片写入路径。 |
+| 2026-12-23 20:26 | [Codex] 编辑器文件及相册入口已改为等待宿主可用，图片按原页 ID 定位。接入资料库和侧栏四类选择器，按单次请求区分普通 PDF、选页和选去向，并串行打开后续面板。 | 不更改首页视觉或原有入口。PDF 取消后不应残留去向标记。 |
+| 2026-12-23 20:26 | [Codex] 首轮语法检查通过。补测重复请求、旧回调、取消、超时、PDF 模式和目标页。复查系统打开 Office 文档与并发遮挡的情况，避免待确认文件被覆盖。 | 将纯 Swift 状态机回归接入 Verification/Verify-EditorImport.py。 |
+| 2026-12-23 20:27 | [Codex] 全项目 swiftc 语法解析、git diff --check、文件扩展名路由和新调度状态测试均通过。执行 Verify-Portable.sh 和工程验证，复查新增交接项。 | Linux 未实测 SwiftUI/UIKit 或设备导入，状态保持开发中。 |
+| 2026-12-23 20:27 | [Codex] 运行原有工程验证时用独立副本，防止覆盖 Git 中跟踪的 j-output 历史报告。复查新增 SwiftUI 依赖与 iPadOS 16.6 兼容性。 | 已检查原生文件入口、LibraryRail 请求和编辑器悬浮面板分支。 |
+| 2026-12-23 20:28 | [Codex] J 工程组快速检查 7/7 通过。补充 iPad UI 测试，验证两个编辑器入口打开系统文件选择器、点取消、立即再打开和回到编辑器。 | 仅使用隔离的种子库，不读取用户文件。UI 测试在当前 Linux 环境只能做语法检查。 |
+| 2026-12-23 20:28 | [Codex] 全量 Swift 语法复核完成。完善原生笔记包导入错误提示和 UI 用例的紧凑布局分支，检查新文件自动编入规则。更新交接卡，#13、#27 标为开发中。 | 保留原生安装包与源码状态区分，不改版本号，不使用打包前缀。 |
+| 2026-12-23 20:29 | [Codex] Verify-Portable.sh 全部通过，含 DOCX、PPTX、XLSX、Markdown、CSV、TSV 文档模型以及空文件和损坏输入。复查首页、交接卡、原始编号和待推送范围。 | 模型结果不代表真机排版或文件导入成功。尚未 Xcode 编译，不产生 IPA。 |
+| 2026-12-23 20:29 | [Codex] 将反馈检查接入日常可移植回归，在隔离副本中模拟遗漏、重复和错排第 13 项，确认三种错误均会使检查失败。补正 #27 的旧原因表述。 | 校验只保护已登记的反馈。新反馈仍须在接手时主动登记。 |
+| 2026-12-23 20:29 | [Codex] 基准检查通过，删除、重复或错排 #13 均按预期失败。提交 Build 48 文件导入 WIP 和测试，快进同步 codex/owlluna-handoff 并核对远端提交与构建状态。 | 第 0 阶段已完成。下次从 #13、#27 继续，未经真机验证不要销账。 |

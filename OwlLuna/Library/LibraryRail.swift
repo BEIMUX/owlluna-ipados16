@@ -10,6 +10,7 @@ final class ShelfRequests: ObservableObject {
     @Published var scan = false
     /// Files of notebooks are chosen and brought in by the window, whichever shelf is on show.
     @Published var importNotebooks = false
+    @Published var presentNotebookPicker = false
     /// PDFs shared from Files or dropped on the app's icon, for the shelf to import into the folder on show.
     @Published var incomingPDFs: [URL] = []
 }

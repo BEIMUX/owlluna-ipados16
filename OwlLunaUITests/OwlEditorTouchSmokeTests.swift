@@ -85,6 +85,41 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         control.tap()
     }
 
+    /// #13. A menu disappearing alone is not success. Check the actual system
+    /// document browser, cancel without touching files, then reopen immediately.
+    @MainActor
+    func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
+        let app = launchEditor("ImportPickerRegression")
+        tap("notebook.Studio Notes 2", in: app)
+        for viaInsert in [false, true, false] {
+            if viaInsert {
+                let add = element("editor.add", in: app)
+                if add.exists && add.isHittable {
+                    tap("editor.add", in: app)
+                } else {
+                    tap("editor.more", in: app)
+                    tap("editor.more.add", in: app)
+                }
+                tap("editor.insert.file", in: app)
+            } else {
+                tap("editor.more", in: app)
+                tap("editor.more.importFile", in: app)
+            }
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"] as NSArray)).firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 8), "File browser never opened")
+            let browser = app.descendants(matching: .any).matching(NSPredicate(
+                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad", "iCloud Drive", "iCloud 云盘", "Search", "搜索"] as NSArray
+            )).firstMatch
+            XCTAssertTrue(browser.waitForExistence(timeout: 5), "Missing document browser controls")
+            XCTAssertTrue(cancel.isHittable)
+            cancel.tap()
+            let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                                  object: element("editor.more", in: app))
+            XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 8), .completed)
+            XCTAssertEqual(app.state, .runningForeground)
+        }
+    }
+
     @MainActor
     func testDockedEditorKeepsNormalTapTargets() {
         let app = launchEditor("Build18EditorTouchSmoke")

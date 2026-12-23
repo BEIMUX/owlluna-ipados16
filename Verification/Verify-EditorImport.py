@@ -7,7 +7,7 @@ editor = (base / 'Editor/EditorView.swift').read_text()
 model = (base / 'Library/OwlDocumentImport.swift').read_text()
 assert editor.count('.fileImporter(') == 1
 for text in ['insertPanels(on: moreButton)', 'editor.more.importFile', 'file: { queuePageFile() }',
-             'queuedFile = videoOnly ? .pageVideo(page.id) : .pageFile(page.id)', '.task(id: queuedFile)',
+             'enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id))', '.owlPresenter($pickerQueue',
              'importFileOnPage(url, pageID: id', 'session.insertPageFile(url, kind: kind, pageID: id']:
     assert text in editor, text
 assert 'insert(pages, at: try position() + 1' in model
@@ -39,4 +39,8 @@ precondition(route("exe") == .unsupported && route("pdf.zip") == .unsupported)
 precondition(OwlPageFile.classify(URL(string: "https://example.com/a.pdf")!) == .unsupported)
 ''')
     subprocess.run(['swift', str(path)], check=True)
-print("PASS: editor file routes, compact and regular picker wiring, pinned page checks")
+    executable = Path(folder) / "presenter"
+    subprocess.run(["swiftc", str(base / "Design/OwlPresenter.swift"),
+                    str(base.parent / "Verification/OwlPresenterTests.swift"), "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True)
+print("PASS: file routes, static editor wiring and presenter state. UIKit requires iPad.")

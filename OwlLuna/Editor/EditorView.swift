@@ -163,7 +163,12 @@ fileprivate struct EditorContent: View {
             return [.movie, .video]
         }
     }
-    @State private var queuedFile: FileTarget?
+    private enum EditorPicker {
+        case file(FileTarget)
+        case photos(page: UUID, asPage: Bool)
+    }
+    @State private var pickerQueue = OwlPresenter<EditorPicker>()
+    @State private var photoTarget: UUID?
     @State private var fileTarget: FileTarget = .libraryVideo
     @State private var showingFilePicker = false
     @State private var pdfImport: PDFImportRun?
@@ -902,8 +907,7 @@ fileprivate struct EditorContent: View {
         }
         switch extra {
         case .picture:
-            photoBecomesPage = false
-            showingPhotoPicker = true
+            queuePhotos(asPage: false)
         case .text: session.addText()
         case .sticker: showingStickers = true
         case .link: pickingLink = true
@@ -1035,19 +1039,21 @@ fileprivate struct EditorContent: View {
         }
         .legacyOnChange(of: photoItem) { _, item in
             guard let item else { return }
-            let position = session.currentPage + 1
+            guard let pageID = photoTarget, document.index(of: pageID) != nil,
+                  !document.isReadOnly, !document.isSetAside else {
+                photoItem = nil
+                errorMessage = "原页面已移除或不可编辑，已取消插图。"
+                return
+            }
             let asPage = photoBecomesPage
-            let pageID = document.pages.indices.contains(session.currentPage)
-                ? document.pages[session.currentPage].id : nil
             let isMovie = OwlPickedMovie.isMovie(supportedContentTypes: item.supportedContentTypes)
             document.perform {
                 if isMovie {
-                    guard let pageID else { return }
                     await addPickedMovie(item, on: pageID)
                 } else if asPage {
-                    await insertPhoto(item, at: position)
+                    await insertPhoto(item, after: pageID)
                 } else {
-                    await addPicture(item)
+                    await addPicture(item, on: pageID)
                 }
             }
         }
@@ -1255,7 +1261,7 @@ fileprivate struct EditorContent: View {
     }
 
     private var isPresentingModal: Bool {
-        showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || showingFilePicker || queuedFile != nil || showingPhotoPicker || renaming || goToPage || paperMode != nil
+        showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || showingFilePicker || pickerQueue.token != nil || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || editingNotes != nil || readingInk != nil
             || showingTable || editingTable != nil || showingSymbols || showingWorkspaces || attachingLink || namingSubpage || renamingSubpage
             || showingLayers || showingLayerSheet
@@ -1641,17 +1647,9 @@ fileprivate struct EditorContent: View {
             .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: fileTarget.types) { result in
                 receiveFile(result, for: fileTarget)
             }
-            .task(id: queuedFile) {
-                guard let request = queuedFile else { return }
-                // Allow the native menu / compact sheet to finish dismissing on iPadOS 16.
-                do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
-                guard !Task.isCancelled, queuedFile == request else { return }
-                queuedFile = nil
-                guard !showingMediaInsert, !showingCameraDenied, !showingOwlVideos,
-                      !document.isReadOnly, !document.isSetAside, !isCovered else { return }
-                fileTarget = request
-                showingFilePicker = true
-            }
+            .owlPresenter($pickerQueue, blocked: pickerBlocked, timeout: { _ in
+                errorMessage = "选择器暂时无法打开，请关闭其他弹窗后重试。"
+            }, present: presentPicker)
             .owlClampedAlert("添加视频链接", isPresented: $addingOwlVideoLink,
                              message: "粘贴 B 站视频页、b23.tv 短链接、av 号链接或 YouTube 链接，分集会自动识别。") {
                 TextField("B 站 / YouTube 链接（b23.tv 短链接也可以）", text: $owlVideoLinkText)
@@ -1721,7 +1719,7 @@ fileprivate struct EditorContent: View {
         let pending = owlVideoInput
         owlVideoInput = nil
         switch pending {
-        case .file: queuedFile = .libraryVideo
+        case .file: enqueueFile(.libraryVideo)
         case .link: owlVideoLinkText = ""; addingOwlVideoLink = true
         case nil: break
         }
@@ -3227,7 +3225,7 @@ fileprivate struct EditorContent: View {
                     addRow("Whiteboard", "scribble.variable") { session.addBoard(after: session.currentPage) }
                     Divider()
                     OwlMediaInsertMenu(
-                        addPhoto: { showingMediaInsert = false; photoBecomesPage = false; showingPhotoPicker = true },
+                        addPhoto: { queuePhotos(asPage: false) },
                         addVideo: { queuePageFile(videoOnly: true) },
                         takePhoto: { showingMediaInsert = false; startPhotos() },
                         scan: { showingMediaInsert = false; startScan() },
@@ -3235,7 +3233,7 @@ fileprivate struct EditorContent: View {
                         web: { showingMediaInsert = false; owlVideoLinkText = ""; addingOwlVideoLink = true },
                         map: { showingMediaInsert = false; insertMapSnapshotHere() },
                         clipboard: { showingMediaInsert = false; insertClipboardHere() })
-                    addRow("插入照片或视频成新页…", "photo") { photoBecomesPage = true; showingPhotoPicker = true }
+                    addRow("插入照片或视频成新页…", "photo") { queuePhotos(asPage: true) }
                     Divider()
                     addRow("Sticker…", "seal") { showingStickers = true }
                     addRow("Text Box", "character.textbox") { session.addText() }
@@ -3260,7 +3258,7 @@ fileprivate struct EditorContent: View {
         .owlClampedSheet("相机", isPresented: $showingCameraDenied) {
             OwlCameraDeniedView(
                 chooseFile: { queuePageFile() },
-                choosePhoto: { showingCameraDenied = false; photoBecomesPage = false; showingPhotoPicker = true },
+                choosePhoto: { queuePhotos(asPage: false) },
                 openSettings: {
                     showingCameraDenied = false
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -3345,6 +3343,7 @@ fileprivate struct EditorContent: View {
                 // A06: what the slim bar put away stays reachable here.
                 Button { showingLayers = true } label: { Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol) }
                 Button { showingMediaInsert = true } label: { Label("添加…", systemImage: "plus") }
+                    .accessibilityIdentifier("editor.more.add")
                     .disabled(document.isReadOnly)
                 if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
                     deleteSelectedButton
@@ -3535,13 +3534,66 @@ fileprivate struct EditorContent: View {
             errorMessage = "请先打开可编辑的笔记页。"
             return
         }
-        queuedFile = videoOnly ? .pageVideo(page.id) : .pageFile(page.id)
+        enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id))
+    }
+
+    private var pickerBusy: Bool {
+        showingFilePicker || showingPhotoPicker || photoItem != nil
+    }
+
+    private var pickerBlocked: Bool {
+        pickerBusy || showingMediaInsert || showingCameraDenied || showingOwlVideos ||
+            isCovered || scanning || takingPhotos || export != nil
+    }
+
+    private func enqueueFile(_ target: FileTarget) {
+        // Commit allowedContentTypes before presenting the system importer.
+        if pickerQueue.enqueue(.file(target), busy: pickerBusy) { fileTarget = target }
+    }
+
+    private func queuePhotos(asPage: Bool) {
+        showingMediaInsert = false
+        showingCameraDenied = false
+        guard !document.isReadOnly, let page = session.shownPage else {
+            errorMessage = "请先打开可编辑的笔记页。"
+            return
+        }
+        pickerQueue.enqueue(.photos(page: page.id, asPage: asPage), busy: pickerBusy)
+    }
+
+    private func presentPicker(_ request: EditorPicker) {
+        guard !document.isReadOnly, !document.isSetAside else {
+            errorMessage = "笔记已关闭或不可编辑，已取消导入。"
+            return
+        }
+        switch request {
+        case .file(let target):
+            switch target {
+            case .pageFile(let id), .pageVideo(let id):
+                guard document.index(of: id) != nil else {
+                    errorMessage = "原页面已移除，已取消导入。"
+                    return
+                }
+            case .libraryVideo: break
+            }
+            showingFilePicker = true
+        case .photos(let id, let asPage):
+            guard document.index(of: id) != nil else {
+                errorMessage = "原页面已移除，已取消插图。"
+                return
+            }
+            photoTarget = id
+            photoBecomesPage = asPage
+            showingPhotoPicker = true
+        }
     }
 
     private func receiveFile(_ result: Result<URL, Error>, for target: FileTarget) {
         do {
             let url = try result.get()
-            guard !document.isReadOnly, !document.isSetAside, !isCovered else { return }
+            guard !document.isReadOnly, !document.isSetAside, !isCovered else {
+                throw OwlDocumentError("笔记已切换或不可编辑，已取消导入。")
+            }
             switch target {
             case .libraryVideo:
                 document.perform { await owlVideos.importFile(url, document: document) }
@@ -3573,14 +3625,19 @@ fileprivate struct EditorContent: View {
         }
     }
 
-    private func insertPhoto(_ item: PhotosPickerItem, at position: Int) async {
+    private func insertPhoto(_ item: PhotosPickerItem, after pageID: UUID) async {
         await loadPhoto(item) { data in
             let (jpeg, size) = try await Task.detached(priority: .userInitiated) { try PhotoImport.normalize(data) }.value
             let file = try await document.package.writeAsset(jpeg, ext: "jpg")
             let width = PageSize.letter.points.width
             let page = NotebookPage(background: .image(file: file), paperColor: .white,
                                     size: CGSize(width: width, height: (width * size.height / size.width).rounded()))
-            session.insert([page], at: position, actionName: String(localized: "Insert Photo"))
+            guard !Task.isCancelled, !document.isReadOnly, !document.isSetAside,
+                  let index = document.index(of: pageID) else {
+                try? FileManager.default.removeItem(at: document.package.assetURL(file))
+                throw OwlDocumentError("原页面已移除或不可编辑，已取消插图。")
+            }
+            session.insert([page], at: index + 1, actionName: String(localized: "Insert Photo"))
         }
     }
 }
@@ -3870,9 +3927,13 @@ extension EditorContent {
     }
 
     /// Places a picture on the current page as something that can be moved, rather than as a new page.
-    fileprivate func addPicture(_ item: PhotosPickerItem) async {
+    fileprivate func addPicture(_ item: PhotosPickerItem, on pageID: UUID) async {
         await loadPhoto(item) { data in
-            try await session.addPicture(data)
+            guard let index = document.index(of: pageID), !document.isSetAside, !document.isReadOnly else {
+                throw OwlDocumentError("原页面已移除或不可编辑，已取消插图。")
+            }
+            guard let image = UIImage(data: data) else { throw ImportError.unreadable }
+            try await session.addPicture(image, onPage: index)
             announce(String(localized: "Picture added to the page"))
         }
     }

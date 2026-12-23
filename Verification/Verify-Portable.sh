@@ -53,6 +53,7 @@ done
 run_suite OwlPageSelection OwlLuna/Editor/PageSelection.swift
 python3 Verification/Verify-PDFNavigation.py
 python3 Verification/Verify-EditorImport.py
+python3 Verification/check_feedback.py
 run_suite OwlJEngineering OwlLuna/Services/{OwlMediaAdapter,OwlCommandRouter,OwlDocumentStore,OwlUndoPolicy,OwlGestureArbiter,OwlOperationLog,OwlPerformance}.swift
 run_suite OwlVideoGesture OwlLuna/Editor/OwlVideoGestureRules.swift
 run_suite OwlClipStore OwlLuna/Editor/OwlClipStore.swift
