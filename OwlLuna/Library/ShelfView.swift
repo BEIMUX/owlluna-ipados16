@@ -272,7 +272,6 @@ struct ShelfView: View {
         content
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarTitleDisplayMode(.inline)
         .barGround(.paper)
         .background(SearchActivator(isSearching: searchFocused, isCovered: isCovered) { searchFocused = true })
         .toolbar { toolbar(visible) }
@@ -311,6 +310,13 @@ struct ShelfView: View {
 
     /// The shelf's notices and sheets, and what it does when the library changes under it.
     private func dialogs<Content: View>(_ content: Content, _ visible: [NotebookRecord]) -> some View {
+        let withNotices = notices(content, visible)
+        let withSheets = sheets(withNotices)
+        let withState = stateObservers(withSheets)
+        return importRequestObservers(withState)
+    }
+
+    private func notices<Content: View>(_ content: Content, _ visible: [NotebookRecord]) -> some View {
         content
         .notice("Rename Notebook", isPresented: Binding(isPresent: $renaming)) {
             TextField("Title", text: $renameText)
@@ -327,13 +333,18 @@ struct ShelfView: View {
                 message: Text(errorMessage ?? store.lastError ?? flashcards.lastError ?? "")) {
             Button("OK", role: .cancel) {}
         }
-        .legacyOnChange(of: scope) { _, _ in
-            endSelection()
-            tagPages = [:]
+        .notice(Text(permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
+                                                                 set: { if !$0 { changes.pendingPermanentDelete = [] } }),
+                message: Text(permanentDeleteMessage)) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Permanently", role: .destructive) { confirmPermanentDelete() }
         }
-        .legacyOnChange(of: sort) { _, _ in sortReversed = false }
-        .task(id: searchKey) { await runSearch() }
-        .task(id: tagPagesKey) { await loadTagPages() }
+        .overlay(alignment: .bottom) { slip }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if isSelecting, footInStrip { selectionFoot(visible) } }
+    }
+
+    private func sheets<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(item: $export) { job in ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels() }
         .sheet(item: $batchReport) { report in
             OwlBatchReportView(report: report)
@@ -399,20 +410,27 @@ struct ShelfView: View {
             .presentationDetents([.large])
             .presentationBackground(Color.paper)
         }
-        .notice(Text(permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
-                                                                 set: { if !$0 { changes.pendingPermanentDelete = [] } }),
-                message: Text(permanentDeleteMessage)) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Permanently", role: .destructive) { confirmPermanentDelete() }
+    }
+
+    private func stateObservers<Content: View>(_ content: Content) -> some View {
+        content
+        .legacyOnChange(of: scope) { _, _ in
+            endSelection()
+            tagPages = [:]
         }
-        .overlay(alignment: .bottom) { slip }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if isSelecting, footInStrip { selectionFoot(visible) } }
+        .legacyOnChange(of: sort) { _, _ in sortReversed = false }
+        .task(id: searchKey) { await runSearch() }
+        .task(id: tagPagesKey) { await loadTagPages() }
         .task(id: changes.current?.id) {
             guard changes.current != nil, !voiceOver, !LaunchOptions.keepsUndoVisible else { return }
             try? await Task.sleep(for: .seconds(6))
             if !Task.isCancelled { changes.dismiss() }
         }
         .legacyOnChange(of: isCovered) { _, covered in if covered { changes.dismiss() } }
+    }
+
+    private func importRequestObservers<Content: View>(_ content: Content) -> some View {
+        content
         .legacyOnChange(of: requests?.importOffice ?? false, initial: true) { _, asked in
             guard asked else { return }
             requests?.importOffice = false
