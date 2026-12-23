@@ -8,3 +8,6 @@
 - **防退化与防假测试铁律**：用户最新实机反馈 > 历史交接文档 > 旧规格书 > 历史代码（例如用户已明确**隐藏图层允许设为当前层并正常添加对象与书写**，不得按旧规格书回退）。禁止破坏原版好用的橡皮擦、自带笔刷、导入、插图与导出；在 iPadOS 16.6 下必须通过**统一顶层弹窗调度队列**串行完成「先收起 Menu/Popover → 再弹出 `fileImporter`/`photosPicker`/`sheet`」，杜绝静态检查假通过而真机被 UIKit 静默吞掉；实时书写的 `PKInkingTool` 与落盘 `PKStroke` 必须同源一致，严禁抬笔重采样篡改线宽或质感。
 - IPA 编译优先使用公开仓库的免费 GitHub Actions（`.github/workflows/build.yml`，默认 `macos-15-intel` 交叉编译标准 iOS 16.6 ARM64 并自动发布至 `ipa-build-XX` 分支），免费 Codemagic 作为备用；严禁开通付费、严禁提交私密笔记或凭据。源码、模拟器、设备包、安装、真机实测分别报告。IPA 交付用该仓库的 GitHub 下载链接。
 - 双 Agent 协作与纠偏（Antigravity ↔ Codex）：本任务由 Antigravity 与 Codex 来回接手完成，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 视觉皮肤/原版笔感与 iPadOS 16.6）。接手方如发现前任代码或设计存在错误或与最终目标冲突，无需盲从前任指挥，应直接修正并在交接文档的「双 Agent 协作复核与讨论」章节写清问题、改动依据与待讨论点，供对方下次接手时共同复核。面向用户的所有输出、进度提示与文档一律使用中文。
+
+## 多 Agent 协作（上位补充）
+多个 Agent 并行工作时，**文件所有权、分支/合并顺序、规格卡、门禁、里程碑**一律以 `OwlLuna-MultiAgent-Guide-ZH.md` 为准；无 ZoomNotes 参考资料的界面不得开工，不确定就问用户。
