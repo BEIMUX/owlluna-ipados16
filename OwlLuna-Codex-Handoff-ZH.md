@@ -4,17 +4,21 @@
 
 ## 首先看这里
 
-**当前优先任务是保存可接续的工作。** 2026-12-23 用户要求优先完成交接，每一步记录正在做什么、怎么做、验证结果和下一步。新会话先读本页及文末最后一条操作记录。运行环境随会话变化，勿依赖上次工作区或假定上次进程仍在运行。
+**交接快照已建立。下一步从 Build 43 专项测试接续。** 2026-12-23 用户要求优先完成交接，每一步记录正在做什么、怎么做、验证结果和下一步。新会话先读本页及文末最后一条操作记录。运行环境随会话变化，勿依赖上次工作区或假定上次进程仍在运行。
 
 | 项目 | 接手状态 |
 |---|---|
 | 目标 | 在 OwlLuna 现有中文界面和原有书写手感下，逐项实现 **ZoomNotes** 的功能。用户说的 Room Notes 指 ZoomNotes。设备固定为 iPadOS 16.6，用户没有 Mac。 |
 | 仓库 | 仅限私有 [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)。保留各阶段分支。禁止公开、付费、扩大授权或向第三方发送内容。勿推送旧自动构建分支。 |
 | 已推送的完整源码阶段 | Build 42，分支 codex/ipad16-build42，提交 b51cd7efae27f31cd6ca38d308b63546993d62db。完成了这一阶段源码检查，仍未真机验收。 |
-| 当前工作 | **Build 43 开发中**，从 Build 42 创建 codex/ipad16-build43。正在做 E06 子文档的跨页混合选区、PDF 转换和笔记内副本。工作快照不能视作已完成或可安装版本。 |
+| 当前工作 | **Build 43 开发中**，从 Build 42 创建 codex/ipad16-build43。开发快照 c8a31bc 已推送，涉及 E06 子文档的跨页混合选区、PDF 转换和笔记内副本。工作快照不能视作已完成或可安装版本。 |
 | 已交付的最近安装包 | [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa) · [包说明](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-38)。需有私库权限并自行签名。源码 82d5797。35,553,724 字节。SHA-256 为 149c19fc8d9d58b0ebe08ab903c5a1508461e153f61fa29e433be30ee8718d2f。未包含 39 至 43。 |
-| 构建 | 仅允许现有 Codemagic 免费构建。禁用 GitHub Actions 路径，不开通付费。上次在 Build 38 之前看到 246/250 分钟已用，38 又耗时约 2 分半。当前余额未重新读取，启动前先在账号页核实。当前 Linux 无 Xcode。 |
+| 构建 | 仅允许现有 Codemagic 免费构建。不使用 GitHub Actions，不开通付费。上次在 Build 38 之前看到 246/250 分钟已用，38 又耗时约 2 分半。当前余额未重新读取，启动前先在账号页核实。当前 Linux 无 Xcode。 |
 | 最后用户反馈 | 测试版本为 Build 30。视频直接拖动应移动浮窗，点入控制态后才允许调整进度、音量和亮度。截图只存时间点没有图片。要求恢复 B 站原生和内置播放及截图，核对 YouTube。笔记打开后的工具栏或插入菜单导入图标点不动。38 已改代码并提供包，尚无用户复测结论。 |
+
+**43 的验证进度** · 当前工作快照已通过 Swift 语法检查、2 项打包脚本测试和既有可移植套件。43 的新迁移和 PDF 复制路径尚缺专项测试。未运行 Xcode 类型检查、iPad 模拟器或设备构建。工作日志在本页末尾。
+
+[接手续写](#接手续写) · [每版改动](#版本记录) · [67 项索引](#规格书逐项核验) · [如何发包](#检查构建和发包) · [操作日志](#操作日志)
 
 ## 如果此刻中断
 
@@ -23,14 +27,304 @@
 3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送私有分支，核对远端提交号。写日志不应触发构建，也不写入密钥、个人笔记、临时下载地址或账号会话。
 4. 接续开发先给 Build 43 加测试。覆盖跨页选区、两笔同键、锁定项整体拒绝、截图和时间卡、撤销与重做、取消 PDF 复制、源页在复制中变动、内部链接和批注重开。检查整套可移植测试结果，之后才可标为阶段完成。单独处理外部 PDF 展开导出。
 
-## 操作日志（UTC，按时间追加）
+## 接手续写
+
+**给下一个会话的起始指令**
+
+> 继续维护 BEIMUX/owlluna-ipados16，请先读仓库 codex/owlluna-handoff 分支的 OwlLuna-Codex-Handoff-ZH.md，尤其是首页和最后一条日志。先核对实际工作分支和文件，再从未完成项继续。保留 OwlLuna UI 和笔感，目标 iPadOS 16.6。每步开始前登记要做什么和操作方法，完成后补结果。每个阶段推到私库，构建只用已配置的免费 Codemagic，IPA 发 GitHub 链接。
+
+首次在新目录接手时，可按以下顺序检查。已有工作区时先检查本地状态，只在新目录执行克隆。
+
+~~~bash
+git ls-remote --heads https://github.com/BEIMUX/owlluna-ipados16.git 'refs/heads/codex/owlluna-handoff' 'refs/heads/codex/ipad16-build*'
+git clone --branch codex/owlluna-handoff https://github.com/BEIMUX/owlluna-ipados16.git OwlLuna-resume
+cd OwlLuna-resume
+git status -sb
+git log -6 --oneline --decorate
+tail -15 OwlLuna-Codex-Handoff-ZH.md
+git diff --stat origin/codex/ipad16-build42...HEAD
+~~~
+
+在上面的新克隆中，如果日志仍指向 43，且与远端一致，可用 `git switch --track origin/codex/ipad16-build43`。若已有同名本地分支，直接切换并先比较本地和远端。接手前将日志记录、远端与工作区三者对照。遇到分叉先检查两侧提交，不强制重置。GitHub 打不开时先检查登录与私库授权，勿把 404 当成项目丢失。
+
+**来源和优先级**
+
+- 用户最新反馈优先，其次为本页验收要求与 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf`。规格书第 2–6 页为索引，7–61 页为功能，62–73 页为工程，第 74 页资料，第 75 页起为手册附册。
+- 旧交接文件名为 `OwlLuna-Codex-Handoff-ZH.md`。原文 2026-12-22 的 ZIP 基线现已过时。历史源码包 `OwlLuna-Selection.zip` 的 4d5d497 快照已经纳入 [48eda2f](https://github.com/BEIMUX/owlluna-ipados16/commit/48eda2fef1807d27d79ed08fe94274d054c39dd0)。不要重放旧补丁或重新覆盖分支。
+- 当前文档可单独转交。原 PDF、ZIP、真实笔记和私人课程地址均未随本文上传。未拿到原 PDF 时可先用本页的 67 项索引和阶段复核单继续，只有查具体原图或未摘录细节时才需用户补原文件。
+- 未完成代码快照为 [c8a31bc](https://github.com/BEIMUX/owlluna-ipados16/commit/c8a31bc)。[与 42 对照](https://github.com/BEIMUX/owlluna-ipados16/compare/b51cd7e...c8a31bc)。如需单独回归已完成阶段，在新目录检出 b51cd7e，不在用户工作区回退。
+
+## 交付与复核顺序
+
+1. **先保护笔记。** 保留原应用和原件。制作项目内可恢复的备份，用副本做大文件导入、数据迁移、降级、恢复和删除试验。检查保存、重开、撤销与重做。禁止把私有笔记或可识别的转换内容提交到仓库。
+2. **优先复核用户发现的回归。** 按 [Build 38 复核单](Verification/Build38-ZH.md) 操作。以按下时是否已点入控制态为准。默认直接拖，包括底部进度条位置，应移动浮窗且进度不变。点入后横滑调进度，左竖滑调亮度，右竖滑调音量。换播放器或收起控件后重新点入。截图要有图和可回跳的时间标签，单独记时间才只存标签。遇到平台保护或合成取帧失败，记录具体平台、模式和失败表现，不将仅有时间点判为截图成功。
+3. **复核导入和长时间操作。** 笔记内的「＋ → 文件…」「更多 → 导入文件…」和分屏下「更多 → 添加… → 文件…」都要实际弹出系统选择器。测试取消后重入、插入正确页、只读或源页被删除、保存重开和异常文件。反复开关编辑菜单、长按选区、滚动和切换工具，出现闪退须记录复现步骤与脱敏异常栈。
+4. **继续 E06。** 先验证 43 的迁移和复制。随后检查 [ExportJob.swift](OwlLuna/Services/ExportJob.swift)、[ExportChoices.swift](OwlLuna/Services/ExportChoices.swift) 和 [NotebookExporter.swift](OwlLuna/Services/NotebookExporter.swift)。规范要求默认仅预览并提示子页未展开，可选按父页后深度优先展开，按子文档 ID 去重，超限列出遗漏，生成入口与返回链接。现有默认值、已选中的全部子页、刷新后丢失临时返回链接均需检查。只选部分页面时不得悄悄扩大导出范围。笔记内「复制到上级」与导出文件是两个操作。
+5. **端到端验收。** 导入吉他教程 → 边看边写 → 双击临时擦除并自然续写 → 截图与文字混选 → 保存重开后点击记录跳到同一分集同一时刻 → 外部 PDF 阅读器可跳页。保留原 UI、笔感与用户笔记。未经用户或真机复核的部分持续标记为待验。
+
+## Build 43 文件和未完工作的准确位置
+
+| 路径 | 已写入快照的行为 | 仍需做的检查 |
+|---|---|---|
+| [PageStack](OwlLuna/Canvas/PageStack.swift)、[EditorSession](OwlLuna/Editor/EditorSession.swift) | 读取各原页实际选中的笔画序号，核对套索、持笔、笔画预览和失效状态 | 笔迹、对象、混选、跨页各走一遍，排除旧选区误删 |
+| [OwlSubdocumentTransfer](OwlLuna/Editor/OwlSubdocumentTransfer.swift) | 两个入口共用迁移方法。每个来源页对应一个子页，保留原尺寸和图层。成组对象、截图时间卡和评论一起迁入 | 保护层或缺少绑定对象时不能写半份。检查两条笔画共用键、各页留存、撤销重做与重开。检查活动页、母版和纸外内容 |
+| [OwlSubdocumentCopy](OwlLuna/Editor/OwlSubdocumentCopy.swift)、[NotebookDocument](OwlLuna/Editor/NotebookDocument.swift) | 按当前层筛选 PDF。复制前确定父页、顺序和目标。支持取消、内容变更检查和一次撤销。另可把子文档副本放入上层 | 复制期间翻页、源页改动或删除、锁定、损坏墨迹、重复点击。取消后不能有孤立子页。检查大文件内存、独立层、批注位置及回跳 |
+| [NotebookManifest](OwlLuna/Models/NotebookManifest.swift) | 补全表格单元格绑定、图表源、窗口目标与连接线副本映射 | 该函数也被普通复制使用，必须回归 B05。验证本组内链接指向副本，外部链接仍指原目标，重复 PDF 底图不串页 |
+| [OwlEHub](OwlLuna/Editor/OwlEHub.swift)、[OwlEditMenu](OwlLuna/Editor/OwlEditMenu.swift)、[OwlInsertE](OwlLuna/Editor/OwlInsertE.swift) | 统一菜单和取消入口，移除旧的重复逻辑 | 复核是否存在只显示图标的按钮，测试插入、取消、重复进入以及窄屏 |
+| [工程配置](OwlLuna.xcodeproj/project.pbxproj)、[构建脚本](Build-Legacy.sh) | 设备目标和打包校验参数已调到 43 | 工程版本号不能代替编译结果。尚无 Build 43 IPA |
+
+## 检查、构建和发包
+
+**可移植检查**在仓库根目录运行。需要 Swift、Python 3、Node.js、Bash。上次 Linux 使用 Swift 6.2，应用脚本的 Swift 语言模式为 5。当前会话若继续使用已有环境，仓库位于 `/workspace/Owl/owlluna-ipados16`，Swift 工具链在 `/workspace/scratch/swift62/usr/bin`。新会话先检查实际路径。
+
+~~~bash
+git diff --check
+git diff --cached --check
+find OwlLuna OwlLunaTests OwlLunaUITests -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
+python3 -B Verification/test_stage_ipa.py
+bash Verification/Verify-Portable.sh
+python3 Verification/Run-EditorSmoke.py
+~~~
+
+解析只能检查语法。可移植测试包含真实逻辑、替身和静态检查。最后一项需要 Xcode 和 iPad 模拟器，输出 SKIP 或 BLOCKED 时不能记为通过。设备包编译、模拟器、签名、安装和真机操作分别记录。检查 [复核脚本](Verification/Run-EditorSmoke.py) 的必跑用例和日志里的断言。
+
+**仅限免费 Codemagic。** 先在 [账号用量](https://codemagic.io/billing/user) 确认剩余免费分钟与未开启付费，再在 [应用列表](https://codemagic.io/apps) 选 OwlLuna、对应源码分支和 [工作流](codemagic.yaml)。没有充足免费额度时继续源码、测试与交接，不开新付费项目。不要手动运行 GitHub Actions。旧分支 build19-zoomnotes-fix 存在推送触发器。
+
+| 工作流 | 最大分钟 | 用途 |
+|---|---:|---|
+| ipad16-review | 26 | 设备包和模拟器复核，另核对测试是否实际执行 |
+| ipad16-device | 7 | 常规优化的设备包 |
+| ipad16-quick-device | 4 | 限时测试包，关闭优化，须另做预检，性能结论有限 |
+| ipad-editor-tests | 16 | 编辑器测试，不作为 IPA 交付 |
+
+**发包检查顺序**
+
+1. 从成功构建下载 IPA、release 中的 JSON、source-revision.txt 和构建日志。比对工作流、完整源提交、版本、最低系统、主程序与小组件。使用实际构建号运行 `python3 Verification/verify_release_ipa.py "$IPA" "$BUILD"`。核对 SHA-256，勿将凭据、临时签名链接或日志原件上传。
+2. 将通过验证的 IPA、SHA256.txt 和中文 README 单独放在同一私库的 ipa-build-对应编号 分支，沿用 [38 的示例](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-38)。回读该分支，核对 `sha256sum -c SHA256.txt` 和原始字节。登录有权限的 GitHub 账号可在文件页选择 Download raw file。
+3. 给用户真实 GitHub 下载链接、源码提交、是否签名、未验证项和精简测试步骤。编译失败或没有额度时明确说明，旧包不可改名冒充新版本。不要索取密码、私钥或验证码。
+4. 每次工作节点把源码和日志推到工作分支，固定交接分支同步快进。示例为 `git push --atomic origin HEAD:refs/heads/codex/ipad16-build43 HEAD:refs/heads/codex/owlluna-handoff`。换阶段须更新工作分支。回读两条远端引用并对照 HEAD。出现非快进先检查远端新增工作。
+
+## 版本记录
+
+各行列的是主要改动提交与对应复核单。部分阶段还有后续修正。历史行仅供查找代码和复现问题，只有已核实的交付才写入首页。
+
+| Build | 主要改动 | 提交 |
+|---|---|---|
+| [20](Verification/Build20-ZH.md) | 课程播放身份、选区、书写与导入取消 | [81be655](https://github.com/BEIMUX/owlluna-ipados16/commit/81be655) |
+| [21](Verification/Build21-ZH.md) | 课程时间、混选、图层副本和页操作 | [4f06d83](https://github.com/BEIMUX/owlluna-ipados16/commit/4f06d83) |
+| [22](Verification/Build22-ZH.md) | 笔集合、擦除与滚动、构建核验 | [3d87a61](https://github.com/BEIMUX/owlluna-ipados16/commit/3d87a61) |
+| [23](Verification/Build23-ZH.md) | 视频笔记与播放列表切换 | [f4293b3](https://github.com/BEIMUX/owlluna-ipados16/commit/f4293b3) |
+| [24](Verification/Build24-ZH.md) | 编辑器入口与选区删除 | [4f34a56](https://github.com/BEIMUX/owlluna-ipados16/commit/4f34a56) |
+| [25](Verification/Build25-ZH.md) | 课程笔记导出 | [147137d](https://github.com/BEIMUX/owlluna-ipados16/commit/147137d) |
+| [26](Verification/Build26-ZH.md) | 同页套索替换 | [e80bbac](https://github.com/BEIMUX/owlluna-ipados16/commit/e80bbac) |
+| [27](Verification/Build27-ZH.md) | 纸外内容导出 | [0579698](https://github.com/BEIMUX/owlluna-ipados16/commit/0579698) |
+| [28](Verification/Build28-ZH.md) | YouTube 分集定位与原站播放 | [2ecb655](https://github.com/BEIMUX/owlluna-ipados16/commit/2ecb655) |
+| [29](Verification/Build29-ZH.md) | 放大书写与接写 | [1882c10](https://github.com/BEIMUX/owlluna-ipados16/commit/1882c10) |
+| [30](Verification/Build30-ZH.md) | 课程笔记导出范围与容量 | [9c8561a](https://github.com/BEIMUX/owlluna-ipados16/commit/9c8561a) |
+| [31](Verification/Build31-ZH.md) | 编辑菜单与 YouTube 播放列表 | [2820ea0](https://github.com/BEIMUX/owlluna-ipados16/commit/2820ea0) |
+| [32](Verification/Build32-ZH.md) | 中断录音与只读保护 | [4617ad8](https://github.com/BEIMUX/owlluna-ipados16/commit/4617ad8) |
+| [33](Verification/Build33-ZH.md) | 页面书签与视图演示 | [d26b6a1](https://github.com/BEIMUX/owlluna-ipados16/commit/d26b6a1) |
+| [34](Verification/Build34-ZH.md) | 笔、橡皮和套索的点按 | [66e4b8c](https://github.com/BEIMUX/owlluna-ipados16/commit/66e4b8c) |
+| [35](Verification/Build35-ZH.md) | ZoomNotes 底图与导出页序 | [eeda62a](https://github.com/BEIMUX/owlluna-ipados16/commit/eeda62a) |
+| [36](Verification/Build36-ZH.md) | YouTube 课程和单集时间点 | [a394f81](https://github.com/BEIMUX/owlluna-ipados16/commit/a394f81) |
+| [37](Verification/Build37-ZH.md) | 从视频时间点返回笔记 | [3e13327](https://github.com/BEIMUX/owlluna-ipados16/commit/3e13327) |
+| [38](Verification/Build38-ZH.md) | 视频浮窗和笔记内导入 | [82d5797](https://github.com/BEIMUX/owlluna-ipados16/commit/82d5797) |
+| [39](Verification/Build39-ZH.md) | 剪辑库与拷贝历史 | [b90c46e](https://github.com/BEIMUX/owlluna-ipados16/commit/b90c46e) |
+| [40](Verification/Build40-ZH.md) | 符号库和连续放置 | [3884b4c](https://github.com/BEIMUX/owlluna-ipados16/commit/3884b4c) |
+| [41](Verification/Build41-ZH.md) | 页面独立层和母版 | [79ced96](https://github.com/BEIMUX/owlluna-ipados16/commit/79ced96) |
+| [42](Verification/Build42-ZH.md) | 嵌套子文档 | [c8a31bc](https://github.com/BEIMUX/owlluna-ipados16/commit/c8a31bc) |
+
+## 用户使用习惯与验收细节
+
+以下整理自原交接的产品要求。历史代码进度以首页和各版记录为准。
+### 先修复影响日常使用的问题
+
+#### 点击“编辑菜单”闪退，长时间使用后按钮无响应
+
+**复现**　打开一本笔记，从“更多 → 编辑菜单”、常用栏快捷键和选区内长按分别进入。覆盖空选、纯笔迹、一张图、混选、锁定对象、长笔记和连续翻页。用户明确反馈点击编辑菜单会闪退，长时间使用后“更多”、画笔、橡皮或浮窗也会偶发失灵。
+
+
+**验收**　记录设备、系统、版本、异常栈和重现路径。反复开关、滚动到底、切子面板、旋转、分屏、进后台再回来，选择状态仍对，界面无空白整页、遮挡层残留、死按钮或崩溃。脚本超时、跳过与通过分别报告。
+
+#### 套索选中后，所有入口应认同一个选区
+
+**用户的判断标准**　“套索选中了，那我就是选中了这些对象。”不能要求再换工具点一次。选区内打开编辑、常用、快捷或长按菜单，都要对着同一批内容操作。
+
+- 支持手写、图片、截图、文字、录音、视频、时间卡、链接、形状、表格等。矩形、自由套索、拖扫，相交或包含，替换、加选、减选、反选、全选。可按类型、当前图层、锁定状态过滤。
+- 单页混选要尽量整体移动、复制、剪切、粘贴、删除、旋转、微移、生成副本、移层和撤销。对齐、排序、组合、解组、锁定、缩放、透明度、翻转、链接和图片编辑按类型启用。只适用于图片的命令面对笔迹时，应说明具体限制。不得把“选了但不适用”显示成“未选择”。
+- 连续阅读时，让选区持有的页 ID 决定处理对象。跨页能力不足时明确提示分页面操作并保留原内容。支持的混合操作尽量一次撤销全部恢复。受保护对象不能被误删，不能悄悄只处理一半。
+- 复制截图和时间卡时保留相互引用，副本生成新 ID。删除一个副本不损坏原图或原时间点。拖动截图时绑定时间标记一起走，锚点按左上角方案核对。
+
+重点查看 `PageStack.swift` 中的 `setInkSelection`、`catchInk`，`EditorSession.swift` 中的 `owlLassoObjects`、`owlHasLasso`，`OwlEditMenu.swift` 中的 `owlTargets()`、`owlFilterSelection`、`owlPaste`，以及 `OwlFavorites.swift`、`NotebookDocument.swift`、`OwlVideoItemPairs.swift`。当前可解析的同页对象、纯笔迹、跨页集合走不同路径，不能只检查一个入口。
+
+#### 原笔手感、实时笔迹和双击手势
+
+| 动作 | 期望 |
+|---|---|
+| Apple Pencil 双击 | 从当前笔临时转橡皮。实际擦完一笔、笔尖离开后自动回到前一支笔，恢复笔种、粗细、颜色、透明度及所属集合。单独点橡皮保留持续擦除，避免误切回。 |
+| 手指双击画布空白 | 设置中可选“整页回正（适合页面）”或显示工具栏等。回正时当前纸张完整居中，不改变尺寸、内容或历史。若要把所有纸外内容也纳入视野，提供独立的“适合全部内容”逻辑，避免混淆。 |
+| 双击播放器 | 播放与暂停。文字、工具格、子页、网页、画布各自消费自己的手势。保留原有双击并补三击配置，明确手指书写模式和不支持 Pencil 双击的设备如何操作。 |
+| 落笔、连写、抬笔、重新打开 | 笔尖、颜色、宽度、压感、边缘与透明度连续一致。用户反复强调不能在抬笔时突然变粗、变细或换风格。复查实时绘制、最终存储、缩放、重新载入和导出是否共用同一算法。 |
+
+保留原有笔，补齐制图笔、毡尖、斜尖、荧光笔、中性笔、笔尖笔、铅笔、水彩笔等真实差别。用同一段慢写、快写、轻重压和转折轨迹做对照，录制抬笔前后帧。笔宽下限希望可调到 0，定义零值的可见极细线语义。宽度、透明度均应支持点击数值精确输入。压感橡皮从约 0.1 起调，重压扩大，擦到即消失。重开面板与反复切换后也要可用。
+
+
+### 界面和操作习惯
+
+**保留 OwlLuna 现有中文界面、配色、图标比例和浮窗风格。** 参考 ZoomNotes 的操作习惯、功能层级、快捷调用和面板关系。新增工具放进现有笔刷工具区，服从原来的显隐控制。避免再加常驻顶栏，也不要用满屏空白页替代小弹窗。
+
+| 区域 | 用户最终要求与验收重点 |
+|---|---|
+| 标签与工具栏 | 笔记标签与工具栏同色。恢复左上角标签控制器，点标签一次直达，不被吸附栏挡住。图层入口按后续要求放功能区最左，统一写“图层”。顶部提供删除。 |
+| 拖动与停靠 | 长按后直接拖动、换序。靠近顶栏贴合吸附，无缝隙，布局让出空间。拖离后恢复紧凑浮窗。去掉多余三横线、前移和后移按钮，保留明确的移除入口。保留对象层级的置顶、置底等命令。 |
+| 自定义工具 | 恢复方块网格。固定项和可选项要能区分，下面的候选工具应能点按添加、放进指定工具格、移除、重新加入和排序，重启保留。为空、重复、固定不可移除时有解释。逐个验证 27 项命令及其子功能，入口存在还不够。 |
+| 笔集合 | 更换与图层过于相似的图标，右上“更多”里去掉重复入口。点集合打开独立浮窗，长按进入管理，另保留易找的“管理”。按顺序列名称和笔数，拖动排序、左滑重命名或删除。小左右箭头切换集合，“＋”加入上次用笔。管理时浮窗保持可见，切组不自动关闭。 |
+| 文字与键盘 | 点哪里就在那里新建文字框，点空白不擅自结束编辑。四角及四边都能拉伸，支持移动。顶部唯一可拖动和吸附的格式浮窗，移除底部重复栏，沿用现有“完成”键。还原用户提过的缺失按钮行，原话“空摘钮”含义待对照旧版或截图，不凭猜测更名。浮窗避让键盘和笔集合。 |
+| 页面设置 | 补齐新建与修改已有页面、纸张尺寸和方向、自定义 mm／英寸／pt、背景色与模板、图片或 PDF 纸张、连续翻页、横向、对页、封面单列、分页吸附、回正与书签。应用前显示范围和效果，改变方向不应悄悄移动、裁剪或拉伸笔迹。 |
+| 画布与导航 | 纸外当作白板，能书写、放图和选取。默认导出仅纸面，可另选含纸外内容。书签支持长按改名，区分内容撤销、视图回退与链接返回。保留目录、页缩略图、页间链接、子页和返回位置。 |
+
+代码入口集中在 `ToolTray.swift`、`ShortcutOptions.swift`、`OwlABWorkspace.swift`、`OwlWorkspaces.swift`、`OwlLunaSettingsView.swift`、`PaperDrawer.swift` 与 `PaperTemplates.swift`。逐条检查显示、点击、状态更新、撤销、落盘、重启，尤其检查已有设置升级后是否被默认值覆盖。
+
+### 音视频课程是核心功能
+
+#### 一条必须完整跑通的使用路径
+
+打开笔记 → 插入本地视频或课程网址 → 在浮窗播放 → 边听边写 → 记一个时间点或截一张带时间的图 → 拖动、复制和保存 → 退出并重开笔记 → 点击记录 → 自动找回同一视频、分集和时间，尽可能续播。播放器未就绪时保留待跳转位置，避免先跳回 0 秒。字幕、倍速、切换视频和连续点击不得把时间记到上一个视频。
+
+- **插入和本地播放**　“添加照片”附近增加视频入口。拍照保存后图片应出现在预期页面。支持相册、本地文件、录音及画布内播放，避免把整个网页误当作本地播放器。
+- **浮窗**　默认只保留下部控制，点按显示上方与中部操作，双击播放暂停。能顺畅拖动和全屏返回。去掉左侧多余最小化和移动按钮。展开顶部放“打开网页”和“切换到 B 站播放器”。底部左侧放倍速，时间记录用图标，保留截图，降低黑底遮挡。只有先点入控制态才允许横滑进度、纵滑音量或亮度，注意与移动浮窗、网页滚动和系统手势互斥。
+- **B 站**　偏好简洁原生播放外观、分集、字幕和全屏。现有反馈包括加载停滞、侧栏、“进入哔哩哔哩观看”、全屏或拖动失效。测试普通链接和分集定位。平台允许时提供 AI 字幕选项、开关和带字幕截图。平台限制导致不可用时应明确提示，给出可继续观看的入口。
+- **YouTube**　用户曾遇到嵌入失败和所有者播放限制。分清实现错误、嵌入限制、登录、网络等情况。检查官方嵌入、播放器就绪、列表与单集 ID、时间参数、回调、错误提示和重试。受限视频提供带时间点的网页或官方应用打开方式，保留笔记与定位。遵守平台权限。此前仅测了模拟 IFrame 回调，未确认真实播放成功。
+- **录音**　录音对象用图标，结束后以小浮窗回听，时间标记紧贴文字。重开后可播放、跳转，检查权限拒绝、中断、缺失文件和多资源错配。
+
+优先查 `OwlVideoPlayer.swift`、`OwlYouTubeEmbed.swift`、`OwlVideoModels.swift`、`OwlVideoItemPairs.swift`。为本地视频、允许嵌入、禁止嵌入、断网及资源缺失分别留存验证结果。
+
+### 旧笔记与其他文档导入
+
+#### ZoomNotes 原格式迁移
+
+用户希望无损迁移，保留可编辑笔迹、图片、音视频、链接、时间、页序、图层和纸外位置。曾经点击导入按钮没有反应。请在“文档库 → 新建 → 导入 ZoomNotes 笔记”与侧栏、系统打开文件等入口逐一验证，确保文件选择器确实出现。选择、解析、进度、取消、失败清理、保存、重开和导入报告都要测试。原件始终保留，只在副本上试。
+
+测试多份底图、同一 PDF 页复用、多媒体时间点、纸外轨迹、跨页目标与失效引用。静态阅读副本不等于可编辑迁移。真实样本和带标识的统计记录仅在用户授权的环境中核对。
+
+主要文件为 `OwlLuna/Library/OwlZNDPackage.swift`、`ZoomNotesImport.swift`、`OwlZNDImport.swift`、`LibraryStore.swift`、`ShelfView.swift` 和 `OwlLuna/Storage/NotebookPackage.swift`。
+
+#### Word、PPT、Excel、Markdown
+
+在文档库新建菜单、侧栏和系统打开文件入口验证。目标为每个文件生成一本可批注笔记，并保留原件副本，提供系统预览和导出原件。分享或备份整本笔记可能带出文档原件、备注或隐藏工作表，界面应明确告知。
+
+| 格式 | 行为及限制 |
+|---|---|
+| DOCX | 正文重排、基本表格、内嵌图片与链接。复杂排版、页眉页脚和精确分页仍要比对。 |
+| PPTX | 按放映顺序生成静态页面。母版、动画、嵌入媒体和复杂图表不承诺完整还原。 |
+| XLSX | 处理可见工作表，按列分组分页，保留行号列标。公式优先采用缓存值。检查合并单元格、日期、长表和隐藏工作表。 |
+| Markdown、CSV、TSV | 核对标题、列表、代码、链接、表格、中文编码、引号及跨行字段。远程图片不自动下载。 |
+| DOC、PPT、XLS | 现阶段依赖系统可用的原件预览并配批注页，未实现完整逐页转换。需要原版面时可建议 PDF 副本。 |
+
+检查 `OwlDocumentImport.swift`、`OwlDocumentReader.html`、`Config/Info.plist` 和 `OwlLunaTests/DocumentFixtures/`。以真实文档验证中文字体、离线读取、超大文件、空文档、加密或损坏文件、取消后无残留。模型测试不能证明 iPad 上的排版、截图或实际导入成功。
+
+#### 导出、同步与备份
+
+- PDF 需在外部阅读器中仍能点目录、内部目标和网页链接。测试只导出部分页、目标页不在范围、对页旋转和纸外内容。不可静默跳错页。
+- 用户要求一个独立的 `.html` 文件，能点击跳转、显示图片、回听和播放可合法内嵌的本地媒体，尽量保留时间点。外部平台视频依赖网络及平台策略，必须区分可离线内容和联网内容。
+- 保存、同步、重命名、复制、撤销、迁移和备份恢复均需保护对象 ID、图层、媒体及链接。文件写到一半失败、存储空间不足或取消时保留原笔记并清理临时副本。
+
+## 规格书逐项核验
+
+55 个功能项和 12 个工程项。页码对应原 PDF 正文。每行是接手后需要验证的动作，不能按行数计算完成率。入口文件来自 Build 22 的对照表，E06 和较新改动另看上面的阶段记录。
+
+| 编号 | 页 | 项目 | 待核验动作 | 代码入口 |
+|---|---:|---|---|---|
+| A01 | 7 | 编辑器的五个区域 | 逐一点击标签、工具、画布、浮窗、导航，确认各区互不抢触摸 | [`EditorView`](OwlLuna/Editor/EditorView.swift) |
+| A02 | 8 | 横屏主界面与显隐 | 横屏切换标签和重启后工具显隐一致 | [`OwlABWorkspace`](OwlLuna/Editor/OwlABWorkspace.swift) |
+| A03 | 9 | 单排、双排与停靠 | 单双排切换、拖离、靠边吸附及换行都能用 | [`OwlTrayPlacement`](OwlLuna/Editor/OwlTrayPlacement.swift) |
+| A04 | 10 | 设置面板与自定义工具格 | 逐个验证 27 个命令、替换、移除与重新加入，重启保留 | [`ShortcutOptions`](OwlLuna/Editor/ShortcutOptions.swift) |
+| A05 | 11 | 工作区与设置优先级 | 更换工作区，验证全局、笔记和会话偏好优先级 | [`OwlWorkspaces`](OwlLuna/Settings/OwlWorkspaces.swift) |
+| A06 | 12 | 窄屏、键盘与浮窗避让 | 分屏与软键盘同时出现，工具和文字框仍能触达 | [`PanelPresenter`](OwlLuna/Design/PanelPresenter.swift) |
+| B01 | 13 | 文档库、文件夹与批量操作 | 批量移动、重命名、取消导入及恢复队列 | [`ShelfView`](OwlLuna/Library/ShelfView.swift) |
+| B02 | 14 | 空白本、纸张与模板 | 自定义纸张、旋转后核对原始坐标及比例 | [`PaperDrawer`](OwlLuna/Editor/PaperDrawer.swift) |
+| B03 | 15 | 导入 PDF 的七处分流 | 从库和已打开笔记分别导入 PDF，含密码、选页、取消与旧目标页失效 | [`LibraryStore`](OwlLuna/Library/LibraryStore.swift) |
+| B04 | 16 | 文档属性、只读与定位 | 只读后尝试写擦、导入、撤销，再检查定位和文档属性 | [`NotebookDocument`](OwlLuna/Editor/NotebookDocument.swift) |
+| B05 | 17 | 页面栏、缩略图与大纲 | 调序、剪切、重复粘贴后检查大纲、缩略图、关联 ID 及撤销 | [`PageSelection`](OwlLuna/Editor/PageSelection.swift) |
+| B06 | 18 | 纸外书写、连续阅读和分窗 | 纸外书写、放图、连续滚动和分窗，比较两种导出范围 | [`PageStack`](OwlLuna/Canvas/PageStack.swift) |
+| C01 | 19 | 八种笔尖与原有手感 | 八种笔尖同轨迹比较，放大检查落笔、抬笔、保存和重开 | [`FineInkSample`](OwlLuna/Canvas/FineInkSample.swift) |
+| C02 | 20 | 精确线宽、不透明度与连点 | 直接输入极细线、零宽、透明度并快速连点 | [`OwlPenPreferences`](OwlLuna/Editor/OwlPenPreferences.swift) |
+| C03 | 21 | 调色、吸管与色板 | 取色与画面比色，重开核对色板顺序和透明度 | [`OwlEyedropper`](OwlLuna/Editor/OwlEyedropper.swift) |
+| C04 | 22 | 笔集合、上一组和管理 | 删除与撤销集合，核对笔序、上一组、颜色及精确宽度 | [`OwlExtras`](OwlLuna/Editor/OwlExtras.swift) |
+| C05 | 23 | 集合浮窗与管理并存 | 管理时保持集合浮窗可见，连切三组并拖动两个面板 | [`CollectionToolTray`](OwlLuna/Editor/CollectionToolTray.swift) |
+| C06 | 24 | 压感橡皮与即时擦除 | Pencil 双击擦一笔自动回原笔，手选橡皮持续擦除，验证压力 | [`PressureEraser`](OwlLuna/Canvas/PressureEraser.swift) |
+| C07 | 25 | 放大书写窗与换行 | 放大接写、边距、换行和末行保护，观察下一笔起点 | [`ZoomWindow`](OwlLuna/Canvas/ZoomWindow.swift) |
+| C08 | 26 | 尺规、识形与笔手势 | 尺规、识形及多击配置不能触发另一个工具 | [`OwlRulerTools`](OwlLuna/Editor/OwlRulerTools.swift) |
+| D01 | 27 | 套索、矩选与拖扫 | 纯笔、纯对象和跨页混选，菜单、常用栏与长按作用于同一批内容 | [`PageStack`](OwlLuna/Canvas/PageStack.swift) |
+| D02 | 28 | 选区几何与拖动手柄 | 拉伸八个手柄、旋转和跨页移动后检查选框与实际内容 | [`PageStack`](OwlLuna/Canvas/PageStack.swift) |
+| D03 | 29 | 长按菜单与剪贴板 | 复制、剪切、替换和撤销时保持截图与时间卡关系 | [`OwlEditMenu`](OwlLuna/Editor/OwlEditMenu.swift) |
+| D04 | 30 | 属性、排序、拆解与对齐 | 成组对象排序、对齐、拆分、微移，受保护内容不动 | [`OwlObjectOps`](OwlLuna/Editor/OwlObjectOps.swift) |
+| D05 | 31 | 文字框与唯一的完成键 | 文字就地点入，点空白不退出，只有一个完成键 | [`TextPlacement`](OwlLuna/Editor/TextPlacement.swift) |
+| D06 | 32 | 排版、绕排和文字浮窗 | 排版、绕排、键盘避让及浮窗吸附，验证文字未截断 | [`TypeStrip`](OwlLuna/Editor/TypeStrip.swift) |
+| D07 | 33 | 公式输入与结构导航 | 公式结构导航、删除和恢复后检查光标位置 | [`OwlFormulaEditor`](OwlLuna/Editor/OwlFormulaEditor.swift) |
+| E01 | 34 | 直线、箭头与连接关系 | 连线随对象移动，复制两端后关联副本，删端点再撤销 | [`OwlShapeSession`](OwlLuna/Editor/OwlShapeSession.swift) |
+| E02 | 35 | 形状、填充与布尔运算 | 布尔运算、填充和透明度，保存后仍可编辑 | [`OwlShapeE`](OwlLuna/Editor/OwlShapeE.swift) |
+| E03 | 36 | 表格、数字与三类图表 | 数值、三类图表、合并单元格和表格绑定，复制后编辑副本 | [`OwlTableE`](OwlLuna/Models/OwlTableE.swift) |
+| E04 | 37 | 符号库、剪辑与重复使用 | 剪辑库和符号连续放置三次，分别编辑，核对几何和媒体授权 | [`OwlClipboardLibrary`](OwlLuna/Editor/OwlClipboardLibrary.swift) |
+| E05 | 38 | 图层、页独立层与母版 | 共用层与独立层往返，检查母版排除、锁定与撤销 | [`OwlLayerLogic`](OwlLuna/Editor/OwlLayerLogic.swift) |
+| E06 | 39 | 嵌套子文档和返回栈 | 甲页 230% 到乙第 2 页再到丙，逐层返回，删入口再撤销，验证展开 PDF | [子文档导航](OwlLuna/Editor/OwlSubdocumentNavigation.swift) |
+| E07 | 40 | 链接、日期与穿透窗口 | 页内、区域、书签、日期与穿透窗口，目标删除和恢复 | [`LinkSheet`](OwlLuna/Editor/LinkSheet.swift) |
+| E08 | 41 | 目录、页网格与关系网络 | 更新目录、页网格和关系网络，核对调序与反向导航 | [`NotebookOutline`](OwlLuna/Editor/NotebookOutline.swift) |
+| F01 | 42 | 插入照片、视频和扫描件 | 笔记内导入照片、视频和扫描件，取消与翻页不插错页 | [`PhotoRun`](OwlLuna/Editor/PhotoRun.swift) |
+| F02 | 43 | 页面抓图与连续裁切 | 连续抓图与裁切，保存后边界和分辨率一致 | [`OwlVideoGrab`](OwlLuna/Editor/OwlVideoGrab.swift) |
+| F03 | 44 | 透明、蒙版、透视与压缩 | 验证透明、蒙版、透视、压缩与编辑可逆性 | [`OwlVideoImageEdit`](OwlLuna/Editor/OwlVideoImageEdit.swift) |
+| F04 | 45 | 录音栏、声音列表与回听 | 录音中断后找回各段，回听、拖动和时间标记重开有效 | [`NotebookRecorder`](OwlLuna/Editor/NotebookRecorder.swift) |
+| F05 | 46 | 画布内视频与浮动播放 | 直接拖浮窗不调节，点入后才调进度、亮度和音量 | [`OwlVideoPlayer`](OwlLuna/Editor/OwlVideoPlayer.swift) |
+| F06 | 47 | 一键记录、截图和点笔记跳播 | 截图带图与时间卡，复制后仍能跳到正确分集，单删不影响另一份 | [`OwlVideoIntegration`](OwlLuna/Editor/OwlVideoIntegration.swift) |
+| F07 | 48 | 本地取帧、字幕与定位精度 | 本地逐帧检查暂停、字幕切换、播放中取帧和点击时间 | [`OwlVideoCaptions`](OwlLuna/Editor/OwlVideoCaptions.swift) |
+| F08 | 49 | B 站分集、起播与降级 | B 站第 2 集切换自带、网页和外链，检查进度、字幕、截图与失败恢复 | [`OwlBilibiliAPI`](OwlLuna/Editor/OwlBilibiliAPI.swift) |
+| F09 | 50 | YouTube 与普通网页课程 | YouTube 单集、播放列表、受限嵌入和断网，网页回退保留定位 | [`OwlYouTubeEmbed`](OwlLuna/Editor/OwlYouTubeEmbed.swift) |
+| G01 | 51 | 搜索、标签、手写与 OCR | 中文、手写和 OCR 搜索，跳转及重开定位 | [`HandwritingIndexer`](OwlLuna/Services/HandwritingIndexer.swift) |
+| G02 | 52 | PDF 选字、批注与插入空隙 | PDF 选字、批注、插入空隙后核对坐标和原文 | [`PDFText`](OwlLuna/Canvas/PDFText.swift) |
+| G03 | 53 | 数字手账与 PDF 日期映射 | 数字手账日期映射，跨月和重复 PDF 底图检查 | [`OwlABPages`](OwlLuna/Editor/OwlABPages.swift) |
+| G04 | 54 | 事件、提醒与双向返回 | 事件、提醒权限拒绝和双向返回，删除后不留失效操作 | [`OwlEvents`](OwlLuna/Services/OwlEvents.swift) |
+| G05 | 55 | 书签、视野和演示时间轴 | 书签视口、演示顺序、时长与停止后的视图恢复 | [`OwlBookmarkPlayback`](OwlLuna/Editor/OwlBookmarkPlayback.swift) |
+| G06 | 56 | 外接屏、遮挡和影片通道 | 外接屏演示及遮挡，核对影片通道和隐私内容 | [`ExternalDisplay`](OwlLuna/Editor/ExternalDisplay.swift) |
+| H01 | 57 | 分享面板、格式与范围 | 全部、当前、范围、离散页和点击顺序，确认导出不扩大选择 | [`ExportChoices`](OwlLuna/Services/ExportChoices.swift) |
+| H02 | 58 | 外部 PDF 仍可点击跳页 | 外部 PDF 阅读器检查目录、内部跳转、展开入口与返回，目标缺失提示 | [`ExportLinks`](OwlLuna/Services/ExportLinks.swift) |
+| H03 | 59 | 单个 HTML 文件的离线能力 | 单文件 HTML 离线开启，验证图片、音视频、时间点与容量估算 | [`NotebookHTML`](OwlLuna/Services/NotebookHTML.swift) |
+| H04 | 60 | 同步、冲突与共享副本 | 多端编辑及冲突副本，核对链接、图层和媒体 | [`LibrarySync`](OwlLuna/Services/LibrarySync.swift) |
+| H05 | 61 | 自动备份与恢复演练 | 用可丢弃副本实做一次备份、删除和恢复，比较内容 | [`LibraryBackup`](OwlLuna/Services/LibraryBackup.swift) |
+| J01 | 62 | 开发范围和交付顺序 | 阶段交付同时列出源码、产物、验证范围和后续缺口 | [`OwlCommandRouter`](OwlLuna/Services/OwlCommandRouter.swift) |
+| J02 | 63 | 视觉变量与响应式布局 | 对照原版配色、图标尺寸、窄屏、横屏及键盘布局 | [`OwlTrayPlacement`](OwlLuna/Editor/OwlTrayPlacement.swift) |
+| J03 | 64 | 触摸分发与手势冲突表 | 手指、Pencil、视频、网页和画布互斥，按下后不应改变手势归属 | [`OwlGestureArbiter`](OwlLuna/Services/OwlGestureArbiter.swift) |
+| J04 | 65 | 交互状态与撤销边界 | 取消不改变原文档，一次撤销恢复关联对象与笔迹 | [`OwlUndoPolicy`](OwlLuna/Services/OwlUndoPolicy.swift) |
+| J05 | 66 | 工程分层与接口边界 | 核对命令分发、文档存储、媒体适配和 UI 边界 | [`OwlDocumentStore`](OwlLuna/Services/OwlDocumentStore.swift) |
+| J06 | 67 | 对象模型与关系约束 | 同一对象多份副本，核对页面、分组、链接和媒体 ID | [`OwlModelSchema`](OwlLuna/Services/OwlModelSchema.swift) |
+| J07 | 68 | 几何、渲染与性能预算 | 大笔记持续书写、缩放、切页，记录真机延迟、峰值内存和帧率 | [`OwlPerformance`](OwlLuna/Services/OwlPerformance.swift) |
+| J08 | 69 | 保存、迁移与故障注入 | 注入写入失败、中断和空间不足，恢复后查原件与临时文件 | [`OwlOperationLog`](OwlLuna/Services/OwlOperationLog.swift) |
+| J09 | 70 | 媒体能力判定与失败文案 | 网页受限、网络断开或取帧失败时提示具体原因和可行操作 | [`OwlMediaAdapter`](OwlLuna/Services/OwlMediaAdapter.swift) |
+| J10 | 71 | 跨功能样本与验收记录 | 用合成数据与获准的本地副本跨功能验收，结果去标识化 | [`OwlJEngineeringTests`](Verification/OwlJEngineeringTests.swift) |
+| J11 | 72 | 首轮联调与长时间回归 | 反复开关菜单和切换工具并长时间书写，记录异常栈与重现条件 | [`OwlEditorTouchSmokeTests`](OwlLunaUITests/OwlEditorTouchSmokeTests.swift) |
+| J12 | 73 | 待验证差异与收口清单 | 逐项核对实测、未决差异、源码 SHA、IPA 版本、签名和安装结果 | [`Run-EditorSmoke`](Verification/Run-EditorSmoke.py) |
+
+## 操作日志
+
+按 UTC 顺序追加。最后一行是中断后优先核对的动作。首版以前的时段根据代码和测试记录回填。
 
 | 时间 | 操作和方法 | 结果与下一步 |
 |---|---|---|
-| 2026-12-23 11:56–12:00，事后补记 | 从 Build 42 新建 codex/ipad16-build43，核对 E06、选区、笔迹、撤销、PDF 和导出实现。 | 发现两条迁移路径分裂、跨页按键删笔有误、PDF 副本重分配对象 ID 后关联失效。 |
+| 2026-12-23 11:56–12:00，事后补记 | 从 Build 42 新建 codex/ipad16-build43，核对 E06、选区、笔迹、撤销、PDF 和导出实现。 | 发现两条迁移路径分裂、跨页按笔画标识删笔有误、PDF 副本重分配对象 ID 后关联失效。 |
 | 12:00 前，事后补记 | 统一编辑菜单与 E06 的迁移入口。PageStack 校验原选区与笔画序号。新增 OwlSubdocumentTransfer，分原页生成子页，先验证全部关联对象再写入。 | 代码已写，尚缺专项验证，仍需复核受保护图层和撤销。 |
 | 12:00 前，事后补记 | 新增 OwlSubdocumentCopy，复制当前层 PDF 或将子文档复制到上级。NotebookManifest 补表格、图表、窗口与连线映射。NotebookDocument 增加墨迹修改计数。更新工程和脚本到 43。 | 需验证异步取消、重开与映射。现有笔记内复制和文件导出分开处理。 |
 | 12:00，事后补记 | 执行 git diff --check、全项目 Swift 语法解析、Verification/test_stage_ipa.py 和 Verification/Verify-Portable.sh。 | 差异检查、语法解析、两项打包脚本测试已过，整套测试在运行。测试用模拟包不作交付。 |
 | 12:01 | 按用户最新要求暂停新功能，查原始交接、Git 历史、私库构建配置、包校验值和各阶段复核单。 | 原交接仍以旧 ZIP 为基线。先保存本页和当前代码，再追加完整范围、恢复及构建流程。 |
 | 2026-12-23 12:02 | 已提交交接首版 8168027。按清单单独暂存 Build 43 改动，检查差异并建立可回退的开发快照。 | 准备核实私库权限并同步工作分支与固定交接分支。 |
 | 2026-12-23 12:02 | 开发快照 c8a31bc 已分开提交，11 个源文件及配置文件。用 git push --atomic 同步两个分支，用 git ls-remote 回读。 | 工作分支与固定交接分支须指向同一提交，禁止强推。 |
+| 2026-12-23 12:02 | 远端确认私有，工作分支和固定交接分支已同步至 87171d9，已发用户固定链接。现在核对旧文档的需求、阶段复核单、验证结果和构建脚本。 | 将敏感样本及会话信息留在仓库之外，补接手步骤与阶段索引。 |
+| 2026-12-23 12:02 | 已设置工作分支跟踪远端，确认 Build 38 的签名状态和 3 条 IPA 工作流。核对原交接 4–7、9 节中可能过时或具有识别性的条目。 | 准备按需求分类保留行为与验收标准，删去私人文件名、样本指纹和课程地址。 |
+| 2026-12-23 12:03 | 旧文档中私人样本数据已划为不入库。检查仓库内 67 项对照表、实际构建触发分支、IPA 校验参数与历史提交。 | 为避免跨会话丢失，提供 GitHub 网页与原始文件两条路径。 |
+| 2026-12-23 12:03 | 确认旧 ZIP 已在 48eda2f 纳入历史，Build 22 有可复用的验收表。统计 67 个编号和路径，检查源代码分支能否安全同步。 | 将以源码文件和新复核单为准更新条目，旧的通过状态不沿用。 |
+| 2026-12-23 12:03 | 已逐项统计 55 项功能和 12 项工程要求，旧索引引用的文件均存在。新增接手约定，制作版本沿革、恢复指令和测试发布流程。 | 将 38 的设备包和 39–43 的源码状态分开列明，并保留旧包校验值。 |
+| 2026-12-23 12:04 | 开始写仓库根目录 AGENTS.md，并合并交接正文。按既有测试脚本和 Codemagic 配置整理可重复的命令。 | 记录接手人可以直接执行的步骤及成功判据。 |
+| 2026-12-23 12:04 | 接手约定和构建说明初稿已写好。回收正在运行的可移植测试进程，核对退出码和输出结尾。 | 区分现有套件和 43 尚缺的专项用例。 |
+| 2026-12-23 12:04 | 可移植测试正常退出，退出码 0，打包脚本两项通过。合并版本记录及原交接的产品验收要点，检查文件路径和可能过时的说明。 | 更新首页状态与测试边界，保留需求，不写入私人材料。 |
+| 2026-12-23 12:05 | 已逐段核对原笔双击、界面、B 站、YouTube 和文件导入要求。编写从 20 到 43 的逐阶段索引，补充 67 个规格编号对应源文件与验收动作。 | 按原编号校验每行，下一步检查文档链接、敏感信息与分支状态。 |
+| 2026-12-23 12:06 | 已整合 24 个版本和全部 67 个规格条目。检查 Markdown 链接、真实文件、提交祖先、隐私关键字、章节锚点和 Git 差异。 | 若校验异常先更正再推送。 |
+| 2026-12-23 12:06 | 首次本地校验将没有末尾斜杠的仓库首页误判为异常。将校验规则改为也允许完全匹配的私库首页，重跑。 | 确认所有相对链接与提交能够从项目定位。 |
+| 2026-12-23 12:06 | 文档本地复核通过，67 个编号覆盖第 7–73 页，147 处链接已核查本地路径、锚点、提交祖先或目标域名，Build 38 文件名、大小、SHA-256 匹配。 | 整理格式，提交完整交接与接手约定，同步两个私库分支并回读。若中断，先看远端 HEAD，再补 Build 43 专项测试。 |
