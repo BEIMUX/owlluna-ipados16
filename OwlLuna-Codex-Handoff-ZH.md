@@ -20,20 +20,20 @@
 
 **47 的验证进度** · ① 源码/语法检查：`git diff --check`、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（2/2）、完整 `Verify-Portable.sh` 与 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51372756602` 与本机二次 `verify_release_ipa.py` 通过；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测（用户已测）**：检出 30 项回归与适配偏差，已全部建账并排入 Build 48 → Build 51 一步到位排期。
 
-[单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [Build 48→51 排期](#build-48--build-51-四阶段一步到位排期杜绝重复返工) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
+[单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [Build 48→51 排期](#build-48--build-51-四阶段一步到位排期杜绝重复返工) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
 
-> 协作模式：**单主线接力制**（同一时刻仅 1 个 Agent 修改仓库，详见 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md)；禁多车道并发分支，禁并发拉起多个重型子 Agent 烧额度；日常小步提交不带 `[ipa] `，整棒完成以 `[ipa] ` 前缀提交触发一次编译）。
+> 协作模式：**单主线接力制**（同一时刻仅 1 个 Agent 修改仓库，详见 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md) 与 [去伪存真规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md)；禁多分支并发，禁并发子 Agent 烧额度；日常小步提交不带 `[ipa] `，整棒完成以 `[ipa] ` 前缀提交触发一次编译）。
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | 最近出包源码：`codex/ipad16-build47` @ `cd0511a18f3a`（已出 Build 47 IPA）；最新交接与工作流基线：`codex/owlluna-handoff`（含 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf` 与 `[ipa] ` 构建门控） |
-| 2. 上一棒已完成项 | ① Codex 已将 153 页 ChatGPT 调研与开发规格书原件（含 85 张参考截图）及 `[ipa] ` 大阶段单次编译门控合入 `codex/owlluna-handoff`（`7feb456`）；② Antigravity 已在本地备妥 ZoomNotes 7.6 官方 86 页英文图文手册，并按用户指正将协作指南全面重写为**单主线第 0～6 棒接力制** |
+| 1. 当前源码基准与最新交接分支 | 最近出包源码：`codex/ipad16-build47` @ `cd0511a18f3a`（已出 Build 47 IPA）；最新交接与工作流基线：`codex/owlluna-handoff`（含 153 页调研原件、`Docs/ZoomNotesParity/README-资料与去伪存真规范.md` 及 `[ipa] ` 构建门控） |
+| 2. 上一棒已完成项 | 完整读通并交叉审查了 **153 页中文调研原件（含 85 张参考图）+ 新抓取的官方 `ZoomNotes 9.5.0` 手册（134 页、232 张真图，补齐外层主设置等原图）+ YouTube 教程口播字幕检索渠道**；揪出 153 页手册中 14 张“项目设计图/自创约定”违背真图导致前序偏离的总病根，建立强制剥离表，并修复排期中的 7 处耦合漏洞 |
 | 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47） |
-| 4. 下一棒唯一目标 | 待用户确认下方 2 项问题后，单线程执行 **第 0 棒**（对照 153 页原件与官方 7.6 手册，输出 `Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md` 及缺口清单），紧接进入 **第 1 棒 Build 48（笔/橡皮恢复 + 图层底座 + 调色板 + 双击手势）** 或用户指定的 **第 2 棒 Build 49（串行弹窗底座 + 顶栏/下方收藏/自定义工具 + 导入插图 + ZoomNotes 完整导出面板）** |
-| 5. 中途断点说明 | 无未提交源码改动；此前尝试并发拉起 3 个研究子 Agent 触发第三方模型 5 小时额度上限（无文件残留），已彻底改为单线程接力 |
-| 6. 待用户确认问题 | ① 第 0～6 棒单线接力顺序是否确认（是否要把导入/插图/导出所在的第 2 棒提到第 1 棒前）？② 对标 ZoomNotes 首页和外层设置时，OwlLuna 原有的**写作日历/统计、闪卡复习（Study）、每日日记**是保留入口还是精简隐藏？ |
+| 4. 下一棒唯一目标 | 待用户确认后立即单线程执行 **第 0 棒**（扫描全项目 ~70 处弹窗与 16 个设置分区，逐一映射 9.5.0 真图页码输出 `INV-OwlLuna弹窗与设置盘点.md`），紧接进入 **第 1 棒 Build 48（`OwlPresenter` 串行弹窗底座 + `PanelChrome` 标准四段式弹窗外壳 + 顶栏/下方收藏/自定义工具 + 内外导入与插图修复 + ZoomNotes 完整导出面板）**，使第 2/4/5 棒所有弹窗直接套用标准外壳零返工 |
+| 5. 中途断点说明 | 无未提交源码改动；本地 `/home/antigravity/zn_ref/` 已缓存 153 页规格书全文文本、ZoomNotes 9.5.0 / 9.1.5 / 7.6 三版官方手册与抽检渲染 PNG |
+| 6. 待用户确认问题 | ① 修正后的第 0～6 棒顺序（第 1 棒 Build 48 先做串行弹窗与标准外壳底座 + 顶栏底栏 + 内外导入插图 + 完整导出面板；第 2 棒 Build 49 做原版笔/橡皮恢复 + 套标准外壳的图层/画笔/调色板 + 双击手势）是否确认开跑？② 对标 ZoomNotes 首页和外层设置时，OwlLuna 原有的**写作日历/打卡统计、闪卡复习（Study）、每日日记**是保留入口还是精简隐藏？ |
 
 ## 如果此刻中断
 
@@ -511,3 +511,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 19:38 | 暂存区四处链接、原件字节与格式检查通过。提交规格书和协作入口，快进推送固定交接分支，再从 GitHub 回读 PDF 和工作流状态。 | 仅含原件、对应的二进制标记及四份说明文档。 |
 | 2026-12-23 19:38 | GitHub 已收到 03b0f11。按该提交的公开原件链接下载，cmp 逐字节一致，153 页、7,357,481 字节，SHA-256 与首页记录一致。该提交的 push 工作流运行数为 0。 | 将已验证的固定版本下载链接加到两个首页，提交并同步验证记录，再核对远端分支和构建状态。 |
 | 2026-12-23 19:41–19:45 | [Antigravity] 拉取远端 `codex/owlluna-handoff`（`7feb456`），完整保留 Codex 刚刚合入的 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf`（含 85 张参考截图）及 `.github/workflows/build.yml` 的 `[ipa] ` 大阶段单次编译门控；同时按用户关键纠偏（“多 Agent 配合是接力型的配合，而不是同时来修改”），废除上一版过度设计的“7 车道并发分支 + 集成分支合并 + 变更请求单”设置（此前并发拉起 3 个研究子 Agent 亦触发第三方模型 5 小时额度上限中断），将 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md) 与 [AGENTS.md](AGENTS.md) 重写为**单主线接力制**（同一时刻仅 1 个 Agent 修改仓库、禁并发子 Agent 抢额度、日常小步保存不带 `[ipa] `、每棒收口以 `[ipa] ` 触发一次编译），并在本页首页增设顶置「当前接力棒交接卡」，确立零交叉单次封板的 **第 0～6 棒排期**（覆盖 30 项已知 bug + 全编辑弹窗 + 外层设置界面 + 首页书架）。 | `git diff --check` 通过，快进推送至 `codex/owlluna-handoff`，未触发云端编译。待用户确认棒次顺序与保留功能边界后立即单线程启动第 0 棒。 |
+| 2026-12-23 19:49–19:58 | [Antigravity] 按用户要求核验 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf`（全文 153 页与内嵌 85 张参考截图均完整可读），进一步从官网获取最新版 `ZoomNotes9_5_0.pdf`（134 页、232 张完整原图，补齐 153 页手册缺失的外层主设置界面 p.126 等截图）与 `ZoomNotes_9_1_5.pdf`（136 页），并实测打通 YouTube 教程口播字幕搜索引擎检索 + 官网帮助页 24 个官方视频 + Paperless X 图文教程三渠道；经三源交叉审查揪出此前偏离 ZoomNotes 的总病根（153 页手册第 7–61 页混有 14 张“项目设计图”及自创文字约定，如图层置最左、隐藏层禁写等，与同页上方 ZoomNotes 真图直接相反）及排期中的 7 处耦合隐患，新增 [Docs/ZoomNotesParity/README-资料与去伪存真规范.md](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) 并全面修订 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md)、[AGENTS.md](AGENTS.md) 与本页接力卡（将串行弹窗底座 + 标准四段式弹窗外壳 + 顶栏底栏 + 内外导入插图 + 完整导出面板提前至第 1 棒 Build 48，使第 2/4/5 棒所有弹窗直接套用同一外壳零返工；第 4 棒拆 4A–4D 子组防额度中断）。 | `git diff --check` 通过，快进推送至 `codex/owlluna-handoff`（不带 `[ipa] ` 前缀，未触发云端编译）。待用户确认后立即单线程启动第 0 棒与第 1 棒。 |

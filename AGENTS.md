@@ -2,7 +2,7 @@
 
 用户要求持续维护根目录 [中文交接文档](OwlLuna-Codex-Handoff-ZH.md)。开始工作先读首页和文末日志。后续用户的新要求优先。
 
-Antigravity 与 Codex 共同查阅[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf)和[Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)。引用图示时注明原件页码与图号，用户最新反馈优先。
+Antigravity 与 Codex 共同查阅[资料库与 153 页去伪存真硬规范（必读）](Docs/ZoomNotesParity/README-资料与去伪存真规范.md)、[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf)和[单主线接力指导文档](OwlLuna-MultiAgent-Guide-ZH.md)。**强制去伪存真**：153 页 PDF 中仅采用 85 张「参考截图 / ZoomNotes 9.1.5」及第 75–153 页操作附册，并结合 `ZoomNotes 9.5.0` 官方 134 页手册（232 张真图，含 p.126 外层主设置）；**严禁执行 153 页手册中的 14 张“项目设计图”及违背真图的自创文字约定**（如图层置左、隐藏层禁写、破坏原版笔与橡皮等）。引用图示注明原件页码与图号，用户最新反馈永远最高优先。
 
 - 每一步开始前在文末追加 UTC 时间、当前目标和操作方法。完成后记下具体结果、失败或重试原因、相关路径及下一步。相邻的只读核对可以列在同一行，列清各项。记录工程操作，不保存私密内容、凭据、临时签名网址或思考过程。
 - 修改阶段、分支、提交、验证状态或产物时同步更新首页。每个可恢复节点提交交接文档和对应源码，未验证的工作明确标注 WIP。推送仅限 BEIMUX/owlluna-ipados16（2026-12-23 用户明确要求改为公开仓库以使用 GitHub Actions 免费 macOS 编译 IPA），工作分支和 codex/owlluna-handoff 保持可快进。推后核对远端，禁止强推覆盖他人记录。推送结果可在下一条日志记录，末次提交用 GitHub 分支和提交历史查验。
@@ -13,4 +13,4 @@ Antigravity 与 Codex 共同查阅[ZoomNotes 调研与开发规格书原件（15
 - 双 Agent 协作与纠偏（Antigravity ↔ Codex）：本任务由 Antigravity 与 Codex 来回接手完成，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 视觉皮肤/原版笔感与 iPadOS 16.6）。接手方如发现前任代码或设计存在错误或与最终目标冲突，无需盲从前任指挥，应直接修正并在交接文档的「双 Agent 协作复核与讨论」章节写清问题、改动依据与待讨论点，供对方下次接手时共同复核。面向用户的所有输出、进度提示与文档一律使用中文。
 
 ## 多 Agent 接力协作（上位补充 · 单主线接力制）
-本项目多 Agent 配合（Antigravity ↔ Codex 或跨会话轮换）采用**单主线接力制**：同一时刻仅 **1 个 Agent** 修改仓库，**禁止多分支并发改代码，也禁止同一会话内并发拉起多个重型子 Agent 烧满额度**。分棒总排期（第 0～6 棒）、参考原件查图规范、轻量规格卡、门禁与 5 步接交棒 SOP 一律以 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md) 为准；每次接棒先读 `OwlLuna-Codex-Handoff-ZH.md` 首页的「当前接力棒交接卡」，日常小步提交不带 `[ipa] `，整棒完成才以 `[ipa] ` 前缀提交触发一次编译，交棒前必须覆盖更新接力棒交接卡；证据不足的 ZoomNotes 细节先问用户，严禁瞎猜。
+本项目多 Agent 配合（Antigravity ↔ Codex 或跨会话轮换）采用**单主线接力制**：同一时刻仅 **1 个 Agent** 修改仓库，**禁止多分支并发改代码，也禁止同一会话内并发拉起多个重型子 Agent 烧满额度**。分棒总排期（第 0～6 棒：第 1 棒先建串行弹窗底座与标准四段式弹窗外壳并修通内外导入/插图/完整导出与顶栏底栏，第 2 棒恢复原版笔与橡皮并套标准外壳完成图层/画笔/调色板/双击手势，第 3 棒视频浮窗，第 4 棒按 4A–4D 子组封板全部编辑弹窗，第 5 棒外层主设置，第 6 棒首页书架与总回归）及 5 步接交棒 SOP 一律以 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md) 为准；每次接棒先读 `OwlLuna-Codex-Handoff-ZH.md` 首页「当前接力棒交接卡」，日常小步提交不带 `[ipa] `，整棒完成才以 `[ipa] ` 前缀提交触发一次编译，交棒前必须覆盖更新接力棒交接卡；证据不足的 ZoomNotes 细节先问用户，严禁瞎猜。
