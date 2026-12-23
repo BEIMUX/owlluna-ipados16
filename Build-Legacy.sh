@@ -5,6 +5,7 @@ exec > >(tee legacy-build.log) 2>&1
 set -x
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+build="$(python3 -B Verification/build_version.py)"
 xcodebuild -version
 # The distributed source snapshot stores fonts and artwork in this archive.
 # Preserve any newer artwork already present in the working tree.
@@ -77,9 +78,9 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
 if [[ "${OWL_STAGE_IPA:-0}" == 1 || "${GITHUB_ACTIONS:-}" == true ]]; then
-    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 47
+    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" "$build"
 else
-    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 47
+    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" "$build"
 fi
 if [[ "${OWL_DEVICE_ONLY:-0}" == 1 ]]; then
     echo 'SIM_EDITOR_SMOKE=SKIP (device-only workflow)'

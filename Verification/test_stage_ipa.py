@@ -10,9 +10,25 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 from stage_ipa import revision, stage
+from build_version import project_version
 
 
 class StagingTests(unittest.TestCase):
+    def test_release_version_matches_branch_and_both_targets(self):
+        root = Path(__file__).resolve().parents[1]
+        project = (root / "OwlLuna.xcodeproj/project.pbxproj").read_text()
+        build = project_version(project)
+        self.assertNotEqual(build, "1")
+        self.assertEqual(project_version(project, "codex/ipad16-build" + build), build)
+        with self.assertRaises(ValueError):
+            project_version(project, "codex/ipad16-build" + str(int(build) + 1))
+        with self.assertRaises(ValueError):
+            project_version(project.replace("CURRENT_PROJECT_VERSION = " + build + ";",
+                                            "CURRENT_PROJECT_VERSION = 1;", 1))
+        script = (root / "Build-Legacy.sh").read_text()
+        self.assertLess(script.index("Verification/build_version.py"), script.index("xcodebuild -version"))
+        self.assertEqual(script.count('OwlLuna-original16-unsigned.ipa" "$build"'), 2)
+
     def test_stage_checks_both_executables_and_manifest(self):
         with TemporaryDirectory() as tmp:
             archive = Path(tmp) / "synthetic.zip"

@@ -15,7 +15,7 @@
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 已推送的完整源码阶段 | **Build 47**，分支 `codex/ipad16-build47`（IPA 对应源码提交 `cd0511a18f3a`，核心代码提交 `a9ee782`）。经用户真机实测暴露出导入/插图/导出失灵、橡皮擦与笔刷退化、视频浮窗与 YouTube 问题、UI 布局与 ZoomNotes 偏离等 **30 项待修问题**。 |
-| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，Build 48 开发中，已接入文件、相册、相机、扫描和导出调度，已改编辑器顶栏、工具格、常用区和通用外壳，本地测试通过，已申请公开 Actions 设备构建。最新可安装包仍为 Build 47。最新阶段表取代此前的四阶段方案。 |
+| 当前工作 | [第 0 阶段源码盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已完成，Build 48 开发中，已接入文件、相册、相机、扫描和导出调度，已改编辑器顶栏、工具格、常用区和通用外壳，本地测试通过，首次设备构建 `18a8b11` 仍使用 47 校验值，待收集诊断后重试。最新可安装包仍为 Build 47。最新阶段表取代此前的四阶段方案。 |
 | 已交付的最近安装包 | **[Build 47 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-47)，源码 `cd0511a18f3a`，大小 `28,036,115` 字节，SHA-256 `12290c87b6ca38f880c18b1fcced292a761e31e3dccd6de1d0529c856012dc00`；实机已验出 30 项待修复项）。历史旧包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 每次新增反馈都要记录出处、编号、阶段、验收步骤和实际验证结果。 |
@@ -34,7 +34,7 @@
 | 2. 上一棒已完成项 | 第 0 阶段静态盘点完成。141 处调用，另列 24 种动态请求和 16 个设置区。用户反馈 30 项均有对应阶段，专项记录见首页。 |
 | 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47） |
 | 4. 当前目标 | 见[入口盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)、[导入](Docs/ZoomNotesParity/REF-A.md)、[工具](Docs/ZoomNotesParity/REF-B.md)、[设置与导出](Docs/ZoomNotesParity/REF-C.md)。Build 48 优先处理 #13 笔记内及资料库导入、#27 插图、#28 导出与编辑器布局。 |
-| 5. 中途断点说明 | Build 48 WIP。已接入相机和扫描、导出选项与目标、PDF 图层及坐标处理。待真机验证 #13、#27、#28。未实现 ZND 写出，保留 OwlLuna 整本文件。通用面板、编辑器顶栏、收藏与工具格已集成，本地验证通过，当前等候公开 Actions 构建和产物二次验真。 |
+| 5. 中途断点说明 | Build 48 WIP。已接入相机和扫描、导出选项与目标、PDF 图层及坐标处理。待真机验证 #13、#27、#28。未实现 ZND 写出，保留 OwlLuna 整本文件。通用面板、编辑器顶栏、收藏与工具格已集成，本地验证通过，当前等候首次运行 `51435798409` 的 Xcode 诊断，已修正脚本版本来源。见[第 1 棒验收卡](Docs/ZoomNotesParity/cards/1-导入导出与编辑器.md)。 |
 | 6. 已确认边界 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 |
 
 ## 如果此刻中断
@@ -134,6 +134,12 @@
 ## 双 Agent 协作复核与讨论（Antigravity ↔ Codex）
 
 > 协作原则：双方共享同一最终目标（ZoomNotes 的完整功能、弹窗结构与功能位置 + OwlLuna 视觉皮肤与原版笔感 + iPadOS 16.6）。每轮接手先复核前任改动，发现缺陷或偏离目标直接修复并在此记录依据，有设计取舍则列出讨论项由下一任回应。
+
+### 2026-12-23 Build 48 接力复核
+
+- Codex 已将 #13 的问题追踪到笔记内加号、媒体面板与更多，仍需核实实际文件落页。逐项验收见[第 1 棒验收卡](Docs/ZoomNotesParity/cards/1-导入导出与编辑器.md)。首次运行脚本两处固定值与工程脱节，改为校验四个配置和构建分支，先在 Linux 做版本门控。
+- 给第 2 棒的原版对照线索。`fd0cf76` 的 `OwlLuna/Canvas/PressureEraser.swift` 与 `PageStack.swift` 可直接查看。该提交的 `ToolPreset.swift` 及 `PenRoll.swift` 在 `owlluna-video16-cn-source.zip`，已核对与当前工作树压缩包的 SHA-256 一致（`c78cd9c409cd5753208b7bfd3fb0e85bd3a82ed85e141e5001359b1a11f562e7`）。先用 `unzip -p` 只读对比，勿整包覆盖或拿后来新增的画笔当原版。
+- #28 尚缺经过 ZoomNotes 回读验证的 ZND 写出。现有导入解析部分对象记录，原生整本输出保留 OwlLuna 类型。继续记录缺口，不能将换后缀的归档计为兼容。
 
 ### 2026-12-23 早期复盘（历史排期已由最新排期取代）
 
@@ -566,3 +572,8 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 20:53 | [Codex] 暂存差异复检通过，IPA 门控 2/2 通过（错误版本和模拟器包的拒绝属预期）。检查编辑器导入排队后的启动目标并添加真实导出范围切换回归测试。 | 使用实际 Swift 选页状态和导出范围逻辑，确认多选和原点击顺序恢复。 |
 | 2026-12-23 20:53 | [Codex] 全量 Verify-Portable.sh 退出 0，补充的影片返回选页回归测试也已通过。复核应用与组件均为 48，复跑全源语法、台账和隔离 J 测试。 | 仅 Linux 验证。下一步发布整棒到指定构建分支，未运行 UI 自动化或 iPad 实测。 |
 | 2026-12-23 20:53 | [Codex] 最终差异、语法、30+16 台账和 J 工程 7/7 通过。提交 [ipa] Build 48，原子推送同一版本到交接和指定构建分支，查回远端。 | 仓库已公开，工作流限制 public 和指定标题。本次仅请求 Build 48，等待 Xcode 结果。 |
+| 2026-12-23 20:54 | [Codex] 18a8b11 两个远端分支均已核对，GitHub Actions 51435798409 已进入执行。准备验真命令和给 Antigravity 的下棒交接依据。 | 等待设备构建。核查发布目录、版本校验、接力卡和第 2 棒原始笔刷/橡皮基线文件。 |
+| 2026-12-23 20:54 | [Codex] 发现构建脚本末尾两条 IPA 校验仍硬编码 47。18a8b11 的应用、组件均为 48，当前构建无法通过末尾打包校验。检查脚本、旧基线和规格卡路径。 | 当前尝试保留 Xcode 诊断，等现有任务结束再做同版本纠错。后续从工程提取唯一版本号并核对分支，消除双写。 |
+| 2026-12-23 20:54 | [Codex] 核对四个主目标配置分别有 Config/Info.plist 与 Config/OwlLunaWidgets-Info.plist。加入 build_version.py，先检查四个配置和分支，再进入 xcodebuild，两处打包共用其结果。 | 补测版本不匹配、测试 target 排除、分支不一致及脚本参数传递，避免后续消耗免费编译。 |
+| 2026-12-23 20:55 | [Codex] 构建脚本语法及新版 IPA 门控 3/3 通过。审查 REF-A/B/C 来源并将已有内容整理为第 1 棒快速规格卡，整理第 2 棒交接检查点。 | 保留用户首页偏好和 #13 专项；仅做下棒只读核查，等待 Xcode。 |
+| 2026-12-23 20:56 | [Codex] 核对中文第 7/9/10/15/57 页真实截图编号，补齐 cards/1-导入导出与编辑器.md，明确 ZND 限制。fd0cf76 的 ToolPreset、PenRoll 源码在归档，橡皮在树内，核对归档同源。 | 提交门控与交接快照到单主线，构建分支仍是 18a8b11。检查 Xcode 结果后再统一重试。 |

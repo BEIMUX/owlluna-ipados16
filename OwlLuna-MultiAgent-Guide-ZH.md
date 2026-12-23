@@ -136,7 +136,7 @@
      bash Verification/Verify-Portable.sh
      python3 Verification/run_all_j.py
      ```
-   - 递增构建号（`project.pbxproj` 主程序与小组件 4 处 `CURRENT_PROJECT_VERSION` + `Build-Legacy.sh`，不动测试 target 的 `= 1;`）；
+   - 递增构建号（`project.pbxproj` 主程序与小组件 4 处 `CURRENT_PROJECT_VERSION`，不动测试 target 的 `= 1;`。从 Build 48 起 `Build-Legacy.sh` 通过 `Verification/build_version.py` 自动读取，推送前用 `GITHUB_REF_NAME=codex/ipad16-buildXX python3 -B Verification/build_version.py` 校验分支与四处版本一致，XX 替换为实际编号）；
    - 从最新基线切/推 `codex/ipad16-buildXX`，以 **`[ipa] Build XX: ...`** 提交标题触发 GitHub Actions（`macos-15-intel`）真 Xcode 编译；轮询等待编译成功（若编译报错，当棒修掉重验），随后 `git fetch origin ipa-build-XX` 在本地跑 `sha256sum -c SHA256.txt` 与 `python3 Verification/verify_release_ipa.py "$ipa" <build>` 复验通过。
 5. **覆盖更新交接卡并交付**：
    先 `git fetch origin` 确认交接分支无他人新提交，更新 `OwlLuna-Codex-Handoff-ZH.md` 首页状态表、「当前接力棒交接卡」、台账状态（`已修待真机验`）与末尾 UTC 日志，快进推送 `codex/owlluna-handoff`。向用户输出中文摘要（四层验证分开报告）+ IPA 下载直链 + 3–8 步真机核对表。
