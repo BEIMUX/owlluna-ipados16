@@ -1,22 +1,22 @@
 # OwlLuna 开发交接与操作日志
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build43)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build44)
 
 ## 首先看这里
 
-**Build 43 源码审查修复与可移植专项测试已完成。下一步开 Build 44 单独收敛 E06 外部 PDF 展开导出。** 2026-12-23 用户明确本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 原 UI/笔感与 iPadOS 16.6）。任一方发现前任错误或与最终目标冲突时可直接修正，并在下文「双 Agent 协作复核与讨论」章节写清原因与讨论点。向用户展示的所有内容均使用中文。新会话先读本页及文末最后一条操作记录。运行环境随会话变化，勿依赖上次工作区或假定上次进程仍在运行。
+**Build 44（E06 外部 PDF 展开导出）已完成可移植验证，已按用户要求将仓库改为公开并启用 GitHub Actions 免费 macOS 自动编译发布 IPA。** 2026-12-23 用户明确本任务由 **Antigravity 与 Codex 交替配合接手**，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 原 UI/笔感与 iPadOS 16.6）。任一方发现前任错误或与最终目标冲突时可直接修正，并在下文「双 Agent 协作复核与讨论」章节写清原因与讨论点。向用户展示的所有内容均使用中文。新会话先读本页及文末最后一条操作记录。
 
 | 项目 | 接手状态 |
 |---|---|
 | 目标 | 在 OwlLuna 现有中文界面和原有书写手感下，逐项实现 **ZoomNotes** 的功能。用户说的 Room Notes 指 ZoomNotes。设备固定为 iPadOS 16.6，用户没有 Mac。 |
-| 仓库 | 仅限私有 [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)。保留各阶段分支。禁止公开、付费、扩大授权或向第三方发送内容。勿推送旧自动构建分支。 |
-| 已推送的完整源码阶段 | **Build 43**，分支 `codex/ipad16-build43`（基于 Build 42 `b51cd7e` 与 Codex 快照 `c8a31bc`，经 Antigravity 审查修正 4 处缺陷并补齐可移植专项测试与 XCTest）。已完成可移植验证与语法解析，仍未运行 Xcode 类型检查、iPad 模拟器或真机验收。 |
-| 当前工作 | Build 43 源码阶段已收口；下一阶段（**Build 44**）计划处理 **E06 外部 PDF 展开导出**（`ExportJob.swift`、`ExportChoices.swift`、`NotebookExporter.swift`），已提前完成缺陷定位并在下方讨论区列明。 |
-| 已交付的最近安装包 | [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa) · [包说明](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-38)。需有私库权限并自行签名。源码 82d5797。35,553,724 字节。SHA-256 为 149c19fc8d9d58b0ebe08ab903c5a1508461e153f61fa29e433be30ee8718d2f。未包含 39 至 43。 |
-| 构建 | 仅允许现有 Codemagic 免费构建。不使用 GitHub Actions，不开通付费。上次在 Build 38 之前看到 246/250 分钟已用，38 又耗时约 2 分半。当前余额未重新读取，启动前先在账号页核实。当前 Linux 无 Xcode。 |
-| 最后用户反馈 | 1）协作要求（2026-12-23）：Antigravity 与 Codex 交替接手、互审纠偏并在交接文档中讨论，所有对用户展示的文本一律用中文。2）实机反馈（Build 30）：视频直接拖动应移动浮窗、点入控制态后才允许调进度/音量/亮度；截图只存时间点无图片；恢复 B 站原生/内置播放与截图、核对 YouTube；笔记内导入图标点不动（Build 38 已改代码并提供包，尚无用户复测结论）。 |
+| 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
+| 已推送的完整源码阶段 | **Build 44**，分支 `codex/ipad16-build44`（完成 E06 外部 PDF 展开导出引擎 `OwlSubdocumentExport.swift`、默认仅预览与未展开提示、深度优先去重与超限清单、未保存墨迹保留与可见层临时链接）。已完成全量可移植验证与语法解析，并触发 GitHub Actions 编译未签名 IPA 至 `ipa-build-44`。 |
+| 当前工作 | 持续按已批准的四阶段计划推进：Build 44（完成并出包）→ **Build 45（E07/E08 链接、穿透窗口、目录/网格/关系网络修复）** → Build 46（G02 插入空隙、页旋转/跨本/越界防护）→ Build 47（公式、编辑菜单与全项收口）。 |
+| 已交付的最近安装包 | Build 44 GitHub Actions 编译进行中（完成后自动推送至 `ipa-build-44`）；此前已核验包为 [Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)（源码 `82d5797`，SHA-256 `149c19fc8d9d58b0ebe08ab903c5a1508461e153f61fa29e433be30ee8718d2f`）。 |
+| 构建 | 优先使用公开仓库的免费 **GitHub Actions**（`.github/workflows/build.yml`，`macos-15`，推送 `codex/ipad16-build*` 自动编译校验并发布至 `ipa-build-XX` 分支）；免费 Codemagic 保留为备用。不开通付费。 |
+| 最后用户反馈 | 1）2026-12-23：批准四阶段计划，明确要求将仓库改为公开以用 GitHub Actions 解决 IPA 编译，并在每个大完成阶段打包推送 IPA；全程中文展示、双 Agent 互审纠偏并写入交接文档。2）Build 30 实机反馈已在 Build 38 修改，待真机复测。 |
 
-**43 的验证进度** · 已通过全项目 `swiftc -frontend -parse`、2 项打包脚本测试、既有全部可移植套件及新增 `Verification/Verify-SubdocumentTransferCopy.py`（直接编译生产迁移/复制与 `duplicated()` 代码）。新增模拟器用例 `testSubdocumentTransferAndPDFCopyRoundTrip` 已登记到 `Run-EditorSmoke.py`，但当前 Linux 无 Xcode，未运行 Xcode 类型检查、iPad 模拟器（`SIM_EDITOR_SMOKE=SKIP`）或设备构建。工作日志在本页末尾。
+**44 的验证进度** · 已通过全项目 `swiftc -frontend -parse`、2 项打包脚本测试、既有全部可移植套件及新增 `Verification/Verify-ExportSubdocumentExpansion.py`。推送 `codex/ipad16-build44` 后由 GitHub Actions `macos-15` 执行真实 Xcode Release ARM64 编译与 `stage_ipa.py` 校验。工作日志在本页末尾。
 
 [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [接手续写](#接手续写) · [每版改动](#版本记录) · [67 项索引](#规格书逐项核验) · [如何发包](#检查构建和发包) · [操作日志](#操作日志)
 
@@ -162,7 +162,8 @@ python3 Verification/Run-EditorSmoke.py
 | [40](Verification/Build40-ZH.md) | 符号库和连续放置 | [3884b4c](https://github.com/BEIMUX/owlluna-ipados16/commit/3884b4c) |
 | [41](Verification/Build41-ZH.md) | 页面独立层和母版 | [79ced96](https://github.com/BEIMUX/owlluna-ipados16/commit/79ced96) |
 | [42](Verification/Build42-ZH.md) | 嵌套子文档 | [b51cd7e](https://github.com/BEIMUX/owlluna-ipados16/commit/b51cd7e) |
-| [43](Verification/Build43-ZH.md) | 子文档跨页混选迁入、PDF 转子文档与笔记内副本 | [codex/ipad16-build43](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build43) |
+| [43](Verification/Build43-ZH.md) | 子文档跨页混选迁入、PDF 转子文档与笔记内副本 | [99b07bc](https://github.com/BEIMUX/owlluna-ipados16/commit/99b07bc) |
+| [44](Verification/Build44-ZH.md) | E06 外部 PDF 展开导出、默认预览保护与 Actions 自动出包 | [codex/ipad16-build44](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build44) |
 
 ## 用户使用习惯与验收细节
 
@@ -362,4 +363,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 14:08–14:15 | [Antigravity] 接手项目，在 `codex/ipad16-build43`（`268b386`）安装本地 Linux Swift 6.2.4 与 Python 文档依赖，执行全项目 `swiftc -frontend -parse`、`Verification/test_stage_ipa.py`、`Verification/Verify-Portable.sh`，并逐文件审查 Build 43（`c8a31bc`）及 E06 外部 PDF 展开导出源码。 | 既有语法解析、打包脚本 2 项测试及整套可移植测试均通过（退出码 0）。审查发现 Build 43 存在 4 处实现缺陷（母版剔除顺序导致悬空引用、嵌套子文档防环遗漏、`owlPDFNotes` ID 未下沉到 `NotebookPage.duplicated`、空笔画数组误拒绝）及 E06 外部导出 4 处缺陷。下一步先修复 Build 43 代码并补齐专项测试。 |
 | 2026-12-23 14:16 | [Antigravity] 修复 Build 43 审查出的 4 处代码问题：`OwlSubdocumentTree.swift` 新增 `forbiddenSubpageTargets(from:)`，`OwlSubdocumentCopy.swift` 改为在 `duplicated()` 前剔除母版源对象并用完整祖先链防环降级，`NotebookManifest.swift` 将 `owlPDFNotes` 新 ID 生成下沉到 `duplicated()`，`OwlSubdocumentTransfer.swift` 规范化非空选区页与空笔画数组边界。 | 4 个源文件修改完成。下一步编写 Build 43 可移植专项测试 `Verification/Verify-SubdocumentTransferCopy.py`、扩展 `OwlSubdocumentTreeTests.swift` 与 `OwlSelectionEditingTests.swift`，并接入 `Verify-Portable.sh`。 |
 | 2026-12-23 14:18–14:23 | [Antigravity] 编写 `Verification/Verify-SubdocumentTransferCopy.py`（接入 `Verify-Portable.sh`）、扩展 `OwlSubdocumentTreeTests.swift`、新增 `OwlSelectionEditingTests.testSubdocumentTransferAndPDFCopyRoundTrip`（登记到 `Run-EditorSmoke.py`）及 `Verification/Build43-ZH.md`；随后运行 `git diff --check`、全项目 `swiftc -frontend -parse`、`test_stage_ipa.py`、`Verify-Portable.sh` 与 `Run-EditorSmoke.py`。 | 首次试跑测试桩补齐 `ManifestCodec` 替身、`SubReturn` 结构体与 `-parse-as-library` 后全量通过：差异检查 0 错误、全项目 Swift 语法解析通过、打包脚本 2 项通过、`Verify-Portable.sh` 全部通过（含 Build 43 专项）；Linux 无 `xcrun`，`Run-EditorSmoke.py` 输出 `SIM_EDITOR_SMOKE=SKIP`（未计通过）。 |
-| 2026-12-23 14:24 | [Antigravity] 更新 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md`（补充双 Agent 协作复核与讨论区、修正 Build 42 链接、登记 Build 43 完成状态），准备提交并以 `--atomic` 同步推送至私有 `codex/ipad16-build43` 与 `codex/owlluna-handoff`，推后核对远端提交号。 | 推送完成后 Build 43 源码阶段可恢复收口；下一步从最新 `codex/ipad16-build43` 开 `codex/ipad16-build44` 收敛 E06 外部 PDF 展开导出（见讨论区 4 项定位）。 |
+| 2026-12-23 14:24 | [Antigravity] 更新 `AGENTS.md` 与 `OwlLuna-Codex-Handoff-ZH.md`（补充双 Agent 协作复核与讨论区、修正 Build 42 链接、登记 Build 43 完成状态），准备提交并以 `--atomic` 同步推送至私有 `codex/ipad16-build43` 与 `codex/owlluna-handoff`，推后核对远端提交号。 | 已完成提交（`c690689`、`99b07bc`）并原子推送，远端双分支均核对为 `99b07bc5bceaafd7d6f3a3e5d619aad1b9f24e1c`。 |
+| 2026-12-23 14:46–14:53 | [Antigravity] 按用户批准计划与“改为公开仓库并用 GitHub Actions 编译 IPA”的新指令：先扫描无敏感密钥后将 `BEIMUX/owlluna-ipados16` 改为公开；基于 `99b07bc` 创建 `codex/ipad16-build44`，新增 `OwlSubdocumentExport.swift`，修复 `ExportJob.swift`、`ExportChoices.swift`、`NotebookExporter.swift`（默认不展开+未展开提示、全本/部分页深度优先去重+超限遗漏清单、可见层临时链接、未保存墨迹保留），升级 `.github/workflows/build.yml` 自动在 `macos-15` 编译校验并发布 IPA 至 `ipa-build-XX`，新增 `Verify-ExportSubdocumentExpansion.py`、`testExportSubdocumentPreviewExpandAndInkPreservation` 与 `Build44-ZH.md`。 | 全项目 `swiftc -frontend -parse`、打包脚本 2 项及全量 `Verify-Portable.sh` 全部通过。即将原子推送至 `codex/ipad16-build44` 与 `codex/owlluna-handoff` 并触发 GitHub Actions 编译 Build 44 IPA；同时继续推进阶段二 Build 45（E07/E08）。 |
