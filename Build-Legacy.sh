@@ -77,9 +77,9 @@ mkdir -p "$scratch/package/Payload"
 /usr/bin/ditto -c -k --keepParent "$scratch/package/Payload" "$PWD/OwlLuna-original16-unsigned.ipa"
 /usr/bin/unzip -tq "$PWD/OwlLuna-original16-unsigned.ipa"
 if [[ "${OWL_STAGE_IPA:-0}" == 1 || "${GITHUB_ACTIONS:-}" == true ]]; then
-    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 39
+    python3 Verification/stage_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 40
 else
-    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 39
+    python3 Verification/verify_release_ipa.py "$PWD/OwlLuna-original16-unsigned.ipa" 40
 fi
 if [[ "${OWL_DEVICE_ONLY:-0}" == 1 ]]; then
     echo 'SIM_EDITOR_SMOKE=SKIP (device-only workflow)'

@@ -65,7 +65,7 @@ extension EditorSession {
         return OwlClipDrop(pageID: page.id, point: centre)
     }
 
-    func owlRecordClip(history: Bool = true) {
+    func owlSelectedContent() throws -> (items: [PageItem], ink: PKDrawing?) {
         let items: [PageItem]
         let pageID: UUID
         if inkSelectionCount > 0, owlLassoObjects.isEmpty, let id = owlInkPageIDs.first {
@@ -75,19 +75,24 @@ extension EditorSession {
             items = selection.items
             pageID = selection.pageID
         } else {
-            owlNotice("请在同一页选中可用的对象或笔迹")
-            return
+            throw OwlDocumentError("请在同一页选中可用的对象或笔迹")
         }
         var ink: PKDrawing?
         if inkSelectionCount > 0 {
             let pieces = canvas?.selectedInkByPage() ?? []
             guard pieces.count == 1, let piece = pieces.first, piece.pageID == pageID,
                   piece.ink.strokes.count == inkSelectionCount else {
-                owlNotice("请分页面保存，未截取部分选区")
-                return
+                throw OwlDocumentError("请分页面保存，未截取部分选区")
             }
             ink = piece.ink
         }
+        return (items, ink)
+    }
+
+    func owlRecordClip(history: Bool = true) {
+        let items: [PageItem], ink: PKDrawing?
+        do { (items, ink) = try owlSelectedContent() }
+        catch { owlNotice(error.localizedDescription); return }
         owlNotice("正在保存剪辑…")
         OwlClipLibrary.shared.save(items: items, ink: ink, history: history, session: self, automatic: false)
     }
@@ -109,18 +114,22 @@ extension EditorSession {
 
     /// Only fresh, uncommitted image copies can be removed on failure.
     /// A same-notebook reference may have gone away while the clip was saved.
-    func owlPlaceClip(_ clip: OwlClip, at target: OwlClipDrop, includeMovie: Bool = false) async throws -> Bool {
+    func owlPlaceClip(_ clip: OwlClip, at target: OwlClipDrop, includeMovie: Bool = false,
+                      asSymbol: Bool = false) async throws -> Bool {
         let package = document.package
-        let same = clip.notebook == nil || clip.notebook == document.id
+        // Old symbols have no notebook ID. Do not resolve their movie or
+        // page references against an unrelated notebook by filename.
+        let same = clip.notebook == document.id || (!asSymbol && clip.notebook == nil)
         let pageID = target.pageID
         @MainActor func writable() -> Bool {
             !document.isReadOnly && !document.isSetAside && document.index(of: pageID) != nil &&
                 (!document.manifest.library.isLocked || NotebookLock.shared.isUnlocked(document.id))
         }
         guard writable() else { throw OwlClipFailure.destination }
-        let (decoded, ink) = try await Task.detached(priority: .userInitiated) {
+        let (decoded, originalInk) = try await Task.detached(priority: .userInitiated) {
             try clip.decodeSelection()
         }.value
+        var ink = originalInk
         if ink != nil { _ = await document.ink(pageID) }
         var staged = [String]()
         defer { for file in staged { try? FileManager.default.removeItem(at: package.assetURL(file)) } }
@@ -148,7 +157,7 @@ extension EditorSession {
         // Some legacy E04 entries actually contain the movie. Never write
         // a legacy filename into another notebook or overwrite a collision.
         var movies = [String: String]()
-        if clip.version == nil, includeMovie {
+        if includeMovie, asSymbol || clip.version == nil {
             for file in Set(decoded.compactMap(\.localVideoFile)) {
                 guard let bytes = clip.resources?[file], !bytes.isEmpty else { continue }
                 let ext = (file as NSString).pathExtension.lowercased()
@@ -175,7 +184,7 @@ extension EditorSession {
 
         var partial = false
         let videos = document.manifest.owlVideoLibrary
-        let items = decoded.map { item -> PageItem in
+        var items = decoded.map { item -> PageItem in
             var result = item
             func missing(_ label: String) -> PageItem {
                 partial = true
@@ -192,11 +201,12 @@ extension EditorSession {
             if let file = item.localVideoFile {
                 if let name = movies[file] {
                     result.localVideoFile = name
-                    result.localVideoSourceID = nil
+                    if !asSymbol || !same || name != file { result.localVideoSourceID = nil }
                 } else if !same || clip.resources?[file] != nil || OwlClipStore.asset(file, in: package.assetsDirectory) == nil {
                     result.localVideoFile = nil
                     result.localVideoSourceID = nil
                     result.localVideoDuration = nil
+                    result.localVideoTitle = nil
                     result.raw["owlMissingAsset"] = .string(file)
                     if clip.resources?[file] == nil { partial = true }
                 }
@@ -225,9 +235,26 @@ extension EditorSession {
             }
             return result
         }
+        var fitted = false
+        if asSymbol {
+            let visible = canvas?.visibleRect(ofPage: i) ?? CGRect(origin: .zero, size: page.size)
+            let bounds = items.map(\.owlBounds).reduce(ink?.bounds ?? .null) { $0.union($1) }
+            guard let layout = OwlSymbolLayout(bounds: bounds, visible: visible, point: target.point)
+            else { throw OwlClipFailure.destination }
+            let group = items.count > 1 ? UUID() : nil
+            items = items.map { layout.place($0, group: group) }
+            ink = ink?.transformed(using: CGAffineTransform(a: layout.scale, b: 0, c: 0,
+                                                            d: layout.scale, tx: layout.tx, ty: layout.ty))
+            fitted = layout.scale < 1
+        }
         guard owlPasteItems(items, ink: ink, on: page, layerID: active, centre: target.point,
-                            actionName: "粘贴剪辑") else { throw OwlClipFailure.invalid }
+                            actionName: asSymbol ? "放置符号" : "粘贴剪辑", inPlace: asSymbol)
+        else { throw OwlClipFailure.invalid }
         staged.removeAll()
+        if asSymbol {
+            owlNotice("已放置「\(clip.name)」" + (fitted ? "，已等比缩小至可见区域" : "")
+                      + (partial ? "，部分媒体或链接需回原笔记使用" : ""))
+        }
         return partial
     }
 }

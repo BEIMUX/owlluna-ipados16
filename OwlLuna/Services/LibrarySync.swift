@@ -1170,7 +1170,7 @@ enum LibrarySync {
 
     private static func syncSymbols(cloud: CloudFolder) throws {
         let local = OwlSymbolPayload(
-            packs: OwlSymbolPacks.packs(),
+            packs: try OwlSymbolPacks.shared.read(),
             sets: OwlSymbolSets.sets(),
             membership: OwlSymbolSets.membership(),
             saved: OwlSymbolLibrary.saved().map {
@@ -1193,7 +1193,7 @@ enum LibrarySync {
             membership: membership,
             saved: union(local.saved, remote.saved))
         if merged != local {
-            OwlSymbolPacks.replacePacks(merged.packs)
+            try OwlSymbolPacks.shared.replace(local.packs, with: merged.packs)
             OwlSymbolSets.replaceAll(sets: merged.sets, membership: merged.membership)
             OwlSymbolLibrary.replaceSaved(merged.saved.map {
                 OwlSymbolLibrary.Saved(id: $0.id, name: $0.name, itemJSON: $0.itemJSON)

@@ -80,6 +80,11 @@ struct InkCard: View {
                 .accessibilityIdentifier("editor.ink.copy")
             Button { session.owlSaveTargetsToClipLibrary() } label: { Label("存入剪辑库", systemImage: "film.stack") }
                 .accessibilityIdentifier("editor.clipboard.save")
+            Button {
+                session.inkMenu = nil
+                session.owlPanelRequest = .saveSymbol
+            } label: { Label("存为符号", systemImage: "seal") }
+            .accessibilityIdentifier("editor.symbols.saveLasso")
             if !session.document.isReadOnly {
                 Button { session.canvas?.duplicateInkSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     .accessibilityIdentifier("editor.ink.duplicate")

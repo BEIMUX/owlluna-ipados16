@@ -96,6 +96,8 @@ if device is not None:
                     "testVideoPanelCopiesAndSingleAnchorUndo",
                     "testEditorFilePlacementAndScreenshotPair",
                     "testClipKeepsInkPairsAndIndependentCopies",
+                    "testSymbolThreeIndependentArrowsAndMixedUndo",
+                    "testSymbolMovieRequiresConsentAndSafeAssetNames",
                     "testMixedReplacementUndoAndRedo",
                     "testInterruptedRecordingRetainsPartsWhenMergeFails",
                     "testExpandedPaperExportAndSparseRefresh",

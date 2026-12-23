@@ -538,6 +538,15 @@ fileprivate struct EditorContent: View {
 
     private var pageStack: some View {
         PageStack(session: session)
+            .overlay {
+                if let stamp = session.owlSymbolStamp {
+                    OwlStampOverlay(session: session, stamp: stamp).id(stamp.id)
+                }
+            }
+            .legacyOnChange(of: session.mode) { _, _ in session.owlSymbolStamp = nil }
+            .legacyOnChange(of: session.owlPanelRequest) { _, request in
+                if request != nil { session.owlSymbolStamp = nil }
+            }
             .ignoresSafeArea(edges: .bottom)
             .background {
                 Group {

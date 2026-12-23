@@ -890,17 +890,13 @@ struct OwlSymbolPanel: View {
     @State private var saved: [OwlSymbolLibrary.Saved] = []
     @State private var sets: [OwlSymbolSets.Set_] = []
     @State private var search = ""
-    @State private var naming = false
-    @State private var name = ""
-    @State private var saveSetID: UUID?
     @State private var renamingSet: OwlSymbolSets.Set_?
     @State private var setNameDraft = ""
     @State private var creatingSet = false
     @State private var renamingSymbol: OwlSymbolLibrary.Saved?
     @State private var symbolNameDraft = ""
     @State private var loaded = false
-    @State private var packs: [OwlSymbolPack] = []
-    @State private var continuousPlace = false
+    @State private var symbolRefresh = 0
 
     private func finish() {
         if let close { close() } else { dismiss() }
@@ -927,10 +923,13 @@ struct OwlSymbolPanel: View {
                 HairlineRule()
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x4) {
-                        if session.selection != nil || !session.owlMultiIDs.isEmpty {
-                            saveSection
+                        if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
+                            OwlSymbolSaveView(session: session) {
+                                sets = OwlSymbolSets.sets()
+                                symbolRefresh += 1
+                            }
                         }
-                        packStrip
+                        OwlSymbolShelf(session: session, search: search, sets: sets, refresh: symbolRefresh)
                         ForEach(sets) { set in
                             savedStrip(name: set.name, setID: set.id, set: set)
                         }
@@ -990,64 +989,10 @@ struct OwlSymbolPanel: View {
     }
 
     private func load() {
-        packs = OwlSymbolPacks.packs()
         guard !loaded else { return }
         loaded = true
         saved = OwlSymbolLibrary.saved()
         sets = OwlSymbolSets.sets()
-    }
-
-    /// Multi-object symbols (E04): structure, connectors, assets and ink
-    /// kept; tap places a grouped copy, continuous mode keeps placing.
-    private var packStrip: some View {
-        let shown = search.isEmpty ? packs
-            : packs.filter { $0.name.localizedCaseInsensitiveContains(search) }
-        return VStack(alignment: .leading, spacing: Space.x2) {
-            HStack(spacing: Space.x2) {
-                Text("多对象符号").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-                Text("\(shown.count) 个").font(.caption).foregroundStyle(Color.textSecondary)
-                Spacer()
-                Toggle("持续放置", isOn: $continuousPlace)
-                    .font(.caption).foregroundStyle(Color.ink)
-                    .fixedSize()
-            }
-            if shown.isEmpty {
-                Text("选中多个对象（或套索笔迹）后在编辑菜单 E04 存入，连线与资源一起保留。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-            }
-            ForEach(shown) { pack in
-                HStack(spacing: Space.x2) {
-                    Button {
-                        session.owlPlacePack(pack)
-                        if !continuousPlace { finish() }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(pack.name).font(.subheadline).foregroundStyle(Color.ink).lineLimit(1)
-                            Text("\(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")\(pack.externalLinks.isEmpty ? "" : " · 外链 \(pack.externalLinks.count)")")
-                                .font(.caption).foregroundStyle(Color.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("放置符号 \(pack.name)"))
-                    Button(role: .destructive) {
-                        OwlSymbolPacks.removePack(pack.id)
-                        packs = OwlSymbolPacks.packs()
-                    } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("删除符号 \(pack.name)"))
-                }
-                .padding(.horizontal, Space.x2)
-                .frame(minHeight: 44)
-                .background(Color.paper, in: RoundedRectangle.plate)
-                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-            }
-            if continuousPlace {
-                Text("持续放置中：每次点按都在当前页新建一份，点「完成」退出。")
-                    .font(.footnote).foregroundStyle(Color.accentColor)
-            }
-        }
     }
 
     private var headerRow: some View {
@@ -1076,35 +1021,6 @@ struct OwlSymbolPanel: View {
         }
         .padding(.horizontal, Space.x4)
         .padding(.vertical, Space.x2)
-    }
-
-    private var saveSection: some View {
-        VStack(alignment: .leading, spacing: Space.x3) {
-            Text("存入选中对象").metaStyle(.footnote)
-            HStack(spacing: Space.x2) {
-                TextField("符号名称", text: $name)
-                    .padding(.horizontal, Space.x3)
-                    .frame(minHeight: 42)
-                    .background(Color.paper, in: RoundedRectangle.plate)
-                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-                Button("存为符号") {
-                    let title = name.trimmingCharacters(in: .whitespaces)
-                    session.owlSaveTargetsAsSymbol(name: title.isEmpty ? "我的符号" : title,
-                                                   setID: saveSetID)
-                    saved = OwlSymbolLibrary.saved()
-                    name = ""
-                    // Several objects save as a rendered picture, a beat later.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(600))
-                        saved = OwlSymbolLibrary.saved()
-                    }
-                }
-                .buttonStyle(.owlLuna(.primary, compact: true))
-                .accessibilityIdentifier("editor.symbols.save")
-            }
-            .font(.subheadline)
-            OwlSymbolSetPicker(selected: $saveSetID)
-        }
     }
 
     /// One set strip: its name and count, its … menu, and every symbol in

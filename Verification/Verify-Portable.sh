@@ -49,6 +49,7 @@ python3 Verification/Verify-EditorImport.py
 run_suite OwlJEngineering OwlLuna/Services/{OwlMediaAdapter,OwlCommandRouter,OwlDocumentStore,OwlUndoPolicy,OwlGestureArbiter,OwlOperationLog,OwlPerformance}.swift
 run_suite OwlVideoGesture OwlLuna/Editor/OwlVideoGestureRules.swift
 run_suite OwlClipStore OwlLuna/Editor/OwlClipStore.swift
+run_suite OwlSymbolArchive OwlLuna/Editor/OwlClipStore.swift OwlLuna/Editor/OwlSymbolArchive.swift
 python3 Verification/Verify-ClipPaste.py
 run_suite OwlLayerLogic OwlLuna/Editor/OwlLayerLogic.swift
 run_suite OwlTrayPlacement OwlLuna/Editor/OwlTrayPlacement.swift

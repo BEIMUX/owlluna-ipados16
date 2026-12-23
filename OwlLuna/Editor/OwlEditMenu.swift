@@ -1223,17 +1223,13 @@ extension EditorSession {
             let ctx = context.cgContext
             ctx.translateBy(x: -bounds.minX * scale, y: -bounds.minY * scale)
             ctx.scaleBy(x: scale, y: scale)
-            // PageItemRenderer scales by size.width / pageSize.width; hand it the
-            // bounds as the page so its own scaling is 1 in our translated space.
-            ctx.saveGState()
-            ctx.translateBy(x: bounds.minX, y: bounds.minY)
-            PageItemRenderer.draw(items.map { item in
-                var item = item
-                item.center = CGPoint(x: item.center.x - bounds.minX, y: item.center.y - bounds.minY)
-                return item
-            }, pageSize: bounds.size, assets: assets, in: ctx, size: bounds.size)
-            ctx.restoreGState()
+            // The context already maps page points into this crop. Keep
+            // free connector ends, table anchors and centres in page space.
+            PageItemRenderer.draw(items, pageSize: bounds.size, assets: assets, in: ctx, size: bounds.size)
             if let ink { ink.image(from: bounds, scale: scale).draw(in: bounds) }
+            if items.contains(where: \.isOverInk) {
+                PageItemRenderer.draw(items, pageSize: bounds.size, assets: assets, in: ctx, size: bounds.size, overInk: true)
+            }
         }
     }
 
@@ -1406,12 +1402,6 @@ extension EditorSession {
     }
 
     // MARK: Symbols from the pick
-
-    /// Create new symbol: every object kept as itself (structure,
-    /// connectors and assets in a self-contained pack), never flattened.
-    func owlSaveTargetsAsSymbol(name: String, setID: UUID?) {
-        owlSavePackAsSymbol(name: name, setID: setID)
-    }
 
     /// Overwrite symbol: the pick replaces a saved symbol's stored object.
     func owlOverwriteSymbol(_ symbolID: UUID) {
@@ -2408,7 +2398,7 @@ private struct OwlEditMenuContent: View {
             row("长按菜单（选中）", "hand.tap", enabled: hasTargets) { longPressKind = .selection }
             row("长按菜单（空白页）", "hand.tap.fill") { longPressKind = .blank }
             row("复制", "plus.square.on.square", enabled: hasSelection) { act { session.owlDuplicateTargets() } }
-            row("保存为素材（符号）…", "seal", enabled: hasTargets) { handOff(.saveSymbol) }
+            row("保存为素材（符号）…", "seal", enabled: hasSelection) { handOff(.saveSymbol) }
             row("评论…", "text.bubble", enabled: session.owlSingleTarget != nil) { handOff(.comment) }
             row("添加链接…", "link", enabled: session.owlSingleTarget != nil) { handOff(.addLink) }
             row("合并选中文字", "text.append", enabled: hasText) { act { session.owlMergeSelectedText() } }
@@ -2758,8 +2748,6 @@ struct OwlEditSubPanel: View {
     @State private var opacity = 1.0
     @State private var commentText = ""
     @State private var pageText = ""
-    @State private var symbolName = ""
-    @State private var symbolSetID: UUID?
     @State private var linkLabel = ""
     @State private var linkURL = ""
     @State private var loaded = false
@@ -2814,7 +2802,6 @@ struct OwlEditSubPanel: View {
             linkLabel = link.label
             if case .web(let url) = link.destination { linkURL = url.absoluteString }
         }
-        symbolName = session.selectedItem?.owlKindName ?? "我的符号"
     }
 
     @ViewBuilder
@@ -3103,14 +3090,7 @@ struct OwlEditSubPanel: View {
 
     private var saveSymbolContent: some View {
         VStack(alignment: .leading, spacing: Space.x3) {
-            field("名称", text: $symbolName, keyboard: .default)
-            Text("存入符号集").metaStyle(.footnote)
-            OwlSymbolSetPicker(selected: $symbolSetID)
-            applyButton("保存为素材") {
-                let name = symbolName.trimmingCharacters(in: .whitespaces)
-                session.owlSaveTargetsAsSymbol(name: name.isEmpty ? "我的符号" : name, setID: symbolSetID)
-                close()
-            }
+            OwlSymbolSaveView(session: session, didSave: close)
             if let first = OwlSymbolLibrary.saved().first {
                 Button("覆盖最近的符号「\(first.name)」") {
                     session.owlOverwriteSymbol(first.id)

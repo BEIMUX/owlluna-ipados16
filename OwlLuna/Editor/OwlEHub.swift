@@ -355,79 +355,21 @@ private struct OwlE03Section: View {
 private struct OwlE04Section: View {
     @ObservedObject var session: EditorSession
     @Binding var notice: String?
-    @State private var packs: [OwlSymbolPack] = []
     @State private var showingHistory = false
-    @State private var symbolName = "我的符号"
     @State private var search = ""
-    @State private var continuous = false
-    @State private var includeResources = true
-    @State private var previewPack: OwlSymbolPack?
-
-    private var shownPacks: [OwlSymbolPack] {
-        search.isEmpty ? packs : packs.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
+    @State private var refresh = 0
+    @State private var sets = OwlSymbolSets.sets()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
-            HStack(spacing: Space.x2) {
-                TextField("符号名称", text: $symbolName).textFieldStyle(.roundedBorder)
-                Button("存选中为符号") {
-                    session.owlSavePackAsSymbol(name: symbolName.isEmpty ? "我的符号" : symbolName,
-                                                setID: nil)
-                    reload()
+            if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
+                OwlSymbolSaveView(session: session) {
+                    sets = OwlSymbolSets.sets()
+                    refresh += 1
                 }
-                .buttonStyle(.owlLuna(.primary, compact: true))
             }
-            OwlEUI.note("多对象连同连接线、图片资源、笔迹一起存，放置后可解组；删库条目不影响已放置实例。")
             TextField("搜索符号", text: $search).textFieldStyle(.roundedBorder)
-            Toggle("持续放置（点一次放一份，不关面板）", isOn: $continuous)
-                .font(.subheadline).foregroundStyle(Color.ink)
-            Toggle("包含音视频资源（关=只留封面引用）", isOn: $includeResources)
-                .font(.subheadline).foregroundStyle(Color.ink)
-            if shownPacks.isEmpty {
-                OwlEUI.note("还没有多对象符号。选中对象（或套索笔迹）后存入。")
-            }
-            ForEach(shownPacks) { pack in
-                HStack(spacing: Space.x2) {
-                    Button {
-                        session.owlPlacePack(pack, includeResources: includeResources)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(pack.name).font(.subheadline).foregroundStyle(Color.ink).lineLimit(1)
-                            Text("\(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")\(pack.externalLinks.isEmpty ? "" : " · 外链 \(pack.externalLinks.count)")\(pack.hasLocalVideo ? " · 含视频" : "")")
-                                .font(.caption).foregroundStyle(Color.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Button("预览") { previewPack = pack }
-                        .font(.caption)
-                    Button(role: .destructive) {
-                        OwlSymbolPacks.removePack(pack.id)
-                        reload()
-                    } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("删除符号 \(pack.name)"))
-                }
-                .padding(.horizontal, Space.x2)
-                .frame(minHeight: 44)
-                .background(Color.paper, in: RoundedRectangle.plate)
-                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-            }
-            if let previewPack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("预览「\(previewPack.name)」").font(.subheadline.weight(.semibold))
-                    Text("\(previewPack.objectCount) 个对象，资源 \(previewPack.assets.count) 个文件\(previewPack.hasInk ? "，含笔迹" : "")。点符号名即落到当前页中心，过大等比适应视口。")
-                        .font(.footnote).foregroundStyle(Color.textSecondary)
-                    ForEach(previewPack.externalLinks, id: \.self) { link in
-                        Text("外链：\(link)").font(.caption).foregroundStyle(Color.textSecondary).lineLimit(1)
-                    }
-                    Button("关闭预览") { self.previewPack = nil }.font(.caption)
-                }
-                .padding(Space.x2)
-                .background(Color.well, in: RoundedRectangle.plate)
-            }
+            OwlSymbolShelf(session: session, search: search, sets: sets, refresh: refresh)
             OwlEUI.row("剪辑历史与容量…", "doc.on.clipboard") { showingHistory = true }
                 .sheet(isPresented: $showingHistory) { OwlClipLibraryView(session: session, history: true) }
             OwlEUI.row("记录选中到剪辑历史", "tray.and.arrow.down") { session.owlRecordClip() }
@@ -436,11 +378,6 @@ private struct OwlE04Section: View {
                 session.owlPanelRequest = .symbols
             }
         }
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
-        packs = OwlSymbolPacks.packs()
     }
 }
 

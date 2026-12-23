@@ -232,6 +232,7 @@ final class EditorSession: ObservableObject {
     @Published var inkLook: InkLook?
     /// The card open on the page for ink, on what is caught or where bare paper was tapped. The canvas opens it.
     @Published var inkMenu: InkMenu?
+    @Published var owlSymbolStamp: OwlSymbolStamp?
     @Published var owlClipDrop: OwlClipDrop?
     /// Whether the round loop that started the selection can still be kept as the circle it reads as.
     @Published var canKeepHeldLoop = false

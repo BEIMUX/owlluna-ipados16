@@ -381,22 +381,7 @@ extension EditorSession {
 
 // MARK: - E04 symbol packs and clip history
 
-/// A self-contained symbol: every object (structure and connectors kept),
-/// the image assets they need as data, and optionally ink strokes.
-/// Placing it makes fresh copies with new IDs, grouped, connectors
-/// rebound inside the copy — never a flattened picture.
-struct OwlSymbolPack: Codable, Identifiable, Equatable {
-    var id = UUID()
-    var name: String
-    var itemJSONs: [String] = []
-    /// file name -> base64 data, copied in at save time.
-    var assets: [String: String] = [:]
-    /// PKDrawing data, base64, for ink symbols.
-    var inkBase64: String?
-    var createdAt = Date.now
-
-    var objectCount: Int { itemJSONs.count }
-    var hasInk: Bool { inkBase64 != nil }
+extension OwlSymbolPack {
     var externalLinks: [String] {
         itemJSONs.compactMap { json in
             guard let value = try? JSONValue.parse(Data(json.utf8)),
@@ -404,6 +389,13 @@ struct OwlSymbolPack: Codable, Identifiable, Equatable {
                   let link = item.tapLink, case .web(let url) = link.destination
             else { return nil }
             return url.absoluteString
+        }
+    }
+    var containsMovieBytes: Bool {
+        itemJSONs.contains { json in
+            guard let value = try? JSONValue.parse(Data(json.utf8)),
+                  let name = PageItem(json: value)?.localVideoFile else { return false }
+            return assets[name] != nil
         }
     }
     var hasLocalVideo: Bool {
@@ -414,178 +406,7 @@ struct OwlSymbolPack: Codable, Identifiable, Equatable {
     }
 }
 
-enum OwlSymbolPacks {
-    private static let key = "owlSymbolPacks"
-    static func packs() -> [OwlSymbolPack] { load(key) }
-
-    private static func load(_ key: String) -> [OwlSymbolPack] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let list = try? JSONDecoder().decode([OwlSymbolPack].self, from: data)
-        else { return [] }
-        return list
-    }
-    private static func store(_ list: [OwlSymbolPack], _ key: String) {
-        if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-    /// Sync landing (H04): replace the pack list with the merged one.
-    static func replacePacks(_ list: [OwlSymbolPack]) { store(list, key) }
-    static func addPack(_ pack: OwlSymbolPack) {
-        store([pack] + packs(), key)
-    }
-    static func removePack(_ id: UUID) {
-        store(packs().filter { $0.id != id }, key)
-    }
-    static func renamePack(_ id: UUID, to name: String) {
-        var list = packs()
-        if let index = list.firstIndex(where: { $0.id == id }) {
-            list[index].name = name
-            store(list, key)
-        }
-    }
-
-}
-
 extension EditorSession {
-    /// Build a pack from items, copying their image assets in.
-    func owlMakePack(name: String, items: [PageItem], ink: PKDrawing? = nil) -> OwlSymbolPack {
-        var pack = OwlSymbolPack(name: name)
-        for item in items {
-            if let data = try? item.json.serialized(pretty: false) {
-                pack.itemJSONs.append(String(decoding: data, as: UTF8.self))
-            }
-            if let file = item.assetFile,
-               let data = try? Data(contentsOf: document.package.assetsDirectory.appending(path: file)) {
-                pack.assets[file] = data.base64EncodedString()
-            }
-            if let video = item.localVideoFile,
-               let data = try? Data(contentsOf: document.package.assetsDirectory.appending(path: video)) {
-                pack.assets[video] = data.base64EncodedString()
-            }
-        }
-        if let ink, !ink.strokes.isEmpty {
-            pack.inkBase64 = ink.dataRepresentation().base64EncodedString()
-        }
-        return pack
-    }
-
-    /// Save the pick (objects and/or lasso ink) as a multi-object symbol.
-    func owlSavePackAsSymbol(name: String, setID: UUID?) {
-        let items = owlTargets()?.items ?? []
-        let ink = (canvas?.selectedInk() ?? []).first
-        guard !items.isEmpty || (ink?.strokes.isEmpty == false) else {
-            owlEditNotice = "先选中对象或用套索选中笔迹"
-            return
-        }
-        let pack = owlMakePack(name: name, items: items, ink: ink)
-        OwlSymbolPacks.addPack(pack)
-        if let setID { OwlSymbolSets.assign(symbolID: pack.id, to: setID) }
-        owlEditNotice = "已存入符号库（\(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")，资源自包含）"
-    }
-
-    /// Place a pack: fresh IDs, connectors rebound inside the copy, one
-    /// group, scaled to fit the visible page when oversized. With
-    /// `includeResources` off, local video keeps only its poster.
-    func owlPlacePack(_ pack: OwlSymbolPack, includeResources: Bool = true,
-                      at point: CGPoint? = nil) {
-        guard let page = shownPage, !document.isReadOnly else { return }
-        let centre = point ?? canvas?.visibleCenter(ofPage: currentPage)
-            ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
-        let packCopy = pack
-        document.perform {
-            // Write assets back out (same names; content identical).
-            for (file, base64) in packCopy.assets {
-                // Same file name the items reference, in this notebook's
-                // own package: that is what makes the pack self-contained
-                // across notebooks.
-                let url = self.document.package.assetsDirectory.appending(path: file)
-                if !FileManager.default.fileExists(atPath: url.path),
-                   let data = Data(base64Encoded: base64) {
-                    try? FileManager.default.createDirectory(
-                        at: self.document.package.assetsDirectory,
-                        withIntermediateDirectories: true)
-                    try? data.write(to: url, options: .atomic)
-                }
-            }
-            var items: [PageItem] = packCopy.itemJSONs.compactMap { json in
-                (try? JSONValue.parse(Data(json.utf8))).flatMap(PageItem.init(json:))
-            }
-            guard !items.isEmpty || packCopy.hasInk else {
-                self.owlEditNotice = "这个符号是空的"
-                return
-            }
-            let bounds = items.map(\.owlBounds).reduce(CGRect.null) { $0.union($1) }
-            let visible = self.canvas?.visibleRect(ofPage: self.currentPage)
-                ?? CGRect(origin: .zero, size: page.size)
-            var scale: CGFloat = 1
-            var fitted = false
-            if bounds.width > visible.width * 0.9 || bounds.height > visible.height * 0.9 {
-                scale = min(visible.width * 0.9 / max(bounds.width, 1),
-                            visible.height * 0.9 / max(bounds.height, 1))
-                fitted = true
-            }
-            let groupID = UUID()
-            var copyIDs: [UUID: UUID] = [:]
-            for item in items { copyIDs[item.id] = UUID() }
-            items = items.map { item in
-                var copy = item
-                copy.id = copyIDs[item.id] ?? UUID()
-                copy.center = CGPoint(
-                    x: centre.x + (item.center.x - bounds.midX) * scale,
-                    y: centre.y + (item.center.y - bounds.midY) * scale)
-                copy.size = CGSize(width: item.size.width * scale,
-                                   height: item.size.height * scale)
-                copy.owlGroupID = items.count > 1 ? groupID : nil
-                if !includeResources { copy.localVideoFile = nil }
-                // Font substitute: keep the original face to restore.
-                if let box = copy.text, box.face == .fraunces,
-                   UIFont(name: "Fraunces", size: 12) == nil {
-                    copy.raw["owlOrigFace"] = .string(box.face.rawValue)
-                    var substituted = box
-                    substituted.face = .serif
-                    copy.content = .text(substituted)
-                }
-                self.tagCurrentLayer(&copy)
-                // Connector ends map through the same centre/scale
-                // transform, then rebind to the copies inside the pack.
-                if var spec = copy.connector {
-                    func mapped(_ point: CGPoint) -> CGPoint {
-                        CGPoint(x: centre.x + (point.x - bounds.midX) * scale,
-                                y: centre.y + (point.y - bounds.midY) * scale)
-                    }
-                    spec.freeStart = mapped(spec.freeStart)
-                    spec.freeEnd = mapped(spec.freeEnd)
-                    copy.content = .connector(spec)
-                }
-                return OwlConnectorLayout.retargeted(copy, copyIDs: copyIDs, offset: .zero)
-            }
-            let placed = items
-            self.document.updateItems(onPage: page.id, actionName: "放置符号") { $0 += placed }
-            if let inkBase64 = packCopy.inkBase64,
-               let data = Data(base64Encoded: inkBase64),
-               let drawing = try? PKDrawing(data: data), !drawing.strokes.isEmpty {
-                let inkBounds = drawing.bounds
-                let dx = centre.x - inkBounds.midX, dy = centre.y - inkBounds.midY
-                let moved = drawing.strokes.map { stroke in
-                    PKStroke(ink: stroke.ink, path: stroke.path,
-                             transform: stroke.transform.concatenating(
-                                CGAffineTransform(translationX: dx, y: dy)),
-                             mask: stroke.mask, randomSeed: stroke.randomSeed)
-                }
-                let existing = await self.document.ink(page.id)
-                _ = self.document.updateInk(
-                    [page.id: PKDrawing(strokes: existing.strokes + moved)],
-                    actionName: "放置符号笔迹")
-            }
-            self.owlReselect(pageID: page.id, ids: Set(placed.map(\.id)))
-            self.canvas?.refreshItemViews()
-            self.owlEditNotice = "已放置「\(packCopy.name)」"
-                + (fitted ? "，过大已等比适应视口" : "")
-                + (placed.count > 1 ? "，可解组单独编辑" : "")
-        }
-    }
-
     /// Restore a substituted font on the pick.
     func owlRestoreFonts() {
         guard let (pageID, items) = owlTargets() else { return }

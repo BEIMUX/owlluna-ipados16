@@ -496,6 +496,131 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testSymbolThreeIndependentArrowsAndMixedUndo() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 600, height: 800))
+        let layer = OwlLayer(name: "符号")
+        page.extra["owlPageLayers"] = try XCTUnwrap(OwlLayers.manifestValue([layer]))
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "符号", defaults: defaults, pages: [page])
+        try await package.create(manifest)
+        let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let session = EditorSession(document: document)
+        let a = PageItem(content: .shape(OwlShapeSpec()), center: CGPoint(x: 30, y: 20), size: CGSize(width: 40, height: 30))
+        let b = PageItem(content: .shape(OwlShapeSpec()), center: CGPoint(x: 130, y: 20), size: a.size)
+        var arrow = OwlConnectorSpec()
+        arrow.sourceID = a.id
+        arrow.targetID = b.id
+        arrow.waypoints = [CGPoint(x: 0.5, y: 20)]
+        let line = PageItem(content: .connector(arrow), center: CGPoint(x: 80, y: 20), size: CGSize(width: 60, height: 40))
+        let source = OwlConnectorLayout.reconciled([a, b, line])
+        let pack = try OwlSymbolPack.snapshot(items: source, ink: nil, notebook: document.id, folder: package.assetsDirectory)
+        let archive = OwlSymbolArchive(directory: root.url.appendingPathComponent("Symbols"), defaults: try XCTUnwrap(
+            UserDefaults(suiteName: UUID().uuidString)))
+        try archive.edit { $0.insert(pack, at: 0) }
+        let clip = try pack.selection(includeMovie: false)
+        let undo = document.undoManager
+        undo.groupsByEvent = false
+        for x in [100, 300, 500] {
+            undo.beginUndoGrouping()
+            let drop = OwlClipDrop(pageID: page.id, point: CGPoint(x: CGFloat(x), y: 180))
+            let partial = try await session.owlPlaceClip(clip, at: drop, asSymbol: true)
+            undo.endUndoGrouping()
+            XCTAssertFalse(partial)
+        }
+        let placed = document.pages[0].items
+        XCTAssertEqual(placed.count, 9)
+        guard placed.count == 9 else { return }
+        XCTAssertEqual(Set(placed.map(\.id)).count, 9)
+        XCTAssertEqual(Set(placed.compactMap(\.owlGroupID)).count, 3)
+        for i in [0, 3, 6] {
+            XCTAssertEqual(placed[i].owlGroupID, placed[i + 1].owlGroupID)
+            XCTAssertEqual(placed[i].owlGroupID, placed[i + 2].owlGroupID)
+            XCTAssertEqual(placed[i + 2].connector?.sourceID, placed[i].id)
+            XCTAssertEqual(placed[i + 2].connector?.targetID, placed[i + 1].id)
+        }
+        undo.beginUndoGrouping()
+        document.updateItems(onPage: page.id, actionName: "移动中间一组") { items in
+            for index in 3...5 { items[index].center.y += 65 }
+        }
+        undo.endUndoGrouping()
+        let moved = document.pages[0].items
+        XCTAssertEqual(moved[2].connector, placed[2].connector)
+        XCTAssertEqual(moved[8].connector, placed[8].connector)
+        XCTAssertEqual(try XCTUnwrap(moved[5].connector).freeStart.y,
+                       try XCTUnwrap(placed[5].connector).freeStart.y + 65, accuracy: 0.01)
+        let points = [920, 940, 960].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 150), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        let mixed = try OwlSymbolPack.snapshot(items: source, ink: PKDrawing(strokes: [stroke]),
+                                               notebook: document.id, folder: package.assetsDirectory)
+        let target = OwlClipDrop(pageID: page.id, point: CGPoint(x: 300, y: 500))
+        undo.beginUndoGrouping()
+        _ = try await session.owlPlaceClip(mixed.selection(includeMovie: false), at: target, asSymbol: true)
+        undo.endUndoGrouping()
+        let withInk = document.pages[0].items
+        XCTAssertEqual(withInk.count, 12)
+        guard withInk.count == 12 else { return }
+        XCTAssertLessThan(withInk[9].size.width, a.size.width)
+        XCTAssertGreaterThan(try XCTUnwrap(document.loadedInk(page.id)).bounds.minX, withInk[10].center.x + 200)
+        undo.undo()
+        XCTAssertEqual(document.pages[0].items, moved)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.count, 0)
+        _ = try archive.update(pack.id, .remove)
+        XCTAssertTrue(try archive.read().isEmpty)
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        let load = try await package.readManifest()
+        let reopened = NotebookDocument(package: package, load: load)
+        let editor = EditorSession(document: reopened)
+        let restored = reopened.pages[0].items
+        XCTAssertEqual(restored.map(\.id), moved.map(\.id))
+        XCTAssertEqual(restored.map(\.connector), moved.map(\.connector))
+        for i in [0, 3, 6] {
+            editor.owlReselect(pageID: page.id, ids: Set(moved[i...(i + 2)].map(\.id)))
+            editor.owlUngroupTargets()
+            XCTAssertEqual(reopened.pages[0].items.compactMap(\.owlGroupID).count, 6 - i)
+        }
+    }
+
+    @MainActor
+    func testSymbolMovieRequiresConsentAndSafeAssetNames() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }
+        let movie = Data("simulated file payload".utf8)
+        try image.write(to: folder.appending(path: "cover.png"))
+        try movie.write(to: folder.appending(path: "clip.mov"))
+        var item = PageItem(content: .image(file: "cover.png"), center: CGPoint(x: 60, y: 60),
+                            size: CGSize(width: 80, height: 60))
+        item.localVideoFile = "clip.mov"
+        let pack = try OwlSymbolPack.snapshot(items: [item], ink: nil, notebook: UUID(), folder: folder)
+        XCTAssertEqual(Set(pack.assets.keys), ["cover.png"])
+        let full = try pack.embeddingMovies(in: folder)
+        XCTAssertEqual(try full.selection(includeMovie: true).resources?["clip.mov"], movie)
+        let poster = try full.selection(includeMovie: false)
+        XCTAssertEqual(poster.resources?["cover.png"], image)
+        XCTAssertNil(poster.resources?["clip.mov"])
+        var damaged = full
+        damaged.assets["cover.png"] = "%%%"
+        XCTAssertThrowsError(try damaged.selection(includeMovie: true))
+        damaged = full
+        damaged.assets["../unrelated"] = "AA=="
+        XCTAssertNil(try damaged.selection(includeMovie: true).resources?["../unrelated"])
+        item.localVideoFile = "../clip.mov"
+        damaged.itemJSONs = [String(decoding: try item.json.serialized(pretty: false), as: UTF8.self)]
+        XCTAssertThrowsError(try damaged.selection(includeMovie: true))
+    }
+
+    @MainActor
     func testMixedReplacementUndoAndRedo() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let package = NotebookPackage(root: root, id: UUID())

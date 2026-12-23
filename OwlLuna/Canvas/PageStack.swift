@@ -3710,6 +3710,20 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         return CGPoint(x: point.x / bakedScale, y: point.y / bakedScale)
     }
 
+    /// Convert a library drag or a stamp overlay touch into this pane's
+    /// own writable workspace, including offsets between facing pages.
+    func symbolDrop(at point: CGPoint, in source: UIView) -> OwlClipDrop? {
+        guard let window = source.window, window === contentView.window, bakedScale > 0,
+              view.bounds.contains(view.convert(point, from: source)) else { return nil }
+        let local = contentView.convert(point, from: source)
+        let stack = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
+        guard let index = layout.ownerIndex(at: stack), pages.indices.contains(index),
+              layout.frames.indices.contains(index) else { return nil }
+        let frame = layout.frames[index]
+        return OwlClipDrop(pageID: pages[index].id,
+                           point: CGPoint(x: stack.x - frame.minX, y: stack.y - frame.minY))
+    }
+
     /// A gesture's place in a page's own points.
     private func pagePoint(_ gesture: UIGestureRecognizer, onPage pageID: UUID) -> CGPoint {
         let stack = stackPoint(gesture)
