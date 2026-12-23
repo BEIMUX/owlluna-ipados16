@@ -2,7 +2,7 @@
 
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
 
-[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。请从 #13 和 IMP-01 开始核对文件导入。第 0 阶段先盘点，Build 48 执行修复。
+[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。请从 #13 和 IMP-01 开始核对文件导入。[第 0 阶段盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已提交，Build 48 执行修复。
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [资料库与 153 页去伪存真硬规范（必读）](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [交接与操作日志](OwlLuna-Codex-Handoff-ZH.md)
 
@@ -100,7 +100,7 @@
   - **子组 4B（页面管理器 + 文档属性 + 纸张/手账日历属性）**：对照 9.5.0 手册 p.22–26、p.95–105 真图对标 `PageNavigator`、`PaperDrawer`、文档/页面属性弹窗；
   - **子组 4C（选中对象编辑菜单 + 文字/直线连线/多边形形状/填色/表格弹窗）**：对照 9.5.0 手册 p.61–64、p.74–90 真图对标 `OwlEditMenu`、`TypeStrip`、`OwlInsertTools`、表格与图形属性面板；
   - **子组 4D（抓图/图片透明蒙版纠偏 + 放大书写窗 + 书签演示 + 录音列表 + 文档内搜索）**：对照 9.5.0 手册 p.58–60、p.66–74、p.106–118 真图完成剩余编辑弹窗收口。
-- **里程碑产物**：`[ipa] Build 51: ...` 交付已验真 **Build 51 未签名 IPA**（若子组改动量大，允许在 4B 完成后先发一次包，4D 完成后再发一次包）。
+- **里程碑产物**：`[ipa] Build 51: ...` 交付已验真 **Build 51 未签名 IPA**（4A–4D 汇总后只打包一次）。
 
 ### 第 5 棒（Build 52）：外层主设置界面全量对标 ZoomNotes
 - **目标**：对照 **9.5.0 官方手册 p.126–129 主设置真图** 一次改透 `OwlLuna/Settings/*`：
