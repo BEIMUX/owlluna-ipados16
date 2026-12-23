@@ -1427,9 +1427,16 @@ extension EditorSession {
     // MARK: Text and table operations
 
     func owlMergeSelectedText() {
-        guard let (pageID, items) = owlTargets() else { return }
+        guard !document.isReadOnly, !document.isSetAside,
+              let (pageID, items) = owlTargets(),
+              let pageIndex = document.index(of: pageID) else { return }
+        let layers = OwlLayers.layers(forPage: document.pages[pageIndex], notebook: document.id)
         let boxes = items.compactMap { item in item.text.map { (item, $0) } }
         guard boxes.count > 1 else { owlNotice(String(localized: "先选中两个以上文字框")); return }
+        guard boxes.allSatisfy({ !$0.0.owlLocked && !OwlLayerLogic.isProtected(tagged: $0.0.raw["layer"]?.stringValue, in: layers) }) else {
+            owlNotice(String(localized: "选中的文字框包含已锁定或受保护图层项，未合并"))
+            return
+        }
         let ids = Set(boxes.map { $0.0.id })
         var merged = boxes[0].1
         merged.string = boxes.map { $0.1.string }.joined(separator: "\n")
@@ -2202,6 +2209,7 @@ private struct OwlEditMenuContent: View {
                                             sourceRect: rect)
                                         session.canvas?.refreshItemViews()
                                         notice = String(localized: "已插入抓图（保留来源页与时间锚点）")
+                                        grabState = nil
                                     } catch {
                                         notice = OwlMediaFailureCopy.message(
                                             for: error, fallback: String(localized: "抓图插入失败"))
@@ -2213,7 +2221,13 @@ private struct OwlEditMenuContent: View {
                                 notice = String(localized: "抓图已拷贝")
                                 grabState = nil
                             },
-                            onShare: { image in shareState = OwlShareBox(items: [image]) },
+                            onShare: { image in
+                                grabState = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    guard !session.document.isSetAside else { return }
+                                    shareState = OwlShareBox(items: [image])
+                                }
+                            },
                             onCancel: { grabState = nil })
         }
         .sheet(item: $recognitionImage) { box in
@@ -2224,6 +2238,7 @@ private struct OwlEditMenuContent: View {
                                 size: CGSize(width: 320, height: textBox.height(width: 320)),
                                 actionName: String(localized: "识别文字副本"))
                 notice = String(localized: "已生成可编辑文字副本，原图保留")
+                recognitionImage = nil
             }
         }
         )
@@ -2249,6 +2264,16 @@ private struct OwlEditMenuContent: View {
             owlLongPressMenu(kind)
                 .padding(Space.x3)
                 .frame(idealWidth: 420, maxWidth: 460)
+        }
+        .onDisappear {
+            maskTarget = nil
+            grabState = nil
+            recognitionImage = nil
+            shareState = nil
+            lookupWord = nil
+            showingClipLibrary = false
+            showingGapPanel = false
+            longPressKind = nil
         }
     }
 
@@ -2284,6 +2309,7 @@ private struct OwlEditMenuContent: View {
     private func handOff(_ request: OwlPanelRequest) {
         close()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard !session.document.isSetAside else { return }
             session.owlPanelRequest = request
         }
     }

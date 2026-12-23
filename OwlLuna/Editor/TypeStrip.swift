@@ -205,10 +205,18 @@ struct TypeStrip: View {
             }
             .popover(isPresented: $formulaShown, arrowEdge: .bottom) {
                 OwlFormulaEditor(existing: existingFormula, finish: { formula in
-                    // D07: at the caret, replacing the selection; only a
-                    // box not being edited falls back to appending.
+                    // D07: at the caret, replacing the selection; when reopening
+                    // a formula in an unedited box, replace that formula in place.
                     if session.canvas?.insertTextAtCursor(formula) != true {
-                        session.updateText { $0.string += formula }
+                        session.updateText { textBox in
+                            let ns = textBox.string as NSString
+                            if let run = MathRun.find(in: ns).first(where: { !$0.isEscape }),
+                               NSMaxRange(run.range) <= ns.length {
+                                textBox.string = ns.replacingCharacters(in: run.range, with: formula)
+                            } else {
+                                textBox.string += formula
+                            }
+                        }
                     }
                     formulaShown = false
                 }, cancel: { formulaShown = false })

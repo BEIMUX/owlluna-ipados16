@@ -277,7 +277,7 @@ private struct OwlStampSurface: UIViewRepresentable {
         view.contentMode = .scaleAspectFit
         let press = UILongPressGestureRecognizer(target: view, action: #selector(Surface.moveStamp(_:)))
         press.minimumPressDuration = thumbnail ? 0.34 : 0
-        press.maximumNumberOfTouches = 1
+        press.numberOfTouchesRequired = 1
         view.addGestureRecognizer(press)
         if thumbnail {
             let tap = UITapGestureRecognizer(target: view, action: #selector(Surface.pick))
