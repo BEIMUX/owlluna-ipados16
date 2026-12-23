@@ -32,6 +32,7 @@ python3 Verification/Verify-SubdocumentNavigation.py
 python3 Verification/Verify-SubdocumentTransferCopy.py
 python3 Verification/Verify-ExportSubdocumentExpansion.py
 python3 Verification/Verify-LinksAndDirectory.py
+python3 Verification/Verify-GapAndPageOps.py
 run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 # Compile the production geometry without the UIKit views or NotebookPage adapter.

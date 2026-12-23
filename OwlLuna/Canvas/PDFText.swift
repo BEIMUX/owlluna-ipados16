@@ -464,69 +464,121 @@ enum OwlInsertGap {
         }
     }
 
-    static func isMovable(_ item: PageItem, notebook: UUID) -> Bool {
-        !item.owlLocked && !item.isPDFLink && !OwlLayers.isMaster(item, notebook: notebook)
-            && !OwlLayers.isProtected(item, notebook: notebook)
+    static func isMovable(_ item: PageItem, layers: [OwlLayer], notebook: UUID) -> Bool {
+        let resolved = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers)
+        let isMasterSource = resolved?.isMaster == true && item.raw["layer"] != nil && !OwlLayers.isMasterCopy(item)
+        return !item.owlLocked && !item.isPDFLink && !isMasterSource
+            && !OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers)
             && item.raw["owlPDFNoteID"] == nil
+    }
+
+    static func isMovable(_ item: PageItem, notebook: UUID) -> Bool {
+        isMovable(item, layers: OwlLayers.layers(notebook: notebook), notebook: notebook)
+    }
+
+    private static func unitMap(for items: [PageItem]) -> [UUID: UUID] {
+        let all = Set(items.map(\.id))
+        let pairs = OwlVideoItemPairs(items)
+        var adj: [UUID: Set<UUID>] = [:]
+        var groupFirst: [UUID: UUID] = [:]
+        func link(_ a: UUID, _ b: UUID?) {
+            guard let b, all.contains(b), a != b else { return }
+            adj[a, default: []].insert(b)
+            adj[b, default: []].insert(a)
+        }
+        for item in items {
+            if let g = item.owlGroupID {
+                if let first = groupFirst[g] { link(item.id, first) } else { groupFirst[g] = item.id }
+            }
+            link(item.id, item.raw["owlCommentFor"]?.uuidValue)
+            link(item.id, pairs.companion(of: item.id))
+        }
+        var rootByID: [UUID: UUID] = [:]
+        for item in items where rootByID[item.id] == nil {
+            let root = item.id
+            var stack = [item.id]
+            rootByID[item.id] = root
+            while let cur = stack.popLast() {
+                for nxt in adj[cur] ?? [] where rootByID[nxt] == nil {
+                    rootByID[nxt] = root
+                    stack.append(nxt)
+                }
+            }
+        }
+        return rootByID
+    }
+
+    private static func computeOutcome(page: NotebookPage, ink: PKDrawing, boundaryY: CGFloat,
+                                       delta: CGFloat, notebook: UUID, allowOverlap: Bool) -> OwlGapPartition.Outcome {
+        let layers = OwlLayers.layers(forPage: page, notebook: notebook)
+        let inkTags = OwlLayers.inkLayerMap(of: page)
+        let items = page.hasItems ? page.items : []
+        let units = unitMap(for: items)
+        let itemSpans = items.map { item -> OwlGapPartition.ItemSpan in
+            let box = item.boundingBox
+            return OwlGapPartition.ItemSpan(
+                id: item.id, minY: box.minY, maxY: box.maxY,
+                movable: isMovable(item, layers: layers, notebook: notebook),
+                unitKey: units[item.id] ?? item.id)
+        }
+        let strokeSpans = ink.strokes.enumerated().map { index, stroke -> OwlGapPartition.StrokeSpan in
+            let tag = inkTags[InkLasso.key(stroke)]
+            let resolved = OwlLayerLogic.resolve(tagged: tag, in: layers)
+            let canMove = resolved?.isMaster != true && !OwlLayerLogic.isProtected(tagged: tag, in: layers)
+            let box = stroke.renderBounds
+            return OwlGapPartition.StrokeSpan(index: index, minY: box.minY, maxY: box.maxY, movable: canMove)
+        }
+        return OwlGapPartition.compute(
+            items: itemSpans, strokes: strokeSpans, pageHeight: page.size.height,
+            boundaryY: boundaryY, delta: delta, allowOverlap: allowOverlap)
     }
 
     /// Compute (without applying) what a drag of `delta` from `boundaryY`
     /// would do, so the UI can preview/highlight crossing objects live.
     static func plan(page: NotebookPage, ink: PKDrawing, boundaryY: CGFloat,
                      delta: CGFloat, notebook: UUID, allowOverlap: Bool = false) -> Plan {
-        var plan = Plan(requested: delta, applied: delta)
-        let items = page.hasItems ? page.items : []
-        for item in items {
-            let box = item.boundingBox
-            if box.minY < boundaryY && box.maxY > boundaryY { plan.crossingItemIDs.append(item.id) }
-            else if box.minY >= boundaryY && isMovable(item, notebook: notebook) { plan.movedItemIDs.append(item.id) }
-        }
-        plan.movedStrokes = ink.strokes.count { $0.renderBounds.minY >= boundaryY }
-        if delta < 0 && !allowOverlap {
-            // Compress: stop when the topmost moved content would hit the
-            // lowest unmoved content above the boundary (or the boundary).
-            let movedTop = min(items.filter { plan.movedItemIDs.contains($0.id) }.map(\.boundingBox.minY).min() ?? .greatestFiniteMagnitude,
-                               ink.strokes.filter { $0.renderBounds.minY >= boundaryY }.map(\.renderBounds.minY).min() ?? .greatestFiniteMagnitude)
-            let aboveBottom = max(items.filter { !plan.movedItemIDs.contains($0.id) && $0.boundingBox.maxY <= boundaryY }
-                                    .map(\.boundingBox.maxY).max() ?? boundaryY,
-                                  ink.strokes.filter { $0.renderBounds.maxY <= boundaryY }
-                                    .map(\.renderBounds.maxY).max() ?? boundaryY)
-            if movedTop.isFinite {
-                let room = movedTop - aboveBottom
-                if -delta > room {
-                    plan.applied = -max(room, 0)
-                    plan.stoppedAtCollision = true
-                }
-            }
-        }
-        let lowest = max(items.filter { plan.movedItemIDs.contains($0.id) }.map(\.boundingBox.maxY).max() ?? 0,
-                         ink.strokes.filter { $0.renderBounds.minY >= boundaryY }.map(\.renderBounds.maxY).max() ?? 0)
-        plan.beyondPaper = lowest + plan.applied > page.size.height
-        return plan
+        let out = computeOutcome(page: page, ink: ink, boundaryY: boundaryY,
+                                 delta: delta, notebook: notebook, allowOverlap: allowOverlap)
+        return Plan(requested: out.requested, applied: out.applied,
+                    crossingItemIDs: out.crossingItemIDs, movedItemIDs: out.movedItemIDs,
+                    movedStrokes: out.movedStrokeIndices.count,
+                    stoppedAtCollision: out.stoppedAtCollision, beyondPaper: out.beyondPaper)
     }
 
-    /// Apply as one undo step. The PDF background and its highlights/notes
-    /// (bound to the original text) do not move.
+    /// Apply as one undo step. The PDF background, protected layers, and
+    /// PDF highlights/notes (bound to the original text) do not move.
     @MainActor
     @discardableResult
     static func apply(document: NotebookDocument, pageID: UUID, boundaryY: CGFloat,
                       delta: CGFloat, allowOverlap: Bool = false) async -> Plan? {
-        guard let index = document.index(of: pageID), !document.isReadOnly else { return nil }
+        guard let index = document.index(of: pageID), !document.isReadOnly,
+              !document.isSetAside, !document.damagedPages.contains(pageID) else { return nil }
         let page = document.pages[index]
         let ink = await document.ink(pageID)
-        let plan = plan(page: page, ink: ink, boundaryY: boundaryY, delta: delta,
-                        notebook: document.id, allowOverlap: allowOverlap)
+        let out = computeOutcome(page: page, ink: ink, boundaryY: boundaryY,
+                                 delta: delta, notebook: document.id, allowOverlap: allowOverlap)
+        let plan = Plan(requested: out.requested, applied: out.applied,
+                        crossingItemIDs: out.crossingItemIDs, movedItemIDs: out.movedItemIDs,
+                        movedStrokes: out.movedStrokeIndices.count,
+                        stoppedAtCollision: out.stoppedAtCollision, beyondPaper: out.beyondPaper)
         guard plan.applied != 0 else { return plan }
         let move = CGAffineTransform(translationX: 0, y: plan.applied)
-        let strokes = ink.strokes.map { stroke -> PKStroke in
-            guard stroke.renderBounds.minY >= boundaryY else { return stroke }
+        let movableStrokes = Set(out.movedStrokeIndices)
+        let strokes = ink.strokes.enumerated().map { idx, stroke -> PKStroke in
+            guard movableStrokes.contains(idx) else { return stroke }
             return PKStroke(ink: stroke.ink, path: stroke.path,
                             transform: stroke.transform.concatenating(move),
                             mask: stroke.mask, randomSeed: stroke.randomSeed)
         }
+        let movableItems = Set(out.movedItemIDs)
         var items = page.hasItems ? page.items : []
-        for i in items.indices where plan.movedItemIDs.contains(items[i].id) {
+        for i in items.indices where movableItems.contains(items[i].id) {
             items[i].center.y += plan.applied
+            if var spec = items[i].connector {
+                spec.freeStart.y += plan.applied
+                spec.freeEnd.y += plan.applied
+                items[i].content = .connector(spec)
+            }
         }
         _ = document.updateLasso(ink: [pageID: PKDrawing(strokes: strokes)],
                                  items: [pageID: items], actionName: "插入空隙")

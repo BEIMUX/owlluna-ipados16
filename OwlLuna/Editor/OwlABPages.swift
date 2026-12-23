@@ -79,11 +79,26 @@ extension EditorSession {
     /// leave this one. The target is opened through the registry so an
     /// open editor there shows them arrive.
     func movePages(_ ids: [UUID], toNotebook targetID: UUID, store: LibraryStore) async -> String? {
-        guard !document.isReadOnly else { return "这本只读，不能搬出页面。" }
+        guard !document.isReadOnly, !document.isSetAside else { return "这本只读，不能搬出页面。" }
         guard targetID != document.id else { return "目标就是这本本身。" }
         guard let record = store.record(targetID), store.takesPages(record), !record.isLocked,
               !OwlUserReadOnly.isOn(targetID) else {
             return "目标笔记本不能接收页面（已删、只读或新版文件）。"
+        }
+        // Validate source-side subdocument tree & locked entry protections before writing to target.
+        let tree = OwlSubdocumentTree(notebookPages: document.pages)
+        let deleted = Set(ids)
+        guard tree.removal(deleted) != nil else {
+            return "所选页面包含子文档最后一页或受保护结构，无法直接搬出；请保留至少一页子文档或先取消子文档层级。"
+        }
+        for page in document.pages where !deleted.contains(page.id) {
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            for item in page.items {
+                guard let target = item.subpageID, deleted.contains(target) else { continue }
+                if item.owlLocked || OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers) {
+                    return "有指向所选页面的子文档入口已锁定或隐藏，未搬出页面。"
+                }
+            }
         }
         await copyPagesToClipboard(ids)
         do {
@@ -109,7 +124,7 @@ extension EditorSession {
             target.insertPages(copies, at: target.pages.count, ink: ink,
                                actionName: String(localized: "搬入页面"))
             _ = await target.flush(attempts: 1)
-            document.removePages(ids, actionName: String(localized: "搬出页面"))
+            _ = owlDeletePages(ids, actionName: String(localized: "搬出页面"))
             OwlPageClipboard.shared.clear()
             return nil
         } catch {
@@ -117,24 +132,57 @@ extension EditorSession {
         }
     }
 
-    /// 旋转页： the sheet turns 90° and its objects turn with it, as one
-    /// undo step. Direction of travel and content rotation stay
-    /// separate: this is the content one.
+    /// 旋转页： the sheet turns 90° and both its objects (including free connectors)
+    /// and ink strokes turn with it, as one undo step.
     func rotatePage(_ pageID: UUID, clockwise: Bool = true) {
-        guard !document.isReadOnly,
+        guard !document.isReadOnly, !document.isSetAside,
+              !document.damagedPages.contains(pageID),
               let page = document.pages.first(where: { $0.id == pageID }) else { return }
-        let old = page.size
-        var turned = page
-        turned.size = CGSize(width: old.height, height: old.width)
-        turned.items = page.items.map { item in
-            var item = item
-            item.center = clockwise
-                ? CGPoint(x: old.height - item.center.y, y: item.center.x)
-                : CGPoint(x: item.center.y, y: old.width - item.center.x)
-            item.rotation += clockwise ? .pi / 2 : -.pi / 2
-            return item
+        let applyRotation: (PKDrawing) -> Void = { [self] drawing in
+            guard !document.isReadOnly, !document.isSetAside,
+                  let live = document.pages.first(where: { $0.id == pageID }) else { return }
+            let old = live.size
+            var turned = live
+            turned.size = OwlPageRotation.rotatedSize(old)
+            let mappedItems = live.items.map { item -> PageItem in
+                var item = item
+                item.center = OwlPageRotation.rotatedPoint(item.center, pageSize: old, clockwise: clockwise)
+                item.rotation += clockwise ? .pi / 2 : -.pi / 2
+                if var spec = item.connector {
+                    spec.freeStart = OwlPageRotation.rotatedPoint(spec.freeStart, pageSize: old, clockwise: clockwise)
+                    spec.freeEnd = OwlPageRotation.rotatedPoint(spec.freeEnd, pageSize: old, clockwise: clockwise)
+                    item.content = .connector(spec)
+                }
+                return item
+            }
+            turned.items = OwlConnectorLayout.reconciled(mappedItems)
+            let matrix = clockwise
+                ? CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: old.height, ty: 0)
+                : CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: old.width)
+            let rotatedStrokes = drawing.strokes.map { stroke in
+                PKStroke(ink: stroke.ink, path: stroke.path,
+                         transform: stroke.transform.concatenating(matrix),
+                         mask: stroke.mask, randomSeed: stroke.randomSeed)
+            }
+            let actionName = String(localized: "旋转页面")
+            document.undoManager.beginUndoGrouping()
+            document.replacePage(turned)
+            if !rotatedStrokes.isEmpty {
+                _ = document.updateInk([pageID: PKDrawing(strokes: rotatedStrokes)], actionName: actionName)
+            }
+            document.undoManager.endUndoGrouping()
+            document.undoManager.setActionName(actionName)
+            canvas?.refreshItemViews()
         }
-        document.replacePage(turned)
+        if let loaded = document.loadedInk(pageID) {
+            applyRotation(loaded)
+        } else {
+            document.perform { [self] in
+                let loaded = await document.ink(pageID)
+                guard !document.damagedPages.contains(pageID) else { return }
+                applyRotation(loaded)
+            }
+        }
     }
 
     /// 存纸样： this page, rendered, becomes a reusable paper template.
@@ -225,26 +273,43 @@ extension EditorSession {
         canvas?.restore(place: place)
     }
 
-    /// 移到相邻页： the selected object moves whole to the previous or
-    /// next page, keeping its place on the sheet.
+    /// 移到相邻页： the selected object (and its group/comment/video-pair unit)
+    /// moves whole to the previous or next page as one undo step, refusing
+    /// locked, protected-layer, master, PDF-link or subpage entries.
     @discardableResult
     func moveSelectionToAdjacentPage(forward: Bool) -> Bool {
-        guard !document.isReadOnly, let selection,
-              let from = document.index(of: selection.pageID) else { return false }
+        guard !document.isReadOnly, !document.isSetAside,
+              let (sourcePageID, selected) = owlTargets(),
+              let from = document.index(of: sourcePageID) else { return false }
         let to = from + (forward ? 1 : -1)
-        guard document.pages.indices.contains(to),
-              let item = document.pages[from].items.first(where: { $0.id == selection.itemID })
-        else { return false }
+        guard document.pages.indices.contains(to) else { return false }
+        let sourcePage = document.pages[from]
         let targetID = document.pages[to].id
-        document.updateItems(onPage: selection.pageID,
-                             actionName: String(localized: "移到相邻页")) { items in
-            items.removeAll { $0.id == item.id }
+        let layers = OwlLayers.layers(forPage: sourcePage, notebook: document.id)
+        guard let movingIDs = OwlSubdocumentMove.movingIDs(Set(selected.map(\.id)), in: sourcePage.items, layers: layers),
+              !movingIDs.isEmpty else {
+            owlNotice("选中对象包含受保护、锁定或未选齐的关联项，未移到相邻页")
+            return false
         }
-        document.updateItems(onPage: targetID,
-                             actionName: String(localized: "移到相邻页")) { items in
-            items.append(item)
+        guard document.writableLayer(on: targetID) != nil else {
+            owlNotice("相邻页当前图层不可写，未移动")
+            return false
         }
-        canvas?.select(ItemSelection(pageID: targetID, itemID: item.id))
+        let pairs = OwlVideoItemPairs(sourcePage.items)
+        let moved = sourcePage.items.filter { movingIDs.contains($0.id) }.map { pairs.retargeted($0) }
+        guard let primary = moved.first else { return false }
+        let actionName = String(localized: "移到相邻页")
+        document.undoManager.beginUndoGrouping()
+        document.updateItems(onPage: sourcePageID, actionName: actionName) { items in
+            items.removeAll { movingIDs.contains($0.id) }
+        }
+        document.updateItems(onPage: targetID, actionName: actionName) { items in
+            items += moved
+        }
+        document.undoManager.endUndoGrouping()
+        document.undoManager.setActionName(actionName)
+        owlClearMulti()
+        canvas?.select(ItemSelection(pageID: targetID, itemID: primary.id))
         go(to: to)
         return true
     }
