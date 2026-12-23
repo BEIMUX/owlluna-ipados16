@@ -131,6 +131,19 @@ struct NotebookPage: Sendable, Hashable, Identifiable {
             if let commentFor = item.raw["owlCommentFor"]?.uuidValue {
                 item.raw["owlCommentFor"] = itemMap[commentFor].map { .string($0.uuidString) }
             }
+            if let binding = item.owlCellBinding {
+                item.owlCellBinding = itemMap[binding.tableID].map { ($0, binding.row, binding.col, binding.dx, binding.dy) }
+            }
+            if var chart = item.owlChart, let old = chart.sourceTableID {
+                chart.sourceTableID = itemMap[old]
+                if chart.sourceTableID == nil { chart.sourceCellIDs = [] }
+                item.owlChart = chart
+            }
+            if var shape = item.shape, let old = shape.windowPageID, let mapped = pageMap[old] {
+                shape.windowPageID = mapped
+                item.content = .shape(shape)
+            }
+            item = OwlConnectorLayout.retargeted(item, copyIDs: itemMap, offset: .zero)
             // The printed agenda belongs to the original day, which the
             // copy does not carry; the words stay as ordinary text.
             item.raw["agenda"] = nil

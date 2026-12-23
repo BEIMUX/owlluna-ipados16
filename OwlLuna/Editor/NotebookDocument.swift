@@ -348,7 +348,11 @@ final class NotebookDocument: ObservableObject {
         }
     }
 
+    /// Changes on edits and undo, but never when disk loads fill the cache.
+    private(set) var inkEditRevision: UInt64 = 0
+
     private func setInk(_ pageID: UUID, _ drawing: PKDrawing) {
+        inkEditRevision &+= 1
         var ink = inks[pageID] ?? Ink(drawing: drawing)
         ink.drawing = drawing
         ink.version &+= 1

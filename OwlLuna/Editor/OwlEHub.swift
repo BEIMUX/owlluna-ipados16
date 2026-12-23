@@ -464,10 +464,13 @@ private struct OwlE06Section: View {
             OwlEUI.row("选区迁入子文档（含墨迹）", "arrow.right.doc.on.clipboard") {
                 session.owlMoveSelectionToSubpage()
             }
-            OwlEUI.row("已有 PDF 第一页转子文档", "doc.richtext") {
+            if session.owlSubCopyToken != nil {
+                Button("取消复制，保留原页", role: .cancel) { session.owlCancelSubCopy() }
+            }
+            OwlEUI.row("当前层第一张 PDF 页转子文档", "doc.richtext", enabled: session.owlSubCopyToken == nil) {
                 session.owlSubDocFromPDF(allPages: false)
             }
-            OwlEUI.row("PDF 全部页网格转子文档", "square.grid.3x3") {
+            OwlEUI.row("当前层全部 PDF 页转子文档", "square.grid.3x3", enabled: session.owlSubCopyToken == nil) {
                 session.owlSubDocFromPDF(allPages: true)
             }
             if let childID = session.selectedItem?.subpageID {
@@ -493,7 +496,7 @@ private struct OwlE06Section: View {
                 OwlEUI.row("只移除入口（保留子文档）", "minus.square") {
                     session.owlRemoveSubpageEntry()
                 }
-                OwlEUI.row("展开版（入口+返回链接）", "doc.on.doc.fill") {
+                OwlEUI.row("复制到上级并添加往返链接", "doc.on.doc.fill", enabled: session.owlSubCopyToken == nil) {
                     session.owlExpandSubDocument()
                 }
                 if let confirmed = confirmDeleteDoc, confirmed == session.selection?.itemID {

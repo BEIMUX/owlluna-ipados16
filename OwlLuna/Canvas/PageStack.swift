@@ -4387,6 +4387,21 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if done { setInkSelection(changed.selection, turn: turn, sameLook: moved) } else { restoreLiftedInk() }
     }
 
+    /// Move exact positions in each original drawing. A stale catch, a
+    /// preview being dragged, or a half-finished style edit is not movable.
+    func subdocumentStrokeIndices() -> [UUID: [Int]]? {
+        guard !document.isReadOnly, !holdsInk, !isMovingInk, inkTrial == nil,
+              session.owlLassoObjects == objectSelection,
+              Set(inkSelection.keys) == session.owlInkPageIDs,
+              inkSelection.values.reduce(0, { $0 + $1.count }) == session.inkSelectionCount else { return nil }
+        for id in inkSelection.keys {
+            guard let original = caughtPages[id], let live = document.loadedInk(id),
+                  InkLasso.sameStrokes(original, live),
+                  original.strokes.map(InkLasso.key) == live.strokes.map(InkLasso.key) else { return nil }
+        }
+        return inkSelection
+    }
+
     func selectedStrokeIndicesForReplacement(pageID: UUID) -> [Int]? {
         guard !document.isReadOnly, !holdsInk, inkTrial == nil, inkSelection.count == 1,
               let indices = inkSelection[pageID], !indices.isEmpty,

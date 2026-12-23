@@ -1749,34 +1749,6 @@ extension EditorSession {
         canvas?.refreshItemViews()
     }
 
-    func owlMoveTargetsToSubpage() {
-        guard let (source, moving) = transferableSelection() else { return }
-        let parent = document.pages[source], pageID = parent.id
-        guard document.writableLayer(on: pageID) != nil else { owlNotice("当前图层不可写"); return }
-        var child = document.newPage(after: source)
-        child.owlParentID = parent.id
-        child.owlSubTitle = String(localized: "子页面")
-        child.items = moving
-        document.undoManager.beginUndoGrouping()
-        defer { document.undoManager.endUndoGrouping() }
-        document.insertPages([child], at: source + 1, actionName: String(localized: "移到新子页面"))
-        guard document.index(of: child.id) != nil else { return }
-        let ids = Set(moving.map(\.id))
-        document.updateItems(onPage: pageID, actionName: String(localized: "移到新子页面")) { items in
-            items.removeAll { ids.contains($0.id) }
-        }
-        var preview = PageItem(content: .subpage(child.id),
-                               center: canvas?.visibleCenter(ofPage: source)
-                                   ?? CGPoint(x: parent.size.width / 2, y: parent.size.height / 2),
-                               size: OwlSubpageArt.defaultSize)
-        preview.subpageTitle = String(localized: "子页面")
-        tagCurrentLayer(&preview, onPage: pageID)
-        document.updateItems(onPage: pageID, actionName: String(localized: "移到新子页面")) { $0.append(preview) }
-        owlClearMulti()
-        canvas?.select(ItemSelection(pageID: pageID, itemID: preview.id))
-        canvas?.refreshItemViews()
-    }
-
     /// Import other pages: another page's objects copy onto this (board) page.
     func owlImportPageItems(fromPage pageID: UUID) {
         guard let page = shownPage, let source = document.pages.first(where: { $0.id == pageID }) else { return }
@@ -2419,7 +2391,7 @@ private struct OwlEditMenuContent: View {
             row("生成挤出图片", "cube", enabled: hasTargets) { act { session.owlShadowImage(extrusion: true) }; close() }
             row("计算轮廓长度", "ruler", enabled: hasTargets) { act { session.owlCalculateLength() } }
             row("迁移到另一页…", "arrow.right.doc.on.clipboard", enabled: hasTargets) { handOff(.migratePage) }
-            row("移到新子页面", "doc.on.doc", enabled: hasTargets) { act { session.owlMoveTargetsToSubpage() }; close() }
+            row("移到新子页面", "doc.on.doc", enabled: hasSelection) { act { session.owlMoveSelectionToSubpage() }; close() }
         }
     }
 

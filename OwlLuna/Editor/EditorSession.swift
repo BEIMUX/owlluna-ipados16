@@ -52,6 +52,7 @@ protocol EditorCanvasControlling: AnyObject {
     func scaleLasso(_ factors: CGSize)
     func mirrorLasso(horizontal: Bool)
     func rotateLasso(radians: CGFloat)
+    func subdocumentStrokeIndices() -> [UUID: [Int]]?
     func selectedStrokeIndicesForReplacement(pageID: UUID) -> [Int]?
     func selectPastedLasso(pageID: UUID, ids: Set<UUID>, strokes: Range<Int>)
     /// Gives the caught ink a colour, as one undo step. Each stroke stays as faint as it was.
@@ -168,6 +169,7 @@ final class EditorSession: ObservableObject {
     @Published var owlSubReturns: [OwlSubReturn] = []
     var owlSubLastViewed: [UUID: UUID] = [:]
     var owlNavigatingSubpage = false
+    @Published var owlSubCopyToken: UUID?
     /// A table double-tapped on the page, waiting for its editor panel. The chrome opens it and clears this.
     @Published var tableEditRequest: UUID?
     /// The ⓘ disclosure after a loop selected ink or a rough shape was tidied (ZoomNotes):
