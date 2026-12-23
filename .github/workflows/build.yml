@@ -6,6 +6,11 @@ on:
       - build19-zoomnotes-fix
       - 'codex/ipad16-build*'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner label (e.g. macos-14, macos-15, macos-latest)'
+        required: false
+        default: 'macos-14'
 
 permissions:
   contents: write
@@ -16,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
