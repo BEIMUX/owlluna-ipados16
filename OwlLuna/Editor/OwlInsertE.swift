@@ -568,66 +568,97 @@ extension PageItem {
     }
 }
 
-enum OwlLinkStack {
-    static var stacks: [UUID: [UUID]] = [:]
-    static func push(_ pageID: UUID, notebook: UUID) {
-        stacks[notebook, default: []].append(pageID)
-    }
-    static func pop(notebook: UUID) -> UUID? {
-        guard var list = stacks[notebook], !list.isEmpty else { return nil }
-        let page = list.removeLast()
-        stacks[notebook] = list
-        return page
-    }
-    static func depth(notebook: UUID) -> Int { stacks[notebook]?.count ?? 0 }
-}
-
 extension EditorSession {
-    /// Attach a link with extras to the selected object; optionally create
-    /// the backlink on the target page (cancellable by the toggle).
+    /// Attach a link with extras to the selected object (supports both single tap
+    /// and single-item lasso); optionally create the backlink on the target page
+    /// inside the same undo group, honoring target page's independent layers.
     func owlAttachLinkE(_ link: PageLink, kind: String?, region: CGRect?,
                         date: String?, backlink: Bool) {
-        guard let selection else { return }
-        document.updateItems(onPage: selection.pageID, actionName: "添加链接") { items in
-            guard let index = items.firstIndex(where: { $0.id == selection.itemID }) else { return }
+        guard !document.isReadOnly, !document.isSetAside,
+              let targetSel = owlSingleTarget,
+              let srcPage = document.pages.first(where: { $0.id == targetSel.pageID }),
+              let srcItem = srcPage.items.first(where: { $0.id == targetSel.itemID }) else { return }
+        let srcLayers = OwlLayers.layers(forPage: srcPage, notebook: document.id)
+        guard !srcItem.owlLocked,
+              !OwlLayerLogic.isProtected(tagged: srcItem.raw["layer"]?.stringValue, in: srcLayers) else {
+            owlNotice("选中对象或所在图层已锁定/隐藏，未修改链接")
+            return
+        }
+        var backItem: PageItem?
+        var backPageID: UUID?
+        if backlink, let targetID = link.target,
+           let target = document.pages.first(where: { $0.id == targetID }) {
+            guard let targetLayer = document.writableLayer(on: targetID), !targetLayer.isMaster else {
+                owlNotice("目标页没有可写的普通图层，未创建链接与回链")
+                return
+            }
+            var back = PageItem(
+                content: .link(PageLink(target: targetSel.pageID, label: "回链")),
+                center: CGPoint(x: target.size.width - 110, y: 60),
+                size: CGSize(width: 140, height: 36))
+            back.owlIsBacklink = true
+            back.raw["layer"] = .string(targetLayer.id.uuidString)
+            backItem = back
+            backPageID = targetID
+        }
+        let actionName = backItem != nil ? "添加链接与回链" : "添加链接"
+        document.undoManager.beginUndoGrouping()
+        document.updateItems(onPage: targetSel.pageID, actionName: actionName) { items in
+            guard let index = items.firstIndex(where: { $0.id == targetSel.itemID }) else { return }
             items[index].attachedLink = link
             items[index].owlLinkKind = kind
             items[index].owlLinkRegion = region
             items[index].owlLinkDate = date
         }
-        if backlink, let targetID = link.target,
-           let target = document.pages.first(where: { $0.id == targetID }) {
-            var back = PageItem(
-                content: .link(PageLink(target: selection.pageID, label: "回链")),
-                center: CGPoint(x: target.size.width - 110, y: 60),
-                size: CGSize(width: 140, height: 36))
-            back.owlIsBacklink = true
-            tagCurrentLayer(&back)
-            let placed = back
-            document.updateItems(onPage: targetID, actionName: "创建回链") { $0.append(placed) }
+        if let placed = backItem, let targetID = backPageID {
+            document.updateItems(onPage: targetID, actionName: actionName) { $0.append(placed) }
         }
+        document.undoManager.endUndoGrouping()
+        document.undoManager.setActionName(actionName)
         canvas?.refreshItemViews()
-        owlEditNotice = backlink && link.target != nil
-            ? "链接已附上，目标页已生成回链" : "链接已附上"
+        owlEditNotice = backItem != nil
+            ? "链接已附上，目标页已生成回链（可一次撤销）" : "链接已附上"
     }
 
     func owlRemoveBacklinks() {
-        guard let page = shownPage else { return }
-        var count = 0
+        guard !document.isReadOnly, !document.isSetAside, let page = shownPage else { return }
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        var removed = 0
+        var protectedCount = 0
         document.updateItems(onPage: page.id, actionName: "取消回链") { items in
-            count = items.filter(\.owlIsBacklink).count
-            items.removeAll { $0.owlIsBacklink }
+            items.removeAll { item in
+                guard item.owlIsBacklink else { return false }
+                let isProtected = item.owlLocked
+                    || OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers)
+                if isProtected {
+                    protectedCount += 1
+                    return false
+                }
+                removed += 1
+                return true
+            }
         }
         canvas?.refreshItemViews()
-        owlEditNotice = count > 0 ? "已取消本页 \(count) 条回链" : "本页没有回链"
+        if removed > 0 && protectedCount > 0 {
+            owlEditNotice = "已取消 \(removed) 条回链，另有 \(protectedCount) 条受锁定或隐藏层保护未删除"
+        } else if removed > 0 {
+            owlEditNotice = "已取消本页 \(removed) 条回链"
+        } else if protectedCount > 0 {
+            owlEditNotice = "本页 \(protectedCount) 条回链均受锁定或隐藏层保护，未删除"
+        } else {
+            owlEditNotice = "本页没有回链"
+        }
     }
 
-    /// Open the selected object's link through the return stack, honouring
-    /// region targets and confirming external hosts the first time.
+    /// Open the selected object's link through this session's return stack,
+    /// honouring region targets and confirming external hosts the first time.
     /// Returns a host to confirm, or nil when it opened.
     @discardableResult
     func owlOpenSelectedLink(confirmedHost: Bool = false) -> String? {
-        guard let selection, let item = selectedItem, let link = item.tapLink else {
+        guard let targetSel = owlSingleTarget,
+              let srcPage = document.pages.first(where: { $0.id == targetSel.pageID }),
+              let item = srcPage.items.first(where: { $0.id == targetSel.itemID }),
+              let link = item.tapLink else {
             owlEditNotice = "先选中带链接的对象"
             return nil
         }
@@ -641,13 +672,13 @@ extension EditorSession {
             if confirmedHost, !trusted.contains(host) {
                 UserDefaults.standard.set(trusted + [host], forKey: "owlTrustedHosts")
             }
-            follow(link, from: selection.pageID)
+            follow(link, from: targetSel.pageID)
         case .page(let target):
             guard let index = document.index(of: target) else {
                 owlEditNotice = "链接目标已删除，可在下方重新指定或移除"
                 return nil
             }
-            OwlLinkStack.push(selection.pageID, notebook: document.id)
+            owlLinkReturnStack.push(targetSel.pageID)
             if let region = item.owlLinkRegion {
                 let page = document.pages[index]
                 let centre = CGPoint(x: region.midX * page.size.width,
@@ -659,22 +690,23 @@ extension EditorSession {
             } else {
                 go(to: index)
             }
-            owlEditNotice = "已打开链接（返回栈 \(OwlLinkStack.depth(notebook: document.id)) 层）"
+            owlEditNotice = "已打开链接（返回栈 \(owlLinkReturnStack.depth) 层）"
         case .notebook:
-            OwlLinkStack.push(selection.pageID, notebook: document.id)
-            follow(link, from: selection.pageID)
+            owlLinkReturnStack.push(targetSel.pageID)
+            follow(link, from: targetSel.pageID)
         }
         return nil
     }
 
     func owlLinkBack() {
-        guard let pageID = OwlLinkStack.pop(notebook: document.id),
+        let existing = Set(document.pages.map(\.id))
+        guard let pageID = owlLinkReturnStack.popValid(existing: existing),
               let index = document.index(of: pageID) else {
             owlEditNotice = "返回栈已空"
             return
         }
         go(to: index)
-        owlEditNotice = "已返回（还剩 \(OwlLinkStack.depth(notebook: document.id)) 层）"
+        owlEditNotice = "已返回（还剩 \(owlLinkReturnStack.depth) 层）"
     }
 
     /// Links on this page whose target page is gone.
@@ -687,7 +719,7 @@ extension EditorSession {
     }
 
     func owlRepairLink(itemID: UUID, toPage pageID: UUID?) {
-        guard let page = shownPage else { return }
+        guard !document.isReadOnly, let page = shownPage else { return }
         document.updateItems(onPage: page.id, actionName: "修复链接") { items in
             guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
             if let pageID {
@@ -757,7 +789,9 @@ extension EditorSession {
                     pageID: page.id, pageNumber: index + 1, level: 0, source: "书签"))
             }
             if sources.contains("heading") {
+                let layers = OwlLayers.layers(forPage: page, notebook: document.id)
                 for item in page.items where item.text?.isBold == true {
+                    guard !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else { continue }
                     if let text = item.text?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                        !text.isEmpty {
                         entries.append(OwlDirEntry(title: String(text.prefix(40)),
@@ -774,7 +808,11 @@ extension EditorSession {
     /// auto rows are replaced, handwritten notes beside them stay.
     func owlCreateDirectory(sources: Set<String>, showPageNumbers: Bool,
                             fontSize: CGFloat) {
-        guard let page = shownPage, !document.isReadOnly else { return }
+        guard let page = shownPage, !document.isReadOnly, !document.isSetAside else { return }
+        guard let active = document.writableLayer(on: page.id), !active.isMaster else {
+            owlNotice("当前图层不可写，请切换到可见可写的普通图层后再生成目录")
+            return
+        }
         let entries = owlDirectoryEntries(sources: sources)
         guard !entries.isEmpty else {
             owlEditNotice = "没有可生成目录的来源（页标题/书签/粗体标题）"
@@ -790,7 +828,7 @@ extension EditorSession {
                              center: CGPoint(x: centre.x, y: centre.y - 30),
                              size: CGSize(width: 320, height: titleBox.height(width: 320)))
         title.owlDirGroup = "auto"
-        tagCurrentLayer(&title)
+        title.raw["layer"] = .string(active.id.uuidString)
         rows.append(title)
         for (index, entry) in entries.prefix(80).enumerated() {
             let label = showPageNumbers
@@ -801,7 +839,7 @@ extension EditorSession {
                                 y: centre.y + CGFloat(index) * 42),
                 size: CGSize(width: 340, height: 34))
             link.owlDirGroup = "auto"
-            tagCurrentLayer(&link)
+            link.raw["layer"] = .string(active.id.uuidString)
             rows.append(link)
         }
         let made = rows
@@ -814,14 +852,18 @@ extension EditorSession {
     }
 
     /// Page/bookmark/tab grid of link cells; overflow paginates onto new
-    /// pages, with the page count reported before it lands via preview.
+    /// pages as one grouped undo step.
     func owlGridPageCount(cells: Int, columns: Int, rowsPerPage: Int) -> Int {
         let perPage = max(columns * rowsPerPage, 1)
         return max((cells + perPage - 1) / perPage, 1)
     }
 
     func owlCreateGrid(kind: String, columns: Int) {
-        guard let page = shownPage, !document.isReadOnly else { return }
+        guard let page = shownPage, !document.isReadOnly, !document.isSetAside else { return }
+        guard let active = document.writableLayer(on: page.id), !active.isMaster else {
+            owlNotice("当前图层不可写，请切换到可见可写的普通图层后再生成网格")
+            return
+        }
         var cells: [(label: String, target: UUID)] = []
         switch kind {
         case "bookmark":
@@ -854,7 +896,7 @@ extension EditorSession {
                                     y: origin.y + CGFloat(row) * 64),
                     size: CGSize(width: 140, height: 54))
                 link.owlDirGroup = "grid"
-                tagCurrentLayer(&link)
+                link.raw["layer"] = .string(active.id.uuidString)
                 return link
             }
         }
@@ -862,7 +904,9 @@ extension EditorSession {
         let first = gridItems(cells.prefix(perPage),
                               origin: CGPoint(x: centre.x - CGFloat(columns - 1) * 75,
                                               y: centre.y - 160))
-        document.updateItems(onPage: page.id, actionName: "生成网格") { items in
+        let actionName = "生成网格"
+        document.undoManager.beginUndoGrouping()
+        document.updateItems(onPage: page.id, actionName: actionName) { items in
             items.removeAll { $0.owlDirGroup == "grid" }
             items += first
         }
@@ -876,93 +920,65 @@ extension EditorSession {
                 extraPages.append(extra)
                 rest = Array(rest.dropFirst(perPage))
             }
-            document.insertPages(extraPages, at: currentPage + 1, actionName: "网格分页")
+            document.insertPages(extraPages, at: currentPage + 1, actionName: actionName)
         }
+        document.undoManager.endUndoGrouping()
+        document.undoManager.setActionName(actionName)
         canvas?.refreshItemViews()
         owlEditNotice = "网格已生成 \(cells.count) 格"
-            + (pageCount > 1 ? "，放不下自动分页共 \(pageCount) 页" : "")
+            + (pageCount > 1 ? "，放不下自动分页共 \(pageCount) 页（可一次撤销）" : "")
             + "；网格链接随导出检查"
     }
 
-    struct OwlNetNode: Identifiable {
-        var id: UUID
-        var title: String
-        var depth: Int
-        var preview: String
-        var isBacklink: Bool
-        var isCrossNotebook: Bool
-    }
+    typealias OwlNetNode = OwlRelationGraph.Node
 
-    /// Relation network from the current page: BFS by depth with a visited
-    /// set (cycles terminate), optional backlinks and cross-notebook nodes.
+    /// Relation network from the current page: BFS by depth across visible
+    /// page links, subdocument entries, and penetration windows, with visited-set
+    /// cycle protection, optional backlinks and cross-notebook nodes.
     func owlRelationNetwork(depth: Int, includeBacklinks: Bool,
                             includeCross: Bool, limit: Int) -> (nodes: [OwlNetNode], truncated: Bool) {
         guard let start = shownPage else { return ([], false) }
-        func title(of page: NotebookPage) -> String {
-            if let sub = page.owlSubTitle, !sub.isEmpty { return sub }
-            if let bookmark = page.bookmark, !bookmark.isEmpty { return bookmark }
-            let index = document.index(of: page.id) ?? 0
-            return "第 \(index + 1) 页"
-        }
-        // Forward and reverse indexes, rebuilt from the links themselves.
-        var forward: [UUID: [UUID]] = [:]
-        var reverse: [UUID: [UUID]] = [:]
-        var cross: [UUID: [String]] = [:]
-        for page in document.pages {
+        let summaries = document.pages.enumerated().map { index, page -> OwlRelationGraph.PageSummary in
+            let title: String
+            if let sub = page.owlSubTitle, !sub.isEmpty { title = sub }
+            else if let bookmark = page.bookmark, !bookmark.isEmpty { title = bookmark }
+            else { title = "第 \(index + 1) 页" }
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            var outgoing: [UUID] = []
+            var crossNames: [String] = []
             for item in page.items {
-                guard let link = item.tapLink else { continue }
-                switch link.destination {
-                case .page(let target):
-                    forward[page.id, default: []].append(target)
-                    reverse[target, default: []].append(page.id)
-                case .notebook(_, _, let name):
-                    cross[page.id, default: []].append(name.isEmpty ? "其他笔记本" : name)
-                case .web:
-                    break
-                }
-                if let child = item.subpageID {
-                    forward[page.id, default: []].append(child)
-                    reverse[child, default: []].append(page.id)
-                }
-            }
-        }
-        var visited: Set<UUID> = [start.id]
-        var nodes = [OwlNetNode(id: start.id, title: title(of: start), depth: 0,
-                                preview: Self.pagePreviewLines(start).first ?? "",
-                                isBacklink: false, isCrossNotebook: false)]
-        var frontier = [start.id]
-        var truncated = false
-        for level in 1...max(depth, 1) {
-            var next: [UUID] = []
-            for pageID in frontier {
-                var targets = forward[pageID] ?? []
-                var backlinkTargets: [UUID] = []
-                if includeBacklinks { backlinkTargets = reverse[pageID] ?? [] }
-                for target in targets + backlinkTargets {
-                    guard !visited.contains(target),
-                          let page = document.pages.first(where: { $0.id == target })
-                    else { continue }
-                    if nodes.count >= limit { truncated = true; continue }
-                    visited.insert(target)
-                    next.append(target)
-                    nodes.append(OwlNetNode(
-                        id: target, title: title(of: page), depth: level,
-                        preview: Self.pagePreviewLines(page).first ?? "",
-                        isBacklink: backlinkTargets.contains(target) && !targets.contains(target),
-                        isCrossNotebook: false))
-                }
-                if includeCross {
-                    for name in cross[pageID] ?? [] {
-                        if nodes.count >= limit { truncated = true; continue }
-                        nodes.append(OwlNetNode(id: UUID(), title: name, depth: level,
-                                                preview: "跨本链接", isBacklink: false,
-                                                isCrossNotebook: true))
+                guard !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else { continue }
+                if let link = item.tapLink {
+                    switch link.destination {
+                    case .page(let target):
+                        outgoing.append(target)
+                    case .notebook(let nbID, let pageID, let name):
+                        if nbID == document.id, let pageID { outgoing.append(pageID) }
+                        else { crossNames.append(name.isEmpty ? "其他笔记本" : name) }
+                    case .web:
+                        break
                     }
                 }
+                if let child = item.subpageID {
+                    outgoing.append(child)
+                }
+                if let windowTarget = item.shape?.windowPageID {
+                    outgoing.append(windowTarget)
+                }
             }
-            frontier = next
-            if frontier.isEmpty { break }
+            return OwlRelationGraph.PageSummary(
+                id: page.id,
+                title: title,
+                preview: Self.pagePreviewLines(page, notebook: document.id).first ?? "",
+                outgoingPages: outgoing,
+                crossNotebookNames: crossNames)
         }
-        return (nodes, truncated)
+        return OwlRelationGraph.build(
+            startID: start.id,
+            pages: summaries,
+            depth: depth,
+            includeBacklinks: includeBacklinks,
+            includeCross: includeCross,
+            limit: limit)
     }
 }

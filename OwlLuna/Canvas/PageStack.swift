@@ -2311,18 +2311,25 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard !isOnSelection(gesture), !isFinding, cropView == nil else { return }
         if replay != nil { return seekReplay(to: gesture.location(in: scrollView)) }
         if isSelectingInk || textOverlay != nil || isOnCaughtInk(gesture) { return }
-        let hit = isPresenting || !fingersDraw ? item(at: gesture.location(in: scrollView)) : nil
+        let browseTap = UserDefaults.standard.object(forKey: "owlLinkBrowseTap") as? Bool ?? true
+        let penFollow = UserDefaults.standard.bool(forKey: "owlLinkPenFollow")
+        let allowLinkTap = isPresenting || (!fingersDraw ? browseTap : penFollow)
+        let hit = isPresenting || !fingersDraw || penFollow ? item(at: gesture.location(in: scrollView)) : nil
         if let hit, item(hit)?.tape != nil { return }
         // F 浏览点按播放此处： presenting/focus taps on an anchored object
         // play from its bound time.
         if let hit, isPresenting || session.mode == .focus, let anchored = item(hit),
            session.playTimeAnchor?(anchored, hit.pageID) == true { return }
-        if let hit, let video = item(hit), video.isLocalVideo {
+        if let hit, (!fingersDraw || isPresenting), let video = item(hit), video.isLocalVideo {
             noteLocalVideoAnchor(hit)
             session.openOwlLocalVideo?(video)
             return
         }
-        if let hit, hit != session.selection, let link = item(hit)?.tapLink { return session.follow(link, from: hit.pageID) }
+        if let hit, allowLinkTap, hit != session.selection, let link = item(hit)?.tapLink {
+            session.owlLinkReturnStack.push(hit.pageID)
+            return session.follow(link, from: hit.pageID)
+        }
+        if fingersDraw && !isPresenting { return }
         if let hit, let target = item(hit)?.subpageID {
             return session.enterSubpage(target, from: hit.pageID, entryID: hit.itemID)
         }

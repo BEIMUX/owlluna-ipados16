@@ -167,6 +167,7 @@ final class EditorSession: ObservableObject {
     /// Parent pages drilled through to reach the sub-page showing, outermost first.
     /// Empty on an ordinary page; the return bar steps back up one level at a time.
     @Published var owlSubReturns: [OwlSubReturn] = []
+    @Published var owlLinkReturnStack = OwlSessionLinkStack()
     var owlSubLastViewed: [UUID: UUID] = [:]
     var owlNavigatingSubpage = false
     @Published var owlSubCopyToken: UUID?

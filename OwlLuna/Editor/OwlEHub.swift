@@ -586,7 +586,7 @@ private struct OwlE07Section: View {
             Toggle("同时创建双向回链", isOn: $backlink)
                 .font(.subheadline).foregroundStyle(Color.ink)
             OwlEUI.row("把链接附到选中对象", "link.badge.plus",
-                       enabled: session.selection != nil && targetPage != nil) {
+                       enabled: session.owlSingleTarget != nil && targetPage != nil) {
                 guard let targetPage else { return }
                 session.owlAttachLinkE(
                     PageLink(target: targetPage),
@@ -600,7 +600,7 @@ private struct OwlE07Section: View {
                     confirmHost = session.owlOpenSelectedLink()
                 }
                 .buttonStyle(.owlLuna(.primary, compact: true))
-                Button("返回（栈 \(OwlLinkStack.depth(notebook: session.document.id))）") {
+                Button("返回（栈 \(session.owlLinkReturnStack.depth)）") {
                     session.owlLinkBack()
                 }
                 .buttonStyle(.owlLuna(.secondary, compact: true))

@@ -399,7 +399,7 @@ extension EditorSession {
             owlEditNotice = kind == "through" ? "先选目标页" : "没有相邻页可作裁切页签"
             return
         }
-        let preview = target.map { Self.pagePreviewLines($0) } ?? []
+        let preview = target.map { Self.pagePreviewLines($0, notebook: document.id) } ?? []
         updateSelectedShape { spec in
             spec.windowKind = kind
             spec.windowPageID = target?.id
@@ -416,7 +416,7 @@ extension EditorSession {
             owlEditNotice = "窗口目标已丢失，在面板里重新指定或取消窗口"
             return
         }
-        let preview = Self.pagePreviewLines(target)
+        let preview = Self.pagePreviewLines(target, notebook: document.id)
         updateSelectedShape { $0.windowPreview = preview }
         owlEditNotice = "窗口预览已刷新"
     }
@@ -457,9 +457,13 @@ extension EditorSession {
         owlEditNotice = "已写到第 \(number) 页（落笔页），本页没有重复笔迹"
     }
 
-    static func pagePreviewLines(_ page: NotebookPage) -> [String] {
+    static func pagePreviewLines(_ page: NotebookPage, notebook: UUID? = nil) -> [String] {
+        let layers = notebook.map { OwlLayers.layers(forPage: page, notebook: $0) }
         var lines: [String] = []
         for item in page.items {
+            if let layers, OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) {
+                continue
+            }
             if let text = item.text?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                !text.isEmpty {
                 lines += text.components(separatedBy: "\n").filter { !$0.isEmpty }
