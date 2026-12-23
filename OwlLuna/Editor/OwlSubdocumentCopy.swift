@@ -50,12 +50,12 @@ extension EditorSession {
         let name = expandAt == nil ? "PDF 转子文档" : "复制子文档到上级"
         let center = canvas?.visibleCenter(ofPage: position) ?? CGPoint(x: parent.size.width / 2, y: parent.size.height / 2)
         let token = UUID(), revision = document.inkEditRevision
+        let forbidden = Set(mapping.values).union(OwlSubdocumentTree(notebookPages: document.pages).forbiddenSubpageTargets(from: parent.id))
         owlSubCopyToken = token
         owlEditNotice = "正在准备 \(sources.count) 页，可取消"
         document.perform { [self] in
             defer { if owlSubCopyToken == token { owlSubCopyToken = nil } }
             var copies: [NotebookPage] = [], drawings: [UUID: PKDrawing] = [:]
-            let targets = Set(mapping.values)
             for (offset, source) in sources.enumerated() {
                 if offset % 8 == 0 { await Task.yield() }
                 guard owlSubCopyToken == token, !Task.isCancelled else { return }
@@ -67,26 +67,22 @@ extension EditorSession {
                 guard !document.damagedPages.contains(source.id) else {
                     return owlNotice("源页笔迹读取失败，未添加不完整的副本")
                 }
-                var copy = source.duplicated(pageMap: mapping, notebookID: document.id)
+                // Strip cross-page master sources BEFORE duplicating so `duplicated()`
+                // never remaps connectors, comments, bindings or charts onto dropped IDs.
+                var cleanSource = source
+                if cleanSource.hasItems {
+                    cleanSource.items = cleanSource.items.filter {
+                        !OwlLayers.isMaster($0, notebook: document.id) || OwlLayers.isMasterCopy($0)
+                    }
+                }
+                var copy = cleanSource.duplicated(pageMap: mapping, notebookID: document.id)
                 copy.inkHash = nil
                 copy.owlSubPreviewFollows = false
                 copy.owlParentID = expandAt == nil ? parent.id : parent.owlParentID
                 copy.owlSubDocID = expandAt == nil ? group : parent.owlSubDocID
                 copy.owlSubTitle = expandAt == nil ? "PDF 子文档" : parent.owlSubTitle
-                // Preserve unknown annotation fields as well as page-space
-                // rectangles. Only identities of the cloned notes change.
-                if let notes = copy.extra["owlPDFNotes"]?.arrayValue {
-                    copy.extra["owlPDFNotes"] = .array(notes.map { value in
-                        guard var note = value.objectValue, note["id"]?.uuidValue != nil else { return value }
-                        note["id"] = .string(UUID().uuidString)
-                        return .object(note)
-                    })
-                }
-                copy.items = copy.items.compactMap { item -> PageItem? in
-                    // Master objects already project onto their assigned
-                    // pages. A second source would change unrelated pages.
-                    guard !OwlLayers.isMaster(item, notebook: document.id) || OwlLayers.isMasterCopy(item) else { return nil }
-                    guard let id = item.subpageID, targets.contains(id) || id == parent.id else { return item }
+                copy.items = copy.items.map { item -> PageItem in
+                    guard let id = item.subpageID, forbidden.contains(id) else { return item }
                     var link = item
                     link.content = .link(PageLink(target: id, label: item.subpageTitle))
                     return link

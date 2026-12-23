@@ -181,6 +181,15 @@ struct NotebookPage: Sendable, Hashable, Identifiable {
             }
             copy.extra["items"] = .array(entries)
         }
+        // Preserve unknown PDF annotation fields and page-space rectangles;
+        // only the cloned notes' identities change so copies never collide.
+        if let notes = copy.extra["owlPDFNotes"]?.arrayValue {
+            copy.extra["owlPDFNotes"] = .array(notes.map { value in
+                guard var note = value.objectValue, note["id"]?.uuidValue != nil else { return value }
+                note["id"] = .string(UUID().uuidString)
+                return .object(note)
+            })
+        }
         return copy
     }
 

@@ -176,6 +176,85 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testSubdocumentTransferAndPDFCopyRoundTrip() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        var p1 = NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 600, height: 800))
+        var pdf1 = NotebookPage(background: .pdf(file: "course.pdf", index: 0), paperColor: .white, size: CGSize(width: 600, height: 800))
+        let pdf2 = NotebookPage(background: .pdf(file: "course.pdf", index: 0), paperColor: .white, size: CGSize(width: 600, height: 800))
+        let group = UUID()
+        var g1 = PageItem(content: .text(TextBox(string: "甲")), center: CGPoint(x: 90, y: 90), size: CGSize(width: 80, height: 36))
+        g1.owlGroupID = group
+        var g2 = PageItem(content: .text(TextBox(string: "乙")), center: CGPoint(x: 190, y: 90), size: CGSize(width: 80, height: 36))
+        g2.owlGroupID = group
+        let keep = PageItem(content: .text(TextBox(string: "留存")), center: CGPoint(x: 90, y: 200), size: CGSize(width: 80, height: 36))
+        p1.items = [g1, g2, keep]
+
+        let origNoteID = UUID()
+        pdf1.extra["owlPDFNotes"] = .array([.object([
+            "id": .string(origNoteID.uuidString),
+            "rect": .string("10,20,30,40"),
+            "custom": .string("keep")
+        ])])
+        let innerLink = PageItem(content: .link(PageLink(target: pdf2.id, label: "页2")),
+                                 center: CGPoint(x: 120, y: 120), size: CGSize(width: 90, height: 32))
+        let outerLink = PageItem(content: .link(PageLink(target: p1.id, label: "外部")),
+                                 center: CGPoint(x: 120, y: 180), size: CGSize(width: 90, height: 32))
+        pdf1.items = [innerLink, outerLink]
+
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "迁移复制", defaults: defaults, pages: [p1, pdf1, pdf2])
+        try await package.create(manifest)
+        let doc = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let session = EditorSession(document: doc, initialPageID: p1.id)
+        let undo = doc.undoManager
+        undo.groupsByEvent = false
+
+        _ = await doc.ink(p1.id)
+        let points = [10, 20, 30].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 40), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        undo.beginUndoGrouping()
+        XCTAssertTrue(doc.updateInk([p1.id: PKDrawing(strokes: [stroke, stroke])], actionName: "写两笔"))
+        undo.endUndoGrouping()
+
+        // Move one of two same-key strokes plus g1 (must pull g2 along), then undo and redo.
+        XCTAssertTrue(session.owlMoveSubpageContents(objects: [p1.id: [g1.id]], strokes: [p1.id: [0]]))
+        XCTAssertEqual(doc.pages.count, 4)
+        let childID = doc.pages[1].id
+        XCTAssertEqual(doc.loadedInk(p1.id)?.strokes.count, 1)
+        XCTAssertEqual(doc.loadedInk(childID)?.strokes.count, 1)
+        XCTAssertEqual(Set(doc.pages[1].items.map(\.id)), [g1.id, g2.id])
+        undo.undo()
+        XCTAssertEqual(doc.pages.count, 3)
+        XCTAssertEqual(doc.loadedInk(p1.id)?.strokes.count, 2)
+        undo.redo()
+        XCTAssertEqual(doc.pages.count, 4)
+
+        // Convert root PDF pages into a subdocument and verify link remap + note ID refresh + reload.
+        session.go(to: 2, animated: false)
+        session.owlSubDocFromPDF(allPages: true)
+        await doc.finishPendingWork()
+        XCTAssertEqual(doc.pages.count, 6)
+        let copied1 = doc.pages[3], copied2 = doc.pages[4]
+        XCTAssertTrue(copied1.items.contains { $0.link?.target == copied2.id })
+        XCTAssertTrue(copied1.items.contains { $0.link?.target == p1.id })
+        let note = copied1.extra["owlPDFNotes"]?.arrayValue?.first?.objectValue
+        XCTAssertNotNil(note?["id"]?.uuidValue)
+        XCTAssertNotEqual(note?["id"]?.uuidValue, origNoteID)
+        XCTAssertEqual(note?["custom"]?.stringValue, "keep")
+        let saved = await doc.flush()
+        XCTAssertTrue(saved)
+        let reloaded = try await package.readManifest()
+        XCTAssertEqual(reloaded.manifest.pages.count, 6)
+        undo.undo()
+        XCTAssertEqual(doc.pages.count, 4)
+    }
+
+    @MainActor
     func testIndependentLayerUndoAndMasterVisibility() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: root.url) }

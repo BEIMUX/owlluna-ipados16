@@ -48,6 +48,25 @@ struct OwlSubdocumentTree {
         return true
     }
 
+    /// Every page whose adoption as a `.subpage` inside or under `parent` would
+    /// form a container cycle: `parent`, its same-subdocument siblings, and
+    /// every ancestor page along with that ancestor's sibling pages.
+    func forbiddenSubpageTargets(from parent: UUID) -> Set<UUID> {
+        var forbidden: Set<UUID> = [parent]
+        var seenGroups: Set<UUID> = []
+        var next: UUID? = parent
+        var visitedPages: Set<UUID> = []
+        while let id = next, visitedPages.insert(id).inserted, let index = indices[id] {
+            forbidden.insert(id)
+            let page = pages[index]
+            if let group = page.group, seenGroups.insert(group).inserted {
+                for member in groups[group] ?? [] { forbidden.insert(pages[member].id) }
+            }
+            next = page.parent
+        }
+        return forbidden
+    }
+
     /// A page delete is local. Removing the final child page requires the
     /// separate whole-document confirmation. Nested documents survive that
     /// operation and inherit the deleted document's parent.

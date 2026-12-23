@@ -96,9 +96,14 @@ extension EditorSession {
 
     @discardableResult
     func owlMoveSubpageContents(objects: [UUID: Set<UUID>], strokes: [UUID: [Int]]) -> Bool {
-        let affected = Set(objects.keys).union(strokes.keys)
+        let rawPages = Set(objects.keys).union(strokes.keys)
+        let objectPages = objects.filter { !$0.value.isEmpty }
+        let strokePages = strokes.filter { !$0.value.isEmpty }
+        let affected = Set(objectPages.keys).union(strokePages.keys)
         let sources = document.pages.filter { affected.contains($0.id) }
-        guard !document.isReadOnly, !document.isSetAside, !affected.isEmpty, sources.count == affected.count,
+        guard !document.isReadOnly, !document.isSetAside, !affected.isEmpty,
+              rawPages.allSatisfy({ document.index(of: $0) != nil }),
+              sources.count == affected.count,
               let first = sources.first, sources.allSatisfy({ $0.owlSubDocID == first.owlSubDocID }) else {
             owlNotice("请选择同一层级内可编辑的页面")
             return false
@@ -116,8 +121,8 @@ extension EditorSession {
             }
             let layers = OwlLayers.layers(forPage: source, notebook: document.id)
             let original = source.items
-            guard let ids = OwlSubdocumentMove.movingIDs(objects[source.id] ?? [], in: original, layers: layers),
-                  !ids.isEmpty || strokes[source.id]?.isEmpty == false else {
+            guard let ids = OwlSubdocumentMove.movingIDs(objectPages[source.id] ?? [], in: original, layers: layers),
+                  !ids.isEmpty || strokePages[source.id] != nil else {
                 owlNotice("请完整选中表格和连接线的关联对象，并排除受保护的内容和子文档入口")
                 return false
             }
@@ -129,7 +134,7 @@ extension EditorSession {
             child.owlSubTitle = "选区子文档"
             let pairs = OwlVideoItemPairs(original)
             child.items = original.filter { ids.contains($0.id) }.map { pairs.retargeted($0) }
-            if let indices = strokes[source.id] {
+            if let indices = strokePages[source.id] {
                 guard let drawing = document.loadedInk(source.id),
                       plan.split(drawing, selected: indices, from: source, into: &child, layers: layers) else {
                     owlNotice("笔迹已变化或图层受到保护，请重新圈选。原内容已保留。")

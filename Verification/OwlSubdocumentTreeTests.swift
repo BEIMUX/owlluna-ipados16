@@ -33,6 +33,9 @@ struct TreeTests {
                                         .init(id: b2, parent: b, group: b2),
                                         .init(id: c, parent: x, group: c)])
         precondition(!cycle.allows(parent: b, child: c, route: []))
+        precondition(tree.forbiddenSubpageTargets(from: a) == [a])
+        precondition(tree.forbiddenSubpageTargets(from: b2) == [a, b, b2, b3])
+        precondition(tree.forbiddenSubpageTargets(from: c) == [a, b, b2, b3, c])
         print("Nested document routing, last-viewed targets, deletion and cycle tests passed")
     }
 }

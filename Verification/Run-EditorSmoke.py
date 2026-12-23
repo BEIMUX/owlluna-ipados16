@@ -90,6 +90,7 @@ if device is not None:
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testIndependentLayerUndoAndMasterVisibility",
                     "testSubdocumentPreviewAndDeleteUndo",
+                    "testSubdocumentTransferAndPDFCopyRoundTrip",
                     "testZoomWindowContinuationAndMargins",
                     "testHeaderReservesBothControlGroups",
                     "testMediaScopeAndSharedPayload",
