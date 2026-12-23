@@ -1,5 +1,7 @@
 # OwlLuna 开发交接与操作日志
 
+[ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
+
 [固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build47)
 
 ## 首先看这里
@@ -172,7 +174,7 @@ git diff --stat origin/codex/ipad16-build47...HEAD
 
 - 用户最新反馈优先，其次为本页验收要求与 153 页 `iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf`。规格书第 2–6 页为索引，7–61 页为功能，62–73 页为工程，第 74 页资料，第 75 页起为手册附册。
 - 旧交接文件名为 `OwlLuna-Codex-Handoff-ZH.md`。原文 2026-12-22 的 ZIP 基线现已过时。历史源码包 `OwlLuna-Selection.zip` 的 4d5d497 快照已经纳入 [48eda2f](https://github.com/BEIMUX/owlluna-ipados16/commit/48eda2fef1807d27d79ed08fe94274d054c39dd0)。不要重放旧补丁或重新覆盖分支。
-- 当前文档可单独转交。已核实原 PDF 共 153 页，7,357,481 字节，SHA-256 为 `08faa21c3d8748208ee6e9e5319d07b5cae38aefbe36c0fed73fd76f7208953a`。原 PDF、ZIP、真实笔记和私人课程地址均未随本文上传。未拿到原 PDF 时可先用本页的 67 项索引和阶段复核单继续，只有查具体原图或未摘录细节时才需用户补原文件。
+- [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf)已随交接分支提供。GitHub 预览不完整时，点击文件页的 Download raw file 下载。原件为 7,357,481 字节，SHA-256 为 `08faa21c3d8748208ee6e9e5319d07b5cae38aefbe36c0fed73fd76f7208953a`。本次未上传 ZIP、真实笔记或私人课程地址。
 - 历史 Build 43 中间快照为 [c8a31bc](https://github.com/BEIMUX/owlluna-ipados16/commit/c8a31bc)。[与 42 对照](https://github.com/BEIMUX/owlluna-ipados16/compare/b51cd7e...c8a31bc)。 后续阶段已包含进一步更新。
 
 ## 交付与复核顺序
@@ -487,3 +489,10 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-23 19:34 | YAML 解析、10 组本地条件模拟和 git diff --check 均通过。已在仓库外准备并核验同一份 PDF。整理公开日志中的账号信息。 | 只提交构建条件与交接说明到固定交接分支。PDF 暂不纳入公开提交，等待用户确认。 |
 | 2026-12-23 19:34 | GitHub 已回读固定交接分支 ef6c0db，与本地提交一致。检查该提交有无关联的 Actions 运行以及远端文件版本。 | 本次未补编历史版本。 |
 | 2026-12-23 19:34 | GitHub 文件接口回读工作流和交接文档，两个对象哈希均与本地一致。ef6c0db 的 push 工作流运行数为 0。 | 资料核对与大阶段打包开关已完成。下一步待明确是否公开原 PDF，再更新交接首页的规格书入口。 |
+| 2026-12-23 19:35 | 用户已明确同意将 153 页 PDF 原件公开到 GitHub，供 Antigravity 和 Codex 共同参照。核对工作区、原件、最新远端与交接规则。 | 仅发布用户确认的规格书和协作说明，不包含笔记样本，不运行构建。 |
+| 2026-12-23 19:35 | 远端 205518c 与本地一致，仓库公开可写。拷贝原件到交接分支根目录，用 cmp 和 SHA-256 校验。读取附册目录与协作指南，找出需要更正的旧说明。 | 将页码直接标在协作指南中，便于两方使用同一份原图。 |
+| 2026-12-23 19:37 | 已核对原件大小和 SHA-256。复查 PDF 原件与附件、目录页和协作分工。 | 以 PDF 阅读器的实际页码为准。 |
+| 2026-12-23 19:37 | 附件与工作区 PDF 逐字节一致，共 153 页、7,357,481 字节。更新首页、协作指南、AGENTS.md 和 README 的相对链接。 | 保留原件及历史日志。标注功能页码、操作附册、截图与项目设计图的区别，并沿用用户最新反馈优先的规则。 |
+| 2026-12-23 19:37 | 四个文档入口已写入，git diff --check 通过。暂存五个指定文件，核对文档链接、PDF 对象、提交范围和工作流触发条件。 | 文档提交不使用打包前缀。 |
+| 2026-12-23 19:38 | 暂存检查误把 PDF 的交叉引用表当作文本，报告行尾空格。仅为这份原件增加 Git 二进制标记，重新检查链接与暂存字节。 | 保留 PDF 内部格式，阻止自动换行转换。 |
+| 2026-12-23 19:38 | 暂存区四处链接、原件字节与格式检查通过。提交规格书和协作入口，快进推送固定交接分支，再从 GitHub 回读 PDF 和工作流状态。 | 仅含原件、对应的二进制标记及四份说明文档。 |
