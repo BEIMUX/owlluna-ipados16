@@ -729,8 +729,8 @@ final class NotebookRecorder: NSObject, ObservableObject {
         var item = PageItem(
             content: .link(.owlRecording(id: recording.id, label: label)),
             center: centre, size: size)
-        item.raw["layer"] = .string(
-            OwlLayers.currentLayerID(notebook: document.id).uuidString)
+        guard let layer = document.writableLayer(on: pageID) else { return }
+        item.raw["layer"] = .string(layer.id.uuidString)
         document.updateItems(onPage: pageID, actionName: "插入录音图标") {
             $0.append(item)
         }

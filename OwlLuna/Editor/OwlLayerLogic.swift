@@ -181,3 +181,49 @@ enum OwlLayerLogic {
         return result
     }
 }
+
+extension OwlLayerLogic {
+    /// Independent ordinary definitions are page-owned. Master identity
+    /// and page ranges are always shared, even on an older detached page.
+    static func definitions(shared: [OwlLayer], local: [OwlLayer]?) -> [OwlLayer] {
+        guard let local, !local.isEmpty else { return shared }
+        let known = Set(local.map(\.id))
+        let byID = Dictionary(shared.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var result = local.map { layer -> OwlLayer in
+            guard let global = byID[layer.id], global.isMaster || layer.isMaster else { return layer }
+            return global
+        }
+        result += shared.filter { $0.isMaster && !known.contains($0.id) }
+        return result
+    }
+
+    /// Projection only. Never persist the extra protection or hidden flags.
+    static func effective(_ definitions: [OwlLayer], on pageID: UUID, editing masterID: UUID?) -> [OwlLayer] {
+        guard definitions.contains(where: \.isMaster) else { return definitions }
+        return definitions.map { definition in
+            guard definition.isMaster else { return definition }
+            var layer = definition
+            layer.visible = layer.visible && layer.showsOn(pageID: pageID)
+            layer.locked = layer.locked || layer.id != masterID
+            return layer
+        }
+    }
+
+    static func current(in definitions: [OwlLayer], preference: UUID?, editing masterID: UUID?) -> UUID? {
+        if let preference, let layer = definitions.first(where: { $0.id == preference }),
+           !layer.isMaster || masterID == preference { return preference }
+        return definitions.first(where: { !$0.isMaster })?.id ?? definitions.first?.id
+    }
+
+    static func affectedByRemoval(layer: OwlLayer, localPage: UUID?, pageID: UUID, independent: Bool) -> Bool {
+        if let localPage { return !layer.isMaster && localPage == pageID && independent }
+        return !independent || layer.isMaster
+    }
+
+    static func appearance(_ layers: [OwlLayer]) -> String {
+        func ids(_ values: [UUID]) -> String { values.map(\.uuidString).sorted().joined(separator: ",") }
+        return layers.map { layer in
+            "\(layer.id):\(layer.visible):\(layer.opacity):\(layer.isMaster):\(ids(layer.applicablePageIDs)):\(ids(layer.excludedPageIDs))"
+        }.joined(separator: "|")
+    }
+}

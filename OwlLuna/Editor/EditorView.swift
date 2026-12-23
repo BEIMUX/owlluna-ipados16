@@ -868,8 +868,8 @@ fileprivate struct EditorContent: View {
             isReadOnly: document.isReadOnly,
             selectionCount: (session.selection == nil ? 0 : 1)
                 + session.inkSelectionCount + session.lassoObjectCount,
-            activeLayerWritable: OwlLayers.currentIsWritable(notebook: document.id),
-            activeLayerName: OwlLayers.currentLayer(notebook: document.id)?.name ?? "",
+            activeLayerWritable: OwlLayerLogic.isWritable(session.owlCurrentLayer),
+            activeLayerName: session.owlCurrentLayer?.name ?? "",
             canUndo: session.canUndo, canRedo: session.canRedo,
             clipboardHasContent: UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages,
             mediaCapabilities: owlVideos.capabilities,

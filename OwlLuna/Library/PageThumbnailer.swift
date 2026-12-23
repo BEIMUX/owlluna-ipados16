@@ -25,10 +25,23 @@ enum PageThumbnailer {
     static let evenSuffix = "-even"
 
     /// Thumbnail of the saved page (its manifest ink hash). For unsaved ink, use `render(page:ink:assets:)`.
-    static func thumbnail(package: NotebookPackage, page: NotebookPage, night: Bool = false, even: Bool = EvenHighlights.isOn) async -> UIImage? {
-        // The layer state is part of the name: hiding a layer must not serve the picture
-        // taken while it showed.
-        let name = key(for: page, night: night, even: even) + "-" + OwlLayers.stateFingerprint(notebook: package.id)
+    static func thumbnail(package: NotebookPackage, page original: NotebookPage, night: Bool = false,
+                          even: Bool = EvenHighlights.isOn, prepared: Bool = false) async -> UIImage? {
+        // An editor preview already includes live masters and locally hidden
+        // layers. Never inject the last saved masters into it a second time.
+        let page: NotebookPage
+        if prepared {
+            page = original
+        } else {
+            guard let manifest = try? await package.readManifest().manifest, !Task.isCancelled,
+                  let saved = manifest.pages.first(where: { $0.id == original.id }) else { return nil }
+            if let carried = OwlLayers.manifestLayers(in: manifest.extra),
+               await MainActor.run(body: { DocumentRegistry.shared.document(for: package.id) == nil }) {
+                OwlLayers.adopt(carried, notebook: package.id)
+            }
+            page = OwlLayers.exportPage(saved, allPages: manifest.pages, notebook: package.id)
+        }
+        let name = key(for: page, night: night, even: even) + "-" + OwlLayers.stateFingerprint(notebook: package.id, page: page)
         let file = package.thumbURL(page.id, key: name)
         let key = file.path(percentEncoded: false)
         if let hit = memory.value(key, create: { nil }) { return hit.image }
@@ -40,18 +53,8 @@ enum PageThumbnailer {
             case .ink(let drawing, _): rawInk = drawing
             case .empty, .quarantined, .cancelled: rawInk = PKDrawing()
             }
-            // Adopt the manifest's layer definitions if this notebook was never opened
-            // here, and take master objects from the whole notebook.
-            var allPages = [page]
-            if let manifest = try? await package.readManifest().manifest {
-                if let carried = OwlLayers.manifestLayers(in: manifest.extra) {
-                    OwlLayers.adopt(carried, notebook: package.id)
-                }
-                allPages = manifest.pages
-            }
-            let exported = OwlLayers.exportPage(page, allPages: allPages, notebook: package.id)
             let ink = OwlLayers.exportInk(rawInk, page: page, notebook: package.id)
-            let image = render(page: exported, ink: ink, assets: assets, night: night, even: even)
+            let image = render(page: page, ink: ink, assets: assets, night: night, even: even)
             if let png = image.pngData() { try? await package.writeThumbnail(png, pageID: page.id, key: name) }
             return image
         }.value
@@ -69,8 +72,6 @@ enum PageThumbnailer {
     static func ensureFirstPage(root: StorageRoot, notebookID: UUID, even: Bool = EvenHighlights.isOn) async {
         let package = NotebookPackage(root: root, id: notebookID)
         guard let page = try? await package.readManifest().manifest.pages.first else { return }
-        let file = package.thumbURL(page.id, key: key(for: page, night: false, even: even))
-        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return }
         _ = await thumbnail(package: package, page: page, even: even)
     }
 }

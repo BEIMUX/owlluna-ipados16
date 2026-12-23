@@ -99,6 +99,85 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testIndependentLayerUndoAndMasterVisibility() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        var pages = (0..<4).map { _ in
+            NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 600, height: 800))
+        }
+        let base = OwlLayer(name: "基础"), notes = OwlLayer(name: "笔记")
+        let master = OwlLayer(name: "页眉", isMaster: true, excludedPageIDs: [pages[2].id])
+        let shared = [base, notes, master]
+        let layerID = notes.id.uuidString
+        for i in pages.indices {
+            var text = PageItem(content: .text(TextBox(string: "第\(i + 1)页")),
+                                center: CGPoint(x: 70, y: 100), size: CGSize(width: 80, height: 42))
+            text.raw["layer"] = .string(layerID)
+            pages[i].items = [text]
+        }
+        var header = PageItem(content: .text(TextBox(string: "页眉")),
+                              center: CGPoint(x: 200, y: 40), size: CGSize(width: 120, height: 40))
+        header.raw["layer"] = .string(master.id.uuidString)
+        pages[2].items += [header]
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        var manifest = NotebookManifest(id: package.id, title: "独立层", defaults: defaults, pages: pages)
+        manifest.extra["owlLayers"] = try XCTUnwrap(OwlLayers.manifestValue(shared))
+        try await package.create(manifest)
+        let doc = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let undo = doc.undoManager
+        undo.groupsByEvent = false
+        let id = pages[1].id
+        _ = await doc.ink(id)
+        OwlLayers.setCurrent(notes.id, notebook: doc.id)
+        let points = [10, 20, 30].map { x in
+            PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 110), timeOffset: Double(x) / 100,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        undo.beginUndoGrouping()
+        XCTAssertTrue(doc.updateInk([id: PKDrawing(strokes: [stroke])], actionName: "写字"))
+        doc.setIndependentLayers(true, pageID: id)
+        undo.endUndoGrouping()
+        let original = try XCTUnwrap(doc.loadedInk(id))
+        let key = OwlLayers.strokeKey(stroke)
+        XCTAssertEqual(OwlLayers.inkLayerMap(of: doc.pages[1])[key], layerID)
+        var local = shared
+        local[1].visible = false
+        undo.beginUndoGrouping()
+        doc.editLayerDefinitions(local, localPage: id)
+        undo.endUndoGrouping()
+        XCTAssertNil(doc.writableLayer(on: id))
+        XCTAssertEqual(doc.writableLayer(on: pages[0].id)?.id, notes.id)
+        XCTAssertTrue(OwlLayers.exportInk(original, page: doc.pages[1], notebook: doc.id).strokes.isEmpty)
+        let output = doc.pages.map { OwlLayers.exportPage($0, allPages: doc.pages, notebook: doc.id) }
+        XCTAssertEqual(output.map { $0.items.contains { $0.id == header.id } }, [true, true, false, true])
+        XCTAssertEqual(output.map { $0.items.count }, [2, 1, 1, 2])
+        undo.undo()
+        XCTAssertEqual(doc.writableLayer(on: id)?.id, notes.id)
+        undo.beginUndoGrouping()
+        let deleted = await doc.removeLayer(notes, localPage: id, keepContent: false)
+        undo.endUndoGrouping()
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(doc.loadedInk(id)?.strokes.count, 0)
+        XCTAssertTrue(doc.pages[1].items.isEmpty)
+        XCTAssertEqual(doc.pages[0].items, pages[0].items)
+        undo.undo()
+        XCTAssertEqual(doc.loadedInk(id)?.strokes.count, 1)
+        XCTAssertEqual(OwlLayers.inkLayerMap(of: doc.pages[1])[key], layerID)
+        XCTAssertEqual(OwlLayers.pageLayers(of: doc.pages[1]), shared)
+        XCTAssertEqual(doc.pages[1].items, pages[1].items)
+        undo.redo()
+        XCTAssertTrue(doc.pages[1].items.isEmpty)
+        undo.undo()
+        let saved = await doc.flush()
+        XCTAssertTrue(saved)
+        let reopened = try await package.readManifest()
+        XCTAssertEqual(OwlLayers.pageLayers(of: reopened.manifest.pages[1]), shared)
+        XCTAssertEqual(OwlLayers.inkLayerMap(of: reopened.manifest.pages[1])[key], layerID)
+    }
+
+    @MainActor
     func testProtectedLayerRetainsEntireScreenshotAndGroup() async {
         let base = OwlLayer(name: "base"), hidden = OwlLayer(name: "hidden", visible: false)
         let master = OwlLayer(name: "master", isMaster: true)

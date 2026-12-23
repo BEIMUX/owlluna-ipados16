@@ -392,8 +392,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         shapePan.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(toolChanged), name: Toolbox.didChange, object: toolbox)
         NotificationCenter.default.addObserver(self, selector: #selector(layersChanged), name: .owlLayersDidChange, object: nil)
-        currentLayerWritable = OwlLayers.currentIsWritable(notebook: document.id)
-        lastCurrentLayerID = OwlLayers.currentLayerID(notebook: document.id)
+        updateLayerPermission()
         setDrawingPolicy(session.drawingInput.policy)
         if #available(iOS 17, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
@@ -1110,7 +1109,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if slot.card == nil { updatePaper(in: slot, density: density) }
         }
         let page = currentPage
-        if pendingPage == nil, page != session.currentPage { session.pageDidChange(page) }
+        if pendingPage == nil, page != session.currentPage {
+            session.pageDidChange(page)
+            updateLayerPermission()
+        }
         updateInkAppearance()
         dimOtherPages()
         mirrorPresentation()
@@ -1302,7 +1304,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         canvas.pressureEraserFinished = { [weak self, weak canvas] course in
             guard let self else { return false }
             defer { self.toolbox.finishEraserRub() }
-            guard let canvas, canDraw, canvas.isLoaded, toolbox.choice == .eraser,
+            guard let canvas, paperEditable, acceptsInk(canvas), canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
                   let page = document.pages.first(where: { $0.id == id }) else { return false }
             // Work on the document's unfaded strokes. Exclude protected ink
@@ -1310,7 +1312,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let layers = OwlLayers.layers(forPage: page, notebook: document.id)
             let map = OwlLayers.inkLayerMap(of: page)
             let current = toolbox.eraser.onlyCurrentLayer
-                ? OwlLayers.currentID(notebook: document.id, layers: layers) : nil
+                ? OwlLayers.currentID(notebook: document.id, layers: layers, page: page) : nil
             guard let erased = PressureEraser.erasing(course, from: before,
                 highlightsOnly: toolbox.eraser.highlighterOnly, eligibleStroke: { stroke in
                     OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey(stroke)],
@@ -1328,7 +1330,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         canvas.setFinePen(toolbox.pen)
         canvas.take(toolbox.canvasTool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
                     ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
-        configurePressureEraser(canvas, enabled: canDraw)
+        configurePressureEraser(canvas, enabled: paperEditable && acceptsInk(canvas))
     }
 
     private func configurePressureEraser(_ canvas: PageCanvasView, enabled: Bool) {
@@ -1389,13 +1391,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         canvas.isLoaded = true
         for canvas in canvas.both { canvas.tileChecks = 2 }
-        setDrawingEnabled(canDraw, canvas)
+        setDrawingEnabled(paperEditable, canvas)
         if !firstInkReported, canvas.pageID == firstInkPage, ink.strokes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.reportFirstInk() }
         }
     }
 
     private func setDrawingEnabled(_ enabled: Bool, _ canvas: PageCanvasView) {
+        let enabled = enabled && acceptsInk(canvas)
         for canvas in canvas.both { canvas.drawingGestureRecognizer.isEnabled = enabled }
         configurePressureEraser(canvas, enabled: enabled)
     }
@@ -1972,7 +1975,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let self, let slot, slot.page.items.contains(where: { $0.id == itemID }) else { return }
             self.activate(ItemSelection(pageID: slot.page.id, itemID: itemID))
         }
-        for view in slot.itemViews.values where view.item.text?.list == .check {
+        let layers = OwlLayers.layers(forPage: slot.page, notebook: document.id)
+        for view in slot.itemViews.values {
+            guard slot.page.items.contains(where: { $0.id == view.item.id }),
+                  !OwlLayerLogic.isProtected(tagged: view.item.raw["layer"]?.stringValue, in: layers) else {
+                view.onActivate = nil
+                view.onTick = nil
+                view.isUserInteractionEnabled = false
+                continue
+            }
+            guard view.item.text?.list == .check else { continue }
             view.onTick = { [weak self, weak slot] itemID, line in
                 guard let self, let slot else { return false }
                 return self.toggleCheck(ItemSelection(pageID: slot.page.id, itemID: itemID), line: line)
@@ -2202,10 +2214,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let local = slot.convert(point, from: scrollView)
             guard slot.bounds.contains(local) else { continue }
             let onPage = CGPoint(x: local.x / bakedScale, y: local.y / bakedScale)
-            let items = slot.page.items
-            let hit = items.last { $0.isOverInk && !OwlLayers.isHidden($0, notebook: document.id) && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
+            let layers = OwlLayers.layers(forPage: slot.page, notebook: document.id)
+            let own = Set(slot.page.items.map(\.id))
+            let items = slot.displayedItems.filter {
+                own.contains($0.id) && !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }
+            let hit = items.last { $0.isOverInk && $0.contains(onPage, slop: tapeOnly ? 0 : 6) }
                 ?? (tapeOnly ? nil : items.last {
-                    $0.content != .unknown && !OwlLayers.isHidden($0, notebook: document.id) && !OwlLayers.isLocked($0, notebook: document.id) && $0.contains(onPage, slop: 6)
+                    $0.content != .unknown && $0.contains(onPage, slop: 6)
                 })
             if let hit { return ItemSelection(pageID: slot.page.id, itemID: hit.id) }
         }
@@ -2807,7 +2823,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Whether the pages take ink and pictures now: not while the notebook is read-only or the pages are locked.
     private var canDraw: Bool {
-        !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil && currentLayerWritable
+        paperEditable && currentLayerWritable
+    }
+
+    private var paperEditable: Bool {
+        !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil
+    }
+
+    private func acceptsInk(_ canvas: PageCanvasView) -> Bool {
+        guard let id = canvas.pageID, let index = document.index(of: id),
+              let layer = OwlLayers.current(on: document.pages[index], notebook: document.id) else { return false }
+        return layer.visible && !layer.locked && !layer.isMaster
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
@@ -3136,7 +3162,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let self else { return }
             let rawInk = await document.ink(id), even = EvenHighlights.isOn
             let ink = OwlLayers.exportInk(rawInk, page: page, notebook: notebook)
-            let key = "\(page.appearanceKey)-\(NotebookFind.fingerprint(ink))-\(even)-\(OwlLayers.stateFingerprint(notebook: notebook))"
+            let key = "\(page.appearanceKey)-\(NotebookFind.fingerprint(ink))-\(even)-\(OwlLayers.stateFingerprint(notebook: notebook, page: page))"
             guard let card, card.shownKey != key else { return }
             card.shownKey = key
             let image = await Task.detached(priority: .userInitiated) {
@@ -3284,6 +3310,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     // MARK: Layers
 
+    private func updateLayerPermission() {
+        let wasWritable = currentLayerWritable
+        let current = session.shownPage.flatMap { OwlLayers.current(on: $0, notebook: document.id) }
+        currentLayerWritable = OwlLayerLogic.isWritable(current)
+        if !currentLayerWritable, wasWritable || lastCurrentLayerID != current?.id {
+            let reason = current?.locked == true ? "已锁定" : "已隐藏"
+            LegacyAccessibility.Announcement("当前图层\(current?.name ?? "")\(reason)，不能写入，请选择可写图层").post()
+            session.owlEditNotice = "当前图层\(reason)，不能写入，请在图层里选可写图层"
+        }
+        lastCurrentLayerID = current?.id
+    }
+
     @objc private func layersChanged(_ note: Notification) {
         guard (note.object as? UUID) == document.id else { return }
         Task { @MainActor [weak self] in self?.applyLayerState() }
@@ -3295,19 +3333,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// change just hid or locked are let go.
     func applyLayerState() {
         guard isViewLoaded else { return }
-        let wasWritable = currentLayerWritable
-        let current = OwlLayers.currentLayer(notebook: document.id)
-        currentLayerWritable = OwlLayerLogic.isWritable(current)
-        if !currentLayerWritable, wasWritable || lastCurrentLayerID != current?.id {
-            let reason = current?.locked == true ? "已锁定" : "已隐藏"
-            LegacyAccessibility.Announcement("当前图层\(current?.name ?? "")\(reason)，不能写入，请选择可写图层").post()
-            session.owlEditNotice = "当前图层\(reason)，不能写入，请在图层里选可写图层"
-        }
-        lastCurrentLayerID = current?.id
+        updateLayerPermission()
         for canvas in allCanvases {
             canvas.alpha = 1
             guard canvas.isLoaded, let pageID = canvas.pageID, let ink = document.loadedInk(pageID) else {
-                setDrawingEnabled(canDraw && canvas.isLoaded, canvas)
+                setDrawingEnabled(paperEditable && canvas.isLoaded, canvas)
                 continue
             }
             if canvas === zoomCanvas { showZoomInk(ink, in: canvas) } else { show(ink, in: canvas) }
@@ -3318,8 +3348,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if slot.card != nil { slot.card?.shownKey = nil; drawCard(in: slot) }
         }
         refreshItems(all: true)
-        if let selection = session.selection, let item = item(selection),
-           OwlLayers.isProtected(item, notebook: document.id) {
+        if let selection = session.selection, let item = item(selection), let i = document.index(of: selection.pageID),
+           OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue,
+                                     in: OwlLayers.layers(forPage: document.pages[i], notebook: document.id)) {
             select(nil)
         }
         if !inkSelection.isEmpty || !objectSelection.isEmpty {
@@ -3336,7 +3367,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             var keptObjects: LassoObjectSelection = [:]
             for (pageID, ids) in objectSelection {
                 guard let page = document.pages.first(where: { $0.id == pageID }) else { continue }
-                let kept = Set(page.items.filter { ids.contains($0.id) && LassoObjects.isSelectable($0, notebook: document.id) }.map(\.id))
+                let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+                let kept = Set(page.items.filter {
+                    ids.contains($0.id) && $0.content != .unknown && !$0.isPDFLink && !$0.isOverInk &&
+                        !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+                }.map(\.id))
                 if !kept.isEmpty { keptObjects[pageID] = kept }
             }
             if keptInk != inkSelection || keptObjects != objectSelection {
@@ -3360,7 +3395,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let map = OwlLayers.inkLayerMap(of: page)
             let keys = indices.compactMap { ink.strokes.indices.contains($0) ? OwlLayers.strokeKey(ink.strokes[$0]) : nil }
             guard keys.count == indices.count,
-                  layers.contains(where: { $0.id == layerID && $0.visible && !$0.locked }),
+                  layers.contains(where: { $0.id == layerID && $0.visible && !$0.locked && !$0.isMaster }),
                   keys.allSatisfy({ !OwlLayerLogic.isProtected(tagged: map[$0], in: layers) }) else { return 0 }
             if !keys.isEmpty { keysByPage[pageID] = keys; count += keys.count }
         }
@@ -3395,7 +3430,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         itemTap.allowedTouchTypes = session.isPlacingText
             ? Self.scrollTouchTypes + [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
             : [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        for canvas in allCanvases where canvas.isLoaded { setDrawingEnabled(canDraw, canvas) }
+        for canvas in allCanvases where canvas.isLoaded { setDrawingEnabled(paperEditable, canvas) }
         updateScrollTouches()
         updateShapeOverlay()
         updateInkLasso()
@@ -3607,7 +3642,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// The pages were locked or let go: each canvas takes writing again or stops, and the tray and touches follow.
     private func lockDidChange() {
-        for canvas in canvases.values where canvas.isLoaded { setDrawingEnabled(canDraw, canvas) }
+        for canvas in canvases.values where canvas.isLoaded { setDrawingEnabled(paperEditable, canvas) }
         toolTrayDidChange()
         cancelEndPull()
         offerPageActions()
@@ -4095,7 +4130,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let index = index(of: id) else { continue }
             let owner = pages[index]
             let layers = OwlLayers.layers(forPage: owner, notebook: document.id)
-            let current = OwlLayers.currentID(notebook: document.id, layers: layers)
+            let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: owner)
             func layerAllowed(_ tag: String?) -> Bool {
                 !OwlLayerLogic.isProtected(tagged: tag, in: layers) &&
                 (!currentLayerOnly || OwlLayerLogic.resolve(tagged: tag, in: layers)?.id == current)
@@ -4228,7 +4263,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func restoreLiftedObjects() {
         for (page, ids) in liftedObjectIDs {
             for id in ids {
-                if let item = slots[page]?.itemViews[id] { item.isHidden = OwlLayers.isHidden(item.item, notebook: document.id) }
+                if let slot = slots[page], let item = slot.itemViews[id] {
+                    item.isHidden = OwlLayerLogic.isHidden(tagged: item.item.raw["layer"]?.stringValue,
+                        in: OwlLayers.layers(forPage: slot.page, notebook: document.id))
+                }
             }
         }
         liftedObjectIDs = [:]
@@ -4365,7 +4403,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         settleInkTrial()
         let page = pages[index], layers = OwlLayers.layers(forPage: page, notebook: document.id)
-        let current = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
         let kinds = session.owlTypeFilter
         func accepts(_ tag: String?, kind: String) -> Bool {
             (kinds.isEmpty || kinds.contains(kind))
@@ -5285,7 +5323,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         canvas.isLoaded = true
         for canvas in canvas.both { canvas.tileChecks = 2 }
-        setDrawingEnabled(canDraw, canvas)
+        setDrawingEnabled(paperEditable, canvas)
     }
 
     private func layoutZoomTarget() {
@@ -5959,7 +5997,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let lifted = session.liftedTapes
         let liftedKey = page.hasItems ? page.items.filter { lifted.contains($0.id) }.map(\.id.uuidString).joined() : ""
         let even = EvenHighlights.isOn
-        let key = "\(page.id)-\(page.thumbnailKey)-\(Int(pixels.width))x\(Int(pixels.height))-\(liftedKey)-\(page.inkRect)-\(even)-\(OwlLayers.stateFingerprint(notebook: document.id))"
+        let key = "\(page.id)-\(page.thumbnailKey)-\(Int(pixels.width))x\(Int(pixels.height))-\(liftedKey)-\(page.inkRect)-\(even)-\(OwlLayers.stateFingerprint(notebook: document.id, page: page))"
         guard key != mirrored else { return }
         mirrored = key
         let assets = document.package.assetsDirectory, titles = linkTitles
@@ -6214,7 +6252,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         isPinching = false
         if session.isQuickZooming {
             session.isQuickZooming = false
-            for canvas in allCanvases where canvas.isLoaded { setDrawingEnabled(canDraw, canvas) }
+            for canvas in allCanvases where canvas.isLoaded { setDrawingEnabled(paperEditable, canvas) }
         }
         let before = effectiveScale
         let offset = scrollView.contentOffset

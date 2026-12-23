@@ -9,7 +9,7 @@ extension EditorSession {
     /// that object afterwards. Ends that land on nothing stay free.
     func addDraggedShape(_ kind: ShapeKind, onPage pageID: UUID, from start: CGPoint, to end: CGPoint) {
         guard !document.isReadOnly, let index = document.index(of: pageID) else { return }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard document.writableLayer(on: pageID) != nil else {
             owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
             return
         }
@@ -63,7 +63,7 @@ extension EditorSession {
             item = PageItem(content: .shape(spec),
                             center: CGPoint(x: box.midX, y: box.midY), size: box.size)
         }
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         let placed = item
         document.updateItems(onPage: pageID, actionName: kind == .line || kind == .arrow ? "添加连接线" : "添加形状") {
             $0.append(placed)
@@ -94,7 +94,7 @@ extension EditorSession {
         spec.freeEnd = target.anchorPoint(spec.targetAnchor)
         spec.color = Toolbox.shared.pen?.color ?? spec.color
         var item = PageItem(content: .connector(spec), center: .zero, size: CGSize(width: 10, height: 10))
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         let placed = item
         document.updateItems(onPage: selection.pageID, actionName: "连接对象") { $0.append(placed) }
         canvas?.select(ItemSelection(pageID: selection.pageID, itemID: placed.id))

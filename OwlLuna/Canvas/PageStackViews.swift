@@ -1297,6 +1297,7 @@ final class PageSlotView: UIView {
     /// Pictures, stickers, text and links sit above the paper and below the canvas, back to front. Study tape sits
     /// above the canvas, so it covers the ink.
     func syncItems(assets: URL, scale: CGFloat, links: LinkTitles, lifted: Set<UUID>, onActivate: @escaping (UUID) -> Void) {
+        let layers = notebookID.map { OwlLayers.layers(forPage: page, notebook: $0) }
         let items = displayedItems.filter { $0.content != .unknown }
         let keep = Set(items.map(\.id))
         for (id, view) in itemViews where !keep.contains(id) {
@@ -1305,7 +1306,7 @@ final class PageSlotView: UIView {
         }
         for item in items {
             let view = itemViews[item.id] ?? PageItemView(item: item, assets: assets)
-            view.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID)
+            view.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID, layers: layers)
             view.wrapExclusions = item.text != nil && item.owlRich?.wrapEnabled == true
                 ? OwlTextWrap.exclusions(for: item, among: items) : []
             view.onActivate = onActivate
@@ -1332,8 +1333,9 @@ final class PageSlotView: UIView {
     }
 
     func showLifted(_ lifted: Set<UUID>, links: LinkTitles) {
+        let layers = notebookID.map { OwlLayers.layers(forPage: page, notebook: $0) }
         for item in displayedItems where item.isOverInk {
-            itemViews[item.id]?.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID)
+            itemViews[item.id]?.update(item, onDark: page.isDark(night: night), links: links, lifted: lifted.contains(item.id), notebook: notebookID, layers: layers)
         }
     }
 

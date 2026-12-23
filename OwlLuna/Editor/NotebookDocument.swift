@@ -71,6 +71,9 @@ final class NotebookDocument: ObservableObject {
     private var editedSinceOpen: Set<UUID> = []
     private var inkModifiedAt: Date?
     private var manifestVersion = 0
+    var masterPreviewVersion: Int {
+        OwlLayers.cachedLayers(notebook: id)?.contains(where: { $0.isMaster }) == true ? manifestVersion : 0
+    }
     private var savedManifestVersion = 0
     private var pendingSave: Task<Void, Never>?
     private var pendingDeadline: ContinuousClock.Instant?
@@ -164,6 +167,7 @@ final class NotebookDocument: ObservableObject {
         for recording in load.adoptedRecordings {
             notices.append(DocumentNotice(kind: .recordingStopped, message: RecordingStop.quit.message(at: recording.duration)))
         }
+        OwlLayers.endMasterEdit(notebook: id)
         // Layer definitions travel in the manifest; UserDefaults is the working cache.
         // A manifest that carries them wins (the notebook may have come from elsewhere);
         // otherwise the cache's definitions are written in on the next save.
@@ -844,85 +848,183 @@ final class NotebookDocument: ObservableObject {
         registerPagesRestore(before, actionName: actionName)
     }
 
-    /// Deleting a layer, keeping its content: everything explicitly on it is retagged to
-    /// `target`. Untagged content already resolves to the base layer, so when the base is
-    /// deleted it follows the new first layer with no retagging. One undo step.
-    func migrateLayerContent(from layerID: UUID, to target: UUID) {
-        guard !isReadOnly, layerID != target else { return }
-        let before = manifest.pages
-        for index in manifest.pages.indices {
-            var items = manifest.pages[index].items
-            var touched = false
-            for itemIndex in items.indices where items[itemIndex].raw["layer"]?.stringValue == layerID.uuidString {
-                items[itemIndex].raw["layer"] = .string(target.uuidString)
-                touched = true
-            }
-            if touched { manifest.pages[index].items = items }
-            var map = OwlLayers.inkLayerMap(of: manifest.pages[index])
-            var mapTouched = false
-            for (key, value) in map where value == layerID.uuidString {
-                map[key] = target.uuidString
-                mapTouched = true
-            }
-            if mapTouched {
-                manifest.pages[index].extra["owlInkLayers"] = .object(map.mapValues(JSONValue.string))
-            }
-        }
-        guard manifest.pages != before else { return }
-        structureChanged()
-        NotificationCenter.default.post(name: .owlLayersDidChange, object: id)
-        registerPagesRestore(before, actionName: String(localized: "删除图层"))
+    func writableLayer(on pageID: UUID) -> OwlLayer? {
+        guard !isReadOnly, !isSetAside, let i = index(of: pageID),
+              let active = OwlLayers.current(on: pages[i], notebook: id),
+              OwlLayerLogic.isWritable(active) else { return nil }
+        return active
     }
 
-    /// Deleting a layer with its content: its objects and strokes go from every page, as one
-    /// undo step. Ink is loaded first so no page is skipped. `isBase` also takes the untagged
-    /// content that resolves to the base layer.
-    func deleteLayerContent(_ layerID: UUID, isBase: Bool) async {
-        guard !isReadOnly else { return }
-        var beforeInk: [UUID: PKDrawing] = [:]
-        for page in manifest.pages { beforeInk[page.id] = await ink(page.id) }
-        let beforePages = manifest.pages
-        var afterInk: [UUID: PKDrawing] = [:]
-        for index in manifest.pages.indices {
-            let page = manifest.pages[index]
-            let map = OwlLayers.inkLayerMap(of: page)
-            manifest.pages[index].items = page.items.filter { item in
-                let tagged = item.raw["layer"]?.stringValue
-                return tagged != layerID.uuidString && !(isBase && tagged == nil)
-            }
-            var keptMap = map
-            if let drawing = beforeInk[page.id] {
-                let kept = drawing.strokes.filter { stroke in
-                    let tagged = map[OwlLayers.strokeKey(stroke)]
-                    return tagged != layerID.uuidString && !(isBase && tagged == nil)
-                }
-                if kept.count != drawing.strokes.count {
-                    afterInk[page.id] = PKDrawing(strokes: kept)
-                }
-                let keptKeys = Set(kept.map(OwlLayers.strokeKey))
-                keptMap = map.filter { keptKeys.contains($0.key) }
-            }
-            manifest.pages[index].extra["owlInkLayers"] =
-                keptMap.isEmpty ? nil : .object(keptMap.mapValues(JSONValue.string))
+    /// Layer definitions, page memberships and removed ink form one undo
+    /// unit. No await between the final validation and installing the edit.
+    private func applyLayerChange(shared: [OwlLayer]?, pages replacement: [NotebookPage],
+                                  ink changes: [UUID: PKDrawing] = [:], previousInk: [UUID: PKDrawing] = [:],
+                                  action: String) {
+        guard !isReadOnly, !isSetAside else { return }
+        let previous = manifest.pages
+        let oldShared = shared == nil ? nil : OwlLayers.layers(notebook: id)
+        guard previous != replacement || shared != oldShared || !changes.isEmpty else { return }
+        let hashes = Dictionary(previous.map { ($0.id, $0.inkHash) }, uniquingKeysWith: { first, _ in first })
+        var next = replacement
+        for i in next.indices {
+            if let hash = hashes[next[i].id] { next[i].inkHash = hash }
         }
-        let afterPages = manifest.pages
-        guard afterPages != beforePages || !afterInk.isEmpty else { return }
-        applyLayerDeletion(pages: afterPages, ink: afterInk,
-                           restoringPages: beforePages, restoringInk: beforeInk)
-    }
-
-    private func applyLayerDeletion(pages: [NotebookPage], ink changes: [UUID: PKDrawing],
-                                    restoringPages: [NotebookPage], restoringInk: [UUID: PKDrawing]) {
-        guard !isReadOnly else { return }
-        manifest.pages = pages
+        manifest.pages = next
+        if let shared {
+            manifest.extra["owlLayers"] = OwlLayers.manifestValue(shared)
+            OwlLayers.adopt(shared, notebook: id)
+        }
         for (pageID, drawing) in changes { replaceInk(pageID, with: drawing) }
         structureChanged()
         NotificationCenter.default.post(name: .owlLayersDidChange, object: id)
         undoManager.registerUndo(withTarget: self) { document in
-            document.applyLayerDeletion(pages: restoringPages, ink: restoringInk,
-                                        restoringPages: pages, restoringInk: changes)
+            document.applyLayerChange(shared: oldShared, pages: previous, ink: previousInk,
+                                      previousInk: changes, action: action)
         }
-        undoManager.setActionName(String(localized: "删除图层"))
+        undoManager.setActionName(action)
+    }
+
+    func editLayerDefinitions(_ list: [OwlLayer], localPage: UUID?) {
+        guard !list.isEmpty, Set(list.map(\.id)).count == list.count else { return }
+        var next = pages
+        if let localPage {
+            guard let i = index(of: localPage), OwlLayers.pageLayers(of: next[i]) != nil,
+                  let value = OwlLayers.manifestValue(list) else { return }
+            next[i].extra["owlPageLayers"] = value
+        } else {
+            // Promoting a shared layer must not publish private content
+            // from independent pages which still use its old identifier.
+            let old = OwlLayers.layers(notebook: id)
+            let ordinary = Set(old.filter { !$0.isMaster }.map(\.id))
+            let promoted = Set(list.filter { $0.isMaster && ordinary.contains($0.id) }.map(\.id))
+            if !promoted.isEmpty {
+                for i in next.indices {
+                    guard var local = OwlLayers.pageLayers(of: next[i]) else { continue }
+                    var tags = OwlLayers.inkLayerMap(of: next[i])
+                    var items = next[i].items
+                    var changed = false
+                    for k in local.indices where !local[k].isMaster && promoted.contains(local[k].id) {
+                        let prior = local[k].id
+                        let replacement = UUID()
+                        for j in items.indices where items[j].raw["layer"]?.uuidValue == prior {
+                            items[j].raw["layer"] = .string(replacement.uuidString)
+                        }
+                        for (key, value) in tags where UUID(uuidString: value) == prior {
+                            tags[key] = replacement.uuidString
+                        }
+                        local[k].id = replacement
+                        changed = true
+                    }
+                    if changed {
+                        guard let value = OwlLayers.manifestValue(local) else { return }
+                        next[i].extra["owlPageLayers"] = value
+                        if !tags.isEmpty { next[i].extra["owlInkLayers"] = .object(tags.mapValues(JSONValue.string)) }
+                        next[i].items = items
+                    }
+                }
+            }
+        }
+        applyLayerChange(shared: localPage == nil ? list : nil, pages: next, action: "修改图层")
+    }
+
+    func setIndependentLayers(_ independent: Bool, pageID: UUID) {
+        guard !isReadOnly, !isSetAside, let i = index(of: pageID) else { return }
+        let page = pages[i], local = OwlLayers.pageLayers(of: page)
+        guard independent == (local == nil) else { return }
+        var next = pages
+        var shared = OwlLayers.layers(notebook: id)
+        let list = OwlLayers.definitions(for: page, notebook: id)
+        let current = OwlLayers.currentID(notebook: id, layers: list, page: page)
+        if independent {
+            guard let value = OwlLayers.manifestValue(list) else { return }
+            next[i].extra["owlPageLayers"] = value
+        } else {
+            // Never silently reassign local-only objects or strokes to the
+            // base layer. Their definitions join the shared list by ID.
+            let known = Set(shared.map(\.id))
+            shared += list.filter { !known.contains($0.id) }
+            next[i].extra["owlPageLayers"] = nil
+        }
+        applyLayerChange(shared: independent ? nil : shared, pages: next,
+                         action: independent ? "启用页面独立层" : "恢复共用图层")
+        if independent {
+            OwlLayers.setCurrent(current, notebook: id, page: next[i])
+        }
+    }
+
+    func removeLayer(_ layer: OwlLayer, localPage: UUID?, keepContent: Bool) async -> Bool {
+        guard !isReadOnly, !isSetAside else { return false }
+        let old = pages
+        let shared = OwlLayers.layers(notebook: id)
+        let definitions: [OwlLayer]
+        if let localPage {
+            guard let i = index(of: localPage), !layer.isMaster, OwlLayers.pageLayers(of: old[i]) != nil else { return false }
+            definitions = OwlLayers.definitions(for: old[i], notebook: id)
+        } else { definitions = shared }
+        guard definitions.contains(layer) else { return false }
+        var remaining = definitions.filter { $0.id != layer.id }
+        guard let first = remaining.firstIndex(where: { !$0.isMaster }) else { return false }
+        let destination = remaining[first]
+        if first > 0 { remaining.remove(at: first); remaining.insert(destination, at: 0) }
+        let affected = old.indices.filter { i in
+            OwlLayerLogic.affectedByRemoval(layer: layer, localPage: localPage, pageID: old[i].id,
+                                           independent: OwlLayers.pageLayers(of: old[i]) != nil)
+        }
+        var next = old
+        var modified = [UUID: PKDrawing](), originals = [UUID: PKDrawing]()
+        if !keepContent {
+            for i in affected {
+                guard !Task.isCancelled, index(of: old[i].id) != nil else { return false }
+                _ = await ink(old[i].id)
+            }
+        }
+        guard !isReadOnly, !isSetAside, !Task.isCancelled, pages == old,
+              OwlLayers.layers(notebook: id) == shared else { return false }
+        for i in affected {
+            let page = old[i]
+            let raw = OwlLayers.definitions(for: page, notebook: id)
+            var kept = raw.filter { $0.id != layer.id }
+            if let first = kept.firstIndex(where: { !$0.isMaster }), first > 0 {
+                let ordinary = kept.remove(at: first)
+                kept.insert(ordinary, at: 0)
+            }
+            let target = kept.first ?? destination
+            if OwlLayers.pageLayers(of: page) != nil {
+                guard kept.contains(where: { !$0.isMaster }), let value = OwlLayers.manifestValue(kept) else { return false }
+                next[i].extra["owlPageLayers"] = value
+            }
+            func belongs(_ tag: String?) -> Bool {
+                OwlLayerLogic.resolve(tagged: tag, in: raw)?.id == layer.id
+            }
+            let items = page.items.compactMap { item -> PageItem? in
+                guard belongs(item.raw["layer"]?.stringValue) else { return item }
+                guard keepContent else { return nil }
+                var moved = item
+                moved.raw["layer"] = .string(target.id.uuidString)
+                moved.raw["masterCopy"] = nil
+                return moved
+            }
+            if items != page.items { next[i].items = OwlConnectorLayout.reconciled(items) }
+            let map = OwlLayers.inkLayerMap(of: page)
+            var tags = map
+            if keepContent {
+                for (key, value) in map where belongs(value) { tags[key] = target.id.uuidString }
+            } else {
+                guard let drawing = loadedInk(page.id), !damagedPages.contains(page.id) else { return false }
+                let strokes = drawing.strokes.filter { !belongs(map[OwlLayers.strokeKey($0)]) }
+                if strokes.count != drawing.strokes.count {
+                    originals[page.id] = drawing
+                    modified[page.id] = PKDrawing(strokes: strokes)
+                }
+                tags = map.filter { !belongs($0.value) }
+            }
+            if tags != map {
+                next[i].extra["owlInkLayers"] = tags.isEmpty ? nil : .object(tags.mapValues(JSONValue.string))
+            }
+        }
+        applyLayerChange(shared: localPage == nil ? remaining : nil, pages: next,
+                         ink: modified, previousInk: originals, action: "删除图层")
+        return true
     }
 
     private func registerPagesRestore(_ before: [NotebookPage], actionName: String) {
@@ -984,7 +1086,7 @@ final class NotebookDocument: ObservableObject {
         guard !isReadOnly, let index = index(of: pageID),
               !source.isEmpty || !strokes.isEmpty else { return false }
         let page = manifest.pages[index]
-        guard OwlLayers.pageLayers(of: page) == nil else { return false }
+        let independent = OwlLayers.pageLayers(of: page) != nil
         let items = Self.layerCopies(of: source, layerID: copy.id)
         guard items.count == source.count else { return false }
         var ink: [UUID: PKDrawing] = [:]
@@ -1000,57 +1102,40 @@ final class NotebookDocument: ObservableObject {
         defer { undoManager.endUndoGrouping(); undoManager.setActionName(action) }
         guard updateLasso(ink: ink, items: items.isEmpty ? [:] : [pageID: page.items + items],
                           actionName: action) else { return false }
-        setDuplicateLayer(copy, present: true)
+        if independent {
+            editLayerDefinitions(OwlLayers.definitions(for: page, notebook: id) + [copy], localPage: page.id)
+        } else {
+            setDuplicateLayer(copy, present: true)
+        }
         if !newKeys.isEmpty { setInkLayer(keysByPage: [pageID: newKeys], to: copy.id, actionName: action) }
         return true
     }
 
-    /// Copies every object on `layerID` to each of `pageIDs`, as one undo step. The copies are
-    /// new objects on those pages; when the layer is a master layer they are marked as copies,
-    /// so they stay on their own page instead of becoming new cross-page sources. Objects with
-    /// no layer belong to the first (ink) layer, so they are included when `includesUntagged`.
-    /// Returns how many objects were copied to each page.
-    @discardableResult
-    func copyLayerItems(layerID: UUID, includesUntagged: Bool, master: Bool, to pageIDs: [UUID]) -> Int {
-        guard !isReadOnly else { return 0 }
-        var seen = Set<UUID>(), source: [PageItem] = []
-        for page in manifest.pages {
-            for item in page.items where !seen.contains(item.id) {
-                let tagged = item.raw["layer"]?.stringValue == layerID.uuidString
-                let untagged = item.raw["layer"] == nil && includesUntagged
-                guard (tagged || untagged), item.raw["masterCopy"] == nil else { continue }
-                seen.insert(item.id)
-                source.append(item)
-            }
-        }
-        let targets = Set(pageIDs.filter { index(of: $0) != nil })
+    /// Ordinary layers share their definition, never their content. Copy
+    /// only the requested page. A master snapshot becomes a page object.
+    func copyLayerItems(_ layer: OwlLayer, from sourcePage: UUID, to pageIDs: [UUID]) -> Int {
+        guard !isReadOnly, !isSetAside, let i = index(of: sourcePage), layer.visible, !layer.locked else { return 0 }
+        let page = pages[i]
+        let raw = OwlLayers.definitions(for: page, notebook: id)
+        guard raw.contains(layer), !layer.isMaster || layer.showsOn(pageID: sourcePage) else { return 0 }
+        let source = layer.isMaster
+            ? OwlLayers.masterItems(in: pages, notebook: id).filter { $0.raw["layer"]?.uuidValue == layer.id }
+            : page.items.filter { OwlLayerLogic.resolve(tagged: $0.raw["layer"]?.stringValue, in: raw)?.id == layer.id }
+        let targets = Set(pageIDs)
         guard !source.isEmpty, !targets.isEmpty else { return 0 }
-        var before: [UUID: [PageItem]] = [:]
+        var next = pages
         for pageID in targets {
-            guard let index = index(of: pageID) else { continue }
-            before[pageID] = manifest.pages[index].items
-            let copies = Self.layerCopies(of: source, layerID: layerID, master: master)
-            manifest.pages[index].items += copies
+            guard let index = index(of: pageID) else { return 0 }
+            let layers = OwlLayers.layers(forPage: pages[index], notebook: id)
+            let destination = layer.isMaster ? layers.first(where: { !$0.isMaster })
+                : layers.first(where: { $0.id == layer.id && !$0.isMaster })
+            guard let destination, destination.visible, !destination.locked else { return 0 }
+            let copies = Self.layerCopies(of: source, layerID: destination.id)
+            guard copies.count == source.count else { return 0 }
+            next[index].items += copies
         }
-        guard !before.isEmpty else { return 0 }
-        structureChanged()
-        registerItemsRestore(before, actionName: String(localized: "复制图层到选定页"))
+        applyLayerChange(shared: nil, pages: next, action: "复制图层到选定页")
         return source.count
-    }
-
-    private func registerItemsRestore(_ before: [UUID: [PageItem]], actionName: String) {
-        undoManager.registerUndo(withTarget: self) { document in
-            guard !document.isReadOnly else { return }
-            var current: [UUID: [PageItem]] = [:]
-            for (pageID, items) in before {
-                guard let index = document.index(of: pageID) else { continue }
-                current[pageID] = document.manifest.pages[index].items
-                document.manifest.pages[index].items = items
-            }
-            document.structureChanged()
-            document.registerItemsRestore(current, actionName: actionName)
-        }
-        undoManager.setActionName(actionName)
     }
 
     /// The notebook's copy of the user's paper, made the first time a page uses it.

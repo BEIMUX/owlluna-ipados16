@@ -45,7 +45,7 @@ final class PageItemView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(_ newItem: PageItem, onDark: Bool = false, links: LinkTitles = LinkTitles(), lifted: Bool = false, notebook: UUID? = nil) {
+    func update(_ newItem: PageItem, onDark: Bool = false, links: LinkTitles = LinkTitles(), lifted: Bool = false, notebook: UUID? = nil, layers: [OwlLayer]? = nil) {
         let title = newItem.link.map(links.title(for:)) ?? "", resolved = newItem.link.map(links.resolves) ?? true
         let changed = newItem.content != item.content || onDark != self.onDark || title != linkTitle || resolved != linkResolved || lifted != isLifted
             || newItem.localVideoFile != item.localVideoFile || newItem.localVideoDuration != item.localVideoDuration
@@ -54,8 +54,9 @@ final class PageItemView: UIView {
             || newItem.shape != item.shape || newItem.connector != item.connector
             || (newItem.connector != nil && (newItem.center != item.center || newItem.size != item.size))
         item = newItem
-        isHidden = OwlLayers.isHidden(newItem, notebook: notebook)
-        alpha = CGFloat(OwlLayers.opacity(of: newItem, notebook: notebook) * newItem.owlOpacity)
+        let definition = layers.flatMap { OwlLayerLogic.resolve(tagged: newItem.raw["layer"]?.stringValue, in: $0) }
+        isHidden = definition.map { !$0.visible } ?? OwlLayers.isHidden(newItem, notebook: notebook)
+        alpha = CGFloat((definition?.opacity ?? OwlLayers.opacity(of: newItem, notebook: notebook)) * newItem.owlOpacity)
         let mirror = newItem.owlImageScale
         CATransaction.withoutActions {
             picture.setAffineTransform(CGAffineTransform(scaleX: mirror.width, y: mirror.height))
@@ -66,7 +67,7 @@ final class PageItemView: UIView {
         isLifted = lifted
         // Tape takes the touches that land on it, so a tap lifts it and nothing is written on it.
         // A locked layer's tape can't be lifted either.
-        isUserInteractionEnabled = newItem.isOverInk && !OwlLayers.isLocked(newItem, notebook: notebook)
+        isUserInteractionEnabled = newItem.isOverInk && !(definition?.locked ?? OwlLayers.isLocked(newItem, notebook: notebook))
         if changed { reload() }
     }
 

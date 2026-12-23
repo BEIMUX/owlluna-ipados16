@@ -47,7 +47,7 @@ enum OwlMediaInsert {
                             actionName: String = "插入图片") async throws -> UUID {
         guard !document.isReadOnly else { throw Failure.readOnly }
         guard document.index(of: pageID) != nil else { throw Failure.pageGone }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard let initialLayer = document.writableLayer(on: pageID) else {
             throw Failure.layerLocked
         }
         let run = UUID()
@@ -56,7 +56,10 @@ enum OwlMediaInsert {
         }.value
         let thumbFile = try await document.package.writeAsset(
             thumb.data, ext: thumb.ext)
-        guard document.index(of: pageID) != nil else { throw Failure.pageGone }
+        guard document.writableLayer(on: pageID)?.id == initialLayer.id else {
+            try? FileManager.default.removeItem(at: document.package.assetURL(thumbFile))
+            throw Failure.layerLocked
+        }
         let natural = CGSize(width: image.size.width * image.scale,
                              height: image.size.height * image.scale)
         // Page points: treat the visible paper as the reference and
@@ -67,8 +70,7 @@ enum OwlMediaInsert {
         let centre = point ?? CGPoint(x: visible.midX, y: visible.midY)
         var item = PageItem(content: .image(file: thumbFile),
                             center: centre, size: size)
-        item.raw["layer"] = .string(
-            OwlLayers.currentLayerID(notebook: document.id).uuidString)
+        item.raw["layer"] = .string(initialLayer.id.uuidString)
         if !source.isEmpty { item.raw["owlMediaSource"] = .object(source) }
         let itemID = item.id
         document.updateItems(onPage: pageID, actionName: actionName,
@@ -121,8 +123,8 @@ enum OwlMediaInsert {
                                 size: CGSize(width: 280, height: 80))
             }
             var placed = item
-            placed.raw["layer"] = .string(
-                OwlLayers.currentLayerID(notebook: document.id).uuidString)
+            guard let layer = document.writableLayer(on: pageID) else { throw Failure.layerLocked }
+            placed.raw["layer"] = .string(layer.id.uuidString)
             placed.raw["owlMediaSource"] = .object(["kind": .string("clipboard")])
             document.updateItems(onPage: pageID, actionName: "从剪贴板插入") {
                 $0.append(placed)

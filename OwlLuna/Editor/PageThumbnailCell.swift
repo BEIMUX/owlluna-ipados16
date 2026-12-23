@@ -26,9 +26,13 @@ struct PageThumbnailCell: View {
             if dynamicTypeSize.isAccessibilitySize || forceRow { row } else { tile }
         }
         .contentShape(Rectangle())
-        .task(id: "\(page.id)-\(page.inkHash ?? "")-\(page.appearanceKey)-\(night)-\(evenHighlights)") {
-            image = await document.thumbnail(for: page, night: night)
-            images?[page.id] = image
+        .task(id: "\(page.thumbnailKey)-\(page.id)-\(document.masterPreviewVersion)-\(OwlLayers.stateFingerprint(notebook: document.id, page: page))-\(night)-\(evenHighlights)") {
+            image = nil
+            images?[page.id] = nil
+            let loaded = await document.thumbnail(for: page, night: night)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            images?[page.id] = loaded
         }
     }
 
@@ -157,12 +161,12 @@ extension NotebookDocument {
     /// appearance key, so a master change isn't served a stale cached thumbnail.
     func thumbnail(for page: NotebookPage, night: Bool = false) async -> UIImage? {
         let page = OwlLayers.exportPage(page, allPages: pages, notebook: id)
-        let layersFade = OwlLayers.layers(notebook: id).contains { !$0.visible || $0.opacity < 1 }
+        let layersFade = OwlLayers.layers(forPage: page, notebook: id).contains { !$0.visible || $0.opacity < 1 }
         if layersFade || hasUnsavedInk(page.id), let ink = loadedInk(page.id) {
             let ink = OwlLayers.exportInk(ink, page: page, notebook: id)
             let assets = package.assetsDirectory
             return await Task.detached(priority: .utility) { PageThumbnailer.render(page: page, ink: ink, assets: assets, night: night) }.value
         }
-        return await PageThumbnailer.thumbnail(package: package, page: page, night: night)
+        return await PageThumbnailer.thumbnail(package: package, page: page, night: night, prepared: true)
     }
 }

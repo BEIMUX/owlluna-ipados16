@@ -178,7 +178,7 @@ extension EditorSession {
         guard writable(), let i = document.index(of: pageID) else { throw OwlClipFailure.destination }
         let page = document.pages[i]
         let layers = OwlLayers.layers(forPage: page, notebook: document.id)
-        let active = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let active = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
         guard let layer = layers.first(where: { $0.id == active }), OwlLayerLogic.isWritable(layer),
               layer.showsOn(pageID: page.id), !layer.isMaster || ink == nil else { throw OwlClipFailure.destination }
 

@@ -103,6 +103,42 @@ import Foundation
                                            protected: ["a", "b"]) == ["a", "b"], "all protected restored")
 
         // Master exclusion survives Codable round-trip; old payloads without it decode.
+        let pageIDs = [UUID(), UUID(), UUID(), UUID()]
+        var header = OwlLayer(name: "页眉", isMaster: true, excludedPageIDs: [pageIDs[2]])
+        var independent = second
+        independent.visible = false
+        independent.opacity = 0.2
+        let shared = [base, second, header]
+        let local = OwlLayerLogic.definitions(shared: shared, local: [base, independent])
+        check(local.count == 3 && local[1] == independent && local[2] == header, "shared master reaches independent page")
+        check(shared[1].visible && shared[1].opacity == 0.5, "no local changes to shared layer")
+        for (i, page) in pageIDs.enumerated() {
+            let projected = OwlLayerLogic.effective(local, on: page, editing: nil)
+            check(projected[2].visible == (i != 2), "master exclusion on source or copy page \(i)")
+            check(projected[2].locked, "master source read-only by default")
+            let editing = OwlLayerLogic.effective(local, on: page, editing: header.id)
+            check(OwlLayerLogic.isWritable(editing[2]) == (i != 2), "editing cannot bypass excluded pages")
+            check(OwlLayerLogic.isHidden(tagged: second.id.uuidString, in: projected), "independent visibility")
+            check(OwlLayerLogic.current(in: projected, preference: second.id, editing: nil) == second.id,
+                  "no silent switch away from hidden layer")
+        }
+        check(OwlLayerLogic.current(in: shared, preference: header.id, editing: nil) == base.id, "saved master never auto-armed")
+        check(OwlLayerLogic.current(in: shared, preference: header.id, editing: header.id) == header.id, "explicit master selection")
+        let layerKey = OwlLayerLogic.appearance(shared)
+        header.excludedPageIDs = [pageIDs[0]]
+        check(layerKey != OwlLayerLogic.appearance([base, second, header]), "replacing an exclusion invalidates previews")
+        header.applicablePageIDs = [pageIDs[0], pageIDs[3]]
+        let refreshed = OwlLayerLogic.definitions(shared: [base, second, header], local: local)
+        check(pageIDs.filter { refreshed[2].showsOn(pageID: $0) } == [pageIDs[3]], "global range beats stale local master")
+        check(OwlLayerLogic.affectedByRemoval(layer: second, localPage: pageIDs[0], pageID: pageIDs[0], independent: true),
+              "remove local on its own page")
+        check(!OwlLayerLogic.affectedByRemoval(layer: second, localPage: pageIDs[0], pageID: pageIDs[1], independent: true),
+              "other local pages preserved")
+        check(!OwlLayerLogic.affectedByRemoval(layer: second, localPage: nil, pageID: pageIDs[0], independent: true),
+              "shared removal leaves independent page alone")
+        check(OwlLayerLogic.affectedByRemoval(layer: header, localPage: nil, pageID: pageIDs[0], independent: true),
+              "shared master removal includes its independent source page")
+
         master.excludedPageIDs = [UUID()]
         let encoded = try! JSONEncoder().encode([master])
         let decoded = try! JSONDecoder().decode([OwlLayer].self, from: encoded)

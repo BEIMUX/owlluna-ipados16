@@ -65,12 +65,27 @@ extension EditorSession {
     /// different objects become connectors; the ink stroke is replaced.
     func owlAutoConnectPage() {
         guard let page = shownPage, !document.isReadOnly else { return }
-        let items = page.items
         document.perform {
             let ink = await self.document.ink(page.id)
+            guard let i = self.document.index(of: page.id), self.document.pages[i] == page,
+                  let destination = self.document.writableLayer(on: page.id), !destination.isMaster else {
+                self.owlNotice("请先选择可写的普通图层，原笔迹已保留")
+                return
+            }
+            let layers = OwlLayers.layers(forPage: page, notebook: self.document.id)
+            let map = OwlLayers.inkLayerMap(of: page)
+            let items = page.items.filter { item in
+                !item.owlLocked && !OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers)
+            }
             var kept: [PKStroke] = []
             var made: [PageItem] = []
             for stroke in ink.strokes {
+                let tag = map[OwlLayers.strokeKey(stroke)]
+                guard let source = OwlLayerLogic.resolve(tagged: tag, in: layers),
+                      source.visible, !source.locked, !source.isMaster else {
+                    kept.append(stroke)
+                    continue
+                }
                 let points = stroke.path.map { $0.location.applying(stroke.transform) }
                 guard let first = points.first, let last = points.last,
                       hypot(last.x - first.x, last.y - first.y) > 40,
@@ -94,16 +109,18 @@ extension EditorSession {
                 spec.freeEnd = b.item.anchorPoint(b.anchor)
                 var item = PageItem(content: .connector(spec), center: .zero,
                                     size: CGSize(width: 10, height: 10))
-                self.tagCurrentLayer(&item)
+                item.raw["layer"] = .string(source.id.uuidString)
                 made.append(item)
             }
             guard !made.isEmpty else {
                 self.owlEditNotice = "本页没有两端都落在对象边的手绘直线"
                 return
             }
-            _ = self.document.updateInk([page.id: PKDrawing(strokes: kept)],
-                                        actionName: "自动连线")
-            self.document.updateItems(onPage: page.id, actionName: "自动连线") { $0 += made }
+            guard self.document.updateLasso(ink: [page.id: PKDrawing(strokes: kept)],
+                                            items: [page.id: page.items + made], actionName: "自动连线") else {
+                self.owlNotice("页面内容已变化，未转换")
+                return
+            }
             self.canvas?.refreshItemViews()
             self.owlEditNotice = "已把 \(made.count) 条手绘线改为连接线，移动对象时跟随"
         }
@@ -128,7 +145,7 @@ extension EditorSession {
             ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
         var item = PageItem(content: .shape(spec), center: centre,
                             size: CGSize(width: 260, height: 200))
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         let placed = item
         document.updateItems(onPage: page.id, actionName: "自定义形状") { $0.append(placed) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: placed.id))
@@ -148,7 +165,7 @@ extension EditorSession {
             ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
         var item = PageItem(content: .shape(spec), center: centre,
                             size: CGSize(width: 220, height: 170))
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         let placed = item
         document.updateItems(onPage: page.id, actionName: "添加形状") { $0.append(placed) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: placed.id))
@@ -216,7 +233,7 @@ extension EditorSession {
         var item = PageItem(content: .shape(spec),
                             center: CGPoint(x: bounds.midX, y: bounds.midY),
                             size: bounds.size)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return nil }
         let placed = item
         document.updateItems(onPage: page.id, actionName: "区域倒色") { items in
             items.insert(placed, at: 0)
@@ -259,7 +276,7 @@ extension EditorSession {
         var item = PageItem(content: .shape(spec),
                             center: CGPoint(x: bounds.midX, y: bounds.midY),
                             size: bounds.size)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         let placed = item
         document.updateItems(onPage: page.id, actionName: "笔迹转形状") { $0.append(placed) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: placed.id))
@@ -282,7 +299,7 @@ extension EditorSession {
         var shape = PageItem(content: .shape(spec),
                              center: CGPoint(x: item.center.x + 24, y: item.center.y + 24),
                              size: item.size, rotation: item.rotation)
-        tagCurrentLayer(&shape)
+        guard tagCurrentLayer(&shape, onPage: selection.pageID) else { return }
         let placed = shape
         document.updateItems(onPage: selection.pageID, actionName: "抽取图片边界") { $0.append(placed) }
         canvas?.select(ItemSelection(pageID: selection.pageID, itemID: placed.id))
@@ -319,7 +336,7 @@ extension EditorSession {
                 line.width = max(spec.strokeWidth, 1.5)
                 var segment = PageItem(content: .connector(line), center: .zero,
                                        size: CGSize(width: 10, height: 10))
-                tagCurrentLayer(&segment)
+                guard tagCurrentLayer(&segment, onPage: selection.pageID) else { return }
                 segments.append(segment)
             }
         }
@@ -419,7 +436,7 @@ extension EditorSession {
             owlEditNotice = "文档只读，穿透书写被阻止"
             return
         }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard document.writableLayer(on: targetID) != nil else {
             owlEditNotice = "当前图层已锁定或隐藏，穿透书写被阻止；选可写图层再写"
             return
         }
@@ -432,7 +449,7 @@ extension EditorSession {
         var item = PageItem(content: .text(box),
                             center: CGPoint(x: target.size.width / 2, y: target.size.height / 3),
                             size: CGSize(width: 320, height: box.height(width: 320)))
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: targetID) else { return }
         let placed = item
         document.updateItems(onPage: targetID, actionName: "穿透书写") { $0.append(placed) }
         owlRefreshShapeWindow()

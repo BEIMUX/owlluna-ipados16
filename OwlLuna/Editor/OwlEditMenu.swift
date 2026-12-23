@@ -300,7 +300,7 @@ extension EditorSession {
         } else { return }
         guard let index = document.index(of: pageID) else { return }
         let layers = OwlLayers.layers(forPage: document.pages[index], notebook: document.id)
-        let current = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: document.pages[index])
         let items = pool.filter {
             $0.owlKindKey == kind && $0.content != .unknown && (owlSelectLocked || !$0.owlLocked)
                 && !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
@@ -574,7 +574,7 @@ extension EditorSession {
                 ?? CGPoint(x: current.size.width / 2, y: current.size.height / 2)
         }
         let layers = OwlLayers.layers(forPage: page, notebook: document.id)
-        let active = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let active = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
         guard let layer = layers.first(where: { $0.id == active }),
               OwlLayerLogic.isWritable(layer), layer.showsOn(pageID: page.id),
               !layer.isMaster || (incomingInk == nil && !InkClipboard.hasInk) else {
@@ -882,6 +882,8 @@ extension EditorSession {
 
     /// Move to front / back / one step, keeping the pick's own order.
     func owlOrderTargets(_ move: OwlOrderMove) {
+        guard let target = owlTargets(), let i = document.index(of: target.pageID) else { return }
+        let orderLayers = OwlLayers.layers(forPage: document.pages[i], notebook: document.id)
         owlMutateTargets(String(localized: "调整顺序")) { items, ids in
             switch move {
             case .front:
@@ -900,8 +902,8 @@ extension EditorSession {
                     guard items.indices.contains(target), !ids.contains(items[target].id) else { continue }
                     // D04 跨层排序禁止： swapping past another layer's
                     // object is refused; 移到图层 is the way to change layer.
-                    let mine = OwlLayers.layerIDForOps(items[index], notebook: document.id)
-                    let theirs = OwlLayers.layerIDForOps(items[target], notebook: document.id)
+                    let mine = OwlLayerLogic.resolve(tagged: items[index].raw["layer"]?.stringValue, in: orderLayers)?.id
+                    let theirs = OwlLayerLogic.resolve(tagged: items[target].raw["layer"]?.stringValue, in: orderLayers)?.id
                     if let refusal = OwlObjectOps.reorderRefusal(itemLayer: mine,
                                                                  neighbourLayer: theirs) {
                         owlNotice(refusal)
@@ -1035,8 +1037,10 @@ extension EditorSession {
     /// reckoning entirely rather than silently breaking the equality.
     /// One undo step through `owlMutateTargets`, as before.
     func owlDistributeTargets(horizontal: Bool) {
-        let movable = (owlTargets()?.items ?? []).filter {
-            !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id)
+        guard let target = owlTargets(), let index = document.index(of: target.pageID) else { return }
+        let layers = OwlLayers.layers(forPage: document.pages[index], notebook: document.id)
+        let movable = target.items.filter {
+            !$0.owlLocked && !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
         }
         guard movable.count > 2 else {
             owlNotice(String(localized: "分布需要选中三个以上未锁定对象"))
@@ -1122,16 +1126,16 @@ extension EditorSession {
     }
 
     func owlMoveTargetsToCurrentLayer() {
-        owlMoveTargetsToLayer(OwlLayers.currentLayerID(notebook: document.id))
+        if let layer = owlCurrentLayer { owlMoveTargetsToLayer(layer.id) }
     }
 
     /// Duplicate current layer / flatten unlocked layers (ZoomNotes Layers).
     func owlDuplicateCurrentLayer() {
-        let layers = OwlLayers.layers(notebook: document.id)
-        let current = OwlLayers.currentID(notebook: document.id, layers: layers)
         guard let page = shownPage else { return }
-        guard !document.isReadOnly, OwlLayers.pageLayers(of: page) == nil else {
-            owlNotice("仅能在可编辑且使用笔记图层的页面复制当前图层")
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
+        guard !document.isReadOnly, layers.contains(where: { $0.id == current && $0.acceptsPageEdits }) else {
+            owlNotice("请先选择可见、未锁定的普通图层")
             return
         }
         guard page.inkHash == nil || document.loadedInk(page.id) != nil else {
@@ -1162,7 +1166,7 @@ extension EditorSession {
     func owlFlattenUnlockedLayers() {
         guard let page = shownPage, !document.isReadOnly else { return }
         let layers = OwlLayers.layers(forPage: page, notebook: document.id)
-        let current = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
         guard layers.contains(where: { $0.id == current && $0.acceptsPageEdits }) else {
             owlNotice(String(localized: "请先选中可见、未锁定的普通图层"))
             return
@@ -1313,7 +1317,10 @@ extension EditorSession {
                 var picture = PageItem(content: .image(file: file),
                                        center: CGPoint(x: bounds.midX, y: bounds.midY), size: bounds.size)
                 if grouped { picture.owlGroupID = UUID() }
-                self.tagCurrentLayer(&picture)
+                guard self.tagCurrentLayer(&picture, onPage: pageID) else {
+                    try? FileManager.default.removeItem(at: self.document.package.assetURL(file))
+                    return
+                }
                 self.document.updateItems(onPage: pageID, actionName: String(localized: "合并为图片")) { items in
                     items.removeAll { ids.contains($0.id) }
                     items.append(picture)
@@ -1353,7 +1360,10 @@ extension EditorSession {
                 guard let file = try? await self.document.package.writeAsset(data, ext: "png") else { return }
                 var picture = PageItem(content: .image(file: file),
                                        center: CGPoint(x: bounds.midX, y: bounds.midY), size: bounds.size)
-                self.tagCurrentLayer(&picture)
+                guard self.tagCurrentLayer(&picture, onPage: pageID) else {
+                    try? FileManager.default.removeItem(at: self.document.package.assetURL(file))
+                    return
+                }
                 self.document.updateItems(onPage: pageID,
                                           actionName: extrusion ? String(localized: "生成挤出图片") : String(localized: "生成投影图片")) {
                     $0.append(picture)
@@ -1656,7 +1666,7 @@ extension EditorSession {
     func owlResetHidden() {
         guard let page = shownPage, !document.isReadOnly else { return }
         let layers = OwlLayers.layers(forPage: page, notebook: document.id)
-        let current = OwlLayers.currentID(notebook: document.id, layers: layers)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
         guard layers.contains(where: { $0.id == current && $0.acceptsPageEdits }) else {
             owlNotice(String(localized: "请先选中可见、未锁定的普通图层"))
             return
@@ -1742,6 +1752,7 @@ extension EditorSession {
     func owlMoveTargetsToSubpage() {
         guard let (source, moving) = transferableSelection() else { return }
         let parent = document.pages[source], pageID = parent.id
+        guard document.writableLayer(on: pageID) != nil else { owlNotice("当前图层不可写"); return }
         var child = document.newPage(after: source)
         child.owlParentID = parent.id
         child.owlSubTitle = String(localized: "子页面")
@@ -1759,7 +1770,7 @@ extension EditorSession {
                                    ?? CGPoint(x: parent.size.width / 2, y: parent.size.height / 2),
                                size: OwlSubpageArt.defaultSize)
         preview.subpageTitle = String(localized: "子页面")
-        tagCurrentLayer(&preview)
+        tagCurrentLayer(&preview, onPage: pageID)
         document.updateItems(onPage: pageID, actionName: String(localized: "移到新子页面")) { $0.append(preview) }
         owlClearMulti()
         canvas?.select(ItemSelection(pageID: pageID, itemID: preview.id))
@@ -1813,7 +1824,7 @@ extension EditorSession {
             var link = PageItem(content: .link(PageLink(target: entry.1, label: entry.0)),
                                 center: CGPoint(x: centre.x, y: centre.y + CGFloat(index) * 44),
                                 size: CGSize(width: 260, height: 36))
-            tagCurrentLayer(&link)
+            guard tagCurrentLayer(&link, onPage: page.id) else { return }
             links.append(link)
         }
         document.updateItems(onPage: page.id, actionName: String(localized: "生成索引")) { $0 += links }
@@ -2015,7 +2026,8 @@ extension EditorSession {
             canvas?.refreshItemViews()
             return
         }
-        let items = page.items.filter { !$0.owlLocked && !OwlLayers.isProtected($0, notebook: document.id) }
+        let definitions = OwlLayers.layers(forPage: page, notebook: document.id)
+        let items = page.items.filter { !$0.owlLocked && !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: definitions) }
         guard !items.isEmpty else { owlNotice(String(localized: "本页没有可压平的对象")); return }
         let bounds = CGRect(origin: .zero, size: page.size)
         let assets = document.package.assetsDirectory

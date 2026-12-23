@@ -209,7 +209,7 @@ extension EditorSession {
         }
         item.center = canvas?.visibleCenter(ofPage: currentPage)
             ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         document.updateItems(onPage: page.id, actionName: String(localized: "插入符号")) { $0.append(item) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: item.id))
     }

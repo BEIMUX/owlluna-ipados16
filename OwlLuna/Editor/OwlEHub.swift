@@ -388,8 +388,8 @@ private struct OwlE05Section: View {
     @Binding var notice: String?
 
     var body: some View {
-        let layers = OwlLayers.layers(notebook: session.document.id)
-        let current = OwlLayers.currentLayer(notebook: session.document.id)
+        let layers = session.shownPage.map { OwlLayers.layers(forPage: $0, notebook: session.document.id) } ?? []
+        let current = session.owlCurrentLayer
         VStack(alignment: .leading, spacing: Space.x2) {
             OwlEUI.note("图层定义随文档保存（同步/备份带走）；墨迹与对象都归当前层，锁/隐藏当前层会停止写入并提示选可写层。母版层可限定适用页、排除页，编辑前在图层面板看影响页数。")
             ForEach(layers) { layer in

@@ -52,6 +52,7 @@ run_suite OwlClipStore OwlLuna/Editor/OwlClipStore.swift
 run_suite OwlSymbolArchive OwlLuna/Editor/OwlClipStore.swift OwlLuna/Editor/OwlSymbolArchive.swift
 python3 Verification/Verify-ClipPaste.py
 run_suite OwlLayerLogic OwlLuna/Editor/OwlLayerLogic.swift
+python3 Verification/Verify-LayerTransactions.py
 run_suite OwlTrayPlacement OwlLuna/Editor/OwlTrayPlacement.swift
 run_suite OwlWorkspace OwlLuna/Canvas/PageStackLayout.swift
 run_suite OwlViewHistory OwlLuna/Editor/EditorPlace.swift

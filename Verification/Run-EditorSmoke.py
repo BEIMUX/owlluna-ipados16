@@ -88,6 +88,7 @@ if device is not None:
                     "testTemporaryRubAndManualChoice",
                     "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
+                    "testIndependentLayerUndoAndMasterVisibility",
                     "testZoomWindowContinuationAndMargins",
                     "testHeaderReservesBothControlGroups",
                     "testMediaScopeAndSharedPayload",

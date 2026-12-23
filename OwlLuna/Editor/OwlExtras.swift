@@ -768,9 +768,23 @@ enum OwlLayers {
         return layers
     }
 
-    /// The definitions a page renders with: its own when detached.
+    /// Only the panel and definition edits use this unmasked list.
+    static func definitions(for page: NotebookPage, notebook: UUID) -> [OwlLayer] {
+        OwlLayerLogic.definitions(shared: layers(notebook: notebook), local: pageLayers(of: page))
+    }
+
     static func layers(forPage page: NotebookPage, notebook: UUID) -> [OwlLayer] {
-        pageLayers(of: page) ?? layers(notebook: notebook)
+        let raw = definitions(for: page, notebook: notebook)
+        guard raw.contains(where: \.isMaster) else { return raw }
+        let current = currentID(notebook: notebook, layers: raw, page: page)
+        let editing = armedMaster(notebook) == current ? current : nil
+        return OwlLayerLogic.effective(raw, on: page.id, editing: editing)
+    }
+
+    static func current(on page: NotebookPage, notebook: UUID) -> OwlLayer? {
+        let list = layers(forPage: page, notebook: notebook)
+        let id = currentID(notebook: notebook, layers: list, page: page)
+        return list.first { $0.id == id }
     }
 
     /// Resolved layer identity for object operations (D04 跨层检查）.
@@ -821,10 +835,26 @@ enum OwlLayers {
         UserDefaults.standard.set(Array(all), forKey: key)
     }
 
-    static func currentID(notebook: UUID, layers: [OwlLayer]) -> UUID {
-        if let raw = UserDefaults.standard.string(forKey: "owlCurrentLayer.\(notebook.uuidString)"),
-           let id = UUID(uuidString: raw), layers.contains(where: { $0.id == id }) { return id }
-        return layers.first?.id ?? UUID()
+    // Store the ordinary selection per page when detached. A saved
+    // preference alone must never arm master editing on a later launch.
+    private static var editingMasters: [UUID: UUID] = [:]
+
+    private static func armedMaster(_ notebook: UUID) -> UUID? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return editingMasters[notebook]
+    }
+
+    private static func selectionKey(_ notebook: UUID, _ page: NotebookPage?) -> String {
+        let key = "owlCurrentLayer.\(notebook.uuidString)"
+        guard let page, page.extra["owlPageLayers"] != nil else { return key }
+        return key + "." + page.id.uuidString
+    }
+
+    static func currentID(notebook: UUID, layers: [OwlLayer], page: NotebookPage? = nil) -> UUID {
+        let preferred = UserDefaults.standard.string(forKey: selectionKey(notebook, page))
+            .flatMap(UUID.init(uuidString:))
+        return OwlLayerLogic.current(in: layers, preference: preferred, editing: armedMaster(notebook)) ?? UUID()
     }
 
     /// The layer new ink and objects land on.
@@ -842,19 +872,25 @@ enum OwlLayers {
         OwlLayerLogic.isWritable(currentLayer(notebook: notebook))
     }
 
-    static func setCurrent(_ id: UUID, notebook: UUID) {
-        UserDefaults.standard.set(id.uuidString, forKey: "owlCurrentLayer.\(notebook.uuidString)")
+    static func endMasterEdit(notebook: UUID) {
+        cacheLock.lock()
+        editingMasters[notebook] = nil
+        cacheLock.unlock()
+    }
+
+    static func setCurrent(_ id: UUID, notebook: UUID, page: NotebookPage? = nil, editMaster: Bool = false) {
+        cacheLock.lock()
+        editingMasters[notebook] = editMaster ? id : nil
+        cacheLock.unlock()
+        UserDefaults.standard.set(id.uuidString, forKey: selectionKey(notebook, page))
         NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
     }
 
-    /// A short stamp of everything about the layers that changes how a page looks, for
-    /// thumbnail/presentation cache keys: hiding a layer must not serve a stale picture.
-    static func stateFingerprint(notebook: UUID) -> String {
-        let layers = cachedLayers(notebook: notebook) ?? []
-        let text = layers.map {
-            "\($0.id.uuidString):\($0.visible):\($0.locked):\($0.opacity):\($0.isMaster):\($0.excludedPageIDs.count)"
-        }.joined(separator: "|")
-        return String(fnv1a(text), radix: 16)
+    static func stateFingerprint(notebook: UUID, page: NotebookPage? = nil) -> String {
+        let list = page.map { definitions(for: $0, notebook: notebook) } ?? cachedLayers(notebook: notebook) ?? []
+        let tags = page?.extra["owlInkLayers"].flatMap { try? $0.serialized(pretty: false) }
+        let membership = tags.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return String(fnv1a(OwlLayerLogic.appearance(list) + membership), radix: 16)
     }
 
     static func backgroundOpacity(notebook: UUID) -> Double {
@@ -915,16 +951,14 @@ enum OwlLayers {
     }
 
     /// What a page shows: its own objects, then master objects stored on other pages, unless
-    /// this page is excluded from that master layer. Hidden objects stay in the list and are
-    /// hidden by their views, so unhiding needs no re-sync of identity.
+    /// this page is excluded from that master layer. Omit hidden objects at
+    /// their source as well as on every receiving page.
     static func displayedItems(of page: NotebookPage, masterItems: [PageItem], notebook: UUID? = nil) -> [PageItem] {
-        let own = page.items
-        guard !page.isBoard else { return own }
-        let ownIDs = Set(own.map(\.id))
-        // E05: a page with detached layers orders by its own definitions.
         let layerList: [OwlLayer] = notebook.map { layers(forPage: page, notebook: $0) } ?? []
+        let own = page.items.filter { !OwlLayerLogic.isHidden(tagged: $0.raw["layer"]?.stringValue, in: layerList) }
+        let ownIDs = Set(page.items.map(\.id))
         let master = masterItems.filter { item in
-            guard !ownIDs.contains(item.id),
+            guard !page.isBoard, !ownIDs.contains(item.id),
                   !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layerList)
             else { return false }
             guard let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layerList) else { return true }
@@ -1055,8 +1089,9 @@ enum OwlLayers {
                            onlyCurrentLayer: Bool = false)
         -> (ink: PKDrawing, map: [String: String]) {
         let layers = layers(forPage: page, notebook: notebook)
-        let active = currentID(notebook: notebook, layers: layers)
+        let active = currentID(notebook: notebook, layers: layers, page: page)
         var map = inkLayerMap(of: page)
+        guard layers.contains(where: { $0.id == active && $0.visible && !$0.locked && !$0.isMaster }) else { return (before, map) }
         let beforeStrokes = before.strokes
         var beforeByKey: [String: [PKStroke]] = [:]
         for stroke in beforeStrokes { beforeByKey[strokeKey(stroke), default: []].append(stroke) }
@@ -1121,7 +1156,7 @@ enum OwlLayers {
         var keys = Set(ink.strokes.lazy.map(strokeKey).filter { map[$0] == nil })
         if !keys.isEmpty { keys.subtract(previous.strokes.lazy.map(strokeKey)) }
         guard !keys.isEmpty else { return nil }
-        let active = currentID(notebook: notebook, layers: layers(forPage: page, notebook: notebook))
+        let active = currentID(notebook: notebook, layers: layers(forPage: page, notebook: notebook), page: page)
         return OwlLayerLogic.arrivalLayers(keys: keys, sources: copiedFrom, existing: map,
                                            otherMaps: allPages.lazy.map { inkLayerMap(of: $0) },
                                            current: active.uuidString)
@@ -1166,6 +1201,11 @@ struct OwlLayersPanel: View {
     @State private var applicableLayer: OwlLayer?
     @State private var applicableTargets: Set<UUID> = []
     @State private var pageIndependent = false
+    @State private var confirmingJoin = false
+    @State private var confirmingMaster: OwlLayer?
+    @State private var convertingMaster: OwlLayer?
+    @State private var removing = false
+    @State private var loadedPageID: UUID?
     @State private var gate = TrayHoldGate()
     @Environment(\.dismiss) private var dismiss
 
@@ -1179,7 +1219,7 @@ struct OwlLayersPanel: View {
                 Spacer()
                 Text("图层").font(.headline).foregroundStyle(Color.ink)
                 Spacer()
-                Button(masterMode ? "页面图层" : "Master layers") {
+                Button(masterMode ? "页面图层" : "母版图层") {
                     guard !gate.tapSuppressed else { return }
                     // Leaving a mode drops manage/reorder with it: a List left
                     // in edit mode swallows the row buttons' taps, which read
@@ -1224,8 +1264,12 @@ struct OwlLayersPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 4)
             }
+            if pageIndependent {
+                Text("普通图层的设置只影响本页，母版设置仍由整本笔记共用。")
+                    .font(.caption2).foregroundStyle(Color.textSecondary)
+            }
             if let current = layers.first(where: { $0.id == currentID }), current.isMaster {
-                let affected = session.document.pages.filter { current.showsOn(pageID: $0.id) }.count
+                let affected = session.document.pages.filter { !$0.isBoard && current.showsOn(pageID: $0.id) }.count
                 Text("正在编辑母版「\(current.name)」：改动影响 \(affected) 页（共 \(session.document.pages.count) 页）。普通页上母版只读，显式设为当前才可写。")
                     .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1233,23 +1277,11 @@ struct OwlLayersPanel: View {
                     .padding(.horizontal, 12).padding(.bottom, 4)
             }
             HStack(spacing: Space.x2) {
-                Toggle("页面独立层（本页复制定义）", isOn: $pageIndependent)
+                Toggle("页面独立层（本页复制定义）", isOn: Binding(
+                    get: { pageIndependent },
+                    set: { if $0 { setIndependent(true) } else { confirmingJoin = true } }))
                     .font(.caption).foregroundStyle(Color.ink)
-                    .onChange(of: pageIndependent) { on in
-                        guard let page = session.shownPage else { return }
-                        if on {
-                            // Copy definitions into the page, keeping object
-                            // ownership exactly as it stands (E05).
-                            session.document.setPageStyleValue(
-                                OwlLayers.manifestValue(layers),
-                                key: "owlPageLayers", forPage: page.id)
-                            copyStatus = "已为本页复制图层定义，对象归属不变。"
-                        } else {
-                            session.document.setPageStyleValue(
-                                nil, key: "owlPageLayers", forPage: page.id)
-                            copyStatus = "已回到文档共用图层定义。"
-                        }
-                    }
+                    .disabled(session.document.isReadOnly || removing)
                 Spacer()
             }
             .padding(.horizontal, 12).padding(.bottom, 4)
@@ -1265,10 +1297,7 @@ struct OwlLayersPanel: View {
             // chip is the row's own tap-to-make-current; eye, lock, opacity
             // and ownership stay with the rows below.
             OwlLayerStripsView(layers: layers, currentID: currentID) { layer in
-                if !layer.locked {
-                    currentID = layer.id
-                    OwlLayers.setCurrent(layer.id, notebook: session.document.id)
-                }
+                choose(layer)
             }
             Divider()
             List {
@@ -1279,6 +1308,10 @@ struct OwlLayersPanel: View {
                 }
                 .onMove { from, to in
                     guard search.isEmpty, !masterMode else { return }
+                    guard !from.contains(0), to > 0 else {
+                        copyStatus = "基础层保留在首位，避免未标记的旧内容改变归属。"
+                        return
+                    }
                     layers.move(fromOffsets: from, toOffset: to)
                     persist()
                 }
@@ -1307,6 +1340,37 @@ struct OwlLayersPanel: View {
         }
         .frame(idealWidth: 370, maxWidth: 400, idealHeight: 620, maxHeight: 660)
         .background(Color.board)
+        .disabled(removing)
+        .legacyOnChange(of: session.shownPage?.id) { _, _ in reloadLayers() }
+        .onReceive(NotificationCenter.default.publisher(for: .owlLayersDidChange)) { note in
+            if note.object as? UUID == session.document.id { reloadLayers() }
+        }
+        .confirmationDialog("恢复共用图层？", isPresented: $confirmingJoin, titleVisibility: .visible) {
+            Button("恢复共用图层") { setIndependent(false) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("编号相同的图层将采用全本设置。本页独有的图层会加入共用列表，内容仍留在本页。")
+        }
+        .confirmationDialog("更改母版范围？", isPresented: Binding(
+            get: { convertingMaster != nil }, set: { if !$0 { convertingMaster = nil } }),
+            titleVisibility: .visible, presenting: convertingMaster) { layer in
+            Button(layer.isMaster ? "改为普通图层" : "设为母版") { toggleMaster(layer) }
+            Button("取消", role: .cancel) {}
+        } message: { layer in
+            let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
+            Text(layer.isMaster
+                 ? "将从 \(count) 页撤下「\(layer.name)」的共享显示，原件留在来源页。"
+                 : "「\(layer.name)」在共用层里的对象会显示在 \(count) 页。独立页的原有对象和笔迹仍留在各自页面。")
+        }
+        .confirmationDialog("编辑母版？", isPresented: Binding(
+            get: { confirmingMaster != nil }, set: { if !$0 { confirmingMaster = nil } }),
+            titleVisibility: .visible, presenting: confirmingMaster) { layer in
+            Button("进入母版编辑") { activate(layer) }
+            Button("取消", role: .cancel) {}
+        } message: { layer in
+            let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
+            Text("「\(layer.name)」影响 \(count) 页。请在对象来源页编辑，切换普通层退出。母版仅支持对象。")
+        }
         .onAppear {
             // The panel is reached from a popover and from a sheet; whichever
             // door, it opens clean. Leftover manage mode, a rename alert or a
@@ -1314,9 +1378,7 @@ struct OwlLayersPanel: View {
             managing = false
             renaming = nil
             copyingLayer = nil
-            layers = OwlLayers.layers(notebook: session.document.id)
-            pageIndependent = session.shownPage?.extra["owlPageLayers"] != nil
-            currentID = OwlLayers.currentID(notebook: session.document.id, layers: layers)
+            reloadLayers()
             backgroundOpacity = OwlLayers.backgroundOpacity(notebook: session.document.id)
         }
         .onDisappear {
@@ -1359,7 +1421,9 @@ struct OwlLayersPanel: View {
                 Button("取消", role: .cancel) { self.deletingLayer = nil }
             }
         } message: {
-            Text("保留内容会把这一层的墨迹和对象移到第一层；连同删除会删掉它们（可撤销）。")
+            Text(deletingLayer?.isMaster == true ? "将影响整本笔记的母版及其来源对象。保留内容会移到普通层，可撤销。"
+                 : pageIndependent ? "只影响本页。保留内容会移到本页的普通层，可撤销。"
+                 : "影响共用图层的所有页面，独立页面不变。保留内容会移到普通层，可撤销。")
         }
     }
 
@@ -1416,8 +1480,8 @@ struct OwlLayersPanel: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            Text(layer.isMaster ? "主图层本来就在每页显示；复制会另放一份只属于所选页的对象，可单独编辑。"
-                                : "复制的是这一层上的图片、文字、链接等对象；墨迹不随图层复制。")
+            Text(layer.isMaster ? "母版副本放到所选页的基础层，可单独编辑。基础层必须可见并解锁。"
+                                : "仅复制本页此层的对象，不含墨迹。目标页需有相同编号的可写图层。")
                 .font(.caption).foregroundStyle(Color.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1441,7 +1505,7 @@ struct OwlLayersPanel: View {
                         layers[index].applicablePageIDs = Array(applicableTargets)
                         persist()
                         let affected = session.document.pages
-                            .filter { layers[index].showsOn(pageID: $0.id) }.count
+                            .filter { !$0.isBoard && layers[index].showsOn(pageID: $0.id) }.count
                         copyStatus = "母版「\(layer.name)」现在影响 \(affected) 页。"
                     }
                     applicableLayer = nil
@@ -1500,10 +1564,9 @@ struct OwlLayersPanel: View {
     }
 
     private func copy(_ layer: OwlLayer) {
-        let index = layers.firstIndex(where: { $0.id == layer.id }) ?? -1
-        let copied = session.document.copyLayerItems(layerID: layer.id, includesUntagged: index == 0,
-                                                     master: layer.isMaster, to: Array(copyTargets))
-        copyStatus = copied == 0 ? "「\(layer.name)」上还没有对象，未复制。"
+        guard let pageID = loadedPageID else { return }
+        let copied = session.document.copyLayerItems(layer, from: pageID, to: Array(copyTargets))
+        copyStatus = copied == 0 ? "未复制。请检查本页是否有对象，以及所有目标页是否有可写的对应图层。"
             : "已把「\(layer.name)」的 \(copied) 个对象复制到 \(copyTargets.count) 页，可撤销。"
         copyingLayer = nil
         session.canvas?.refreshItemViews()
@@ -1521,10 +1584,7 @@ struct OwlLayersPanel: View {
             HStack(spacing: 6) {
                 Button {
                     // Spec E05: tapping the layer name makes it current.
-                    if !layer.locked {
-                        currentID = layer.id
-                        OwlLayers.setCurrent(layer.id, notebook: session.document.id)
-                    }
+                    choose(layer)
                 } label: {
                     Text(layer.name)
                         .font(.subheadline.weight(isCurrent ? .semibold : .regular))
@@ -1537,6 +1597,13 @@ struct OwlLayersPanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("图层 \(layer.name)，点按设为当前层"))
+                .contextMenu {
+                    Button("重命名…") { draft = layer.name; renaming = layer }
+                    if isCurrent && !layer.isMaster {
+                        Button("在本页复制当前层") { session.owlDuplicateCurrentLayer() }
+                        Button("合并本页未锁定的普通层内容") { session.owlFlattenUnlockedLayers() }
+                    }
+                }
                 if index == 0 { badge("基础", accent: false) }
                 if layer.isMaster { badge("主图层", accent: true) }
                 Spacer(minLength: 0)
@@ -1546,8 +1613,7 @@ struct OwlLayersPanel: View {
                         .labelStyle(.titleAndIcon)
                 } else {
                     Button("设为当前") {
-                        currentID = layer.id
-                        OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+                        choose(layer)
                     }
                     .buttonStyle(.plain)
                     .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -1569,8 +1635,6 @@ struct OwlLayersPanel: View {
                         .frame(width: 32, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(layers.count < 2)
-                .opacity(layers.count < 2 ? 0.35 : 1)
                 .accessibilityLabel(Text(layer.locked ? "解锁图层 \(layer.name)" : "锁定图层 \(layer.name)"))
                 .accessibilityHint(Text(isCurrent && !layer.locked
                     ? "锁定当前层后停止写入，需选可写图层"
@@ -1598,11 +1662,11 @@ struct OwlLayersPanel: View {
                                   systemImage: "eye.slash")
                         }
                     }
-                    Button { toggleMaster(layer) } label: {
+                    Button { convertingMaster = layer } label: {
                         Label(layer.isMaster ? "取消主图层" : "设为主图层",
                               systemImage: layer.isMaster ? "checkmark.circle.fill" : "square.3.layers.3d")
                     }
-                    .disabled(index == 0)
+                    .disabled(index == 0 || pageIndependent)
                     Button {
                         copyTargets = []
                         copyStatus = nil
@@ -1620,7 +1684,7 @@ struct OwlLayersPanel: View {
                     Button(role: .destructive) { deletingLayer = layer } label: {
                         Label("删除图层", systemImage: "trash")
                     }
-                    .disabled(layers.count < 2)
+                    .disabled(!layers.contains(where: { $0.id != layer.id && !$0.isMaster }))
                 } label: {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(Color.textSecondary)
@@ -1664,14 +1728,11 @@ struct OwlLayersPanel: View {
             var counter = layers.filter(\.isMaster).count + 1
             while layers.contains(where: { $0.name == "主图层 \(counter)" }) { counter += 1 }
             let layer = OwlLayer(name: "主图层 \(counter)", isMaster: true)
-            // Foreground side, just under the base layer (list top = foreground; the base
-            // layer stays first because untagged content resolves to it).
-            layers.insert(layer, at: min(1, layers.count))
-            persist()
-            // Ready to receive objects at once, as in ZoomNotes: unlock (it starts unlocked),
-            // make current, add objects, then switch away and lock it.
-            currentID = layer.id
-            OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+            var shared = OwlLayers.layers(notebook: session.document.id)
+            shared.insert(layer, at: min(1, shared.count))
+            session.document.editLayerDefinitions(shared, localPage: nil)
+            reloadLayers()
+            choose(layer)
             return
         }
         var counter = layers.count + 1
@@ -1680,8 +1741,7 @@ struct OwlLayersPanel: View {
         layers.insert(layer, at: min(1, layers.count))
         persist()
         // New layer becomes current at once, so the next stroke/object lands on it.
-        currentID = layer.id
-        OwlLayers.setCurrent(layer.id, notebook: session.document.id)
+        choose(layer)
     }
 
     private func toggleMasterExclusion(_ layer: OwlLayer) {
@@ -1697,7 +1757,7 @@ struct OwlLayersPanel: View {
     }
 
     private func toggleMaster(_ layer: OwlLayer) {
-        guard let index = layers.firstIndex(where: { $0.id == layer.id }), index > 0 else { return }
+        guard !pageIndependent, let index = layers.firstIndex(of: layer), index > 0 else { return }
         layers[index].isMaster.toggle()
         persist()
     }
@@ -1709,40 +1769,71 @@ struct OwlLayersPanel: View {
     }
 
     private func toggleLocked(_ layer: OwlLayer) {
-        guard layers.count > 1,
-              let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
         layers[index].locked.toggle()
         persist()
-        if layers[index].locked, let item = session.selectedItem,
-           OwlLayers.isLocked(item, notebook: session.document.id) {
-            session.canvas?.select(nil)
+    }
+
+    private func reloadLayers() {
+        guard let page = session.shownPage else { return }
+        loadedPageID = page.id
+        pageIndependent = OwlLayers.pageLayers(of: page) != nil
+        layers = OwlLayers.definitions(for: page, notebook: session.document.id)
+        currentID = OwlLayers.currentID(notebook: session.document.id, layers: layers, page: page)
+    }
+
+    private func setIndependent(_ on: Bool) {
+        guard let page = session.shownPage, page.id == loadedPageID else { reloadLayers(); return }
+        session.document.setIndependentLayers(on, pageID: page.id)
+        reloadLayers()
+        copyStatus = pageIndependent ? "本页使用独立图层。" : "本页使用共用图层。"
+    }
+
+    private func choose(_ layer: OwlLayer) {
+        guard !layer.locked, layer.visible else { copyStatus = "请先显示并解锁图层"; return }
+        if layer.isMaster { confirmingMaster = layer } else { activate(layer) }
+    }
+
+    private func activate(_ layer: OwlLayer) {
+        guard let page = session.shownPage, page.id == loadedPageID, layers.contains(layer),
+              !layer.isMaster || (!page.isBoard && layer.showsOn(pageID: page.id)) else {
+            copyStatus = "当前页不适用这个母版，请先调整适用范围"
+            return
         }
+        currentID = layer.id
+        OwlLayers.setCurrent(layer.id, notebook: session.document.id, page: page, editMaster: layer.isMaster)
+        copyStatus = nil
     }
 
     private func remove(_ layer: OwlLayer, keepingContent: Bool) {
         deletingLayer = nil
-        guard layers.count > 1 else { return }
-        let isBase = layers.first?.id == layer.id
-        let target = OwlLayerLogic.migrationTarget(deleting: layer.id, in: layers)
-        layers.removeAll { $0.id == layer.id }
-        if currentID == layer.id, let first = layers.first {
-            currentID = first.id
-            OwlLayers.setCurrent(first.id, notebook: session.document.id)
+        guard !removing, session.shownPage?.id == loadedPageID, let loadedPageID else { return }
+        let local = pageIndependent && !layer.isMaster ? loadedPageID : nil
+        removing = true
+        session.document.perform {
+            let done = await session.document.removeLayer(layer, localPage: local, keepContent: keepingContent)
+            removing = false
+            reloadLayers()
+            copyStatus = done ? "已删除「\(layer.name)」，可撤销。" : "未删除。请检查页面、图层及笔迹是否可用。"
         }
-        persist()
-        if keepingContent, let target {
-            session.document.migrateLayerContent(from: layer.id, to: target.id)
-            copyStatus = "已删除「\(layer.name)」，内容移到「\(target.name)」。"
-        } else if !keepingContent {
-            let document = session.document
-            document.perform { await document.deleteLayerContent(layer.id, isBase: isBase) }
-            copyStatus = "已删除「\(layer.name)」及其内容，可撤销。"
-        }
-        session.canvas?.refreshItemViews()
     }
 
     private func persist() {
-        OwlLayers.save(layers, notebook: session.document.id)
+        guard let page = session.shownPage, page.id == loadedPageID, !session.document.isReadOnly
+        else { reloadLayers(); return }
+        if pageIndependent {
+            var shared = OwlLayers.layers(notebook: session.document.id)
+            // A master edit updates the shared definition, never a local
+            // shadow of its applicability or protection.
+            for (i, original) in shared.enumerated() where original.isMaster {
+                if let edited = layers.first(where: { $0.id == original.id }), edited != original {
+                    shared[i] = edited
+                    session.document.editLayerDefinitions(shared, localPage: nil)
+                    return
+                }
+            }
+        }
+        session.document.editLayerDefinitions(layers, localPage: pageIndependent ? page.id : nil)
         session.canvas?.refreshItemViews()
     }
 }

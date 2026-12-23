@@ -18,6 +18,7 @@ struct OwlTabToolState: Codable, Equatable {
     var typing = false
     var shapesOut = false
     var layerID: UUID?
+    var layerPageID: UUID?
     var selectionPageID: UUID?
     var selectionItemID: UUID?
     var multiPageID: UUID?
@@ -37,7 +38,8 @@ enum OwlTabStates {
         state.ruler = toolbox.isRulerActive
         state.typing = toolbox.typesHandwriting
         state.shapesOut = toolbox.shape != nil
-        state.layerID = OwlLayers.currentLayerID(notebook: session.document.id)
+        state.layerID = session.owlCurrentLayer?.id
+        state.layerPageID = session.shownPage?.id
         state.selectionPageID = session.selection?.pageID
         state.selectionItemID = session.selection?.itemID
         state.multiPageID = session.owlMultiPageID
@@ -74,14 +76,17 @@ enum OwlTabStates {
         if state.shapesOut != (toolbox.shape != nil), toolbox.extras.contains(.shapes) {
             toolbox.setShapesOut(state.shapesOut)
         }
-        if let layerID = state.layerID,
-           OwlLayers.layers(notebook: session.document.id).contains(where: { $0.id == layerID }) {
-            OwlLayers.setCurrent(layerID, notebook: session.document.id)
+        if let layerID = state.layerID, let page = session.shownPage,
+           state.layerPageID == nil || state.layerPageID == page.id,
+           OwlLayers.definitions(for: page, notebook: session.document.id).contains(where: { $0.id == layerID && !$0.isMaster }) {
+            OwlLayers.setCurrent(layerID, notebook: session.document.id, page: page)
         }
         let pages = session.document.pages
         if let pageID = state.selectionPageID, let itemID = state.selectionItemID,
            let page = pages.first(where: { $0.id == pageID }),
-           page.items.contains(where: { $0.id == itemID }) {
+           let item = page.items.first(where: { $0.id == itemID }),
+           !OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue,
+                                      in: OwlLayers.layers(forPage: page, notebook: session.document.id)) {
             session.canvas?.select(ItemSelection(pageID: pageID, itemID: itemID))
             if session.selection == nil {
                 session.selection = ItemSelection(pageID: pageID, itemID: itemID)
@@ -89,7 +94,10 @@ enum OwlTabStates {
         }
         if let multiPageID = state.multiPageID,
            let page = pages.first(where: { $0.id == multiPageID }) {
-            let live = Set(page.items.map(\.id))
+            let layers = OwlLayers.layers(forPage: page, notebook: session.document.id)
+            let live = Set(page.items.filter {
+                !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }.map(\.id))
             let kept = Set(state.multiItemIDs).intersection(live)
             if !kept.isEmpty {
                 session.owlMultiPageID = multiPageID

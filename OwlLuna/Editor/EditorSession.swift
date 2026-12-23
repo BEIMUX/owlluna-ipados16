@@ -644,8 +644,18 @@ final class EditorSession: ObservableObject {
     }
 
     /// New objects land on the current layer, as in ZoomNotes. Untagged older objects stay on the base layer.
-    func tagCurrentLayer(_ item: inout PageItem) {
-        item.raw["layer"] = .string(OwlLayers.currentLayerID(notebook: document.id).uuidString)
+    var owlCurrentLayer: OwlLayer? {
+        shownPage.flatMap { OwlLayers.current(on: $0, notebook: document.id) }
+    }
+
+    @discardableResult
+    func tagCurrentLayer(_ item: inout PageItem, onPage pageID: UUID? = nil) -> Bool {
+        guard let target = pageID ?? shownPage?.id, let layer = document.writableLayer(on: target) else {
+            owlNotice("目标页图层不可写，请先显示或解锁图层")
+            return false
+        }
+        item.raw["layer"] = .string(layer.id.uuidString)
+        return true
     }
 
     /// Puts everything selected — the single object, the multi pick, and lasso-caught ink —
@@ -686,7 +696,7 @@ final class EditorSession: ObservableObject {
         }
         canvas?.refreshItemViews()
         if moved > 0 {
-            let name = OwlLayers.layers(notebook: document.id).first { $0.id == layerID }?.name ?? "图层"
+            let name = shownPage.flatMap { OwlLayers.definitions(for: $0, notebook: document.id).first { $0.id == layerID }?.name } ?? "图层"
             owlEditNotice = "已把 \(moved) 项移到「\(name)」"
             LegacyAccessibility.Announcement(owlEditNotice ?? "").post()
         }
@@ -774,7 +784,7 @@ final class EditorSession: ObservableObject {
     }
 
     func placeText(onPage pageID: UUID, at point: CGPoint) {
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard document.writableLayer(on: pageID) != nil else {
             owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
             setTextPlacement(false)
             return
@@ -789,7 +799,7 @@ final class EditorSession: ObservableObject {
         let size = CGSize(width: width, height: box.height(width: width))
         let anchor = TextPlacement.exactAnchor(at: point)
         var draft = PageItem(content: .text(box), center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2), size: size)
-        tagCurrentLayer(&draft)
+        guard tagCurrentLayer(&draft, onPage: pageID) else { return }
         if page.isBoard, openBoard != pageID { go(to: index, animated: false) }
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
@@ -809,7 +819,7 @@ final class EditorSession: ObservableObject {
                              size: CGSize(width: max(item.size.width, PageItem.minimumWidth),
                                           height: max(item.size.height, 28)),
                              rotation: item.rotation)
-        tagCurrentLayer(&draft)
+        guard tagCurrentLayer(&draft, onPage: pageID) else { return }
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
         canvas.editText()
@@ -828,7 +838,7 @@ final class EditorSession: ObservableObject {
         let frame = TextPlacement.fullPageBox(page: page.sheetSize)
         var draft = PageItem(content: .text(TextBox(string: "")),
                              center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
-        tagCurrentLayer(&draft)
+        guard tagCurrentLayer(&draft, onPage: pageID) else { return }
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
         canvas.editText()
@@ -849,7 +859,7 @@ final class EditorSession: ObservableObject {
         var draft = PageItem(content: .text(box),
                              center: CGPoint(x: anchor.x + width / 2, y: anchor.y + size.height / 2),
                              size: size)
-        tagCurrentLayer(&draft)
+        guard tagCurrentLayer(&draft, onPage: pageID) else { return }
         textDraft = draft
         canvas.select(ItemSelection(pageID: pageID, itemID: draft.id))
         canvas.editText()
@@ -908,7 +918,7 @@ final class EditorSession: ObservableObject {
                 : String(localized: "这本笔记是只读的，不能添加内容")
             return
         }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard document.writableLayer(on: document.pages[index].id) != nil else {
             owlEditNotice = "当前图层已锁定或隐藏，不能添加，请在图层里选可写图层"
             return
         }
@@ -924,7 +934,7 @@ final class EditorSession: ObservableObject {
         var item = PageItem(content: content, center: centre, size: size)
         item.source = source
         configure(&item)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: page.id) else { return }
         document.updateItems(onPage: page.id, actionName: actionName) { $0.append(item) }
         canvas?.select(ItemSelection(pageID: page.id, itemID: item.id))
     }
@@ -952,7 +962,7 @@ final class EditorSession: ObservableObject {
             try Task.checkCancellation()
             throw OwlDocumentError("原页面已移除或不可编辑")
         }
-        guard OwlLayers.currentIsWritable(notebook: document.id) else {
+        guard document.writableLayer(on: document.pages[index].id) != nil else {
             try? FileManager.default.removeItem(at: document.package.assetURL(file))
             throw OwlDocumentError("当前图层已锁定或隐藏，请先选择可写图层")
         }
@@ -977,7 +987,7 @@ final class EditorSession: ObservableObject {
         guard !document.isReadOnly, document.index(of: pageID) != nil else { return false }
         let file = try await document.package.writeAsset(stored.data, ext: stored.ext)
         guard !document.isReadOnly, !document.isSetAside, let index = document.index(of: pageID),
-              OwlLayers.currentIsWritable(notebook: document.id) else {
+              document.writableLayer(on: pageID) != nil else {
             try? FileManager.default.removeItem(at: document.package.assetURL(file))
             return false
         }
@@ -1196,7 +1206,7 @@ final class EditorSession: ObservableObject {
             throw CameraInsertionError.noRoom
         }
         var item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: target.pageID) else { throw CameraInsertionError.noAttachment }
         document.updateItems(onPage: target.pageID, actionName: String(localized: "Take Photo")) { $0.append(item) }
         attached = document.pages.first { $0.id == target.pageID }?.items.contains { $0.id == item.id } == true
         guard attached else { throw CameraInsertionError.noAttachment }
@@ -1296,7 +1306,7 @@ final class EditorSession: ObservableObject {
         photoRun = current
         // Commit the run's exact placement, without the interactive Add path nudging it or changing pages mid-capture.
         var item = PageItem(content: .image(file: file), center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
-        tagCurrentLayer(&item)
+        guard tagCurrentLayer(&item, onPage: current.pageID) else { throw CameraInsertionError.noAttachment }
         document.updateItems(onPage: current.pageID, actionName: String(localized: "Take Photo")) { $0.append(item) }
     }
 
