@@ -12,5 +12,5 @@ Antigravity 与 Codex 共同查阅[ZoomNotes 调研与开发规格书原件（15
 - IPA 编译优先使用公开仓库的免费 GitHub Actions（`.github/workflows/build.yml`，默认 `macos-15-intel` 交叉编译标准 iOS 16.6 ARM64 并自动发布至 `ipa-build-XX` 分支），免费 Codemagic 作为备用；严禁开通付费、严禁提交私密笔记或凭据。源码、模拟器、设备包、安装、真机实测分别报告。IPA 交付用该仓库的 GitHub 下载链接。
 - 双 Agent 协作与纠偏（Antigravity ↔ Codex）：本任务由 Antigravity 与 Codex 来回接手完成，最终目标始终是实现 ZoomNotes 功能（保留 OwlLuna 视觉皮肤/原版笔感与 iPadOS 16.6）。接手方如发现前任代码或设计存在错误或与最终目标冲突，无需盲从前任指挥，应直接修正并在交接文档的「双 Agent 协作复核与讨论」章节写清问题、改动依据与待讨论点，供对方下次接手时共同复核。面向用户的所有输出、进度提示与文档一律使用中文。
 
-## 多 Agent 协作（上位补充）
-多个 Agent 并行工作时，**文件所有权、分支/合并顺序、规格卡、门禁、里程碑**一律以 `OwlLuna-MultiAgent-Guide-ZH.md` 为准；无 ZoomNotes 参考资料的界面不得开工，不确定就问用户。
+## 多 Agent 接力协作（上位补充 · 单主线接力制）
+本项目多 Agent 配合（Antigravity ↔ Codex 或跨会话轮换）采用**单主线接力制**：同一时刻仅 **1 个 Agent** 修改仓库，**禁止多分支并发改代码，也禁止同一会话内并发拉起多个重型子 Agent 烧满额度**。分棒总排期（第 0～6 棒）、参考原件查图规范、轻量规格卡、门禁与 5 步接交棒 SOP 一律以 [OwlLuna-MultiAgent-Guide-ZH.md](OwlLuna-MultiAgent-Guide-ZH.md) 为准；每次接棒先读 `OwlLuna-Codex-Handoff-ZH.md` 首页的「当前接力棒交接卡」，日常小步提交不带 `[ipa] `，整棒完成才以 `[ipa] ` 前缀提交触发一次编译，交棒前必须覆盖更新接力棒交接卡；证据不足的 ZoomNotes 细节先问用户，严禁瞎猜。
