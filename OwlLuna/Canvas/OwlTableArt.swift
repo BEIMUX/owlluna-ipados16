@@ -166,25 +166,7 @@ enum OwlTableArt {
 enum OwlSubpageArt {
     static let defaultSize = CGSize(width: 180, height: 240)
 
-    /// E06 content preview: the child document's first lines and page
-    /// count, registered by the editor whenever it can see the pages
-    /// (the draw call itself only carries title/resolved, so the registry
-    /// is keyed by the preview title; same-titled children share the
-    /// latest registration).
-    private static let lock = NSLock()
-    private static var previews: [String: (lines: [String], pages: Int)] = [:]
-
-    static func register(title: String, lines: [String], pages: Int) {
-        lock.lock(); defer { lock.unlock() }
-        previews[title] = (Array(lines.prefix(6)), pages)
-    }
-
-    static func preview(forTitle title: String) -> (lines: [String], pages: Int)? {
-        lock.lock(); defer { lock.unlock() }
-        return previews[title]
-    }
-
-    static func draw(title: String, resolved: Bool, in ctx: CGContext, rect: CGRect) {
+    static func draw(title: String, resolved: Bool, preview registered: OwlSubPreview? = nil, in ctx: CGContext, rect: CGRect) {
         guard rect.width > 8, rect.height > 8 else { return }
         let unit = rect.width / defaultSize.width
         ctx.saveGState()
@@ -205,7 +187,6 @@ enum OwlSubpageArt {
         ctx.clip()
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(rect)
-        let registered = preview(forTitle: title)
         let band = min(rect.height * 0.22, 44 * max(unit, 0.5))
         ctx.setFillColor((resolved ? ArtPalette.mustard : ArtPalette.ink.withAlphaComponent(0.25))
             .withAlphaComponent(0.45).cgColor)
@@ -250,7 +231,7 @@ enum OwlSubpageArt {
             .paragraphStyle: paragraph,
         ])
         let hintText = !resolved ? String(localized: "子页面已删除")
-            : registered.map { "共 \($0.pages) 页 · 双击进入" } ?? String(localized: "双击进入")
+            : registered.map { "第 \($0.number)/\($0.pages) 页 · 点按进入" } ?? String(localized: "点按进入")
         let hint = NSAttributedString(string: hintText,
                                       attributes: [
                                         .font: UIFont.systemFont(ofSize: max(11 * unit, 7), weight: .regular),

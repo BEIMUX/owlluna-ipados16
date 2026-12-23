@@ -1112,17 +1112,17 @@ fileprivate struct EditorContent: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { session.setLinkLabel(linkLabel) }
         }
-        .notice("Delete page \(session.currentPage + 1)?", isPresented: $confirmingDelete, message: Text("You can undo this.")) {
+        .notice("Delete page \(session.owlPageNumber)?", isPresented: $confirmingDelete, message: Text("You can undo this.")) {
             Button("Cancel", role: .cancel) {}
             Button("Delete Page", role: .destructive) {
-                if let page = session.shownPage { document.removePages([page.id]) }
+                if let page = session.shownPage { session.owlDeletePages([page.id]) }
             }
         }
-        .notice("Go to Page", isPresented: $goToPage, message: Text("1 to \(document.pages.count)")) {
+        .notice("Go to Page", isPresented: $goToPage, message: Text("1 to \(session.owlPageCount)")) {
             TextField("Page", text: $goToText).keyboardType(.numberPad)
         } actions: {
             Button("Cancel", role: .cancel) {}
-            Button("Go") { if let number = Int(goToText) { session.go(to: number - 1) } }
+            Button("Go") { if let number = Int(goToText) { session.owlGoToNumber(number) } }
         }
         .notice("Name Bookmark", isPresented: Binding(isPresent: $namingBookmark)) {
             TextField("Name", text: $bookmarkName)
@@ -2127,7 +2127,7 @@ fileprivate struct EditorContent: View {
 
     /// The title and the page, set in the top margin over the page as a running head.
     private var runningHead: some View {
-        let page = min(session.currentPage + 1, document.pages.count), count = document.pages.count
+        let page = session.owlPageNumber, count = session.owlPageCount
         return HStack(spacing: Space.x2) {
             AnyView(titleMenu.environment(\.panelAnchorHeight, Self.headHeight).environment(\.panelTopInset, dockedChromeBottom))
                 .padding(.horizontal, Space.x2)
@@ -2144,7 +2144,7 @@ fileprivate struct EditorContent: View {
             }
             .buttonStyle(.plain)
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in goToText = ""; goToPage = true })
-            .accessibilityLabel(Text("Page \(session.currentPage + 1) of \(document.pages.count)"))
+            .accessibilityLabel(Text("Page \(session.owlPageNumber) of \(session.owlPageCount)"))
             .accessibilityHint(Text("Opens the page navigator. Touch and hold to go to a page."))
             .accessibilityAction(named: Text("Go to page")) { goToText = ""; goToPage = true }
             .accessibilityIdentifier("editor.ribbon")
@@ -2435,7 +2435,7 @@ fileprivate struct EditorContent: View {
     }
 
     private var ribbon: some View {
-        let page = min(session.currentPage + 1, document.pages.count), count = document.pages.count
+        let page = session.owlPageNumber, count = session.owlPageCount
         return Button { showingPages = true } label: {
             RibbonLayout {
                 VStack(spacing: 0) {
@@ -2459,7 +2459,7 @@ fileprivate struct EditorContent: View {
         .buttonStyle(.plain)
         .keyboardShortcut(shortcut("p", [.command, .shift]))
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in goToText = ""; goToPage = true })
-        .accessibilityLabel(Text("Page \(session.currentPage + 1) of \(document.pages.count)"))
+        .accessibilityLabel(Text("Page \(session.owlPageNumber) of \(session.owlPageCount)"))
         .accessibilityHint(Text("Opens the page navigator. Touch and hold to go to a page."))
         .accessibilityAction(named: Text("Go to page")) { goToText = ""; goToPage = true }
         .accessibilityIdentifier("editor.ribbon")
@@ -2506,7 +2506,7 @@ fileprivate struct EditorContent: View {
             }
             if let childID = item?.subpageID {
                 arrangeButton("进入子页面", "doc.on.doc") {
-                    if let page = session.selection?.pageID { session.enterSubpage(childID, from: page) }
+                    if let page = session.selection?.pageID { session.enterSubpage(childID, from: page, entryID: session.selection?.itemID) }
                 }
                 .disabled(document.index(of: childID) == nil)
                 .accessibilityIdentifier("editor.arrange.subpage")
@@ -2958,11 +2958,29 @@ fileprivate struct EditorContent: View {
     /// After a link was followed: the way back to the page it was on, or to the notebook it was in.
     @ViewBuilder
     private var returnBar: some View {
-        if let index = session.subpageParentIndex {
-            returnBar(String(localized: "返回上一级（第 \(index + 1) 页）"),
-                      back: { session.leaveSubpage() },
-                      dismiss: { session.subpageTrail = [] })
+        if let position = session.owlSubDocPosition, session.owlCanGoUp {
+            HStack(spacing: Space.x2) {
+                Button { session.leaveSubpage() } label: {
+                    Image(systemName: "arrow.uturn.backward").frame(minWidth: 40, minHeight: 40)
+                }
+                .accessibilityLabel("返回上一级")
                 .accessibilityIdentifier("editor.subpage.back")
+                .contextMenu {
+                    ForEach(Array(session.owlSubReturns.indices), id: \.self) { level in
+                        Button(session.owlCrumbTitle(level)) { session.owlJumpToAncestor(level) }
+                    }
+                }
+                Text(session.owlDepthTitle).lineLimit(1)
+                barRule
+                Button { session.step(-1) } label: { Label("上一页", systemImage: "chevron.left") }
+                    .disabled(session.owlPageNumber <= 1)
+                Text(position).font(.caption.monospacedDigit()).lineLimit(1)
+                Button { session.step(1) } label: { Label("下一页", systemImage: "chevron.right") }
+                    .disabled(session.owlPageNumber >= session.owlPageCount)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: 440)
+            .floatingBar(leading: Space.x1, trailing: Space.x1)
         } else if let index = session.linkReturn.flatMap(document.index(of:)) {
             returnBar(String(localized: "Back to Page \(index + 1)"), back: { session.goBack() }, dismiss: { session.dismissLinkReturn() })
         } else if let origin = window?.linkReturn, origin.destination == document.id, session.mode == .writing {
@@ -3065,7 +3083,7 @@ fileprivate struct EditorContent: View {
     }
 
     private var presentationBar: some View {
-        let page = min(session.currentPage + 1, document.pages.count), count = document.pages.count
+        let page = session.owlPageNumber, count = session.owlPageCount
         return HStack(spacing: 0) {
             Button { if !contextualGate.tapSuppressed { session.step(-1) } } label: { Label("Previous Page", systemImage: "chevron.up") }
                 .trayHold(gate: contextualGate) {}

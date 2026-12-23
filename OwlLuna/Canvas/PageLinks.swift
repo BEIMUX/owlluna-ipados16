@@ -1,9 +1,52 @@
 import UIKit
 
+struct OwlSubPreview: Equatable, Sendable {
+    let number: Int
+    let pages: Int
+    let lines: [String]
+}
+
 /// What a link is called: its own label, or the name of what it opens (a bookmark name or page number, a notebook's
 /// title, a web address without its scheme).
 struct LinkTitles: Sendable, Equatable {
     private var titles: [UUID: String] = [:]
+    private(set) var previews: [UUID: OwlSubPreview] = [:]
+
+    /// Each editor owns this immutable drawing snapshot. The entry ID
+    /// distinguishes two shortcuts with the same title or different pins.
+    @MainActor
+    init(editorPages pages: [NotebookPage], session: EditorSession) {
+        self.init(pages: pages, notebooks: session.notebookTitles)
+        guard pages.contains(where: { $0.owlSubDocID != nil }) else { return }
+        let tree = OwlSubdocumentTree(notebookPages: pages)
+        var resolved: [Int: OwlSubPreview] = [:]
+        for page in pages {
+            for raw in page.extra["items"]?.arrayValue ?? [] where raw["kind"]?.stringValue == "subpage" {
+                guard let entry = PageItem(json: raw), let child = entry.subpageID,
+                      let initial = tree.target(child, last: [:], follow: false) else { continue }
+                let follows = entry.raw["owlSubFollow"]?.boolValue ?? pages[initial].owlSubPreviewFollows
+                guard let index = tree.target(child, last: session.owlSubLastViewed, follow: follows) else { continue }
+                if resolved[index] == nil {
+                    let siblings = tree.siblings(child)
+                    let target = pages[index]
+                    let layers = OwlLayers.layers(forPage: target, notebook: session.document.id)
+                    var lines: [String] = []
+                    for item in target.items {
+                        let layer = OwlLayerLogic.resolve(tagged: item.raw["layer"]?.stringValue, in: layers)
+                        guard layer?.visible != false, (layer?.opacity ?? 1) > 0, item.owlOpacity > 0,
+                              let text = item.text?.string ?? item.table?.typedText else { continue }
+                        for line in text.prefix(1024).split(separator: "\n").prefix(6 - lines.count) {
+                            lines.append(String(line.prefix(120)))
+                        }
+                        if lines.count == 6 { break }
+                    }
+                    resolved[index] = OwlSubPreview(number: (siblings.firstIndex(of: index) ?? 0) + 1,
+                                                    pages: siblings.count, lines: lines)
+                }
+                previews[entry.id] = resolved[index]
+            }
+        }
+    }
     /// The library's notebooks by ID. Nil when they weren't looked up: then a link to a notebook uses the name it was made with.
     private var notebooks: [UUID: String]?
 

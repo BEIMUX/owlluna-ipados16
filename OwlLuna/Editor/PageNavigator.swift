@@ -411,7 +411,7 @@ struct PageNavigator: View {
     private func deletePicked() {
         let ids = picked()
         guard !ids.isEmpty else { return }
-        document.removePages(ids, actionName: ids.count == 1 ? String(localized: "Delete Page") : String(localized: "Delete Pages"))
+        guard session.owlDeletePages(ids, actionName: ids.count == 1 ? String(localized: "Delete Page") : String(localized: "Delete Pages")) else { return }
         endSelection()
     }
 

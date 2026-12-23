@@ -30,7 +30,7 @@ enum OwlTabStates {
     private static var memory: [UUID: OwlTabToolState] = [:]
     private static func key(_ notebook: UUID) -> String { "owlTabToolState.\(notebook.uuidString)" }
 
-    static func capture(session: EditorSession) {
+    static func snapshot(session: EditorSession) -> OwlTabToolState {
         let toolbox = Toolbox.shared
         var state = OwlTabToolState()
         state.choice = toolbox.choice
@@ -44,6 +44,11 @@ enum OwlTabStates {
         state.selectionItemID = session.selection?.itemID
         state.multiPageID = session.owlMultiPageID
         state.multiItemIDs = Array(session.owlMultiIDs)
+        return state
+    }
+
+    static func capture(session: EditorSession) {
+        let state = snapshot(session: session)
         memory[session.document.id] = state
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: key(session.document.id))
@@ -56,11 +61,7 @@ enum OwlTabStates {
         return try? JSONDecoder().decode(OwlTabToolState.self, from: data)
     }
 
-    /// Puts a tab's own tool, layer and selection back. A pen that has left
-    /// the shelf, a layer that was deleted and a selection whose page or
-    /// object is gone are each skipped on their own — the rest still lands.
-    static func restore(session: EditorSession) {
-        guard let state = saved(notebook: session.document.id) else { return }
+    static func restoreTools(_ state: OwlTabToolState, session: EditorSession) {
         let toolbox = Toolbox.shared
         if let eraser = state.eraser { toolbox.setEraser(eraser) }
         if let choice = state.choice {
@@ -81,6 +82,14 @@ enum OwlTabStates {
            OwlLayers.definitions(for: page, notebook: session.document.id).contains(where: { $0.id == layerID && !$0.isMaster }) {
             OwlLayers.setCurrent(layerID, notebook: session.document.id, page: page)
         }
+    }
+
+    /// Puts a tab's own tool, layer and selection back. A pen that has left
+    /// the shelf, a layer that was deleted and a selection whose page or
+    /// object is gone are each skipped on their own — the rest still lands.
+    static func restore(session: EditorSession) {
+        guard let state = saved(notebook: session.document.id) else { return }
+        restoreTools(state, session: session)
         let pages = session.document.pages
         if let pageID = state.selectionPageID, let itemID = state.selectionItemID,
            let page = pages.first(where: { $0.id == pageID }),

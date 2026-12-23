@@ -61,7 +61,7 @@ extension EditorSession {
     /// and paste can still land them before/after any page.
     func cutPagesToClipboard(_ ids: [UUID]) async {
         await copyPagesToClipboard(ids)
-        document.removePages(ids, actionName: String(localized: "剪切页面"))
+        owlDeletePages(ids, actionName: String(localized: "剪切页面"))
     }
 
     /// 粘贴到所选页之前 / 之后.

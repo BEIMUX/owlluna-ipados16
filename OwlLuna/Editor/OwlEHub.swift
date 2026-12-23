@@ -427,12 +427,12 @@ private struct OwlE05Section: View {
 private struct OwlE06Section: View {
     @ObservedObject var session: EditorSession
     @Binding var notice: String?
-    @State private var confirmDeleteDoc = false
+    @State private var confirmDeleteDoc: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             if !session.owlBreadcrumb.isEmpty,
-               OwlSubStack.depth(notebook: session.document.id) > 0 {
+               !session.owlSubReturns.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(Array(session.owlBreadcrumb.enumerated()), id: \.offset) { index, crumb in
                         if index > 0 { Image(systemName: "chevron.right").font(.caption2) }
@@ -477,7 +477,17 @@ private struct OwlE06Section: View {
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                 OwlEUI.row("进入子文档", "arrow.down.right.square") {
                     if let page = session.selection?.pageID {
-                        session.enterSubpage(childID, from: page)
+                        session.enterSubpage(childID, from: page, entryID: session.selection?.itemID)
+                    }
+                }
+                if !siblings.isEmpty {
+                    Menu {
+                        Button("跟随上次查看页") { session.owlSetSubPreview(pageID: childID, follow: true) }
+                        ForEach(Array(siblings.enumerated()), id: \.element.id) { number, page in
+                            Button("固定第 \(number + 1) 页") { session.owlSetSubPreview(pageID: page.id, follow: false) }
+                        }
+                    } label: {
+                        Label(session.owlSubFollowsSelection ? "预览跟随上次查看页" : "预览固定页", systemImage: "rectangle.on.rectangle")
                     }
                 }
                 OwlEUI.row("只移除入口（保留子文档）", "minus.square") {
@@ -486,23 +496,23 @@ private struct OwlE06Section: View {
                 OwlEUI.row("展开版（入口+返回链接）", "doc.on.doc.fill") {
                     session.owlExpandSubDocument()
                 }
-                if confirmDeleteDoc {
-                    Text("删除整个子文档（\(siblings.count) 页和 \(references.count) 个入口）？可撤销。")
+                if let confirmed = confirmDeleteDoc, confirmed == session.selection?.itemID {
+                    Text("删除整个子文档（\(siblings.count) 页和 \(references.count) 个入口）？更深层子文档保留在页面管理中。可撤销。")
                         .font(.footnote.weight(.semibold)).foregroundStyle(Color.red)
                     HStack(spacing: Space.x2) {
                         Button("确认删除子文档", role: .destructive) {
                             session.owlDeleteSubDocument()
-                            confirmDeleteDoc = false
+                            confirmDeleteDoc = nil
                         }
                         .buttonStyle(.owlLuna(.primary, compact: true))
-                        Button("取消") { confirmDeleteDoc = false }
+                        Button("取消") { confirmDeleteDoc = nil }
                             .buttonStyle(.owlLuna(.secondary, compact: true))
                     }
                 } else {
-                    OwlEUI.row("删除整个子文档…", "trash") { confirmDeleteDoc = true }
+                    OwlEUI.row("删除整个子文档…", "trash") { confirmDeleteDoc = session.selection?.itemID }
                 }
             }
-            OwlEUI.note("进入前保存父页、缩放、视口、工具和入口；返回恢复并选中入口。删入口与删子文档分开，防环。")
+            OwlEUI.note("点按预览进入，长按可编辑。点返回箭头退一层，长按箭头可跳到上级。")
         }
     }
 }
@@ -750,30 +760,5 @@ private struct OwlE08Section: View {
                 set: { on in
                     if on { sources.insert(key) } else { sources.remove(key) }
                 })
-    }
-}
-
-extension OwlSubStack {
-    static func depth(notebook: UUID) -> Int { stack(notebook: notebook).count }
-}
-
-extension EditorSession {
-    /// Breadcrumb jump to an ancestor level (long-press equivalent).
-    func owlJumpToAncestor(_ level: Int) {
-        let stack = OwlSubStack.stack(notebook: document.id)
-        guard level < stack.count else { return }
-        let entry = stack[level]
-        OwlSubStack.truncate(notebook: document.id, to: level)
-        subpageTrail = Array(subpageTrail.prefix(level))
-        if let place = entry.place {
-            canvas?.restore(place: place)
-            if let index = document.index(of: entry.parentPageID) { pageDidChange(index) }
-        } else if let index = document.index(of: entry.parentPageID) {
-            go(to: index)
-        }
-        if let entryID = entry.entryItemID {
-            canvas?.select(ItemSelection(pageID: entry.parentPageID, itemID: entryID))
-        }
-        owlRefreshSubpagePreviews()
     }
 }

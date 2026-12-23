@@ -53,7 +53,7 @@ enum PageItemRenderer {
                 OwlTableArt.draw(table, style: OwlTableStyle(item: item), in: ctx, rect: rect)
             case .subpage(let target):
                 OwlSubpageArt.draw(title: item.subpageTitle,
-                                   resolved: links?.resolves(PageLink(target: target)) ?? true,
+                                   resolved: links?.resolves(PageLink(target: target)) ?? true, preview: links?.previews[item.id],
                                    in: ctx, rect: rect)
             case .tape(let color):
                 TapeArt.draw(color, in: ctx, rect: rect)

@@ -89,6 +89,7 @@ if device is not None:
                     "testTemporaryEraserRemembersSavedCollectionPenAcrossRestart",
                     "testLayerCopiesKeepTheRightVideoAndSeparateTheGroup",
                     "testIndependentLayerUndoAndMasterVisibility",
+                    "testSubdocumentPreviewAndDeleteUndo",
                     "testZoomWindowContinuationAndMargins",
                     "testHeaderReservesBothControlGroups",
                     "testMediaScopeAndSharedPayload",

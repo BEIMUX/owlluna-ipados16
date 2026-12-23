@@ -573,9 +573,19 @@ final class NotebookDocument: ObservableObject {
             .filter { chosen.contains($0.id) && (inks[$0.id]?.drawing ?? loaded[$0.id]) != nil }
             .map { ($0.id, UUID()) })
         var copies: [NotebookPage] = [], inked: [UUID: PKDrawing] = [:], last: Int?
+        var copiedGroups: [UUID: UUID] = [:]
         for (index, page) in manifest.pages.enumerated() where chosen.contains(page.id) {
             guard let drawing = inks[page.id]?.drawing ?? loaded[page.id] else { continue }
             var copy = page.duplicated(pageMap: pageMap, notebookID: id)
+            if let group = page.owlSubDocID {
+                if let parent = page.owlParentID, pageMap[parent] != nil {
+                    let newGroup = copiedGroups[group] ?? pageMap[group] ?? copy.id
+                    copiedGroups[group] = newGroup
+                    copy.owlSubDocID = newGroup
+                } else {
+                    copy.owlSubDocID = group
+                }
+            }
             copy.inkHash = nil
             copies.append(copy)
             if !drawing.strokes.isEmpty { inked[copy.id] = drawing }
@@ -674,6 +684,7 @@ final class NotebookDocument: ObservableObject {
         let drawing = await ink(original.id)
         guard !isReadOnly, !isSetAside, let position = self.index(of: original.id) else { return nil }
         var copy = manifest.pages[position].duplicated(pageMap: [original.id: UUID()], notebookID: id)
+        copy.owlSubDocID = original.owlSubDocID
         copy.inkHash = nil
         let drawingToCopy = inks[original.id]?.drawing ?? drawing
         insertPages([copy], at: position + 1, ink: drawingToCopy.strokes.isEmpty ? [:] : [copy.id: drawingToCopy], actionName: String(localized: "Duplicate Page"))

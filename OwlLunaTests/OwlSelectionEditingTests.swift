@@ -99,6 +99,83 @@ final class OwlSelectionEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testSubdocumentPreviewAndDeleteUndo() async throws {
+        let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root.url) }
+        let package = NotebookPackage(root: root, id: UUID())
+        func blank() -> NotebookPage {
+            NotebookPage(background: .template(.blank), paperColor: .white, size: CGSize(width: 600, height: 800))
+        }
+        var a = blank(), b = blank(), b2 = blank(), c = blank()
+        b.owlParentID = a.id
+        b2.owlParentID = a.id
+        b2.owlSubDocID = b.id
+        c.owlParentID = b.id
+        func entry(_ page: NotebookPage, follow: Bool = false) -> PageItem {
+            var item = PageItem(content: .subpage(page.id), center: CGPoint(x: 90, y: 120), size: OwlSubpageArt.defaultSize)
+            item.subpageTitle = "同名"
+            item.raw["owlSubFollow"] = .bool(follow)
+            return item
+        }
+        func note(_ text: String) -> PageItem {
+            PageItem(content: .text(TextBox(string: text)), center: CGPoint(x: 100, y: 80), size: CGSize(width: 120, height: 44))
+        }
+        let first = entry(b), following = entry(b, follow: true), second = entry(b2)
+        a.items = [first, following, second]
+        b.items = [note("一"), entry(c)]
+        b2.items = [note("二")]
+        c.items = [note("批注")]
+        let originals = [a, b, c, b2]
+        let defaults = PageDefaults(template: .blank, paperColor: .white, pageSize: .a4)
+        let manifest = NotebookManifest(id: package.id, title: "子文档", defaults: defaults, pages: originals)
+        try await package.create(manifest)
+        let doc = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
+        let session = EditorSession(document: doc, initialPageID: a.id)
+        let other = EditorSession(document: doc, initialPageID: a.id)
+        let undo = doc.undoManager
+        undo.groupsByEvent = false
+        session.enterSubpage(b.id, from: a.id, entryID: first.id)
+        session.step(1)
+        XCTAssertEqual(session.shownPage?.id, b2.id)
+        XCTAssertTrue(other.owlSubReturns.isEmpty)
+        session.leaveSubpage()
+        XCTAssertEqual(session.shownPage?.id, a.id)
+        let titles = LinkTitles(editorPages: doc.pages, session: session)
+        XCTAssertEqual(titles.previews[first.id]?.lines, ["一"])
+        XCTAssertEqual(titles.previews[following.id]?.lines, ["二"])
+        XCTAssertEqual(titles.previews[second.id]?.number, 2)
+        XCTAssertEqual(LinkTitles(editorPages: doc.pages, session: other).previews[following.id]?.lines, ["一"])
+        XCTAssertTrue(session.owlDeletePages([b.id]))
+        XCTAssertEqual(doc.pages[0].items.compactMap(\.subpageID), [b2.id, b2.id, b2.id])
+        XCTAssertEqual(doc.pages[1].owlParentID, b2.id)
+        XCTAssertFalse(session.owlDeletePages([b2.id]))
+        undo.undo()
+        XCTAssertEqual(doc.pages, originals)
+        undo.redo()
+        XCTAssertEqual(doc.pages[1].items, c.items)
+        undo.undo()
+        session.selection = ItemSelection(pageID: a.id, itemID: first.id)
+        undo.beginUndoGrouping()
+        session.owlRemoveSubpageEntry()
+        undo.endUndoGrouping()
+        XCTAssertEqual(doc.pages.count, 4)
+        XCTAssertEqual(doc.pages[0].items.count, 2)
+        undo.undo()
+        XCTAssertEqual(doc.pages, originals)
+        session.selection = ItemSelection(pageID: a.id, itemID: second.id)
+        session.owlDeleteSubDocument()
+        XCTAssertEqual(doc.pages.map(\.id), [a.id, c.id])
+        XCTAssertTrue(doc.pages[0].items.isEmpty)
+        XCTAssertEqual(doc.pages[1].owlParentID, a.id)
+        undo.undo()
+        XCTAssertEqual(doc.pages, originals)
+        let saved = await doc.flush()
+        XCTAssertTrue(saved)
+        let reloaded = try await package.readManifest()
+        XCTAssertEqual(reloaded.manifest.pages[2].items, c.items)
+    }
+
+    @MainActor
     func testIndependentLayerUndoAndMasterVisibility() async throws {
         let root = StorageRoot(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: root.url) }

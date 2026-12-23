@@ -165,7 +165,9 @@ final class EditorSession: ObservableObject {
     @Published private(set) var linkReturn: UUID?
     /// Parent pages drilled through to reach the sub-page showing, outermost first.
     /// Empty on an ordinary page; the return bar steps back up one level at a time.
-    @Published var subpageTrail: [UUID] = []
+    @Published var owlSubReturns: [OwlSubReturn] = []
+    var owlSubLastViewed: [UUID: UUID] = [:]
+    var owlNavigatingSubpage = false
     /// A table double-tapped on the page, waiting for its editor panel. The chrome opens it and clears this.
     @Published var tableEditRequest: UUID?
     /// The ⓘ disclosure after a loop selected ink or a rough shape was tidied (ZoomNotes):
@@ -320,18 +322,15 @@ final class EditorSession: ObservableObject {
             finder.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         ]
         notePage(currentPage)
+        owlNoteSubpage(currentPage)
         BenchProbes.phase("sessionMade")
     }
 
     func pageDidChange(_ index: Int) {
+        if !owlNavigatingSubpage { owlNoteSubpage(index) }
         guard index != currentPage else { return }
         currentPage = index
         linkReturn = nil
-        // Landing back on an ancestor page by any route ends the drill-in below it.
-        if document.pages.indices.contains(index),
-           let ancestor = subpageTrail.lastIndex(of: document.pages[index].id) {
-            subpageTrail = Array(subpageTrail[..<ancestor])
-        }
         document.noteCurrentPage(index)
         notePage(index)
     }
@@ -489,7 +488,7 @@ final class EditorSession: ObservableObject {
 
     /// A page forward or back. While presenting, each page is shown whole.
     func step(_ delta: Int) {
-        let index = min(max(currentPage + delta, 0), document.pages.count - 1)
+        guard let index = owlAdjacentPage(from: currentPage, delta: delta) else { return }
         guard index != currentPage else { return }
         show(index)
     }
@@ -593,7 +592,7 @@ final class EditorSession: ObservableObject {
         viewHistory = history
     }
 
-    private func restoreView(_ place: EditorPlace) {
+    func restoreView(_ place: EditorPlace) {
         guard let index = document.index(of: place.pageID) else {
             LegacyAccessibility.Announcement(String(localized: "这一页已被删除")).post()
             return
@@ -1417,8 +1416,9 @@ final class EditorSession: ObservableObject {
     /// Inserts after `index` (or at the end) and makes the new page current.
     func addPage(after index: Int? = nil) {
         guard !document.isReadOnly else { return }
+        if index == nil, shownPage?.owlSubDocID != nil { return addPageAtEnd() }
         let position = (index ?? document.pages.count - 1) + 1
-        document.insertPages([document.newPage(after: index)], at: position)
+        document.insertPages([owlNewSibling(at: index)], at: position)
         go(to: position)
     }
 
@@ -1426,7 +1426,7 @@ final class EditorSession: ObservableObject {
     func addPage(before index: Int) {
         guard !document.isReadOnly else { return }
         let position = min(max(index, 0), document.pages.count)
-        document.insertPages([document.newPage(after: index)], at: position)
+        document.insertPages([owlNewSibling(at: index)], at: position)
         go(to: position)
     }
 
@@ -1434,6 +1434,10 @@ final class EditorSession: ObservableObject {
     /// and Page at End all add this way.
     func addPageAtEnd() {
         guard !document.isReadOnly else { return }
+        if let group = shownPage?.owlSubDocID,
+           let last = document.pages.lastIndex(where: { $0.owlSubDocID == group }) {
+            return addPage(after: last)
+        }
         let position = document.pages.count
         document.insertPages([document.newPageAtEnd()], at: position)
         go(to: position)

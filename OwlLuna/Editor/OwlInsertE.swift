@@ -451,24 +451,8 @@ struct OwlSubReturn {
     var place: EditorPlace?
     var mode: EditorMode
     var entryItemID: UUID?
+    var tools: OwlTabToolState
     var childDocID: UUID
-}
-
-enum OwlSubStack {
-    static var stacks: [UUID: [OwlSubReturn]] = [:]
-    static func stack(notebook: UUID) -> [OwlSubReturn] { stacks[notebook] ?? [] }
-    static func push(_ entry: OwlSubReturn, notebook: UUID) {
-        stacks[notebook, default: []].append(entry)
-    }
-    static func pop(notebook: UUID) -> OwlSubReturn? {
-        guard var list = stacks[notebook], !list.isEmpty else { return nil }
-        let entry = list.removeLast()
-        stacks[notebook] = list
-        return entry
-    }
-    static func truncate(notebook: UUID, to count: Int) {
-        stacks[notebook] = Array(stack(notebook: notebook).prefix(count))
-    }
 }
 
 extension EditorSession {
@@ -490,11 +474,8 @@ extension EditorSession {
     /// Breadcrumb titles from the outermost ancestor to here.
     var owlBreadcrumb: [(title: String, pageID: UUID)] {
         var crumbs: [(String, UUID)] = []
-        for entry in OwlSubStack.stack(notebook: document.id) {
-            if let page = document.pages.first(where: { $0.id == entry.parentPageID }) {
-                let index = document.index(of: page.id) ?? 0
-                crumbs.append((page.owlSubTitle ?? "第 \(index + 1) 页", page.id))
-            }
+        for (level, entry) in owlSubReturns.enumerated() {
+            crumbs.append((owlCrumbTitle(level), entry.parentPageID))
         }
         if let page = shownPage {
             crumbs.append((page.owlSubTitle ?? "第 \(currentPage + 1) 页", page.id))
@@ -503,56 +484,20 @@ extension EditorSession {
     }
 
     func owlRefreshSubpagePreviews() {
-        for page in document.pages {
-            for item in page.items {
-                guard let childID = item.subpageID else { continue }
-                let siblings = owlSubDocPages(of: childID)
-                let shown = siblings.first(where: { $0.id == childID }) ?? siblings.first
-                OwlSubpageArt.register(
-                    title: item.subpageTitle,
-                    lines: shown.map { Self.pagePreviewLines($0) } ?? [],
-                    pages: max(siblings.count, 1))
-            }
-        }
+        canvas?.linksDidChange()
         canvas?.refreshItemViews()
     }
 
-    /// Add a page inside the current sub-document (independent page
-    /// numbering: it only affects this sub-document).
     func owlAddSubDocPage() {
-        guard let page = shownPage, page.owlParentID != nil,
-              let docID = page.owlSubDocID else {
-            owlEditNotice = "先进入一个子文档再加页"
-            return
-        }
-        let siblings = owlSubDocPages(of: page.id)
-        guard let last = siblings.last, let lastIndex = document.index(of: last.id) else { return }
-        var child = document.newPage(after: lastIndex)
-        child.owlParentID = page.owlParentID
-        child.owlSubDocID = docID
-        child.owlSubTitle = page.owlSubTitle
-        document.insertPages([child], at: lastIndex + 1, actionName: "子文档加页")
-        go(to: lastIndex + 1)
-        owlRefreshSubpagePreviews()
-        owlEditNotice = "已在子文档里加一页（共 \(siblings.count + 1) 页）"
+        guard shownPage?.owlSubDocID != nil else { return }
+        addPageAtEnd()
     }
 
     func owlDeleteSubDocPage() {
-        guard let page = shownPage, page.owlParentID != nil else {
-            owlEditNotice = "先进入一个子文档再删页"
-            return
+        guard let page = shownPage, page.owlSubDocID != nil else { return }
+        if owlDeletePages([page.id], actionName: "子文档删页") {
+            owlEditNotice = "已删子文档一页，可撤销"
         }
-        let siblings = owlSubDocPages(of: page.id)
-        guard siblings.count > 1 else {
-            owlEditNotice = "子文档只剩一页；删整个子文档在入口处操作"
-            return
-        }
-        document.removePages([page.id], actionName: "子文档删页")
-        if let parent = page.owlParentID, let index = document.index(of: parent) {
-            go(to: index)
-        }
-        owlRefreshSubpagePreviews()
-        owlEditNotice = "已删子文档一页，可撤销"
     }
 
     /// Create a sub-document from an existing PDF page (background, items
@@ -662,9 +607,10 @@ extension EditorSession {
 
     /// Other previews pointing at the same sub-document.
     func owlSubpageReferences(of childID: UUID) -> [(page: Int, itemID: UUID)] {
+        let targets = Set(owlSubDocPages(of: childID).map(\.id)).union([childID])
         var result: [(Int, UUID)] = []
         for (index, page) in document.pages.enumerated() {
-            for item in page.items where item.subpageID == childID {
+            for item in page.items where item.subpageID.map(targets.contains) == true {
                 result.append((index + 1, item.id))
             }
         }
@@ -673,7 +619,7 @@ extension EditorSession {
 
     /// Remove only the entry preview; the sub-document stays.
     func owlRemoveSubpageEntry() {
-        guard let selection, selectedItem?.subpageID != nil else { return }
+        guard let selection, owlEditableSubpageEntry() else { return }
         document.updateItems(onPage: selection.pageID, actionName: "移除子文档入口") {
             $0.removeAll { $0.id == selection.itemID }
         }
@@ -684,21 +630,13 @@ extension EditorSession {
 
     /// Delete the whole sub-document and every entry pointing at it.
     func owlDeleteSubDocument() {
-        guard let childID = selectedItem?.subpageID else { return }
+        guard owlEditableSubpageEntry(), let childID = selectedItem?.subpageID else { return }
         let siblings = owlSubDocPages(of: childID)
-        let references = owlSubpageReferences(of: childID)
-        for page in document.pages {
-            let entries = page.items.filter { $0.subpageID == childID }
-            if !entries.isEmpty {
-                document.updateItems(onPage: page.id, actionName: "删除子文档") { items in
-                    items.removeAll { $0.subpageID == childID }
-                }
-            }
+        guard let group = siblings.first?.owlSubDocID, shownPage?.owlSubDocID != group else { return }
+        let count = owlSubpageReferences(of: childID).count
+        if owlDeletePages(siblings.map(\.id), actionName: "删除子文档", whole: group) {
+            owlEditNotice = "已删除子文档（\(siblings.count) 页、\(count) 个入口），可撤销。更深层的子文档仍保留在页面管理中。"
         }
-        document.removePages(siblings.map(\.id), actionName: "删除子文档")
-        canvas?.select(nil)
-        canvas?.refreshItemViews()
-        owlEditNotice = "已删除子文档（\(siblings.count) 页、\(references.count) 个入口），可撤销"
     }
 
     /// Expanded export, in-document form: copies of the sub-document's

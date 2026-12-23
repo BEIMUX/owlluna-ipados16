@@ -88,76 +88,37 @@ extension EditorSession {
         }
         child.owlParentID = parent.id
         child.owlSubTitle = name.isEmpty ? nil : name
-        document.insertPages([child], at: currentPage + 1, actionName: String(localized: "插入子页面"))
+        child.owlSubDocID = child.id
         var preview = PageItem(content: .subpage(child.id), center: .zero, size: OwlSubpageArt.defaultSize)
         preview.subpageTitle = name
-        tagCurrentLayer(&preview)
-        // Placed through addItem for the visible centre and selection, keeping the title.
+        guard tagCurrentLayer(&preview, onPage: parent.id) else { return }
+        document.undoManager.beginUndoGrouping()
+        defer {
+            document.undoManager.endUndoGrouping()
+            document.undoManager.setActionName("插入子页面")
+        }
         let centre = canvas?.visibleCenter(ofPage: currentPage)
             ?? CGPoint(x: parent.size.width / 2, y: parent.size.height / 2)
         preview.center = centre
+        document.insertPages([child], at: currentPage + 1, actionName: "插入子页面")
         document.updateItems(onPage: parent.id, actionName: String(localized: "插入子页面")) { $0.append(preview) }
         canvas?.select(ItemSelection(pageID: parent.id, itemID: preview.id))
-        LegacyAccessibility.Announcement(String(localized: "子页面已插入，双击预览进入")).post()
-    }
-
-    /// Drills into a sub-page from its preview, remembering the way back:
-    /// parent page, zoom/viewport, active tool and the entry object (E06).
-    func enterSubpage(_ childID: UUID, from parentID: UUID) {
-        guard let index = document.index(of: childID) else {
-            LegacyAccessibility.Announcement(String(localized: "子页面已删除")).post()
-            return
-        }
-        let entryID = selection?.itemID
-        OwlSubStack.push(OwlSubReturn(parentPageID: parentID, place: canvas?.place(),
-                                      mode: mode, entryItemID: entryID,
-                                      childDocID: document.pages[index].owlSubDocID ?? childID),
-                         notebook: document.id)
-        canvas?.select(nil)
-        subpageTrail.append(parentID)
-        // Preview follows the last-viewed child page when set to.
-        let siblings = owlSubDocPages(of: childID)
-        let target = siblings.first(where: { $0.id == childID }) ?? document.pages[index]
-        go(to: document.index(of: target.id) ?? index)
-        owlRefreshSubpagePreviews()
-        let title = document.pages[index].owlSubTitle ?? ""
-        LegacyAccessibility.Announcement(title.isEmpty ? String(localized: "已进入子页面")
-                                                       : String(localized: "已进入子页面 \(title)")).post()
-    }
-
-    /// Back up one level, restoring viewport, tool and flashing the entry.
-    func leaveSubpage() {
-        let entry = OwlSubStack.pop(notebook: document.id)
-        guard let parentID = entry?.parentPageID ?? subpageTrail.popLast() else { return }
-        if !subpageTrail.isEmpty { subpageTrail.removeLast() }
-        if let place = entry?.place {
-            canvas?.restore(place: place)
-            if let index = document.index(of: parentID) { pageDidChange(index) }
-        } else if let index = document.index(of: parentID) {
-            go(to: index)
-        }
-        if let mode = entry?.mode, mode != self.mode { enter(mode) }
-        if let entryID = entry?.entryItemID {
-            // Flash the entry we came through by selecting it.
-            canvas?.select(ItemSelection(pageID: parentID, itemID: entryID))
-        }
-        owlRefreshSubpagePreviews()
-    }
-
-    /// The page a return would go to, for the return bar's label.
-    var subpageParentIndex: Int? {
-        subpageTrail.last.flatMap(document.index(of:))
+        LegacyAccessibility.Announcement(String(localized: "子页面已插入，点按预览进入，长按可编辑")).post()
     }
 
     func renameSelectedSubpage(_ title: String) {
-        guard let selection, let childID = selectedItem?.subpageID else { return }
+        guard let selection, let childID = selectedItem?.subpageID, owlEditableSubpageEntry() else { return }
+        document.undoManager.beginUndoGrouping()
+        defer {
+            document.undoManager.endUndoGrouping()
+            document.undoManager.setActionName("子页面改名")
+        }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "子页面改名")) { items in
             guard let index = items.firstIndex(where: { $0.id == selection.itemID }) else { return }
             items[index].subpageTitle = name
         }
-        if let index = document.index(of: childID) {
-            var child = document.pages[index]
+        for var child in owlSubDocPages(of: childID) {
             child.owlSubTitle = name.isEmpty ? nil : name
             document.replacePage(child)
         }

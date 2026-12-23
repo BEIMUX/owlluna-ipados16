@@ -258,10 +258,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Spread wins over horizontal when both are on; single-page flow only
     /// holds in the vertical stack, so turning a reading flow on is never
     /// silently covered by it.
+    private var subdocumentOnly = false
     private var readingFlow: PageStackLayout.Flow {
-        flowSpread ? .spread : flowHorizontal ? .horizontal : .vertical
+        if subdocumentOnly { return .vertical }
+        return flowSpread ? .spread : flowHorizontal ? .horizontal : .vertical
     }
-    private var isSingle: Bool { pageFlow == .single && !isSelectingInk && readingFlow == .vertical }
+    private var isSingle: Bool { subdocumentOnly || (pageFlow == .single && !isSelectingInk && readingFlow == .vertical) }
     private var lastSafeTop: CGFloat = 0
     /// The view's top in its window at the last change of size, to tell a bar going above the pages from one below.
     private var lastTop: CGFloat?
@@ -291,7 +293,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         document.inkObserver = self
         document.onStructureChange = { [weak self] in self?.pagesDidChange() }
         pages = document.pages
-        linkTitles = LinkTitles(pages: pages, notebooks: session.notebookTitles)
+        linkTitles = LinkTitles(editorPages: pages, session: session)
+        subdocumentOnly = session.shownPage?.owlSubDocID != nil
         pageFlow = session.pageFlow
         if let place = session.initialPlace {
             stackZoom = place.stackZoom
@@ -1020,7 +1023,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The page an animated scroll is heading for. While it's set, the pages passed on the way don't become current.
     private var pendingPage: Int?
 
-    func scrollToPage(_ index: Int, animated: Bool = false) { scrollToPage(index, animated: animated, centered: false) }
+    func scrollToPage(_ index: Int, animated: Bool = false) {
+        scopeLayout(to: index)
+        scrollToPage(index, animated: animated, centered: false)
+    }
 
     private func scrollToPage(_ index: Int, animated: Bool, centered: Bool) {
         guard layout.frames.indices.contains(index), pages.indices.contains(index) else { return }
@@ -1939,7 +1945,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func pagesDidChange() {
         let updated = document.pages
         let updatedKeys = updated.map(SlotKey.init), currentKeys = pages.map(SlotKey.init)
-        let titles = LinkTitles(pages: updated, notebooks: session.notebookTitles)
+        let titles = LinkTitles(editorPages: updated, session: session)
         let renamed = titles != linkTitles
         linkTitles = titles
         guard updatedKeys == currentKeys else {
@@ -1958,7 +1964,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A linked notebook was renamed, deleted or brought back.
     func linksDidChange() {
-        let titles = LinkTitles(pages: pages, notebooks: session.notebookTitles)
+        let titles = LinkTitles(editorPages: pages, session: session)
         guard titles != linkTitles else { return }
         linkTitles = titles
         mirrored = nil
@@ -2031,7 +2037,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             noteLocalVideoAnchor(selection)
             session.openOwlLocalVideo?(video)
         } else if let childID = item(selection)?.subpageID {
-            session.enterSubpage(childID, from: selection.pageID)
+            session.enterSubpage(childID, from: selection.pageID, entryID: selection.itemID)
         } else if item(selection)?.table != nil {
             select(selection)
             session.tableEditRequest = selection.itemID
@@ -2060,6 +2066,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if cropView != nil, selection != session.selection { endCrop(keeping: true) }
         if session.selection != selection { session.selection = selection }
         showSelection()
+        if let selection, item(selection)?.subpageID != nil, !UIAccessibility.isReduceMotionEnabled,
+           let card = slots[selection.pageID]?.itemViews[selection.itemID] {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = card.layer.opacity * 0.45
+            pulse.toValue = card.layer.opacity
+            pulse.duration = 0.32
+            card.layer.add(pulse, forKey: "subdocument.return")
+        }
     }
 
     /// Puts the stitched outline round the selected item, or takes it away when the item or its page is gone.
@@ -2309,6 +2323,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             return
         }
         if let hit, hit != session.selection, let link = item(hit)?.tapLink { return session.follow(link, from: hit.pageID) }
+        if let hit, let target = item(hit)?.subpageID {
+            return session.enterSubpage(target, from: hit.pageID, entryID: hit.itemID)
+        }
         if let hit, let line = checklistLine(hit, at: gesture.location(in: scrollView)) { toggleCheck(hit, line: line); return }
         guard !isPresenting, !document.isReadOnly else { return }
         if hit != nil || session.selection != nil { select(hit) }
@@ -2345,7 +2362,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             return
         }
         if let childID = found.subpageID {
-            return session.enterSubpage(childID, from: hit.pageID)
+            return session.enterSubpage(childID, from: hit.pageID, entryID: hit.itemID)
         }
         if found.table != nil {
             guard !document.isReadOnly else { return }
@@ -2395,6 +2412,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A tap on the box that is picked up ticks a line of its checklist, or starts typing in it.
     private func tappedSelection(at point: CGPoint) {
+        if let selection = session.selection, let child = item(selection)?.subpageID {
+            return session.enterSubpage(child, from: selection.pageID, entryID: selection.itemID)
+        }
         if let selection = session.selection, let item = item(selection), item.isLocalVideo {
             noteLocalVideoAnchor(selection)
             session.openOwlLocalVideo?(item)
@@ -3197,6 +3217,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // restores each bookmark's own view (zoom included) instead.
         guard isViewLoaded, lastBounds != .zero, !isPresenting || session.bookmarkPlayback != nil,
               let index = index(of: place.pageID) else { return }
+        scopeLayout(to: index)
         opening = nil
         pendingPage = nil
         select(nil)
@@ -3333,6 +3354,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// change just hid or locked are let go.
     func applyLayerState() {
         guard isViewLoaded else { return }
+        linksDidChange()
         updateLayerPermission()
         for canvas in allCanvases {
             canvas.alpha = 1
@@ -5504,12 +5526,22 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Lays the pages out in the flow that holds now, at the page that is shown. An open whiteboard stays as it is;
     /// the stack behind it follows the flow once it closes.
-    private func reflow() {
+    /// Do not expose adjacent unrelated pages while drilling in. Keep the
+    /// original flow preferences intact for the return trip.
+    private func scopeLayout(to index: Int) {
+        guard pages.indices.contains(index) else { return }
+        let wanted = pages[index].owlSubDocID != nil
+        guard wanted != subdocumentOnly else { return }
+        subdocumentOnly = wanted
+        reflow(destination: index)
+    }
+
+    private func reflow(destination: Int? = nil) {
         guard lastBounds != .zero else { return rebuildLayout() }
         if isSolo { return }
         cancelEdgeDrag()
         cancelEndPull()
-        let page = pendingPage ?? currentPage
+        let page = destination ?? pendingPage ?? currentPage
         if let window = zoomWindow, index(of: window.pageID) != page {
             closeZoomWindow()
             session.zoomWindowDidClose()
@@ -5526,7 +5558,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         pendingPage = nil
         measure()
         bake(zoom: zoom)
-        scrollToPage(page, animated: false)
+        scrollToPage(page, animated: false, centered: false)
         updateWindow(force: true)
         revealZoomTarget()
     }
@@ -5584,13 +5616,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Turns to the page before or after the one shown. False at the first and last page, which only bounce.
     @discardableResult
     private func turnPage(by delta: Int) -> Bool {
-        guard let shown = layout.single, pages.indices.contains(shown + delta) else { return false }
+        guard let shown = layout.single, let next = session.owlAdjacentPage(from: shown, delta: delta), pages.indices.contains(next) else { return false }
         if isPresenting {
-            present(page: shown + delta)
+            present(page: next)
         } else {
-            turn(to: shown + delta, animated: true)
+            turn(to: next, animated: true)
         }
-        LegacyAccessibility.Announcement(String(localized: "Page \(shown + delta + 1) of \(pages.count)")).post()
+        LegacyAccessibility.Announcement(String(localized: "Page \(session.owlPageNumber) of \(session.owlPageCount)")).post()
         return true
     }
 
@@ -5659,8 +5691,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let toLeft = abs(start.x - rect.minX), toRight = abs(start.x - rect.maxX)
             guard min(toLeft, toRight) <= 40 else { return }
             let forward = toRight <= toLeft
-            let target = from + (forward ? 1 : -1)
-            guard pages.indices.contains(target), !pages[target].isBoard else { return }
+            guard let target = session.owlAdjacentPage(from: from, delta: forward ? 1 : -1),
+                  pages.indices.contains(target), !pages[target].isBoard else { return }
             drag.target = target
             drag.forward = forward
             drag.startEdgeX = forward ? rect.maxX : rect.minX
@@ -5680,8 +5712,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard abs(translation.x) > 8 else { return }
             let forward = translation.x < 0
             guard forward ? edgesAtDragStart.right : edgesAtDragStart.left else { edgeDrag = nil; return }
-            let target = drag.from + (forward ? 1 : -1)
-            guard pages.indices.contains(target), !pages[target].isBoard else { edgeDrag = nil; return }
+            guard let target = session.owlAdjacentPage(from: drag.from, delta: forward ? 1 : -1),
+                  pages.indices.contains(target), !pages[target].isBoard else { edgeDrag = nil; return }
             drag.target = target
             drag.forward = forward
             drag.startEdgeX = forward ? view.bounds.maxX : view.bounds.minX
@@ -5721,7 +5753,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard engaged, let target else { return false }
         guard progress >= 1, scrollView.panGestureRecognizer.state != .cancelled else { return true }
         if layout.single != nil {
-            turnPage(by: target - drag.from)
+            turnPage(by: (target - drag.from).signum())
         } else {
             scrollToPage(target, animated: true, centered: true)
             LegacyAccessibility.Announcement(String(localized: "Page \(target + 1) of \(pages.count)")).post()
