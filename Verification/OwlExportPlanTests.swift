@@ -13,6 +13,16 @@ import Foundation
         precondition(OwlExportScope.current.indices(count: 3, current: nil, picked: [], annotated: []).isEmpty)
         precondition(OwlExportNaming.title(" .\n.. ", fallback: "笔记") == "笔记")
         precondition(OwlExportNaming.title("  课堂\n手写 ", fallback: "") == "课堂 手写")
+        var order = OwlExportPageOrder()
+        order.update([4])
+        order.update([1, 4])
+        let saved = OwlExportSelectionSnapshot(scope: .selected, range: 1...4, order: order)
+        order.update([3])
+        precondition(order.picked == [3])
+        order = saved.order
+        precondition(saved.range == 1...4)
+        precondition(indices(saved.scope, picked: order.indices(inTapOrder: true)) == [4, 1])
+        precondition(indices(saved.scope, picked: order.indices(inTapOrder: false)) == [1, 4])
         let paper = CGSize(width: 600, height: 800)
         for source in [paper, CGSize(width: 1200, height: 800), CGSize(width: 600, height: 1600)] {
             let fit = OwlPDFPlacement(content: source, fitTo: paper)

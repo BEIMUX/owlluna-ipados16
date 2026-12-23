@@ -29,6 +29,7 @@ enum OwlToolbarDrag {
 struct ShortcutOptions: View {
     @ObservedObject var toolbox: Toolbox
     var close: (() -> Void)? = nil
+    var replacements: AnyView? = nil
     @State private var draggingFixed: OwlCatalogueCommandID?
     @State private var dragging: ToolExtra?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -46,7 +47,7 @@ struct ShortcutOptions: View {
     }
 
     var body: some View {
-        let width: CGFloat = textSize > .accessibility2 ? 480 : 408
+        let width = OwlChromeMetrics.Card.grid.width(textSize > .accessibility2 ? 440 : 408, available: 440)
         let _ = fixedTick
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.x3) {
@@ -57,8 +58,9 @@ struct ShortcutOptions: View {
                     categorySection(category, commands)
                 }
                 skippedSection
+                replacements
                 Divider()
-                Text("图层固定在功能行最左，不能隐藏。移除的工具仍在上面的目录里，点一下就回到笔栏。")
+                Text("图层固定在顶栏右侧，不能隐藏。移除的工具仍在上面的目录里，点一下就回到笔栏。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 resetSection
@@ -67,7 +69,7 @@ struct ShortcutOptions: View {
             .padding(.vertical, Space.x2)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 340, idealWidth: width, maxWidth: width, idealHeight: 460, maxHeight: 620, alignment: .leading)
+        .frame(minWidth: 0, idealWidth: width, maxWidth: width, minHeight: 0, idealHeight: 460, maxHeight: 620, alignment: .topLeading)
         .onAppear {
             if snapshot == nil {
                 snapshot = Snapshot(extras: Array(toolbox.extras), order: toolbox.shortcutOrder,
@@ -187,45 +189,29 @@ struct ShortcutOptions: View {
     private var fixedSection: some View {
         VStack(alignment: .leading, spacing: Space.x2) {
             Text("固定工具 · 长按拖动排序").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-            ForEach(Array(OwlFixedSlots.order.enumerated()), id: \.element.id) { index, command in
-                HStack(spacing: Space.x2) {
-                    Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
-                        .frame(width: 18)
-                    Image(systemName: command.symbol).frame(width: 22)
-                    Text(command.title).foregroundStyle(Color.ink)
-                    if OwlFixedSlots.hidden.contains(command) {
-                        Text("已移除").font(.caption).foregroundStyle(Color.textSecondary)
+            OwlFlowLayout(spacing: Space.x2, rowSpacing: Space.x1) {
+                ForEach(Array(OwlFixedSlots.order.enumerated()), id: \.element.id) { index, command in
+                    fixedTile(command)
+                    .onDrag {
+                        draggingFixed = command
+                        return OwlToolbarDrag.provider(type: .fixed)
                     }
-                    Spacer()
-                    if command != .pen {
-                        Button(OwlFixedSlots.hidden.contains(command) ? "放回" : "移除") {
-                            OwlFixedSlots.setHidden(command, !OwlFixedSlots.hidden.contains(command))
-                        }
-                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                    .onDrop(of: [OwlToolbarDrag.Kind.fixed.rawValue], isTargeted: nil) { _ in
+                        defer { draggingFixed = nil }
+                        var order = OwlFixedSlots.order
+                        guard let source = draggingFixed, let from = order.firstIndex(of: source),
+                              let to = order.firstIndex(of: command), from != to else { return false }
+                        order.remove(at: from)
+                        order.insert(source, at: to)
+                        OwlFixedSlots.order = order
+                        return true
                     }
+                    .accessibilityActions {
+                        if index > 0 { Button("上移") { OwlFixedSlots.move(command, by: -1) } }
+                        if index + 1 < OwlFixedSlots.order.count { Button("下移") { OwlFixedSlots.move(command, by: 1) } }
+                    }
+                    .accessibilityIdentifier("editor.tools.fixed.\(command.rawValue)")
                 }
-                .font(.subheadline)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .onDrag {
-                    draggingFixed = command
-                    return OwlToolbarDrag.provider(type: .fixed)
-                }
-                .onDrop(of: [OwlToolbarDrag.Kind.fixed.rawValue], isTargeted: nil) { _ in
-                    defer { draggingFixed = nil }
-                    var order = OwlFixedSlots.order
-                    guard let source = draggingFixed, let from = order.firstIndex(of: source),
-                          let to = order.firstIndex(of: command), from != to else { return false }
-                    order.remove(at: from)
-                    order.insert(source, at: to)
-                    OwlFixedSlots.order = order
-                    return true
-                }
-                .accessibilityActions {
-                    if index > 0 { Button("上移") { OwlFixedSlots.move(command, by: -1) } }
-                    if index + 1 < OwlFixedSlots.order.count { Button("下移") { OwlFixedSlots.move(command, by: 1) } }
-                }
-                .accessibilityIdentifier("editor.tools.fixed.\(command.rawValue)")
             }
             Text("下方点 ＋ 添加到笔栏，点 ✓ 移除。长按格子拖动排序，点「完成」保存。")
                 .font(.caption).foregroundStyle(Color.textSecondary)
@@ -264,7 +250,7 @@ struct ShortcutOptions: View {
             }
             .foregroundStyle(hidden ? Color.ink : Color.onMustard)
             .padding(.horizontal, Space.x3).padding(.vertical, Space.x1)
-            .frame(minHeight: 36)
+            .frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
             .background(hidden ? Color.well : Color.mustard, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
             .contentShape(Rectangle())

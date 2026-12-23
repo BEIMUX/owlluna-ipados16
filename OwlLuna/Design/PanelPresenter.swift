@@ -7,7 +7,16 @@ struct PanelClose {
     func callAsFunction(then action: (() -> Void)? = nil) { close(action) }
 }
 
+private struct PanelPinKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool>? = nil
+}
+
 extension EnvironmentValues {
+    fileprivate var panelPin: Binding<Bool>? {
+        get { self[PanelPinKey.self] }
+        set { self[PanelPinKey.self] = newValue }
+    }
+
     /// Set inside a panel, so what it holds can close it.
     var panelClose: PanelClose? {
         get { self[LegacyPanelCloseKey.self] }
@@ -614,6 +623,28 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     }
 }
 
+/// Only a pinned editor card forwards outside touches. Never probe another
+/// window or a covered controller. The hosting view itself stays modal.
+private struct PanelCanvasAccess: UIViewRepresentable {
+    var card: CGRect
+    func makeUIView(context: Context) -> Surface { Surface() }
+    func updateUIView(_ view: Surface, context: Context) { view.card = card }
+
+    final class Surface: UIView {
+        var card = CGRect.zero
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let window, bounds.contains(point), !card.isEmpty,
+                  !card.contains(convert(point, to: window)) else { return nil }
+            var owner: UIResponder? = next
+            while let current = owner, !(current is UIViewController) { owner = current.next }
+            guard let host = owner as? UIViewController, host.presentedViewController == nil,
+                  let canvas = host.presentingViewController?.viewIfLoaded,
+                  canvas.window === window, !isDescendant(of: canvas) else { return nil }
+            return canvas.hitTest(convert(point, to: canvas), with: event)
+        }
+    }
+}
+
 private struct PanelStage<Panel: View>: View {
     let anchor: CGRect
     let beside: Bool
@@ -629,6 +660,8 @@ private struct PanelStage<Panel: View>: View {
     @GestureState private var translation: CGSize = .zero
     @State private var restingCentre: CGPoint?
     @State private var panelSize: CGSize = .zero
+    @State private var pinned = false
+    @State private var cardFrame = CGRect.zero
 
     var body: some View {
         GeometryReader { proxy in
@@ -641,11 +674,13 @@ private struct PanelStage<Panel: View>: View {
             PanelPlacement(anchor: place(in: proxy), beside: beside, topInset: floor) {
                 panel()
                     .environment(\.panelDragGesture, dragGesture(room: room))
+                    .environment(\.panelPin, topInset > 0 ? $pinned : nil)
                     .offset(effectiveOffset(room: room))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                         // Only the resting frame is recorded; mid-drag
                         // frames would chase the finger.
                         guard translation == .zero, frame.width > 0 else { return }
+                        cardFrame = frame
                         let stage = proxy.frame(in: .global)
                         restingCentre = CGPoint(x: frame.midX - stage.minX, y: frame.midY - stage.minY)
                         panelSize = frame.size
@@ -653,12 +688,16 @@ private struct PanelStage<Panel: View>: View {
             }
         }
         .background {
-            Button { close(nil) } label: { Color.clear.contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in close(nil) })
-                .accessibilityLabel(Text("Close"))
-                .ignoresSafeArea()
+            if pinned {
+                PanelCanvasAccess(card: cardFrame).ignoresSafeArea()
+            } else {
+                Button { close(nil) } label: { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in close(nil) })
+                    .accessibilityLabel(Text("Close"))
+                    .ignoresSafeArea()
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { close(nil) }
@@ -742,9 +781,9 @@ private struct PanelPlacement: Layout {
         // included: a card beside the top of a side tray still hangs
         // below the top rows, it does not straddle them.
         let floor = max(margin, topInset)
-        let width = min(panel.sizeThatFits(.unspecified).width, bounds.width - margin * 2)
-        var height = min(panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height,
-                         max(120, bounds.height - margin - floor))
+        let width = min(panel.sizeThatFits(.unspecified).width, max(0, bounds.width - margin * 2))
+        var height = OwlChromeMetrics.panelHeight(panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height,
+                                                 floor: floor, bottom: bounds.height - margin)
         var x = anchor.minX, y = max(anchor.maxY + gap, floor)
         if beside {
             x = anchor.maxX - Space.x2
@@ -769,7 +808,7 @@ private struct PanelPlacement: Layout {
         }
         x = min(max(x, margin), bounds.width - margin - width)
         y = DockedChrome.clampedTop(y, floor: floor, height: height, stageHeight: bounds.height)
-        height = min(height, max(120, bounds.height - margin - y))
+        height = OwlChromeMetrics.panelHeight(height, floor: y, bottom: bounds.height - margin)
         panel.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(width: width, height: height))
     }
 }
@@ -793,6 +832,7 @@ struct PanelChrome<Title: View, Content: View>: View {
     @ViewBuilder var title: Title
     @ViewBuilder var content: Content
     @State private var gate = TrayHoldGate()
+    @Environment(\.panelPin) private var pin
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -802,11 +842,11 @@ struct PanelChrome<Title: View, Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 if let done {
-                    Button("Done") { if !gate.tapSuppressed { done() } }
+                    Button { if !gate.tapSuppressed { done() } } label: {
+                        Text("Done").frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
+                            .contentShape(Rectangle())
+                    }
                         .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                        .padding(.vertical, -Space.x3)
                         .keyboardShortcut(.defaultAction)
                         .trayHold(gate: gate) {}
                         .accessibilityIdentifier("panel.done")
@@ -815,10 +855,33 @@ struct PanelChrome<Title: View, Content: View>: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.onPrimaryCloth)
             .padding(.horizontal, Space.x3)
-            .padding(.vertical, 7)
+            .frame(minHeight: OwlChromeMetrics.hit)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(2)
             .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
             .modifier(PanelDragSurface())
             content
+            if let pin, done != nil {
+                Divider()
+                HStack(spacing: 0) {
+                    Button { pin.wrappedValue.toggle() } label: {
+                        Label(pin.wrappedValue ? "取消固定" : "固定面板",
+                              systemImage: pin.wrappedValue ? "pin.slash" : "pin")
+                            .padding(.horizontal, Space.x3)
+                            .frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("panel.pin")
+                    Spacer(minLength: 0)
+                    Image(systemName: "line.3.horizontal").frame(width: 64, height: OwlChromeMetrics.hit)
+                        .contentShape(Rectangle()).modifier(PanelDragSurface())
+                        .accessibilityLabel(Text("长按拖动面板"))
+                }
+                .font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            }
         }
         .clipShape(RoundedRectangle.plate)
         .plate(in: RoundedRectangle.plate, fill: fill)

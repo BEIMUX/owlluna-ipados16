@@ -307,6 +307,7 @@ extension View {
 
 /// A menu's rows ruled apart, with a band over each run that has a name.
 private struct MenuRows<Content: View>: View {
+    @Environment(\.panelTopInset) private var editorInset
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -340,7 +341,9 @@ private struct MenuRows<Content: View>: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 220, maxWidth: 380)
+        .frame(minWidth: editorInset > 0 ? 0 : 220,
+               idealWidth: editorInset > 0 ? OwlChromeMetrics.Card.narrow.width(320, available: 330) : nil,
+               maxWidth: editorInset > 0 ? 330 : 380)
         .buttonStyle(MenuRowButtonStyle())
         .toggleStyle(MenuRowToggleStyle())
         .labelStyle(MenuRowLabelStyle())

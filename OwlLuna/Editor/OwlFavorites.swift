@@ -266,7 +266,7 @@ struct OwlFavoritesEditPanel: View {
         } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
-                    Text("点下方格子添加，长按已添加的功能拖动排序。")
+                    Text("点上方格子移除，点下方格子添加，长按拖动排序。")
                         .font(.footnote).foregroundStyle(Color.textSecondary)
                     currentList
                     Divider()
@@ -280,26 +280,30 @@ struct OwlFavoritesEditPanel: View {
                 }
                 .padding(Space.x4)
             }
-            .frame(width: 400)
-            .frame(maxHeight: 620)
+            .frame(minWidth: 0, idealWidth: 400, maxWidth: 440, minHeight: 0, idealHeight: 460, maxHeight: 620)
         }
         .accessibilityIdentifier("editor.favorites.editPanel")
     }
 
     private var currentList: some View {
-        VStack(spacing: Space.x1) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: Space.x2)], spacing: Space.x2) {
             ForEach(Array(favorites.enumerated()), id: \.element.id) { index, favorite in
-                HStack(spacing: Space.x2) {
-                    Image(systemName: favorite.symbol).frame(width: 28)
-                    Text(favorite.title).foregroundStyle(Color.ink)
-                    Spacer()
-                    Button(role: .destructive) { remove(favorite) } label: { Image(systemName: "minus.circle") }
+                Button { remove(favorite) } label: {
+                    HStack(spacing: Space.x1) {
+                        Image(systemName: favorite.symbol)
+                        Text(favorite.title).lineLimit(2)
+                        Image(systemName: "minus.circle").foregroundStyle(Color.tomato)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color.ink)
+                    .padding(.horizontal, Space.x1)
+                    .frame(maxWidth: .infinity, minHeight: OwlChromeMetrics.hit)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                    .contentShape(Rectangle())
                 }
-                .font(.subheadline)
-                .padding(.horizontal, Space.x2)
-                .frame(minHeight: 36)
-                .background(Color.paper, in: RoundedRectangle.plate)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("移除\(favorite.title)"))
                 .onDrag {
                     draggingFavorite = favorite
                     return OwlToolbarDrag.provider(type: .favorites)
@@ -335,7 +339,7 @@ struct OwlFavoritesEditPanel: View {
                     .font(.caption)
                     .foregroundStyle(Color.ink)
                     .padding(.horizontal, Space.x2)
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: OwlChromeMetrics.hit)
                     .background(Color.paper, in: RoundedRectangle.plate)
                     .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
                     .contentShape(Rectangle())

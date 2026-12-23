@@ -18,8 +18,10 @@ final class ExportJob: Identifiable, ObservableObject {
     @Published var outputName = ""
     @Published private(set) var scope = OwlExportScope.all
     @Published private(set) var annotatedIndices: [Int] = []
-    private var beforeVideo: (OwlExportScope, Set<Int>)?
-    var exportLayers: [OwlLayer] {
+    private var beforeVideo: OwlExportSelectionSnapshot?
+    // A job owns an immutable source revision while the sheet is choosing.
+    // Don't decode every page's layer definitions on every filename keystroke.
+    private(set) lazy var exportLayers: [OwlLayer] = {
         guard let input = inputs.first, inputs.count == 1 else { return [] }
         var seen = Set<UUID>()
         var result: [OwlLayer] = []
@@ -28,7 +30,7 @@ final class ExportJob: Identifiable, ObservableObject {
                 where layer.visible && seen.insert(layer.id).inserted { result.append(layer) }
         }
         return result
-    }
+    }()
     var suggestedName: String { inputs.first?.title.orUntitled ?? "笔记" }
     var supportsNativeFile: Bool { file != nil && inputs.count == 1 }
 
@@ -48,15 +50,17 @@ final class ExportJob: Identifiable, ObservableObject {
         canShareLibrary = false
         extra.shareEntireMediaLibrary = false
         if format == .timelapse, let previous = beforeVideo {
-            scope = previous.0
-            selectedIndices = previous.1
+            scope = previous.scope
+            range = previous.range
+            selectedIndices = Set(previous.order.picked)
+            pageOrder = previous.order
             beforeVideo = nil
         }
         format = value
         extra.excludedLayers = []
         options.fitToPaper = false
         if value == .timelapse {
-            beforeVideo = (scope, selectedIndices)
+            beforeVideo = OwlExportSelectionSnapshot(scope: scope, range: range, order: pageOrder)
             if currentPage != nil { setScope(.current) }
             else { selectPages([selectedIndices.min() ?? 0]) }
         }

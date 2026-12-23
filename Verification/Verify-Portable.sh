@@ -21,6 +21,7 @@ run_suite() {
     swiftc "${sources[@]}" -o "$scratch/$suite"
     (cd "$scratch" && "./$suite")
 }
+run_suite OwlChromeMetrics OwlLuna/Design/OwlChromeMetrics.swift
 mkdir "$scratch/taps"
 {
     printf 'import Foundation\n'
@@ -51,7 +52,7 @@ for test in OwlBilibiliPlayer OwlHTMLPlayer OwlVideoTimePrecision OwlYouTubeRout
     node "Verification/${test}Tests.cjs"
 done
 run_suite OwlPageSelection OwlLuna/Editor/PageSelection.swift
-run_suite OwlExportPlan OwlLuna/Services/OwlExportPlan.swift
+run_suite OwlExportPlan OwlLuna/Services/OwlExportPlan.swift OwlLuna/Editor/PageSelection.swift
 python3 Verification/Verify-PDFNavigation.py
 python3 Verification/Verify-EditorImport.py
 python3 Verification/check_feedback.py

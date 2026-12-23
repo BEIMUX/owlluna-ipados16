@@ -85,6 +85,34 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
         control.tap()
     }
 
+    @MainActor
+    func testPortraitEditorHasReachableCommandsAndStablePanelHeader() {
+        let old = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = old }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchEditor("ChromeRegression")
+        tap("notebook.Studio Notes 2", in: app)
+        let more = element("editor.more", in: app)
+        assertPresent(more, in: app, id: "editor.more")
+        XCTAssertGreaterThanOrEqual(more.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+        XCTAssertGreaterThan(element("editor.layers", in: app).frame.midX, app.frame.midX)
+        XCTAssertLessThan(element("editor.undo", in: app).frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(element("editor.favorites.block", in: app).frame.midY, app.frame.midY)
+        tap("editor.toolSettings", in: app)
+        let done = element("panel.done", in: app)
+        assertPresent(done, in: app, id: "panel.done")
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(done.frame.minY, more.frame.maxY - 1)
+        tap("panel.pin", in: app)
+        tap("panel.pin", in: app)
+        tap("panel.done", in: app)
+        tap("editor.favorites.block", in: app)
+        let bar = element("editor.favorites.bar", in: app)
+        assertPresent(bar, in: app, id: "editor.favorites.bar")
+        XCTAssertGreaterThan(bar.frame.midY, app.frame.midY)
+    }
+
     /// #13. A menu disappearing alone is not success. Check the actual system
     /// document browser, cancel without touching files, then reopen immediately.
     @MainActor

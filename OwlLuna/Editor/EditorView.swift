@@ -140,6 +140,7 @@ fileprivate struct EditorContent: View {
     @State private var showingOwlVideos = false
     @State private var videosOpenedByToolbar = false
     @State private var showingLayers = false
+    @State private var showingToolSettings = false
     @State private var showingViewBookmarks = false
     @State private var focusEventID: UUID?
     @State private var showingLayerSheet = false
@@ -336,9 +337,12 @@ fileprivate struct EditorContent: View {
     /// Whether the bar's buttons and the tools are in the system's column or band, in place of the app's bar and tray.
     private var inStrip: Bool { railBar != nil || bandBar != nil }
     /// The bar's buttons that a narrow bar, the rail or the band has no room for are rows of More.
-    private var compactHeader: Bool {
-        isNarrow || paneWidth < (dynamicTypeSize > .large ? 940 : 884)
+    private var headerPlan: OwlChromeMetrics.Header {
+        OwlChromeMetrics.Header(width: paneWidth, editing: session.isEditingText,
+                                large: dynamicTypeSize > .large, board: session.openBoard != nil)
     }
+    private var compactHeader: Bool { !headerPlan.full }
+    private var extendedHeader: Bool { !inStrip && headerPlan.usable >= 1060 }
     private var barInMore: Bool { compactHeader || inStrip }
 
     /// An open whiteboard has its own button in the bar, where there is room for one; otherwise its rows are in More.
@@ -758,7 +762,7 @@ fileprivate struct EditorContent: View {
             }
             .overlay(alignment: .top) { owlPanelAnchor }
             .overlay(alignment: .top) { layersPanelAnchor }
-            .overlay(alignment: .top) { owlFavoritesOverlay }
+            .overlay(alignment: .bottom) { owlFavoritesOverlay }
             .overlay(alignment: .top) { owlNoticeOverlay }
             .overlay(alignment: .bottom) { recordingFloatBar }
             .confirmationDialog("播放此处", isPresented: $showingAnchorChoices,
@@ -1267,7 +1271,7 @@ fileprivate struct EditorContent: View {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || showingFilePicker || pickerQueue.token != nil || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || editingNotes != nil || readingInk != nil
             || showingTable || editingTable != nil || showingSymbols || showingWorkspaces || attachingLink || namingSubpage || renamingSubpage
-            || showingLayers || showingLayerSheet
+            || showingLayers || showingLayerSheet || showingToolSettings
             || showingOwlVideos || showingOwlEpisodes || showingMediaInsert || addingOwlVideoLink || owlVideos.fullscreen
             || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
     }
@@ -1870,50 +1874,53 @@ fileprivate struct EditorContent: View {
     /// stack already starts below the toolbar, tab row and any top-docked
     /// tray), overlaying the page at one tray row's height: the three top
     /// rows are not pushed taller. Opened from its block in the top bar.
+    private var favoritesBottomInset: CGFloat {
+        var inset = session.zoomPanelLift
+        if offersTrays && !inStrip && trayEdge == "bottom" { inset += max(ToolTray.height, traySize.height) }
+        if offersTrays && collectionTrayShown && collectionTrayEdge == "bottom" {
+            inset += max(ToolTray.height, collectionTraySize.height)
+        }
+        return inset + Space.x2
+    }
+
     @ViewBuilder
     private var owlFavoritesOverlay: some View {
-        if showingFavoritesBar, offersTrays || (session.mode == .selecting && !isCovered && !document.isReadOnly && !owlVideos.fullscreen) {
-            OwlDockableBar(storageKey: "owlFavoritesBar", defaultEdge: .top,
-                           edgeInset: { edge in
-                               switch edge {
-                               case .top: (hasTopContextBar ? 56 : 0) + collectionTopExtra
-                               case .bottom: (offersTrays && trayEdge == "bottom" ? ToolTray.height : 0) + session.zoomPanelLift
-                               case .leading, .trailing: 0
-                               }
-                           }) { vertical, room in
-                OwlFavoritesBar(session: session, vertical: vertical, room: room,
-                                edit: { session.owlPanelRequest = .favoritesEdit },
-                                collapse: { showingFavoritesBar = false })
+        if offersTrays || (session.mode == .selecting && !isCovered && !document.isReadOnly && !owlVideos.fullscreen) {
+            if showingFavoritesBar {
+                OwlDockableBar(storageKey: "owlBottomFavorites", defaultEdge: .bottom,
+                               edgeInset: { edge in
+                                   switch edge {
+                                   case .top: (hasTopContextBar ? 56 : 0) + collectionTopExtra
+                                   case .bottom: favoritesBottomInset
+                                   case .leading, .trailing: 0
+                                   }
+                               }) { vertical, room in
+                    OwlFavoritesBar(session: session, vertical: vertical, room: room,
+                                    edit: { session.owlPanelRequest = .favoritesEdit },
+                                    collapse: { showingFavoritesBar = false })
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                favoritesBlockButton
+                    .buttonStyle(.plain)
+                    .board(in: RoundedRectangle.bar)
+                    .padding(.bottom, favoritesBottomInset)
+                    .padding(.leading, trayEdge == "leading" ? ToolTray.height + Space.x2 : Space.x2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-                .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
-    /// The favourites collection's own block in the top function area: a tap
-    /// drops the collection strip under the top rows (tap a function there to
-    /// run it), a long-press goes straight to adding from the pool. It is
-    /// not hidden in the More (…) menu. Same height as its row's buttons.
-    private func favoritesBlockButton(showsTitle: Bool) -> some View {
+    private var favoritesBlockButton: some View {
         Button {
             withAnimation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion)) {
-                showingFavoritesBar.toggle()
+                showingFavoritesBar = true
             }
         } label: {
-            if showsTitle {
-                HStack(spacing: Space.x1) {
-                    Image(systemName: showingFavoritesBar ? "star.square.on.square.fill" : "star.square.on.square")
-                    Text("常用")
-                }
-            } else {
-                Label("常用功能", systemImage: showingFavoritesBar ? "star.square.on.square.fill" : "star.square.on.square")
-            }
-        }
-        .background {
-            if showingFavoritesBar {
-                RoundedRectangle.plate.fill(Color.well)
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, BarMetrics.inset + 3)
-            }
+            Label("常用功能", systemImage: "star.square.on.square")
+                .labelStyle(.iconOnly).foregroundStyle(Color.ink)
+                .frame(width: OwlChromeMetrics.hit, height: OwlChromeMetrics.hit)
+                .contentShape(Rectangle())
         }
         .toolHold {
             showingFavoritesBar = true
@@ -1976,35 +1983,27 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        if !compactHeader {
+        if headerPlan.history {
             ToolbarItem(placement: .navigationBarLeading) {
                 BarGroup {
-                    // Spec E05/A01: layers first in the function group, always present
-                    // (not a hideable shortcut).
-                    layersButton
                     undoButtons
-                    deleteSelectedButton
-                    AnyView(addMenu)
-                    if PhotoCamera.isAvailable { cameraButton }
-                    recordButton
-                    recordingsButton
-                    owlVideoButton
-                    toolsButton
+                    if headerPlan.regularLeading {
+                        deleteSelectedButton
+                        toolSettingsButton
+                        ToolsCard(session: session, use: use)
+                        if !compactHeader { AnyView(addMenu) }
+                    }
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.leadingGroup = $0 }
             }
             .boardBackground()
         }
-        if compactHeader {
-            ToolbarItem(placement: .navigationBarLeading) {
-                BarGroup { layersButton }
-                    .environment(\.panelTopInset, dockedChromeBottom)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.leadingGroup = $0 }
+        if headerPlan.showsTitle {
+            ToolbarItem(placement: .principal) {
+                AnyView(titleMenu.environment(\.panelAnchorHeight, 44).environment(\.panelTopInset, dockedChromeBottom))
             }
-            .boardBackground()
         }
-        ToolbarItem(placement: .principal) { AnyView(titleMenu.environment(\.panelAnchorHeight, 44).environment(\.panelTopInset, dockedChromeBottom)) }
         if session.isEditingText {
             // D05 顶栏唯一完成键 (the strip carries none).
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -2012,44 +2011,34 @@ fileprivate struct EditorContent: View {
             }
             .boardBackground()
         }
-        if compactHeader {
-            // A06 窄栏精简保留集： 返回（leading) / 图层 / 显隐工具 /
-            // 撤销 / 更多. Delete, add and favourites live in More.
+        if showsBoardMenu {
             ToolbarItem(placement: .navigationBarTrailing) {
-                BarGroup {
-                    toolsButton
-                    undoButtons
-                    if session.recorder.isRecording { recordButton }
-                }
-                .environment(\.panelTopInset, dockedChromeBottom)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
-            }
-            .boardBackground()
-        } else {
-            if showsBoardMenu {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    BarGroup { AnyView(boardMenu) }
-                        .environment(\.panelTopInset, dockedChromeBottom)
-                }
-                .boardBackground()
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                BarGroup {
-                    focusButton
-                    tabsToggleButton
-                    favoritesBlockButton(showsTitle: true)
-                    AnyView(exportMenu)
-                }
-                .environment(\.panelTopInset, dockedChromeBottom)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
+                BarGroup { AnyView(boardMenu) }
+                    .environment(\.panelTopInset, dockedChromeBottom)
             }
             .boardBackground()
         }
+        ToolbarItem(placement: .navigationBarTrailing) {
+            BarGroup {
+                if !compactHeader { pageNumberButton }
+                if headerPlan.regularLeading { pagesButton }
+                layersButton
+                if !compactHeader { recordButton }
+                if extendedHeader {
+                    recordingsButton
+                    owlVideoButton
+                }
+                if !compactHeader { AnyView(exportMenu) }
+            }
+            .environment(\.panelTopInset, dockedChromeBottom)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
+        }
+        .boardBackground()
         // Keep the system menu outside the variadic button group. It owns
         // a separate navigation item even when the title has no space.
         ToolbarItem(placement: .navigationBarTrailing) {
             AnyView(moreMenu)
-                .buttonStyle(.barIcon)
+                .buttonStyle(.plain)
                 .background { Color.clear.plate(in: RoundedRectangle.plate).padding(.vertical, BarMetrics.inset) }
                 .fixedSize()
                 .environment(\.panelTopInset, dockedChromeBottom)
@@ -2100,7 +2089,6 @@ fileprivate struct EditorContent: View {
                 .keyboardShortcut((window?.tabs.count ?? 0) > 1 ? nil : shortcut("w", always: true))
                 .accessibilityIdentifier("editor.back")
                 .padding(down ? .bottom : .trailing, Space.x1)
-            layersButton.buttonStyle(TrayIconStyle())
             undoButtons.buttonStyle(TrayIconStyle())
             deleteSelectedButton.buttonStyle(TrayIconStyle())
             if session.showsTools, !document.isReadOnly {
@@ -2112,7 +2100,7 @@ fileprivate struct EditorContent: View {
             rule
             AnyView(addMenu).buttonStyle(TrayIconStyle())
             if session.recorder.isRecording { RecordButton(recorder: session.recorder, isCompact: true) }
-            favoritesBlockButton(showsTitle: false).buttonStyle(TrayIconStyle(isOn: showingFavoritesBar))
+            layersButton.buttonStyle(TrayIconStyle())
             AnyView(moreMenu).buttonStyle(TrayIconStyle())
         }
         .labelStyle(.iconOnly)
@@ -2195,6 +2183,38 @@ fileprivate struct EditorContent: View {
         .disabled(document.isReadOnly)
     }
 
+    private var toolSettingsButton: some View {
+        Button { showingToolSettings = true } label: {
+            Label("自定义工具", systemImage: "slider.horizontal.3")
+        }
+        .modifier(PanelPresenter(isPresented: $showingToolSettings) {
+            PanelChrome(fill: Color.board, done: { showingToolSettings = false }) {
+                Text("自定义工具")
+            } content: {
+                ShortcutOptions(toolbox: Toolbox.shared, close: { showingToolSettings = false })
+            }
+        })
+        .accessibilityIdentifier("editor.toolSettings")
+    }
+
+    private var pageNumberButton: some View {
+        Button { goToText = ""; goToPage = true } label: {
+            Text("\(session.owlPageNumber)/\(session.owlPageCount)")
+                .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+                .frame(minWidth: OwlChromeMetrics.hit, maxWidth: 60, minHeight: OwlChromeMetrics.hit)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(shortcut("p", [.command, .shift]))
+        .accessibilityLabel(Text("前往页码"))
+        .accessibilityIdentifier("editor.pageNumber")
+    }
+
+    private var pagesButton: some View {
+        Button { showingPages = true } label: { Label("页面", systemImage: "rectangle.stack") }
+            .accessibilityIdentifier("editor.pages")
+    }
+
     private var layersButton: some View {
         Button { showingLayers = true } label: {
             Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol)
@@ -2206,49 +2226,54 @@ fileprivate struct EditorContent: View {
         .accessibilityIdentifier("editor.layers")
     }
 
-    private var titleMenu: some View {
-        OwlLunaMenu(Text(document.title)) {
-            Button { showingProperties = true } label: { Label("文档属性…", systemImage: "info.circle") }
-                .accessibilityIdentifier("editor.title.properties")
-            Button { titleText = document.title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
-                .disabled(document.isReadOnly || OwlUserReadOnly.isOn(document.id))
-            if !document.isReadOnly {
-                Button { editingCover = store.record(document.id) } label: { Label("Change Cover…", systemImage: "book.closed") }
-                let locked = document.manifest.library.isLocked
-                Button { toggleLock() } label: { Label(locked ? "Remove Lock…" : "Lock…", systemImage: locked ? "lock.open" : "lock") }
-                Button { tagging = .notebook } label: { Label("Tags…", systemImage: "tag") }
-                MoveToShelfMenu(current: document.manifest.library.folderID, move: moveToShelf)
-            }
-            if let window, pane != .secondary {
-                MenuBreak()
-                Button { window.pickingTab = true } label: { Label("Open Another Notebook in a Tab…", systemImage: "plus.rectangle.on.rectangle") }
-                    .disabled(window.tabs.count >= EditorWindow.tabLimit)
-                if pane == .single, !isNarrow, sizeClass != .compact, !Device.isPhone {
-                    Button { pickingBeside = true } label: { Label("Open Another Notebook Beside…", systemImage: "rectangle.split.2x1") }
-                        .disabled(window.beside != nil)
-                    // B06 同本分窗： the same notebook beside itself, on
-                    // the next page, each pane with its own page and zoom.
-                    Button {
-                        let next = document.pages.indices.contains(session.currentPage + 1)
-                            ? document.pages[session.currentPage + 1].id : session.shownPage?.id
-                        window.beside = OpenNotebook(id: document.id, pageID: next)
-                        window.active = document.id
-                    } label: { Label("本本分窗看另一页", systemImage: "rectangle.split.2x1") }
-                        .disabled(window.beside != nil)
-                        .accessibilityIdentifier("editor.title.splitSame")
-                } else if pane == .primary, let beside = window.beside {
-                    Button {
-                        if beside.id == document.id {
-                            window.beside = nil
-                            DocumentRegistry.shared.register(document, scene: window.scene)
-                        } else {
-                            NotificationCenter.default.post(name: .owlLunaCloseEditor, object: beside.id)
-                        }
-                    } label: {
-                        Label("Close the Other Notebook", systemImage: "rectangle")
+    @ViewBuilder
+    private func notebookOptions(native: Bool) -> some View {
+        Button { showingProperties = true } label: { Label("文档属性…", systemImage: "info.circle") }
+            .accessibilityIdentifier("editor.title.properties")
+        Button { titleText = document.title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+            .disabled(document.isReadOnly || OwlUserReadOnly.isOn(document.id))
+        if !document.isReadOnly {
+            Button { editingCover = store.record(document.id) } label: { Label("Change Cover…", systemImage: "book.closed") }
+            let locked = document.manifest.library.isLocked
+            Button { toggleLock() } label: { Label(locked ? "Remove Lock…" : "Lock…", systemImage: locked ? "lock.open" : "lock") }
+            Button { tagging = .notebook } label: { Label("Tags…", systemImage: "tag") }
+            MoveToShelfMenu(current: document.manifest.library.folderID, move: moveToShelf)
+        }
+        if let window, pane != .secondary {
+            if native { Divider() } else { MenuBreak() }
+            Button { window.pickingTab = true } label: { Label("Open Another Notebook in a Tab…", systemImage: "plus.rectangle.on.rectangle") }
+                .disabled(window.tabs.count >= EditorWindow.tabLimit)
+            if pane == .single, !isNarrow, sizeClass != .compact, !Device.isPhone {
+                Button { pickingBeside = true } label: { Label("Open Another Notebook Beside…", systemImage: "rectangle.split.2x1") }
+                    .disabled(window.beside != nil)
+                // B06 同本分窗： the same notebook beside itself, on
+                // the next page, each pane with its own page and zoom.
+                Button {
+                    let next = document.pages.indices.contains(session.currentPage + 1)
+                        ? document.pages[session.currentPage + 1].id : session.shownPage?.id
+                    window.beside = OpenNotebook(id: document.id, pageID: next)
+                    window.active = document.id
+                } label: { Label("本本分窗看另一页", systemImage: "rectangle.split.2x1") }
+                    .disabled(window.beside != nil)
+                    .accessibilityIdentifier("editor.title.splitSame")
+            } else if pane == .primary, let beside = window.beside {
+                Button {
+                    if beside.id == document.id {
+                        window.beside = nil
+                        DocumentRegistry.shared.register(document, scene: window.scene)
+                    } else {
+                        NotificationCenter.default.post(name: .owlLunaCloseEditor, object: beside.id)
                     }
+                } label: {
+                    Label("Close the Other Notebook", systemImage: "rectangle")
                 }
             }
+        }
+    }
+
+    private var titleMenu: some View {
+        OwlLunaMenu(Text(document.title)) {
+            notebookOptions(native: false)
         } label: {
             TitleRoom(bar: bar, room: titleRoom) {
                 HStack(spacing: Space.x2) {
@@ -2327,7 +2352,7 @@ fileprivate struct EditorContent: View {
     private var ribbons: some View {
         HStack(alignment: .top, spacing: Space.x1) {
             if side == .trailing { AnyView(bookmarkRibbon) }
-            ribbon
+            if compactHeader { ribbon }
             if side == .leading { AnyView(bookmarkRibbon) }
         }
         .padding(Edge.Set(side.edge), Space.x8)
@@ -2613,9 +2638,6 @@ fileprivate struct EditorContent: View {
                 }
             }
             if hasSelection {
-                if session.mode == .selecting || isCompact {
-                    favoritesBlockButton(showsTitle: false)
-                }
                 if item?.shape != nil {
                 arrangeButton("形状", "pentagon") { session.owlPanelRequest = .shapeStyle }
                     .accessibilityIdentifier("editor.arrange.shape")
@@ -3134,7 +3156,7 @@ fileprivate struct EditorContent: View {
     }
 
     private var recordButton: some View {
-        RecordButton(recorder: session.recorder, isCompact: isCompact)
+        RecordButton(recorder: session.recorder, isCompact: !extendedHeader)
     }
 
     /// F: the + button opens one panel: page actions, the media insert
@@ -3277,35 +3299,32 @@ fileprivate struct EditorContent: View {
             Button { queuePageFile() } label: { Label("导入文件…", systemImage: "folder") }
                 .accessibilityIdentifier("editor.more.importFile")
                 .disabled(document.isReadOnly)
-            if compactHeader {
-                // A06: what the slim bar put away stays reachable here.
-                Button { showingLayers = true } label: { Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol) }
+            if !headerPlan.showsTitle && !inStrip {
+                Menu { notebookOptions(native: true) } label: { Label(document.title, systemImage: "book.closed") }
+            }
+            if compactHeader && !inStrip {
                 Button { showingMediaInsert = true } label: { Label("添加…", systemImage: "plus") }
                     .accessibilityIdentifier("editor.more.add")
                     .disabled(document.isReadOnly)
-                if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
+                if !headerPlan.history { undoButtons }
+                if !headerPlan.regularLeading {
                     deleteSelectedButton
+                    pagesButton
                 }
-                Button { showingFavoritesBar.toggle() } label: { Label("常用功能", systemImage: "star") }
-                Button { showingProperties = true } label: { Label("文档属性…", systemImage: "info.circle") }
-                focusButton
-                Divider()
             }
-            if barInMore {
-                Section {
+            Section {
+                if !extendedHeader {
                     Button { openVideoList() } label: { Label("视频", systemImage: "film") }
-                    if !session.recorder.isRecording {
-                        Button { session.recorder.startRecording() } label: { Label("Record Audio", systemImage: "mic") }
-                            .disabled(document.isReadOnly)
-                    }
                     Button { showingRecordingsSheet = true } label: { Label("Recordings", systemImage: "waveform") }
-                    Button { session.toggleTools() } label: {
-                        Label(session.showsTools ? "Hide Tools" : "Show Tools", systemImage: "pencil.tip.crop.circle")
-                    }
-                    .disabled(document.isReadOnly)
-                    tabsToggleButton
+                }
+                if barInMore {
+                    if !inStrip || !session.recorder.isRecording { recordButton }
                     exportMenu
                 }
+                if PhotoCamera.isAvailable { cameraButton }
+                toolsButton
+                tabsToggleButton
+                focusButton
             }
             Button { enter(.finding) } label: { Label("Find in Notebook…", systemImage: "magnifyingglass") }
             Menu { pageRows } label: { Label("Page", systemImage: "doc") }
@@ -3350,14 +3369,11 @@ fileprivate struct EditorContent: View {
                 .labelStyle(.iconOnly)
                 .font(.body.weight(.medium))
                 .foregroundStyle(Color.ink)
-                .frame(minWidth: 24, minHeight: 44)
+                .frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
                 .contentShape(Rectangle())
-                .accessibilityLabel(Text("More"))
-                .accessibilityIdentifier("editor.more")
         }
         .accessibilityLabel(Text("More"))
         .accessibilityIdentifier("editor.more")
-        .recordsPanelTrigger()
         .sheet(item: Binding(get: { paperMode?.isAdding == false ? paperMode : nil }, set: { paperMode = $0 })) { mode in
             PaperDrawer(session: session, mode: mode)
                 .presentationBackground(Color.surface)

@@ -16,6 +16,13 @@ enum OwlExportScope: String, CaseIterable {
     }
 }
 
+/// Switching to a one-page movie is temporary. Keep both range and tap order.
+struct OwlExportSelectionSnapshot {
+    let scope: OwlExportScope
+    let range: ClosedRange<Int>
+    let order: OwlExportPageOrder
+}
+
 enum OwlExportTarget: String, CaseIterable {
     case share = "系统分享", files = "存到文件", print = "打印"
 }

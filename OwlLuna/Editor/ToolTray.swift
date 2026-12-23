@@ -61,13 +61,6 @@ struct ToolTray: View {
         }
     }
 
-    /// Whether a badge straddling the tray's top edge would rise into the
-    /// docked rows: top-docked, in the top band, or floated up against them.
-    private var badgeBelowTray: Bool {
-        dockEdge == "top" || inBand || vertical
-            || (dockedFloor > 0 && !trayFrame.isEmpty && trayFrame.minY - Space.x3 < dockedFloor)
-    }
-
     /// One of the three top rows, all 40 tall.
     static let height: CGFloat = 40
     /// What is left under the tray, above the home indicator's margin or the zoom window.
@@ -135,23 +128,6 @@ struct ToolTray: View {
                 trayAnchor = origin
             }
         }
-        .overlay(alignment: .topTrailing) {
-            if session.isQuickZooming {
-                Label("缩放", systemImage: "magnifyingglass")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.onPrimaryCloth)
-                    .padding(.horizontal, Space.x2).padding(.vertical, Space.x1)
-                    .background(Color.primaryCloth, in: Capsule())
-                    // In the middle area, always: under a top-docked tray
-                    // (never wedged between the tab row and the tray row),
-                    // straddling the top edge only where that is clear of
-                    // the docked chrome, as at the foot.
-                    .offset(x: badgeBelowTray ? -Space.x2 : Space.x2,
-                            y: badgeBelowTray ? (vertical ? Space.x2 : Self.height + Space.x2) : -Space.x3)
-                    .accessibilityIdentifier("editor.tools.quickZoom")
-            }
-        }
-        .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: session.isQuickZooming)
     }
 
     // Inline trays share the docked order and expose every configured shortcut.
@@ -717,7 +693,7 @@ struct ToolTray: View {
     private func toolGrid(replacing slot: ToolExtra) -> some View {
         PanelChrome(fill: Color.board, done: { reassigning = nil }) { Text("替换「\(slot.title)」") } content: {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(68), spacing: Space.x2), count: 5),
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: Space.x2)],
                           spacing: Space.x2) {
                     // Layers is fixed in the function row, never a tray slot:
                     // offering it here would make the replaced slot vanish.
@@ -755,12 +731,8 @@ struct ToolTray: View {
             PanelChrome(fill: Color.board, done: { customising = false }) {
                 Text("Customise Tools")
             } content: {
-                VStack(alignment: .leading, spacing: 0) {
-                    ShortcutOptions(toolbox: toolbox, close: { customising = false })
-                        .frame(height: 460)
-                    Divider()
-                    replaceSection
-                }
+                ShortcutOptions(toolbox: toolbox, close: { customising = false },
+                                replacements: AnyView(replaceSection))
             }
         }
     }
@@ -771,34 +743,11 @@ struct ToolTray: View {
         }
             .buttonStyle(TrayIconStyle(isOn: customising))
             .trayHold(gate: gate) { customising = true }
-            // A native popover owns re-anchoring and dismissal when the dock reflows. The old full-screen
-            // PanelPresenter could keep its Boolean true while waiting for a recycled geometry marker.
-            // DockedPopover keeps that ownership and clamps the card below the docked rows.
-            // Compact widths get the draggable bottom panel (A06, at
-            // most 72% tall, title and 完成 fixed); wider panes keep
-            // the popover anchored beside this button, under the
-            // docked rows in the middle area.
-            .dockedPopover(isPresented: Binding(
-                get: { customising && !OwlWidthTier(width: room).usesBottomPanel },
-                set: { if !$0 { customising = false } }), arrowEdge: popoverArrow) {
+            .modifier(PanelPresenter(isPresented: $customising, beside: vertical) {
                 customiseContent
-                    .frame(idealWidth: 440, maxWidth: 480, idealHeight: 620, maxHeight: 720)
-                    .presentationBackground(Color.board)
-            }
-            .sheet(isPresented: Binding(
-                get: { customising && OwlWidthTier(width: room).usesBottomPanel },
-                set: { if !$0 { customising = false } })) {
-                OwlCompactBottomPanel(title: "调整工具", done: { customising = false }) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ShortcutOptions(toolbox: toolbox, close: { customising = false })
-                        Divider()
-                        replaceSection
-                    }
-                }
-                .presentationDetents([.medium, .fraction(OwlWidthTier.compact.bottomPanelMaxFraction)])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(Color.board)
-            }
+                    .frame(minWidth: 0, idealWidth: 408, maxWidth: 440, minHeight: 0,
+                           idealHeight: 580, maxHeight: 720, alignment: .topLeading)
+            })
             .legacyOnChange(of: customising) { _, open in if !open { reassigning = nil } }
             .accessibilityIdentifier("editor.tools.customise")
     }
@@ -823,7 +772,7 @@ struct ToolTray: View {
                                 }
                                 .foregroundStyle(Color.ink)
                                 .padding(.horizontal, Space.x2)
-                                .frame(minHeight: 36)
+                                .frame(minHeight: OwlChromeMetrics.hit)
                                 .background(Color.well, in: RoundedRectangle.plate)
                                 .contentShape(Rectangle())
                             }
