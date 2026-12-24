@@ -26,6 +26,7 @@ struct OwlLunaSettingsView: View {
     @AppStorage(SettingsKey.pencilSqueeze) private var pencilSqueeze: GestureAction = .system
     @AppStorage(SettingsKey.fingerDoubleTap) private var fingerDoubleTap = FingerTap.doubleTap.initial
     @AppStorage(SettingsKey.twoFingerTap) private var twoFingerTap = FingerTap.twoFingers.initial
+    @AppStorage(SettingsKey.twoFingerDoubleTap) private var twoFingerDoubleTap = FingerTap.twoFingerDoubleTap.initial
     @AppStorage(SettingsKey.threeFingerTap) private var threeFingerTap = FingerTap.threeFingers.initial
     @AppStorage(SettingsKey.topTapScrolls) private var topTapScrolls = false
     @AppStorage(SettingsKey.pencilSeen) private var pencilSeen = false
@@ -266,6 +267,10 @@ struct OwlLunaSettingsView: View {
                 ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
             }
             .accessibilityIdentifier("settings.fingers.twoFingerTap")
+            SettingsChoiceRow(title: "双指双击", value: twoFingerDoubleTap.fingerName, selection: $twoFingerDoubleTap) {
+                ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
+            }
+            .accessibilityIdentifier("settings.fingers.twoFingerDoubleTap")
             SettingsChoiceRow(title: "Three-Finger Tap", value: threeFingerTap.fingerName, selection: $threeFingerTap) {
                 ForEach(GestureAction.fingerChoices) { Text($0.fingerName).owlLunaTag($0) }
             }

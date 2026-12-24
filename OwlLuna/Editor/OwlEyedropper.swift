@@ -46,49 +46,85 @@ enum OwlEyedropper {
         return UInt32(bytes[0]) << 24 | UInt32(bytes[1]) << 16 | UInt32(bytes[2]) << 8 | 0xFF
     }
 
-    /// Dominant colours of an image (C03 从图片提取主色）: the picture is
-    /// reduced to a coarse grid, near-identical colours are merged, and
-    /// the most present distinct colours come back, most present first.
-    /// Transparent and near-white paper pixels are skipped unless the
-    /// picture is mostly those.
-    nonisolated static func dominantColours(of image: UIImage, count: Int = 8) -> [UInt32] {
-        guard let cg = image.cgImage else { return [] }
-        let side = 48
+    /// Dominant and vivid accent colours of an image (#23 从图片提取主色):
+    /// samples a 96x96 grid into 16-step buckets, keeps dominant coverage
+    /// colours first and then fills remaining slots with vivid accent colours
+    /// so small bright highlights are not dropped.
+    nonisolated static func dominantColours(of image: UIImage, count: Int = 12) -> [UInt32] {
+        guard let cg = image.cgImage, count > 0 else { return [] }
+        let side = 96
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
                                       bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return [] }
+        context.interpolationQuality = .medium
         context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
         let bytes = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
         var buckets: [UInt32: (total: Int, r: Int, g: Int, b: Int)] = [:]
         var pale = 0
         for index in 0..<(side * side) {
-            let r = Int(bytes[index * 4]), g = Int(bytes[index * 4 + 1])
-            let b = Int(bytes[index * 4 + 2]), a = Int(bytes[index * 4 + 3])
-            guard a > 200 else { continue }
-            if r > 242, g > 242, b > 242 { pale += 1; continue }
-            // 32-step buckets merge near-identical colours.
-            let key = UInt32(r >> 5) << 16 | UInt32(g >> 5) << 8 | UInt32(b >> 5)
+            let a = Int(bytes[index * 4 + 3])
+            guard a > 180 else { continue }
+            // Unpremultiply so semi-opaque edge pixels keep their true hue.
+            let r = min(255, Int(bytes[index * 4]) * 255 / max(a, 1))
+            let g = min(255, Int(bytes[index * 4 + 1]) * 255 / max(a, 1))
+            let b = min(255, Int(bytes[index * 4 + 2]) * 255 / max(a, 1))
+            if r > 248, g > 248, b > 248 { pale += 1; continue }
+            // 16-step buckets preserve distinct hues and pastel tones.
+            let key = UInt32(r >> 4) << 16 | UInt32(g >> 4) << 8 | UInt32(b >> 4)
             var bucket = buckets[key] ?? (0, 0, 0, 0)
             bucket.total += 1; bucket.r += r; bucket.g += g; bucket.b += b
             buckets[key] = bucket
         }
         if buckets.isEmpty, pale > 0 { return [0xFFFF_FFFF] }
-        let ranked = buckets.values.sorted { $0.total > $1.total }
-        var result: [UInt32] = []
-        for bucket in ranked {
-            let tint = UInt32(bucket.r / bucket.total) << 24
-                | UInt32(bucket.g / bucket.total) << 16
-                | UInt32(bucket.b / bucket.total) << 8 | 0xFF
-            // Keep the candidates visibly distinct from one another.
-            let distinct = result.allSatisfy { other in
+        let candidates: [(tint: UInt32, total: Int, chroma: Int)] = buckets.values.map { bucket in
+            let r = bucket.r / bucket.total
+            let g = bucket.g / bucket.total
+            let b = bucket.b / bucket.total
+            let chroma = max(r, max(g, b)) - min(r, min(g, b))
+            let tint = UInt32(r) << 24 | UInt32(g) << 16 | UInt32(b) << 8 | 0xFF
+            return (tint, bucket.total, chroma)
+        }
+        func isDistinct(_ tint: UInt32, from existing: [UInt32], thresholdSq: Int) -> Bool {
+            existing.allSatisfy { other in
                 let dr = Int(tint >> 24 & 0xFF) - Int(other >> 24 & 0xFF)
                 let dg = Int(tint >> 16 & 0xFF) - Int(other >> 16 & 0xFF)
                 let db = Int(tint >> 8 & 0xFF) - Int(other >> 8 & 0xFF)
-                return dr * dr + dg * dg + db * db > 40 * 40
+                return dr * dr + dg * dg + db * db > thresholdSq
             }
-            if distinct { result.append(tint) }
-            if result.count >= count { break }
+        }
+        var result: [UInt32] = []
+        let dominantQuota = max(1, count * 2 / 3)
+        // Pass 1: top dominant colours by area coverage.
+        for item in candidates.sorted(by: { $0.total > $1.total }) {
+            if isDistinct(item.tint, from: result, thresholdSq: 30 * 30) {
+                result.append(item.tint)
+            }
+            if result.count >= dominantQuota { break }
+        }
+        // Pass 2: vivid accents (weighted by saturation * log(area)) so small bright colours survive.
+        if result.count < count {
+            let accentRanked = candidates.sorted { lhs, rhs in
+                let ls = Double(lhs.chroma) * log2(Double(lhs.total) + 2)
+                let rs = Double(rhs.chroma) * log2(Double(rhs.total) + 2)
+                return ls > rs
+            }
+            for item in accentRanked {
+                guard item.total >= 2 else { continue }
+                if isDistinct(item.tint, from: result, thresholdSq: 30 * 30) {
+                    result.append(item.tint)
+                }
+                if result.count >= count { break }
+            }
+        }
+        // Pass 3: fill any remaining slots with remaining distinct coverage buckets.
+        if result.count < count {
+            for item in candidates.sorted(by: { $0.total > $1.total }) {
+                if isDistinct(item.tint, from: result, thresholdSq: 24 * 24) {
+                    result.append(item.tint)
+                }
+                if result.count >= count { break }
+            }
         }
         return result
     }

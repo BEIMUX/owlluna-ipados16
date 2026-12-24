@@ -359,8 +359,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             view.addGestureRecognizer(squeeze)
         }
         // Two and three fingers cancel the dot the first finger may have begun where fingers draw.
+        let twoFingerDouble = fingerTaps.first(where: { $0.tap == .twoFingerDoubleTap })?.recognizer
         for (tap, recognizer) in fingerTaps where !(tap == .twoFingers && PencilGestures.squeezeIsScripted) {
-            if tap == .twoFingers { recognizer.require(toFail: twoFingerDoubleTap) }
+            if tap == .twoFingers, let twoFingerDouble { recognizer.require(toFail: twoFingerDouble) }
             recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             recognizer.cancelsTouchesInView = tap != .doubleTap
             recognizer.delaysTouchesEnded = tap != .doubleTap
@@ -370,7 +371,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         itemTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         itemDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         itemHold.minimumPressDuration = 0.45
-        for recognizer in [itemTap, itemDoubleTap, itemHold, strokeHold, tapeTap, twoFingerDoubleTap] {
+        for recognizer in [itemTap, itemDoubleTap, itemHold, strokeHold, tapeTap] {
             recognizer.cancelsTouchesInView = false
             recognizer.delaysTouchesEnded = false
             recognizer.delegate = self
@@ -1016,6 +1017,62 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         scrollView.contentOffset = clamped(CGPoint(x: x, y: y))
         // A short page centred by Fit Page can sit below the line that picks the current page; it stays current until the next scroll.
         if currentPage != index { pendingPage = index }
+        updateWindow(force: true)
+        session.pageDidChange(index)
+    }
+
+    /// ZoomNotes-style double-tap fit (#30): zooms to the bounding box of visible
+    /// ink and items on the current page (with comfortable padding). If the viewport
+    /// is already fitted to that content area, or the page has no content, falls back
+    /// to fitting the whole page.
+    func fitContentOrPage() {
+        catchUpWithWidth()
+        guard !pages.isEmpty, fitScale > 0 else { return }
+        let index = pendingPage.flatMap { layout.frames.indices.contains($0) ? $0 : nil } ?? currentPage
+        guard pages.indices.contains(index), layout.frames.indices.contains(index) else { return }
+        let page = pages[index], frame = layout.frames[index], area = readableArea
+        guard area.width > 0, area.height > 0 else { return fit(.page) }
+        var content = CGRect.null
+        if let rawInk = document.loadedInk(page.id) {
+            let shownInk = OwlLayers.displayInk(rawInk, page: page, notebook: document.id)
+            let inkBox = shownInk.bounds
+            if !inkBox.isNull, !inkBox.isEmpty, inkBox.minX.isFinite, inkBox.minY.isFinite {
+                content = content.union(inkBox)
+            }
+        }
+        let items = OwlLayers.displayedItems(
+            of: page,
+            masterItems: OwlLayers.masterItems(in: document.pages, notebook: document.id),
+            notebook: document.id
+        )
+        for item in items where !item.frame.isEmpty {
+            content = content.union(item.frame)
+        }
+        guard !content.isNull, !content.isEmpty else {
+            fit(.page)
+            return
+        }
+        let margin: CGFloat = 24
+        let padded = content.insetBy(dx: -margin, dy: -margin)
+        let stackRect = padded.offsetBy(dx: frame.minX, dy: frame.minY)
+        let pageScale = fitZoom(.page, page: index)
+        let contentScale = min(area.width / max(stackRect.width, 1), area.height / max(stackRect.height, 1))
+        let target = min(maximumZoom, max(pageScale, contentScale))
+        // Toggle back to full page when already centered on the content area.
+        let expectedCenter = CGPoint(x: stackRect.midX * bakedScale - area.midX,
+                                     y: stackRect.midY * bakedScale - area.midY)
+        let clampedExpected = clamped(expectedCenter)
+        let scaleClose = abs(effectiveScale - target) / max(target, 0.01) < 0.08
+        let offsetClose = hypot(scrollView.contentOffset.x - clampedExpected.x,
+                                scrollView.contentOffset.y - clampedExpected.y) < 40
+        if scaleClose && offsetClose {
+            fit(.page)
+            return
+        }
+        minimumZoom = max(OwlReadingFlow.minimumZoom, min(minimumZoom, target))
+        pendingPage = nil
+        bake(zoom: target)
+        center(on: CGPoint(x: stackRect.midX, y: stackRect.midY), in: area)
         updateWindow(force: true)
         session.pageDidChange(index)
     }
@@ -2276,15 +2333,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if gestureRecognizer === inkGrip { return !holdsInk && !scrollView.isZooming && !(inkGripIsFinger && !fingersDraw && strokeHold.pencilIsNear()) }
         if gestureRecognizer === checkTap { return typedCheckbox(at: gestureRecognizer.location(in: textView)) != nil }
         if gestureRecognizer === itemDoubleTap {
-            // An object double-tap always; bare paper only when the finger
-            // double-tap action is off (or fingers draw), so the configured
-            // gesture is never stolen (D06 双击整页框）.
-            return textView == nil && (item(at: gestureRecognizer.location(in: scrollView)) != nil
-                || FingerTap.doubleTap.action() == .off || (fingersDraw && !document.isReadOnly))
+            // Double-tapping an object edits or opens it; bare paper belongs to
+            // FingerTap.doubleTap (#30) and never pops the text keyboard.
+            return textView == nil && item(at: gestureRecognizer.location(in: scrollView)) != nil
         }
         if gestureRecognizer === twoFingerDoubleTap {
-            return OwlTextInsertRequest.twoFingerEnabled && textView == nil
-                && !document.isReadOnly && (session.mode == .writing || session.mode == .focus)
+            return false
         }
         if let tap = fingerTaps.first(where: { $0.recognizer === gestureRecognizer })?.tap { return allowsFingerTap(tap, gestureRecognizer) }
         guard gestureRecognizer === tapeTap else { return true }
@@ -2357,14 +2411,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     @objc private func doubleTappedPage(_ gesture: UITapGestureRecognizer) {
         guard textView == nil, !isSelectingInk, textOverlay == nil, cropView == nil,
               session.mode == .writing || session.mode == .focus || session.mode == .presenting else { return }
-        guard let hit = item(at: gesture.location(in: scrollView)), let found = item(hit) else {
-            // D06 双击空白整页框.
-            guard !document.isReadOnly, session.mode != .presenting, bakedScale > 0,
-                  let owner = layout.ownerIndex(at: stackPoint(gesture)),
-                  pages.indices.contains(owner) else { return }
-            session.beginFullPageText(onPage: pages[owner].id)
-            return
-        }
+        guard let hit = item(at: gesture.location(in: scrollView)), let found = item(hit) else { return }
         // C08 连接线编辑： double-tapping a connector drops a routing
         // point where the tap fell along the line.
         if let spec = found.connector, !document.isReadOnly {
@@ -6207,8 +6254,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                                                            : String(localized: "Back to writing")).post()
         case .fitPage:
             guard cropView == nil, !holdsInk, !scrollView.isZooming else { return }
-            fit(.page)
-            LegacyAccessibility.Announcement("已显示整页").post()
+            fitContentOrPage()
+            LegacyAccessibility.Announcement("已适配内容区域").post()
         case .toggleTools:
             if writing { session.toggleTools() }
         case .palette:

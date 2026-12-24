@@ -478,11 +478,14 @@ struct OwlColourPaletteView: View {
                 .accessibilityIdentifier("editor.tools.colour.rgbReadout")
             Spacer(minLength: 0)
             PhotosPicker(selection: $photoItem, matching: .images) {
-                Label("从图片提取", systemImage: "photo.on.rectangle")
-                    .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                Image(systemName: "photo.on.rectangle")
+                    .font(.body)
+                    .frame(width: 44, height: 36)
                     .background(Color.well, in: RoundedRectangle.plate)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel(Text("从图片提取"))
+            .help("从图片提取")
             .accessibilityIdentifier("editor.tools.colour.extract")
         }
         .font(.subheadline)

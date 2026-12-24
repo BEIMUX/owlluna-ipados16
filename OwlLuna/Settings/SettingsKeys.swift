@@ -119,6 +119,7 @@ enum SettingsKey {
     static let pencilSqueeze = "pencilSqueeze"
     static let fingerDoubleTap = "fingerDoubleTap"
     static let twoFingerTap = "twoFingerTap"
+    static let twoFingerDoubleTap = "twoFingerDoubleTap"
     static let threeFingerTap = "threeFingerTap"
     static let topTapScrolls = "topTapScrolls"
     static let syncsWithICloud = "syncsWithICloud"

@@ -177,7 +177,7 @@ enum GestureAction: String, CaseIterable, Identifiable {
         case .undo: String(localized: "Undo")
         case .redo: String(localized: "Redo")
         case .selectInk: String(localized: "Select Ink")
-        case .fitPage: "整页回正（适合页面）"
+        case .fitPage: "适配内容 / 整页回正"
         case .toggleTools: String(localized: "Show or Hide Tools")
         case .palette: String(localized: "Tool Palette at the Pencil")
         case .zoomWindow: String(localized: "Zoom Window")
@@ -193,12 +193,13 @@ enum GestureAction: String, CaseIterable, Identifiable {
 
 /// The taps of fingers on the pages that run an action chosen in Settings.
 enum FingerTap: CaseIterable {
-    case doubleTap, twoFingers, threeFingers
+    case doubleTap, twoFingers, twoFingerDoubleTap, threeFingers
 
     var key: String {
         switch self {
         case .doubleTap: SettingsKey.fingerDoubleTap
         case .twoFingers: SettingsKey.twoFingerTap
+        case .twoFingerDoubleTap: SettingsKey.twoFingerDoubleTap
         case .threeFingers: SettingsKey.threeFingerTap
         }
     }
@@ -207,12 +208,19 @@ enum FingerTap: CaseIterable {
         switch self {
         case .doubleTap: .fitPage
         case .twoFingers: .undo
+        case .twoFingerDoubleTap: .fitPage
         case .threeFingers: .redo
         }
     }
 
-    var taps: Int { self == .doubleTap ? 2 : 1 }
-    var touches: Int { self == .threeFingers ? 3 : self == .twoFingers ? 2 : 1 }
+    var taps: Int { (self == .doubleTap || self == .twoFingerDoubleTap) ? 2 : 1 }
+    var touches: Int {
+        switch self {
+        case .doubleTap: 1
+        case .twoFingers, .twoFingerDoubleTap: 2
+        case .threeFingers: 3
+        }
+    }
 
     func action(_ defaults: UserDefaults = .standard) -> GestureAction { .setting(key, default: initial, defaults: defaults) }
 }
