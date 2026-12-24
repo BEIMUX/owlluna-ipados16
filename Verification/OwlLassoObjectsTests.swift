@@ -146,10 +146,16 @@ enum InkLasso {
         changedShot.size.height = 30
         var arranged = items
         OwlVideoItemPairs.apply(explicit.arranging(changedShot, in: items), to: &arranged)
-        precondition(arranged[2].center == CGPoint(x: 73, y: 41)) // Upper left, inset 6
+        precondition(arranged[2].center == CGPoint(x: 67, y: 13)) // Outside upper left (#1)
         changedShot.rotation = .pi / 2
         let rotated = OwlVideoItemPairs.labelCenter(shot: changedShot, label: chip.size)
-        precondition(abs(rotated.x - 78) < 0.001 && abs(rotated.y - 36) < 0.001)
+        precondition(abs(rotated.x - 72) < 0.001 && abs(rotated.y - 8) < 0.001)
+        let remembered = OwlVideoItemPairs.fittedScreenshotSize(
+            natural: CGSize(width: 1600, height: 900),
+            sheet: CGSize(width: 800, height: 1000),
+            rememberedWidth: 320
+        )
+        precondition(remembered == CGSize(width: 320, height: 180)) // #6 remembered width keeps aspect ratio
         precondition(arranged[2].size == chip.size)
         precondition(arranged[2].link?.owlVideoID == bookmark && arranged[0].assetFile == "screen-image")
         var group = items
