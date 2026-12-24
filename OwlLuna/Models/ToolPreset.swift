@@ -185,12 +185,15 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// Each of the eight kinds' own width/colour/opacity for this pen,
     /// keyed by `OwlPenKind.rawValue`. Absent in older archives.
     var kindParams: [String: OwlPenKindParams]?
+    /// Optional layer this pen always writes to (nil = follow current layer).
+    var assignedLayerID: UUID? = nil
 
-    init(id: UUID = UUID(), ink: PKInkingTool.InkType, color: UInt32, width: Double) {
+    init(id: UUID = UUID(), ink: PKInkingTool.InkType, color: UInt32, width: Double, assignedLayerID: UUID? = nil) {
         self.id = id
         self.ink = ink.rawValue
         self.color = color
         self.width = width
+        self.assignedLayerID = assignedLayerID
     }
 
     init(id: UUID = UUID(), kind: OwlPenKind, color: UInt32, width: Double? = nil) {
@@ -208,6 +211,14 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// The kind the eight-kind roll shows as chosen: the self-drawn kind,
     /// or the nearest one for a legacy pen.
     var shownKind: OwlPenKind { penKind ?? OwlPenKind.legacy(rawValue: ink) ?? .gel }
+
+    /// Switches to a native PencilKit ink kind (restoring the original fork's
+    /// PenRoll behaviour while preserving the lowered minimum width).
+    mutating func switchNativeInk(to next: PKInkingTool.InkType) {
+        ink = next.rawValue
+        let range = Self.widths(of: next)
+        width = min(max(width.isFinite ? width : range.lowerBound, range.lowerBound), range.upperBound)
+    }
 
     /// Switches kind, remembering the outgoing kind's parameters and
     /// restoring the incoming kind's own (its defaults the first time).
@@ -343,15 +354,9 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Whether the canvas takes this pen in clear ink and the fine-ink
-    /// layer shows the line: a pen set finer than PencilKit will draw
-    /// live, and the custom nibs that need a live ribbon
-    /// (C01), whose landed points `fineLanded` reshapes for the kind.
-    var isFine: Bool {
-        if landedScale < 1 { return true }
-        // Use one native renderer for textured pencils and markers at supported widths.
-        guard let kind = penKind else { return false }
-        return kind != .pencil && kind != .highlighter
-    }
+    /// layer shows the line: only when set finer than PencilKit's native floor.
+    /// At or above the native floor, PencilKit draws both live and landed directly.
+    var isFine: Bool { landedScale < 1 }
 
     /// The tool as a writing canvas takes it. A fine pen writes in clear ink
     /// at the native floor: PencilKit still records the whole stroke (path,
@@ -376,80 +381,36 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// between unmoved points. The pen's colour, hidden live, is restored.
     /// A pen at or above the floor returns the stroke untouched.
     func fineLanded(_ stroke: PKStroke, live: [FineInkSample] = []) -> PKStroke {
+        _ = live
         let scale = landedScale
-        guard scale > 0, scale <= 1, let inkType, isFine else { return stroke }
-        let recorded = Array(stroke.path)
-        // The live ribbon already contains the pressure, speed and azimuth.
-        // Only synthesize a profile for a shape or a missing touch stream.
-        var along: [CGFloat] = []
-        var travelled: CGFloat = 0
-        for (index, point) in recorded.enumerated() {
-            if index > 0 {
-                let before = recorded[index - 1].location
-                travelled += hypot(point.location.x - before.x, point.location.y - before.y)
-            }
-            along.append(travelled)
-        }
-        let diameters = FineInkSample.diameters(live, along: along)
-        func reshaped(_ index: Int) -> (size: CGSize, opacity: CGFloat) {
-            let point = recorded[index]
-            guard let kind = penKind else {
-                guard inkType == .pen, diameters.indices.contains(index) else { return (point.size, point.opacity) }
-                let breadth = 2 + max(diameters[index] / scale, 0.001) / 2
-                return (CGSize(width: breadth, height: breadth), point.opacity)
-            }
-            let diameter: CGFloat
-            if diameters.indices.contains(index) {
-                diameter = diameters[index]
-            } else {
-                let before = recorded[max(index - 1, 0)].location
-                let dx = point.location.x - before.x, dy = point.location.y - before.y
-                let length = hypot(dx, dy)
-                let dt = index == 0 ? 0 : point.timeOffset - recorded[index - 1].timeOffset
-                let factor = kind.breadthFactor(force: point.force, direction: length > 0.01 ? atan2(dy, dx) : nil,
-                                                azimuth: point.azimuth, altitude: point.altitude,
-                                                speed: dt > 0.001 ? length / CGFloat(dt) : 0)
-                diameter = Self.drawingWidth(width, for: inkType) * factor
-            }
-            let native = max(diameter / scale, 0.001)
-            // Invert the pen nib geometry used in ShapeSnap.drawnWidth.
-            let breadth = inkType == .pen ? 2 + native / 2 : native
-            let opacity: CGFloat
-            switch kind {
-            case .highlighter, .pencil: opacity = point.opacity
-            case .watercolor: opacity = point.opacity * kind.alphaShare / OwlPenKind.pencil.alphaShare
-            default: opacity = kind.alphaShare
-            }
-            return (CGSize(width: breadth, height: breadth), min(1, max(0, opacity)))
-        }
-        let points = recorded.enumerated().map { index, point -> PKStrokePoint in
+        guard scale > 0, scale < 1, let inkType, isFine else { return stroke }
+        let points = stroke.path.map { point -> PKStrokePoint in
             let location = CGPoint(x: point.location.x / scale, y: point.location.y / scale)
-            let shaped = reshaped(index)
             #if OWL_SDK27
             if #available(iOS 27.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: shaped.size,
-                                     opacity: shaped.opacity, force: point.force, azimuth: point.azimuth,
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                      altitude: point.altitude, secondaryScale: point.secondaryScale,
                                      threshold: point.threshold, lateralJitter: point.lateralJitter)
             }
             #endif
             if #available(iOS 26.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: shaped.size,
-                                     opacity: shaped.opacity, force: point.force, azimuth: point.azimuth,
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                      altitude: point.altitude, secondaryScale: point.secondaryScale,
                                      threshold: point.threshold)
             }
             if #available(iOS 17.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: shaped.size,
-                                     opacity: shaped.opacity, force: point.force, azimuth: point.azimuth,
+                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                      altitude: point.altitude, secondaryScale: point.secondaryScale)
             }
-            return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: shaped.size,
-                                 opacity: shaped.opacity, force: point.force, azimuth: point.azimuth,
+            return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
+                                 opacity: point.opacity, force: point.force, azimuth: point.azimuth,
                                  altitude: point.altitude)
         }
         var mask = stroke.mask
-        if scale < 1, let original = stroke.mask, let copy = original.copy() as? UIBezierPath {
+        if let original = stroke.mask, let copy = original.copy() as? UIBezierPath {
             copy.apply(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
             mask = copy
         }
@@ -495,9 +456,9 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
         ink == other.ink && color == other.color && abs(width - other.width) < (min(width, other.width) < 1 ? 0.001 : 0.15)
     }
 
-    var kindName: String { penKind?.displayName ?? inkType.map(Self.name(of:)) ?? String(localized: "Pen") }
+    var kindName: String { inkType.map(Self.name(of:)) ?? String(localized: "Pen") }
 
-    var symbol: String { penKind?.symbol ?? inkType.map(Self.symbol(of:)) ?? "pencil.tip" }
+    var symbol: String { inkType.map(Self.symbol(of:)) ?? "pencil.tip" }
 
     static func name(of ink: PKInkingTool.InkType) -> String {
         switch OwlInkKind(ink) {
@@ -762,10 +723,10 @@ struct Eraser: Codable, Hashable, Sendable {
         }
     }
 
-    var kind = Kind.strokes
+    var kind = Kind.part
     /// The maximum diameter under pressure (C06); the pair with
     /// `minimumWidth` and `gamma` gives d = min + (max-min) * p^gamma.
-    var width = Double(PKEraserTool.EraserType.fixedWidthBitmap.defaultWidth)
+    var width = 24.0
     var highlighterOnly = false
     var usesPressure = true
     /// Smallest diameter at no pressure. 0.1 unless set as a pair.

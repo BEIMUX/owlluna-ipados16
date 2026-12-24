@@ -73,16 +73,11 @@ struct PenOptions: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            // The eight kinds (C01), each remembering its own parameters;
-            // the sample line under them previews the kind and drags
-            // sideways to set the width, long-press changes kind.
-            OwlPenKindRoll(kind: Binding(get: { pen.shownKind }, set: { kind in
-                toolbox.changePen(id) { $0.switchKind(to: kind) }
+            // Restore the original fork's native PencilKit PenRoll selector (#11).
+            PenRoll(kind: Binding(get: { ink }, set: { next in
+                toolbox.changePen(id) { $0.switchNativeInk(to: next) }
             }), ink: solid, paper: paper, night: night)
                 .accessibilityIdentifier("editor.tools.pen.kind")
-            OwlPenSampleBar(pen: pen, ink: colour, paper: paper,
-                            setWidth: { width in toolbox.changePen(id) { $0.width = width } },
-                            switchKind: { kind in toolbox.changePen(id) { $0.switchKind(to: kind) } })
             // The pen's own colours as a plain grid of tiles, with a custom
             // colour entry under it — not the full palette manager, which
             // lives on the tray's 笔颜色 shortcut.

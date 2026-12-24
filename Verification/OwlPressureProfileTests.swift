@@ -13,6 +13,7 @@ struct OwlPressureProfileTests {
         precondition(Profile.input(pencil: true, fingersDraw: false, speedMode: true, force: 0, limit: 1, estimating: false) == .speed)
         precondition(Profile.input(pencil: true, fingersDraw: false, speedMode: false, force: 0, limit: 1, estimating: false) == .native)
         precondition(Profile.input(pencil: true, fingersDraw: false, speedMode: true, force: 0, limit: 4, estimating: true) == .pressure)
+        precondition(Profile.input(pencil: true, fingersDraw: false, speedMode: false, force: 0, limit: 4, estimating: false) == .pressure)
         precondition(Profile.input(pencil: true, fingersDraw: false, speedMode: true, force: 1, limit: 4, estimating: false) == .pressure)
         for value in [Double.nan, -.infinity, 0, 0.1, 88.8, 500, .infinity] {
             let range = Profile.bounds(width: value, minimum: 100, gamma: value, ceiling: 240)

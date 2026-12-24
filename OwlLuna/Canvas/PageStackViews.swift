@@ -171,9 +171,10 @@ final class PageCanvasView: PKCanvasView {
             guard let self, let container = owner.superview else { return }
             let ring = pressureRing
             let tip = convert(point, to: container)
+            let visible = max(width, 6)
             CATransaction.withoutActions {
                 if ring.superlayer !== container.layer { container.layer.addSublayer(ring) }
-                ring.path = CGPath(ellipseIn: CGRect(x: tip.x - width / 2, y: tip.y - width / 2, width: width, height: width), transform: nil)
+                ring.path = CGPath(ellipseIn: CGRect(x: tip.x - visible / 2, y: tip.y - visible / 2, width: visible, height: visible), transform: nil)
             }
         }
         pressureTouch.onReset = { [weak self] in

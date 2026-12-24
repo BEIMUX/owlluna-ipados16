@@ -53,18 +53,9 @@ enum FineInk {
     /// broaden as the Pencil is laid over.
     static func radius(of pen: ToolPreset, touch: UITouch, direction: CGFloat?,
                        speed: CGFloat = 0) -> CGFloat {
+        _ = speed
         guard let ink = pen.inkType else { return 0 }
         let base = ToolPreset.drawingWidth(pen.width, for: ink) / 2
-        // C01: a self-drawn pen kind shapes its live line by the same
-        // breadthFactor the landed stroke uses, so lift-off changes nothing.
-        if let kind = pen.penKind {
-            let factor = kind.breadthFactor(
-                force: touch.type == .pencil ? touch.force : 0,
-                direction: direction,
-                azimuth: touch.azimuthAngle(in: nil),
-                altitude: touch.altitudeAngle, speed: speed)
-            return base * factor
-        }
         let kind = OwlInkKind(ink)
         guard kind != .monoline, kind != .marker else { return base }
         var factor: CGFloat = 1
@@ -219,9 +210,7 @@ extension PageCanvasView {
             if overrideUserInterfaceStyle == .dark {
                 color = PKInkingTool.convertColor(color, from: .light, to: .dark)
             }
-            if let kind = pen.penKind {
-                color = color.withAlphaComponent(color.cgColor.alpha * kind.alphaShare)
-            } else if let ink = pen.inkType {
+            if let ink = pen.inkType {
                 color = color.withAlphaComponent(color.cgColor.alpha * FineInk.alphaShare(of: ink))
             }
             layer.fillColor = color.cgColor

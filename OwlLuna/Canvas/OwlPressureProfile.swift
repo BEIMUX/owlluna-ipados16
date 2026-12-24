@@ -16,9 +16,11 @@ enum OwlPressureProfile {
     static func input(pencil: Bool, fingersDraw: Bool, speedMode: Bool,
                       force: CGFloat, limit: CGFloat, estimating: Bool) -> Input {
         if !pencil { return fingersDraw && speedMode ? .speed : .native }
-        if limit.isFinite && limit > 1 && ((force.isFinite && force > 0) || estimating) {
+        if limit.isFinite && limit > 1 {
             return .pressure
         }
+        _ = force
+        _ = estimating
         return speedMode ? .speed : .native
     }
 
