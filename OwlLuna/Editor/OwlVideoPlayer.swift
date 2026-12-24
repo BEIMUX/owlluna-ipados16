@@ -180,7 +180,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     /// points), the watch page (101/150 fallback), or a direct embed
     /// load (153 identity retry; no JS bridge, no time points).
     enum YouTubeRoute { case iframe, watch, direct }
-    @Published private(set) var youtubeRoute: YouTubeRoute = .iframe
+    @Published private(set) var youtubeRoute: YouTubeRoute = .watch
     var youtubeDirect: Bool { youtubeRoute == .direct }
     @Published private(set) var youtubeCanTryDirect = false
     /// Watch page hit a login/bot wall: offer the Safari sheet.
@@ -390,11 +390,11 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
                     await self.loadBilibiliNative(bvid: bvid, episode: episode, token: token)
                 }
             }
-        case .youtube:
+        case .youtube(let videoID, _, _, _):
             kind = .youtube
-            // Every new video starts on the IFrame route; a previous
-            // video's 101/150 watch fallback must not stick.
-            youtubeRoute = .iframe
+            // #9: default directly to the official YouTube watch player when a
+            // video ID is known instead of bouncing through the embedded iframe.
+            youtubeRoute = (videoID != nil || markVideoID != nil || youtubeListedID != nil) ? .watch : .iframe
             youtubeCanTryDirect = false
             youtubeNeedsSafari = false
             youtubeRouteSince = .now
@@ -814,10 +814,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             youtubeRouteSince = .now
             view.scrollView.isScrollEnabled = youtubeRoute == .watch
             if youtubeRoute == .watch {
-                // Fallback only (author disabled embedding, or the user
-                // asked): the watch page in the persistent cookie jar.
+                // Direct official YouTube watch page in the persistent cookie jar (#9).
                 view.customUserAgent = nil
-                guard let resolved = markVideoID ?? youtubeListedID,
+                guard let resolved = videoID ?? markVideoID ?? youtubeListedID,
                       let watch = OwlYouTubeEmbed.publicURL(videoID: resolved, playlistID: playlistID, start: start) else {
                     error = "未确认这一集的视频，请在原站选择分集。"
                     return
@@ -1761,15 +1760,24 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             return nil
         }
         if isWeb, isYouTube {
-            // No frame source but the visible surface; the strict black
-            // check (bottom caption band excluded) keeps a protected
-            // black layer with white captions from passing as a shot.
+            // #10: on YouTube watch route the <video> is same-origin, so try
+            // canvas frame + visible caption extraction first (like Bilibili),
+            // then fall back to cropping the visible player snapshot.
+            if youtubeRoute == .watch, let sample = await webCaptureSample(), token == loadToken {
+                if let raw = sample.image, !Self.isMostlyBlack(raw) {
+                    let caption = (captureWithCaptions && !burnedInCaptions) ? sample.caption : nil
+                    let frozen = targetSeconds ?? sample.seconds
+                    return CapturedFrame(image: Self.renderCaption(caption, on: raw),
+                                         seconds: frozen,
+                                         frameSeconds: sample.seconds)
+                }
+            }
             if let shot = await webSnapshotCapture(), token == loadToken {
                 return CapturedFrame(image: shot.image,
                                      seconds: targetSeconds ?? shot.seconds,
                                      frameSeconds: shot.frameSeconds ?? shot.seconds)
             }
-            lastCaptureDiagnostic = "暂时截不到 YouTube 画面（可能是黑屏保护），时间点仍可记录"
+            lastCaptureDiagnostic = "暂时截不到 YouTube 画面（可能是平台黑屏保护），时间点仍可记录"
             return nil
         }
         if let target, case .bilibili(let bvid, let episode) = target, isWeb {
@@ -1882,7 +1890,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
         guard let view = webView else { return nil }
         let info = try? await view.evaluateJavaScript("""
         (() => {
-          const v = document.querySelector('#bilibili-player video, .bpx-player-container video, video, iframe');
+          const v = document.querySelector('#bilibili-player video, .bpx-player-container video, #movie_player video, .html5-main-video, video, #movie_player, iframe');
           if (!v) return null;
           if (v.tagName === 'VIDEO' && (v.readyState < 2 || !Number.isFinite(v.currentTime))) return null;
           const r = v.getBoundingClientRect();
@@ -2004,7 +2012,7 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             if (!lines.length) {
               const r = v.getBoundingClientRect();
-              const selectors = '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel, [class*="subtitle-panel"], .bilibili-player-video-subtitle span, .squirtle-subtitle-item, [class*=\"subtitle\"] span, [class*=\"Subtitle\"] span';
+              const selectors = '.ytp-caption-segment, .captions-text span, .bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel, [class*="subtitle-panel"], .bilibili-player-video-subtitle span, .squirtle-subtitle-item, [class*=\"subtitle\"] span, [class*=\"Subtitle\"] span';
               for (const element of document.querySelectorAll(selectors)) {
                 const b = element.getBoundingClientRect();
                 let node = element, visible = true;
@@ -2846,6 +2854,9 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         if isYouTube {
+            if youtubeRoute == .watch {
+                applyYouTubeViewportFraming(in: webView)
+            }
             // Page finished: try play (and the page's big play button)
             // right away instead of waiting for the next upkeep poll.
             if navigation === youtubeNavigation, youtubeRoute == .watch, playIntent, !playing {
@@ -2870,6 +2881,55 @@ final class OwlVideoPlayback: NSObject, ObservableObject, WKNavigationDelegate, 
             webView.scrollView.isScrollEnabled = true
         } else {
             requestBiliFocus(wantsBiliFocus)
+        }
+    }
+
+    /// Compliant viewport framing for YouTube watch pages (#8): pins the
+    /// official YouTube player container to fill the floating window cleanly,
+    /// hiding surrounding comments/recommendations. If YouTube presents a
+    /// sign-in or bot-verification gate, framing is immediately removed and
+    /// the user is informed honestly (no CAPTCHA bypass).
+    private func applyYouTubeViewportFraming(in webView: WKWebView) {
+        let script = """
+        (() => {
+          const href = (location.href || '').toLowerCase();
+          const bodyText = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();
+          const gated = href.includes('accounts.google.') || href.includes('consent.youtube.')
+            || bodyText.includes('confirm you’re not a bot') || bodyText.includes("confirm you're not a bot")
+            || bodyText.includes('sign in to confirm') || bodyText.includes('登录以确认');
+          const old = document.getElementById('owlluna-yt-fill');
+          if (gated) {
+            if (old) old.remove();
+            return 'gated';
+          }
+          if (!document.querySelector('#movie_player, .html5-video-player, ytm-player')) return 'no_player';
+          const style = old || document.createElement('style');
+          style.id = 'owlluna-yt-fill';
+          style.textContent = `
+            html, body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }
+            ytm-mobile-topbar-renderer, ytm-single-column-watch-next-results-renderer, ytm-pivot-bar-renderer,
+            #masthead-container, #below, #secondary, #comments, ytd-merch-shelf-renderer { display: none !important; }
+            #player-container-id, #player, #movie_player, .html5-video-player, ytm-player {
+              position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
+              max-width: 100vw !important; max-height: 100vh !important; z-index: 99999 !important; background: #000 !important;
+            }
+            #movie_player video, .html5-main-video {
+              width: 100% !important; height: 100% !important; object-fit: contain !important; left: 0 !important; top: 0 !important;
+            }
+          `;
+          if (!old && document.head) document.head.appendChild(style);
+          window.scrollTo(0, 0);
+          return 'framed';
+        })()
+        """
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self, let status = result as? String, status == "gated" else { return }
+            Task { @MainActor in
+                self.youtubeNeedsSafari = true
+                if self.error == nil {
+                    self.error = "YouTube 要求登录或人机验证，请点「Safari 打开」或「在 YouTube 打开」完成验证。"
+                }
+            }
         }
     }
 
