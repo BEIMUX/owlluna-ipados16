@@ -78,6 +78,10 @@ struct OwlSymbolShelf: View {
     let search: String
     let sets: [OwlSymbolSets.Set_]
     let refresh: Int
+    /// Build 51 4A: Select mode is owned by the panel's bottom bar
+    /// (`+ | ≡ | Select`, ZoomNotes 9.5.0 p.82); the shelf renders the
+    /// checkmarks and the batch actions for the chosen symbols.
+    var selecting: Binding<Bool> = .constant(false)
     @State private var packs: [OwlSymbolPack] = []
     @State private var membership = [String: String]()
     @State private var group: UUID?
@@ -89,6 +93,9 @@ struct OwlSymbolShelf: View {
     @State private var removing: OwlSymbolPack?
     @State private var problem: String?
     @State private var busy = false
+    @State private var chosen: Set<UUID> = []
+    @State private var confirmingBatchDelete = false
+    @State private var exportFile: OwlSymbolExportFile?
 
     private func groupID(_ id: UUID) -> UUID? {
         membership[id.uuidString].flatMap(UUID.init(uuidString:))
@@ -127,9 +134,15 @@ struct OwlSymbolShelf: View {
             } else {
                 OwlEUI.note("点按后在纸上选位置，或长按缩略图拖到纸上。删除符号不影响已放置的副本。")
                 let sections = Dictionary(grouping: entries) { groupID($0.id) }
-                ForEach(entries) { pack in
-                    row(pack, peers: sections[groupID(pack.id)] ?? [])
+                // ZoomNotes Symbols (9.5.0 p.82): two-column preview cards.
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.x3),
+                                    GridItem(.flexible(), spacing: Space.x3)],
+                          alignment: .leading, spacing: Space.x3) {
+                    ForEach(entries) { pack in
+                        row(pack, peers: sections[groupID(pack.id)] ?? [])
+                    }
                 }
+                if selecting.wrappedValue { batchBar(entries) }
             }
         }
         .disabled(busy)
@@ -164,49 +177,141 @@ struct OwlSymbolShelf: View {
 
     @ViewBuilder
     private func row(_ pack: OwlSymbolPack, peers: [OwlSymbolPack]) -> some View {
-        HStack(spacing: Space.x2) {
-            OwlStampSurface(session: session, pack: pack, thumbnail: true) { target in
-                start(pack, target: target, includeMovie: false)
+        VStack(spacing: Space.x1) {
+            ZStack(alignment: .topTrailing) {
+                OwlStampSurface(session: session, pack: pack, thumbnail: true) { target in
+                    if selecting.wrappedValue {
+                        if chosen.contains(pack.id) { chosen.remove(pack.id) } else { chosen.insert(pack.id) }
+                    } else {
+                        start(pack, target: target, includeMovie: false)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104)
+                .background(Color.paper)
+                .overlay {
+                    RoundedRectangle.plate.strokeBorder(
+                        chosen.contains(pack.id) ? Color.mustard : Color.hairline,
+                        lineWidth: chosen.contains(pack.id) ? 2.5 : 1)
+                }
+                .accessibilityHidden(true)
+                if selecting.wrappedValue {
+                    Image(systemName: chosen.contains(pack.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3).foregroundStyle(Color.ink)
+                        .padding(6).allowsHitTesting(false)
+                }
             }
-            .frame(width: 58, height: 52)
-            .accessibilityHidden(true)
-            Button { start(pack, target: nil, includeMovie: false) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(pack.name).font(.subheadline).foregroundStyle(Color.ink).lineLimit(1)
+            Button {
+                if selecting.wrappedValue {
+                    if chosen.contains(pack.id) { chosen.remove(pack.id) } else { chosen.insert(pack.id) }
+                } else {
+                    start(pack, target: nil, includeMovie: false)
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    Text(pack.name).font(.subheadline).foregroundStyle(Color.ink)
+                        .lineLimit(1).multilineTextAlignment(.center)
+                    Text(pack.createdAt, format: .dateTime.year().month().day().hour().minute())
+                        .font(.caption2).foregroundStyle(Color.textSecondary).lineLimit(1)
                     let groupName = sets.first { $0.id == groupID(pack.id) }?.name ?? "未分组"
                     Text("\(groupName) · \(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")\(pack.hasLocalVideo ? " · 视频引用" : "")")
-                        .font(.caption).foregroundStyle(Color.textSecondary).lineLimit(2)
+                        .font(.caption2).foregroundStyle(Color.textSecondary).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("放置符号 \(pack.name)"))
-            Button { update(pack.id, .favorite) } label: {
-                Image(systemName: pack.favorite == true ? "star.fill" : "star").frame(width: 38, height: 44)
+            .accessibilityLabel(Text(selecting.wrappedValue ? "选择符号 \(pack.name)" : "放置符号 \(pack.name)"))
+            .accessibilityAddTraits(chosen.contains(pack.id) ? .isSelected : [])
+            HStack(spacing: 0) {
+                Button { update(pack.id, .favorite) } label: {
+                    Image(systemName: pack.favorite == true ? "star.fill" : "star")
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(pack.favorite == true ? "取消收藏" : "收藏")
+                Menu {
+                    Button(preview == pack.id ? "收起预览" : "预览与外链") { preview = preview == pack.id ? nil : pack.id }
+                    if pack.containsMovieBytes {
+                        Button("连同视频放置") { start(pack, target: nil, includeMovie: true) }
+                    }
+                    Button("改名") { draftName = pack.name; renaming = pack.id }
+                    Menu("移至符号集") {
+                        Button("未分组") { move(pack.id, to: nil) }
+                        ForEach(sets) { set in Button(set.name) { move(pack.id, to: set.id) } }
+                    }
+                    if let i = peers.firstIndex(where: { $0.id == pack.id }) {
+                        if i > 0 { Button("上移") { update(pack.id, .swap(peers[i - 1].id)) } }
+                        if i + 1 < peers.count { Button("下移") { update(pack.id, .swap(peers[i + 1].id)) } }
+                    }
+                    Button("删除", role: .destructive) { removing = pack }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("管理符号 \(pack.name)"))
             }
-            .accessibilityLabel(pack.favorite == true ? "取消收藏" : "收藏")
-            Menu {
-                Button(preview == pack.id ? "收起预览" : "预览与外链") { preview = preview == pack.id ? nil : pack.id }
-                if pack.containsMovieBytes {
-                    Button("连同视频放置") { start(pack, target: nil, includeMovie: true) }
-                }
-                Button("改名") { draftName = pack.name; renaming = pack.id }
-                Menu("移至符号集") {
-                    Button("未分组") { move(pack.id, to: nil) }
-                    ForEach(sets) { set in Button(set.name) { move(pack.id, to: set.id) } }
-                }
-                if let i = peers.firstIndex(where: { $0.id == pack.id }) {
-                    if i > 0 { Button("上移") { update(pack.id, .swap(peers[i - 1].id)) } }
-                    if i + 1 < peers.count { Button("下移") { update(pack.id, .swap(peers[i + 1].id)) } }
-                }
-                Button("删除", role: .destructive) { removing = pack }
-            } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 44) }
-            .accessibilityLabel(Text("管理符号 \(pack.name)"))
+            if preview == pack.id { OwlSymbolPreview(pack: pack) }
         }
-        .padding(.horizontal, Space.x2)
+        .padding(Space.x2)
         .background(Color.paper, in: RoundedRectangle.plate)
         .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
-        if preview == pack.id { OwlSymbolPreview(pack: pack) }
+    }
+
+    /// Batch actions for Select mode (ZoomNotes Edit: Delete / Export /
+    /// Archive / Place selected symbols, 9.5.0 p.82). Archive here is the
+    /// exported JSON pack file, which re-imports as the same symbols.
+    @ViewBuilder
+    private func batchBar(_ entries: [OwlSymbolPack]) -> some View {
+        let picked = entries.filter { chosen.contains($0.id) }
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("已选 \(picked.count) 个符号").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+            HStack(spacing: Space.x2) {
+                Button("放置所选") { placeSelected(picked) }
+                    .disabled(picked.isEmpty || session.document.isReadOnly)
+                Button("导出/归档") { exportSelected(picked) }
+                    .disabled(picked.isEmpty)
+                Button("收藏所选") { picked.forEach { if $0.favorite != true { update($0.id, .favorite) } } }
+                    .disabled(picked.isEmpty)
+                Button("删除所选", role: .destructive) { confirmingBatchDelete = true }
+                    .disabled(picked.isEmpty)
+            }
+            .buttonStyle(.owlLuna(.secondary, compact: true))
+            .frame(minHeight: 44)
+        }
+        .padding(Space.x3)
+        .background(Color.well, in: RoundedRectangle.plate)
+        .alert("删除所选 \(picked.count) 个符号？", isPresented: $confirmingBatchDelete) {
+            Button("删除", role: .destructive) {
+                picked.forEach { update($0.id, .remove) }
+                chosen.removeAll()
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("已放置到页面上的副本会保留。") }
+        .sheet(item: $exportFile) { file in
+            ShareSheet(items: [file.url]).presentationCornerRadius(Radius.sheet).appModels()
+        }
+    }
+
+    private func placeSelected(_ picked: [OwlSymbolPack]) {
+        guard let centre = session.owlClipCentre() else {
+            problem = "请先打开可编辑的页面"; return
+        }
+        // Place each chosen symbol at the view centre in turn; the stamp
+        // overlay stays for the last one so it can still be nudged.
+        for pack in picked.dropLast() {
+            session.owlPlaceStamp(OwlSymbolStamp(pack: pack, continuous: false, includeMovie: false), at: centre)
+        }
+        if let last = picked.last { start(last, target: centre, includeMovie: false) }
+        chosen.removeAll()
+        selecting.wrappedValue = false
+    }
+
+    private func exportSelected(_ picked: [OwlSymbolPack]) {
+        do {
+            let data = try JSONEncoder().encode(picked)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("OwlLuna-符号归档-\(picked.count)个.json")
+            try data.write(to: url, options: .atomic)
+            exportFile = OwlSymbolExportFile(url: url)
+        } catch { problem = "导出失败（" + error.localizedDescription + "）" }
     }
 
     private func start(_ pack: OwlSymbolPack, target: OwlClipDrop?, includeMovie: Bool) {
@@ -343,4 +448,10 @@ private struct OwlStampSurface: UIViewRepresentable {
             }
         }
     }
+}
+
+
+struct OwlSymbolExportFile: Identifiable {
+    let url: URL
+    var id: String { url.path }
 }

@@ -729,7 +729,7 @@ struct ToolTray: View {
             toolGrid(replacing: slot)
         } else {
             PanelChrome(fill: Color.board, done: { customising = false }) {
-                Text("Customise Tools")
+                Text("自定义工具")
             } content: {
                 ShortcutOptions(toolbox: toolbox, close: { customising = false },
                                 replacements: AnyView(replaceSection))
@@ -739,7 +739,7 @@ struct ToolTray: View {
 
     private var customiseButton: some View {
         Button { if !gate.tapSuppressed { customising = true } } label: {
-            Label("Customise Tools", systemImage: "slider.horizontal.3")
+            Label("自定义工具", systemImage: "slider.horizontal.3")
         }
             .buttonStyle(TrayIconStyle(isOn: customising))
             .trayHold(gate: gate) { customising = true }

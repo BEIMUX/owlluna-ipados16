@@ -37,6 +37,7 @@ struct ShortcutOptions: View {
     @State private var snapshot: Snapshot?
     @State private var confirmingReset = false
     @State private var fixedTick = 0
+    @State private var query = ""
 
     private struct Snapshot {
         var extras: [ToolExtra]
@@ -49,13 +50,25 @@ struct ShortcutOptions: View {
     var body: some View {
         let width = OwlChromeMetrics.Card.grid.width(textSize > .accessibility2 ? 440 : 408, available: 440)
         let _ = fixedTick
-        return ScrollView {
+        return ScrollViewReader { proxy in
+        ScrollView {
             VStack(alignment: .leading, spacing: Space.x3) {
                 sessionRow
-                styleRow
-                fixedSection
+                searchRow(proxy)
+                if query.isEmpty { styleRow; fixedSection }
                 ForEach(OwlCatalogueCommandID.catalogue, id: \.0.id) { category, commands in
-                    categorySection(category, commands)
+                    let shown = query.isEmpty ? commands
+                        : commands.filter { $0.title.localizedCaseInsensitiveContains(query)
+                            || category.rawValue.localizedCaseInsensitiveContains(query) }
+                    if !shown.isEmpty {
+                        categorySection(category, shown).id(category.id)
+                    }
+                }
+                if !query.isEmpty,
+                   OwlCatalogueCommandID.catalogue.allSatisfy({ pair in
+                       !pair.1.contains { $0.title.localizedCaseInsensitiveContains(query) }
+                   }) {
+                    Text("没有匹配「\(query)」的工具。").font(.footnote).foregroundStyle(Color.textSecondary)
                 }
                 skippedSection
                 replacements
@@ -69,6 +82,7 @@ struct ShortcutOptions: View {
             .padding(.vertical, Space.x2)
         }
         .scrollBounceBehavior(.basedOnSize)
+        }
         .frame(minWidth: 0, idealWidth: width, maxWidth: width, minHeight: 0, idealHeight: 460, maxHeight: 620, alignment: .topLeading)
         .onAppear {
             if snapshot == nil {
@@ -100,9 +114,40 @@ struct ShortcutOptions: View {
 
     // MARK: Edit session
 
+    /// Search + category jump (Build 51 4A). The panel title lives in the
+    /// PanelChrome band, so the session row carries only 取消/完成.
+    private func searchRow(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
+                TextField("搜索工具", text: $query)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(Text("清除搜索"))
+                }
+            }
+            .padding(.horizontal, 8).frame(minHeight: 44)
+            .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Space.x2) {
+                    ForEach(OwlCatalogueCommandID.catalogue, id: \.0.id) { category, _ in
+                        Button(category.rawValue) {
+                            query = ""
+                            withAnimation { proxy.scrollTo(category.id, anchor: .top) }
+                        }
+                        .buttonStyle(.owlLuna(.secondary, compact: true))
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("editor.tools.jump.\(category.id)")
+                    }
+                }
+            }
+        }
+    }
+
     private var sessionRow: some View {
         HStack(spacing: Space.x2) {
-            Text("调整工具").font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
             Button("取消") { cancel() }
                 .buttonStyle(.owlLuna(.secondary, compact: true))

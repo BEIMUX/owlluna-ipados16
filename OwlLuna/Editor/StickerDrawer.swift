@@ -20,13 +20,13 @@ struct StickerDrawer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x6) {
                     VStack(alignment: .leading, spacing: Space.x3) {
-                        Text("My Stickers").metaStyle(.footnote).accessibilityAddTraits(.isHeader)
+                        Text("我的贴纸").metaStyle(.footnote).accessibilityAddTraits(.isHeader)
                         LazyVGrid(columns: columns, spacing: Space.x3) {
                             newTile
                             ForEach(Array(own.enumerated()), id: \.element.id) { index, sticker in ownTile(sticker, number: own.count - index) }
                         }
                         if own.isEmpty {
-                            Text("Pick a photo and OwlLuna lifts its subject out as a sticker you can use in any notebook.")
+                            Text("选一张照片，OwlLuna 会把主体抠出来做成贴纸，可在任何笔记本里使用。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.textSecondary)
                         }
@@ -39,7 +39,7 @@ struct StickerDrawer: View {
                             }
                         }
                     }
-                    Text("Stickers sit under your ink, so you can write on a note or a label. Touch and hold one on the page to move, resize or remove it.")
+                    Text("贴纸在墨迹下方，可以在便签或标签上书写。在页面上长按贴纸可移动、缩放或移除。")
                         .font(.footnote)
                         .foregroundStyle(Color.textSecondary)
                 }
@@ -47,7 +47,7 @@ struct StickerDrawer: View {
             }
             .accessibilityIdentifier("sticker.drawer")
             .background(Color.surface)
-            .navigationTitle("Stickers")
+            .navigationTitle("贴纸")
             .barGround(.surface)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -60,15 +60,15 @@ struct StickerDrawer: View {
             Task { await cutOut(item) }
         }
         .task { await reload() }
-        .notice("No Subject Found", isPresented: Binding(isPresent: $uncut),
-                message: Text("OwlLuna couldn't find a clear subject to lift out of this photo. You can use the whole photo as a sticker instead.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Use Whole Photo") { if let uncut { keepWhole(uncut) } }
+        .notice("未找到主体", isPresented: Binding(isPresent: $uncut),
+                message: Text("OwlLuna 没能从这张照片里找到清晰的主体。你可以改用整张照片做贴纸。")) {
+            Button("取消", role: .cancel) {}
+            Button("使用整张照片") { if let uncut { keepWhole(uncut) } }
         }
-        .notice("Something went wrong", message: $failure)
+        .notice("出错了", message: $failure)
     }
 
-    private var columns: [GridItem] { [GridItem(.adaptive(minimum: 96), spacing: Space.x3)] }
+    private var columns: [GridItem] { [GridItem(.adaptive(minimum: 140), spacing: Space.x3)] }
 
     private func reload() async {
         let root = store.root
@@ -87,7 +87,7 @@ struct StickerDrawer: View {
             let photo = SharedPhoto(image: image)
             _ = try await Task.detached(priority: .userInitiated) { try StickerShelf.add(StickerCutout.sticker(from: photo.image), to: root) }.value
             await reload()
-            LegacyAccessibility.Announcement(String(localized: "Sticker made")).post()
+            LegacyAccessibility.Announcement(String(localized: "贴纸已做好")).post()
         } catch StickerCutout.Failure.noSubject {
             uncut = image
         } catch {
@@ -115,7 +115,7 @@ struct StickerDrawer: View {
                 } else {
                     Image(systemName: "plus").font(.title3.weight(.semibold))
                 }
-                Text(isCutting ? "Cutting Out…" : "From Photo…").font(.caption.weight(.medium))
+                Text(isCutting ? "正在抠图…" : "从照片制作…").font(.caption.weight(.medium))
             }
             .foregroundStyle(Color.ink)
             .frame(maxWidth: .infinity, minHeight: 80)
@@ -126,8 +126,8 @@ struct StickerDrawer: View {
         .buttonStyle(.plain)
         .hoverEffect(.lift)
         .disabled(isCutting)
-        .accessibilityLabel(Text(isCutting ? "Cutting out the sticker" : "New Sticker from Photo"))
-        .accessibilityHint(Text("Lifts the subject out of a photo you pick"))
+        .accessibilityLabel(Text(isCutting ? "正在抠出贴纸" : "从照片新建贴纸"))
+        .accessibilityHint(Text("把所选照片的主体抠出来"))
         .accessibilityIdentifier("sticker.new")
     }
 
@@ -151,12 +151,12 @@ struct StickerDrawer: View {
         tile(picking: { onPickOwn(sticker) }) {
             OwnStickerImage(sticker: sticker).frame(maxWidth: 64, maxHeight: 56)
         }
-        .heldMenu(Text("Sticker")) {
-            Button(role: .destructive) { remove(sticker) } label: { Label("Delete Sticker", systemImage: "trash") }
+        .heldMenu(Text("贴纸")) {
+            Button(role: .destructive) { remove(sticker) } label: { Label("删除贴纸", systemImage: "trash") }
         }
-        .accessibilityLabel(Text("My sticker \(number)"))
-        .accessibilityHint(Text("Adds this sticker to the page"))
-        .accessibilityAction(named: Text("Delete Sticker")) { remove(sticker) }
+        .accessibilityLabel(Text("我的贴纸 \(number)"))
+        .accessibilityHint(Text("把这张贴纸添加到页面"))
+        .accessibilityAction(named: Text("删除贴纸")) { remove(sticker) }
         .accessibilityIdentifier("sticker.mine.\(number)")
     }
 
@@ -173,7 +173,7 @@ struct StickerDrawer: View {
                 .frame(maxWidth: sticker.aspect > 1.2 ? 84 : 56, maxHeight: 56)
         }
         .accessibilityLabel(Text(sticker.displayName))
-        .accessibilityHint(Text("Adds this sticker to the page"))
+        .accessibilityHint(Text("把这张贴纸添加到页面"))
         .accessibilityIdentifier("sticker.\(sticker.rawValue)")
     }
 }
