@@ -325,17 +325,19 @@ final class NotebookDocument: ObservableObject {
     }
 
     /// The stroke-end path: record the new drawing, register undo against the document, debounce a save.
-    func canvasDidChangeInk(_ pageID: UUID, to drawing: PKDrawing, onlyCurrentLayer: Bool = false) {
+    func canvasDidChangeInk(_ pageID: UUID, to drawing: PKDrawing, onlyCurrentLayer: Bool = false,
+                            assignedLayerID: UUID? = nil) {
         guard !isReadOnly else { return }
         let before = inks[pageID]?.drawing
         // The canvas held a layer-faded display copy: protected (hidden/locked) strokes are
         // restored exactly, other strokes get their original alpha back, and strokes new to
-        // the page are tagged with the current layer.
+        // the page are tagged with the pen's assigned layer (or the current layer).
         var drawing = drawing
         if let before, let index = index(of: pageID) {
             let reconciled = OwlLayers.reconciled(before: before, incoming: drawing,
                                                   page: manifest.pages[index], notebook: id,
-                                                  onlyCurrentLayer: onlyCurrentLayer)
+                                                  onlyCurrentLayer: onlyCurrentLayer,
+                                                  assignedLayerID: assignedLayerID)
             drawing = reconciled.ink
             writeInkLayerMap(reconciled.map, pageID: pageID)
         }

@@ -86,7 +86,12 @@ final class Document {
         local[1].visible = false
         doc.editLayerDefinitions(local, localPage: ids[1])
         precondition(output(1).map(\.title) == ["updated"] && output(0).count == 2)
+        // #22: hidden unlocked layer remains writable; only locked blocks writing.
+        precondition(doc.writableLayer(on: ids[1])?.id == notes.id && doc.writableLayer(on: ids[0])?.id == notes.id)
+        local[1].locked = true
+        doc.editLayerDefinitions(local, localPage: ids[1])
         precondition(doc.writableLayer(on: ids[1]) == nil && doc.writableLayer(on: ids[0])?.id == notes.id)
+        local[1].locked = false
         local[1].visible = true
         local[1].opacity = 0.25
         doc.editLayerDefinitions(local, localPage: ids[1])

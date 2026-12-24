@@ -1485,8 +1485,21 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // a fine pen's stroke is clear ink until it is held reshaped.
         finishLandedStroke(drawn, on: canvas, smooth: !typing && snapped == nil)
         // C06: the eraser in hand may be set to the current layer only.
+        // #15: a pen with an assigned layer routes new strokes to that layer.
+        let assignedLayerID = toolbox.choice == .eraser ? nil : toolbox.pen?.assignedLayerID
         document.canvasDidChangeInk(id, to: canvas.ink,
-                                    onlyCurrentLayer: toolbox.choice == .eraser && toolbox.eraser.onlyCurrentLayer)
+                                    onlyCurrentLayer: toolbox.choice == .eraser && toolbox.eraser.onlyCurrentLayer,
+                                    assignedLayerID: assignedLayerID)
+        // #22: if a stroke just landed on a hidden unlocked layer, refresh
+        // the display copy so the hidden stroke immediately follows its layer's visibility.
+        if drawn != nil, let page = document.pages.first(where: { $0.id == id }) {
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let active = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
+            if let target = OwlLayerLogic.inkTarget(assignedLayerID: assignedLayerID, currentID: active, in: layers),
+               !target.visible, let stored = document.loadedInk(id) {
+                if canvas === zoomCanvas { showZoomInk(stored, in: canvas) } else { show(stored, in: canvas) }
+            }
+        }
         followStrokeLink(drawn, onPage: id)
         BenchProbes.strokeEnded(document.loadedInk(id)?.strokes.last, file: document.package.inkURL(id))
         mirrorInk(from: canvas, pageID: id)
@@ -3340,14 +3353,22 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func updateLayerPermission() {
         let wasWritable = currentLayerWritable
-        let current = session.shownPage.flatMap { OwlLayers.current(on: $0, notebook: document.id) }
-        currentLayerWritable = OwlLayerLogic.isWritable(current)
-        if !currentLayerWritable, wasWritable || lastCurrentLayerID != current?.id {
-            let reason = current?.locked == true ? "已锁定" : "已隐藏"
-            LegacyAccessibility.Announcement("当前图层\(current?.name ?? "")\(reason)，不能写入，请选择可写图层").post()
-            session.owlEditNotice = "当前图层\(reason)，不能写入，请在图层里选可写图层"
+        let target: OwlLayer? = {
+            guard let page = session.shownPage else { return nil }
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let active = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
+            if toolbox.choice != .eraser, let assigned = toolbox.pen?.assignedLayerID,
+               let layer = layers.first(where: { $0.id == assigned && !$0.isMaster }) {
+                return layer
+            }
+            return layers.first(where: { $0.id == active })
+        }()
+        currentLayerWritable = OwlLayerLogic.isWritable(target)
+        if !currentLayerWritable, wasWritable || lastCurrentLayerID != target?.id {
+            LegacyAccessibility.Announcement("图层「\(target?.name ?? "")」已锁定，不能写入，请选择可写图层").post()
+            session.owlEditNotice = "图层「\(target?.name ?? "")」已锁定，不能写入，请解锁或切换图层"
         }
-        lastCurrentLayerID = current?.id
+        lastCurrentLayerID = target?.id
     }
 
     @objc private func layersChanged(_ note: Notification) {
@@ -6089,7 +6110,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Every canvas takes the tool in hand, the ones waiting to be reused as well.
     @objc private func toolChanged() {
-        for canvas in allCanvases + pool { syncTool(canvas) }
+        updateLayerPermission()
+        for canvas in allCanvases + pool {
+            syncTool(canvas)
+            setDrawingEnabled(paperEditable, canvas)
+        }
         updateShapeOverlay()
         updateInkLasso()
         if toolbox.typesHandwriting { InkText.warmUp() }

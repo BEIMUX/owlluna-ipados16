@@ -103,10 +103,24 @@ enum OwlLayerLogic {
         return layer.visible ? original * layer.opacity : 0
     }
 
-    /// Whether new ink/objects may land on this layer. A hidden or locked current layer stops
-    /// writing (spec E05) instead of silently writing somewhere the user cannot see.
+    /// Whether new ink/objects may land on this layer. Per ZoomNotes (#22),
+    /// a hidden unlocked layer may still be made current and written to; only
+    /// a locked layer blocks writing.
     static func isWritable(_ layer: OwlLayer?) -> Bool {
-        layer.map { $0.visible && !$0.locked } ?? false
+        layer.map { !$0.locked } ?? false
+    }
+
+    /// Resolves which ordinary layer receives newly drawn ink: the pen's
+    /// assigned layer (#15) when set and present, otherwise the current layer.
+    /// Hidden unlocked layers are accepted (#22); locked or master layers block.
+    static func inkTarget(assignedLayerID: UUID?, currentID: UUID, in layers: [OwlLayer]) -> OwlLayer? {
+        if let assignedLayerID,
+           let assigned = layers.first(where: { $0.id == assignedLayerID && !$0.isMaster }) {
+            return assigned.locked ? nil : assigned
+        }
+        guard let current = layers.first(where: { $0.id == currentID && !$0.isMaster }),
+              !current.locked else { return nil }
+        return current
     }
 
     /// Where a deleted layer's content goes when it is kept: the first remaining layer that is
@@ -203,8 +217,9 @@ extension OwlLayerLogic {
         return definitions.map { definition in
             guard definition.isMaster else { return definition }
             var layer = definition
-            layer.visible = layer.visible && layer.showsOn(pageID: pageID)
-            layer.locked = layer.locked || layer.id != masterID
+            let shown = definition.showsOn(pageID: pageID)
+            layer.visible = layer.visible && shown
+            layer.locked = layer.locked || layer.id != masterID || !shown
             return layer
         }
     }

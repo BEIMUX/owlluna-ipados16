@@ -48,7 +48,15 @@ import Foundation
         check(!OwlLayerLogic.isHidden(tagged: second.id.uuidString, in: [base, second]), "locked still shows")
         check(!OwlLayerLogic.isWritable(second), "locked current not writable")
         second.locked = false; second.visible = false
-        check(!OwlLayerLogic.isWritable(second), "hidden current not writable")
+        check(OwlLayerLogic.isWritable(second), "hidden unlocked current IS writable (#22)")
+        check(OwlLayerLogic.inkTarget(assignedLayerID: nil, currentID: second.id, in: [base, second])?.id == second.id,
+              "hidden unlocked current accepts ink")
+        check(OwlLayerLogic.inkTarget(assignedLayerID: second.id, currentID: base.id, in: [base, second])?.id == second.id,
+              "pen assigned hidden unlocked layer accepts ink (#15+#22)")
+        check(OwlLayerLogic.inkTarget(assignedLayerID: locked.id, currentID: base.id, in: [base, locked]) == nil,
+              "pen assigned locked layer blocks ink")
+        check(OwlLayerLogic.inkTarget(assignedLayerID: UUID(), currentID: base.id, in: [base, second])?.id == base.id,
+              "deleted assigned layer falls back to current")
         second.visible = true
         check(OwlLayerLogic.isWritable(second), "visible unlocked writable")
         check(!OwlLayerLogic.isWritable(nil), "no layer not writable")

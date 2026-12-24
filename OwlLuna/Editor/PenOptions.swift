@@ -110,6 +110,7 @@ struct PenOptions: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if ink == .marker { evenColour }
+            if let session { assignedLayerRow(pen, session: session) }
             if let session, session.inkLook != nil { selectedInkStyle(pen, session: session) }
             Divider()
             OwlTripleTapSettings()
@@ -118,6 +119,68 @@ struct PenOptions: View {
             place(pen)
         }
         .padding(Space.x4)
+    }
+
+    private func assignedLayerRow(_ pen: ToolPreset, session: EditorSession) -> some View {
+        let layers: [OwlLayer] = {
+            if let page = session.shownPage {
+                return OwlLayers.definitions(for: page, notebook: session.document.id).filter { !$0.isMaster }
+            }
+            return OwlLayers.layers(notebook: session.document.id).filter { !$0.isMaster }
+        }()
+        let chosen = pen.assignedLayerID.flatMap { target in layers.first(where: { $0.id == target }) }
+        let labelText: String = {
+            guard let chosen else { return "跟随当前图层" }
+            if chosen.locked { return "\(chosen.name)（已锁定）" }
+            if !chosen.visible { return "\(chosen.name)（已隐藏）" }
+            return chosen.name
+        }()
+        return HStack(spacing: Space.x2) {
+            Text("指定图层")
+                .font(.subheadline)
+                .foregroundStyle(Color.ink)
+            Spacer(minLength: Space.x2)
+            Menu {
+                Button {
+                    toolbox.changePen(id) { $0.assignedLayerID = nil }
+                } label: {
+                    if pen.assignedLayerID == nil || chosen == nil {
+                        Label("跟随当前图层", systemImage: "checkmark")
+                    } else {
+                        Text("跟随当前图层")
+                    }
+                }
+                if !layers.isEmpty {
+                    Divider()
+                    ForEach(layers) { layer in
+                        Button {
+                            toolbox.changePen(id) { $0.assignedLayerID = layer.id }
+                        } label: {
+                            let suffix = layer.locked ? "（已锁定）" : (!layer.visible ? "（已隐藏）" : "")
+                            if pen.assignedLayerID == layer.id {
+                                Label("\(layer.name)\(suffix)", systemImage: "checkmark")
+                            } else {
+                                Text("\(layer.name)\(suffix)")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(labelText)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                }
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, Space.x2)
+                .frame(minHeight: 34)
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .accessibilityIdentifier("editor.tools.pen.assignedLayer")
+        }
+        .padding(.top, 2)
     }
 
     /// Build 19's colour choice: the ink's palette as one grid of tiles
