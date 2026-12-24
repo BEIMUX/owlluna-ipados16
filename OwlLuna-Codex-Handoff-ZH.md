@@ -2,7 +2,7 @@
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build49)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build50)
 
 ## 首先看这里
 
@@ -14,13 +14,13 @@
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | **Build 49**，分支 `codex/ipad16-build49`（IPA 对应源码提交 `1113cafeaecdef1b825941764e246649259510f9`）。已完成第 2 棒 8 项改动（#11、#12、#14、#15、#22、#23、#24、#30）并通过 GitHub Actions `macos-15-intel` 真编译与本机二次验真，待用户 iPadOS 16.6 真机实测。 |
-| 当前工作 | **第 2 棒 Build 49 已完成编包验真并交付真机测试**；下一步按单主线接力排期进入 **第 3 棒 Build 50**（#1–#10 视频浮窗移动隔离、B 站/YouTube 播放器与去重、四角防穿透缩放、记住截图尺寸与左上外侧时间标签、YouTube 默认原站播放器与截图）。 |
-| 已交付的最近安装包 | **[Build 49 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-49)，源码 `1113cafeaecd`，大小 `28,157,025` 字节，SHA-256 `0245b88c5a336eea766786bab5a5a985a5312f2323c07ec97e28aaff2fa5c030`；待真机实测）。历史版本：[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)、[Build 47 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)、[Build 38 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-38/OwlLuna-Build38-iPadOS16.6-82d5797866df-unsigned.ipa)。 |
+| 已推送的完整源码阶段 | **Build 50**，分支 `codex/ipad16-build50`（IPA 对应源码提交 `43c4b060904b1b540273beb93fc2810968315252`）。已完成第 3 棒 10 项视频浮窗、播放器与截图改动（#1–#10）并通过 GitHub Actions `macos-15-intel` 真编译与本机二次验真，待用户 iPadOS 16.6 真机实测。 |
+| 当前工作 | **第 3 棒 Build 50 已完成编包验真并交付真机测试**；下一步按单主线接力排期进入 **第 4 棒 Build 51**（#26 符号库及插入/页面/表格/形状等核心弹窗按 ZoomNotes 结构与 OwlLuna 皮肤一次重做）。 |
+| 已交付的最近安装包 | **[Build 50 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-50)，源码 `43c4b060904b`，大小 `28,164,989` 字节，SHA-256 `0add6836713980a2fcfc7563a00b9f3b1c4a3a6d36dd1ed47355a2de221bd0fb`；待真机实测）。历史版本：[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)、[Build 47 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-47/OwlLuna-Build47-iPadOS16.6-cd0511a18f3a-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 每次新增反馈都要记录出处、编号、阶段、验收步骤和实际验证结果。 |
 
-**49 的验证进度** · ① 源码/语法检查：`git diff --check`、`build_version.py`（49）、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（3/3）、`check_feedback.py`（30+16）、完整 `Verify-Portable.sh`（含更新后的 `OwlLayerLogicTests`、`Verify-LayerTransactions.py`、`OwlPressureProfileTests`、`check_interaction.py`）与隔离 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51526695086`（`macos-15-intel`，全部步骤 `success`）及本机独立 `sha256sum -c` + `verify_release_ipa.py` 二次验真通过（主程序与小组件均为 `iOS 16.6 / ARM64 / build 49`，未签名）；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测**：**待用户 iPadOS 16.6 真机安装验证**（#11、#12、#14、#15、#22、#23、#24、#30 均标为 `已修待真机验`）。
+**50 的验证进度** · ① 源码/语法检查：`git diff --check`、`build_version.py`（50）、全项目 `swiftc -frontend -parse` 通过；② 可移植自动化测试：`test_stage_ipa.py`（3/3）、`check_feedback.py`（30+16）、完整 `Verify-Portable.sh`（含更新后的 `OwlVideoTimePrecisionTests.cjs`）与隔离 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51543600218`（`macos-15-intel`，含 macOS `OwlLassoObjectsTests` 在内全部步骤 `success`）及本机独立 `sha256sum -c` + `verify_release_ipa.py` 二次验真通过（主程序与小组件均为 `iOS 16.6 / ARM64 / build 50`，未签名）；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测**：**待用户 iPadOS 16.6 真机安装验证**（#1–#10 与 `VID-01` 均标为 `已修待真机验`）。
 
 [单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [最新排期](#最新排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
@@ -30,17 +30,17 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build49` @ `1113cafeaecd`（已发布 `ipa-build-49`，SHA-256 `0245b88c5a336eea766786bab5a5a985a5312f2323c07ec97e28aaff2fa5c030`）；最新交接分支：`codex/owlluna-handoff`（下一棒 Build 50 从此切出） |
-| 2. 上一棒已完成项 | **第 2 棒 Build 49 已闭环出包**：Antigravity 完成 8 项改动（#11 恢复原生 `PenRoll` 笔刷并保留放低最细下限、#12 消除原生宽度与细笔抬笔跳变、#24 恢复压感局部橡皮擦与最小可见圆形光标并无侵入保留抬笔回笔、#22 拆分锁定与隐藏使隐藏未锁层可写、#14 图层面板改用 `PanelChrome` 消除顶部空白、#15 画笔设置新增「指定图层」并贯通落笔归层、#23 提色升级 96×96/12 色并将按钮改为纯图标、#30 移除空白双击误弹键盘并实现 ZoomNotes 双击适配内容区与双指双击设置），通过 Actions run `51526695086` 与本机二次验真（8 项均标 `已修待真机验`）。见[第 2 棒验收卡](Docs/ZoomNotesParity/cards/2-书写图层与手势.md)。 |
-| 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47）、`OwlPresenter` 串行调度与编辑器顶栏/下方收藏/自定义工具/导出面板（Build 48）、原生 `PenRoll`/无跳变细笔/压感圆圈橡皮/隐藏层可写/指定图层/双击内容适配（Build 49，除真机反馈回归外勿推翻） |
-| 4. 下一棒唯一目标 | **第 3 棒 Build 50（10 项：#1–#10 视频浮窗、播放器与截图专项）**：① 截图时间标签恢复到截图左上角外侧不遮挡并吸附联动（#1）+ 记住上次截图尺寸（#6）；② B 站浮窗左上角仅留「网页打开」、右下角以「切换播放器」替代无效字幕按钮并适配小窗可用（#2）；③ 未点入控制态仅允许移动浮窗、彻底隔离音量/亮度/进度并隐藏底部进度条（#3、#7）；④ B 站原站模式下关闭自绘重叠进度/音量提示（#4）+ 四角缩放独占拦截不穿透切集（#5）；⑤ YouTube 默认直接走 YouTube 播放器不经内置二次跳转（#9）、合规铺满播放视口并如实提示平台人机验证（#8）、恢复 YouTube 视频画面截图（#10）。 |
-| 5. 中途断点说明 | 无未完成 WIP；Build 49 已出包待真机实测。Build 50 启动前需先写 `Docs/ZoomNotesParity/cards/3-视频浮窗与截图.md`。 |
+| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build50` @ `43c4b060904b`（已发布 `ipa-build-50`，SHA-256 `0add6836713980a2fcfc7563a00b9f3b1c4a3a6d36dd1ed47355a2de221bd0fb`）；最新交接分支：`codex/owlluna-handoff`（下一棒 Build 51 从此切出） |
+| 2. 上一棒已完成项 | **第 3 棒 Build 50 已闭环出包**：Antigravity 完成视频浮窗与截图全部 10 项改动（#1 截图时间标签移回左上外侧吸附联动、#6 记住上次缩放/裁切截图宽度、#2 B 站顶栏仅留 1 个网页打开+底栏切换播放器+放宽小窗最小尺寸、#3 未点入控制态禁 `WKWebView` 交互彻底隔离拖动、#4 B 站原站去重进度条与音量 HUD、#5 四角 `highPriorityGesture` + 排斥区防穿透切集、#7 未点入前隐藏底部进度条、#9 YouTube 默认直连官方播放器 `.watch`、#8 合规视口铺满+登录人机验证提示、#10 YouTube 同源 canvas 抽帧+字幕与播放器区域快照），通过 Actions run `51543600218` 与本机二次验真（10 项均标 `已修待真机验`）。见[第 3 棒验收卡](Docs/ZoomNotesParity/cards/3-视频浮窗与截图.md)。 |
+| 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47）、`OwlPresenter` 串行调度与编辑器顶栏/下方收藏/自定义工具/导出面板（Build 48）、原生 `PenRoll`/无跳变细笔/压感圆圈橡皮/隐藏层可写/指定图层/双击内容适配（Build 49）、视频浮窗隔离/去重/四角缩放/外侧时间标签/记住截图尺寸/YouTube 官方播放器与截帧（Build 50，除真机反馈回归外勿推翻） |
+| 4. 下一棒唯一目标 | **第 4 棒 Build 51（#26 符号库与其余编辑弹窗按 ZoomNotes 结构 + OwlLuna 皮肤一次重做）**：对照官方 `ZoomNotes 9.5.0` 手册真实截图与 `INV-OwlLuna弹窗与设置盘点.md`，重点重构符号库（分组网格、导入/导出/编辑/新建组与符号区）及插入/页面/表格/形状等核心弹窗，统一复用 `PanelChrome` 外壳与 OwlLuna 配色皮肤。 |
+| 5. 中途断点说明 | 无未完成 WIP；Build 50 已出包待真机实测。Build 51 启动前需先写 `Docs/ZoomNotesParity/cards/4-符号库与编辑弹窗.md`。 |
 | 6. 已确认边界 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。待用户澄清此前口述的“`.nomad` 文件导入”是否为 `.znd`/`.zndpz` 语音误识别或另指特定格式。 |
 
 ## 如果此刻中断
 
 1. 在有权限的 GitHub 账号下查看固定交接入口和工作分支。先查 `git status`、`git log` 与远端分支。若当前已有未提交文件，先保留并对照差异。不要用 `main`、Build 19 或旧 ZIP 覆盖已推进的源码。
-2. 核对最新工作分支（当前最新源码为 `codex/ipad16-build49`，后续按排期依次建 `codex/ipad16-build50` → `build53`）与 `codex/owlluna-handoff` 的提交关系；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
+2. 核对最新工作分支（当前最新源码为 `codex/ipad16-build50`，后续按排期依次建 `codex/ipad16-build51` → `build53`）与 `codex/owlluna-handoff` 的提交关系；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
 3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送分支，核对远端提交号。写日志不写入密钥、个人笔记、临时下载地址或账号会话。
 4. 接续开发**必须先读下方三大章节**（适配原则与工作流程、30 项实机总账、最新排期），严格按状态表销账，绝不偏离用户最新要求。
 
@@ -85,16 +85,16 @@
 
 | 编号 | 分类 | 用户实机问题与明确要求 | 源码定位 / 待验原因 | 目标版本 | 状态 |
 |---:|---|---|---|---|---|
-| 1 | 视频截图 | B 站已可截带字幕图，但附着的时间点掉进了截图**内部**遮挡画面；必须还原到截图**左上角外侧（不遮挡）并吸附联动** | `OwlVideoItemPairs.swift:143` `labelCenter` 用了 `corner.y + 6 + label.height/2` 落入图内；需改回外侧正上方（`corner.y - 2 - label.height/2`）并同步插入/拖拽逻辑 | Build 50 | 待修 |
-| 2 | B 站浮窗 | 左上角现有 3 个图标且重叠难辨，改为**只留 1 个「网页打开」图标**；右下角用**「切换播放器」替换无效的「字幕」按钮**（除非真能直接控 B 站字幕）；并适配**小窗也能看到和操作 B 站控制按钮**（不必先放大） | `OwlVideoPlayer.swift` 顶部工具条与底部控制栏布局、小窗紧凑隐藏阈值 | Build 50 | 待修 |
-| 3 | B 站手势 | 未点入控制态时手指拖动浮窗虽然能移动，但**仍会误触发音量调节**（尤其 B 站原站播放器下）；必须做到未点入前拖动**只能移动浮窗**，绝不触发音量/亮度/进度 | `OwlVideoPlayer.swift` 移动层与网页/音量手势拦截未彻底隔离 | Build 50 | 待修 |
-| 4 | B 站去重 | B 站播放器拖动进度条显示**两个进度条**、调音量显示**两个音量提示**（与 B 站原站重叠）；在 B 站原生播放器下应协调去重，优先使用原站原生显示/控制 | `OwlVideoPlayer.swift` 在原站模式下未关闭 OwlLuna 自绘进度/音量覆盖层 | Build 50 | 待修 |
-| 5 | B 站缩放 | B 站播放器拖动**四个角放大缩小时常无反应，或误触发自动切换集数**；必须稳定缩放绝不穿透切集 | `OwlVideoCorners.swift` + `OwlVideoPlayer.swift` 角热区事件穿透到 WKWebView / 手势竞争 | Build 50 | 待修 |
-| 6 | 视频截图 | 视频截图需**记住用户上一次调整过的截图大小**作为下次默认大小（首次沿用当前默认，按画面比例适配） | `OwlVideoGrab.swift` / `OwlVideoIntegration.swift` / `PageItem` 缩放回调未持久化用户最近截图尺寸 | Build 50 | 待修 |
-| 7 | 视频浮窗 | **未点入控制态前绝不显示底部进度条**，只需要下面这一行控制按钮 | `OwlVideoPlayer.swift` 未点入态仍渲染了进度条视图 | Build 50 | 待修 |
-| 8 | YouTube | YouTube 仍提示“禁止外部播放”并跳网页要求登录验证非机器人；且网页版登录后无法铺满浮窗、露出整张网页和大量无关控件极易误触；要求像 B 站那样纯净铺满播放器画面（合规前提下排查嵌入与全屏铺满，平台级人机验证如实说明） | `OwlYouTubeEmbed.swift`、`OwlVideoPlayer.swift` 嵌入参数与原站播放器网页全屏/视口铺满 | Build 50 | 待修 |
-| 9 | YouTube | YouTube **不要先走内置播放器再二次跳转**，直接**默认使用 YouTube 播放器** | `OwlVideoPlayer.swift:183` 默认路由 `youtubeRoute` 与初始化切换逻辑 | Build 50 | 待修 |
-| 10 | YouTube | YouTube 截图目前无法截到视频画面，退化为只记录时间点；要求像 B 站一样正常截取视频画面（及可见字幕） | `OwlVideoPlayer.swift` / `OwlVideoGrab.swift` YouTube 截帧与快照链路 | Build 50 | 待修 |
+| 1 | 视频截图 | B 站已可截带字幕图，但附着的时间点掉进了截图**内部**遮挡画面；必须还原到截图**左上角外侧（不遮挡）并吸附联动** | Build 50（`43c4b06`）已在 `OwlVideoItemPairs.swift` 将 `labelCenter` 改为左上角外侧正上方（`corner.y - 2 - label.height / 2`）并在 `EditorSession.swift` 预留上方高度，拖移/缩放/裁切保持吸附联动 | Build 50 | 已修待真机验 |
+| 2 | B 站浮窗 | 左上角现有 3 个图标且重叠难辨，改为**只留 1 个「网页打开」图标**；右下角用**「切换播放器」替换无效的「字幕」按钮**（除非真能直接控 B 站字幕）；并适配**小窗也能看到和操作 B 站控制按钮**（不必先放大） | Build 50（`43c4b06`）在 `OwlVideoPlayer.swift` 将 B 站顶栏精简为仅留 1 个「在 B 站打开」图标、底栏右侧用「切换播放器」替代无效「字幕」按钮，并下调小窗最小尺寸阈值 | Build 50 | 已修待真机验 |
+| 3 | B 站手势 | 未点入控制态时手指拖动浮窗虽然能移动，但**仍会误触发音量调节**（尤其 B 站原站播放器下）；必须做到未点入前拖动**只能移动浮窗**，绝不触发音量/亮度/进度 | Build 50（`43c4b06`）在 `HostedPublicPlayer.updateUIView` 中于 `!controlsVisible` 时彻底禁用 `WKWebView.isUserInteractionEnabled`，未点入态拖动 100% 仅移动浮窗 | Build 50 | 已修待真机验 |
+| 4 | B 站去重 | B 站播放器拖动进度条显示**两个进度条**、调音量显示**两个音量提示**（与 B 站原站重叠）；在 B 站原生播放器下应协调去重，优先使用原站原生显示/控制 | Build 50（`43c4b06`）在 B 站原站/外链播放器模式下隐藏 OwlLuna 自绘底部进度条，并在 `handlePicturePan` 抑制重复的 seek/volume HUD | Build 50 | 已修待真机验 |
+| 5 | B 站缩放 | B 站播放器拖动**四个角放大缩小时常无反应，或误触发自动切换集数**；必须稳定缩放绝不穿透切集 | Build 50（`43c4b06`）在 `OwlVideoCorners.swift` 增加 `0.001` 命中底色与 `contains` 排斥区、`OwlVideoPlayer.swift` 升级 `.highPriorityGesture` 并在画面手势驱动器排斥四角热区 | Build 50 | 已修待真机验 |
+| 6 | 视频截图 | 视频截图需**记住用户上一次调整过的截图大小**作为下次默认大小（首次沿用当前默认，按画面比例适配） | Build 50（`43c4b06`）新增 `OwlVideoItemPairs.rememberScreenshotWidth`/`fittedScreenshotSize`，在 `PageStack.swift` 缩放与裁切完成时持久化宽度并于 `EditorSession.swift` 复用 | Build 50 | 已修待真机验 |
+| 7 | 视频浮窗 | **未点入控制态前绝不显示底部进度条**，只需要下面这一行控制按钮 | Build 50（`43c4b06`）将 `progressVisible` 严格绑定 `controlsVisible`，未点入控制态前仅显示底部按钮行 | Build 50 | 已修待真机验 |
+| 8 | YouTube | YouTube 仍提示“禁止外部播放”并跳网页要求登录验证非机器人；且网页版登录后无法铺满浮窗、露出整张网页和大量无关控件极易误触；要求像 B 站那样纯净铺满播放器画面（合规前提下排查嵌入与全屏铺满，平台级人机验证如实说明） | Build 50（`43c4b06`）在 `OwlVideoPlayer.swift` 新增 `applyYouTubeViewportFraming` 铺满 `#movie_player`/`ytm-player` 并隐藏周边干扰；遇登录或人机验证自动退出铺满并如实提示（不做违规绕过） | Build 50 | 已修待真机验 |
+| 9 | YouTube | YouTube **不要先走内置播放器再二次跳转**，直接**默认使用 YouTube 播放器** | Build 50（`43c4b06`）将 `youtubeRoute` 默认改为 `.watch` 且优先解析 `videoID` 直连官方播放页，不再先经内置 iframe 二次跳转 | Build 50 | 已修待真机验 |
+| 10 | YouTube | YouTube 截图目前无法截到视频画面，退化为只记录时间点；要求像 B 站一样正常截取视频画面（及可见字幕） | Build 50（`43c4b06`）在 `captureFrame` 的 YouTube 分支接入同源 `webCaptureSample()`（含 `.ytp-caption-segment` 字幕）并补充 `webSnapshotCapture` 播放器裁切选择器 | Build 50 | 已修待真机验 |
 | 11 | 笔刷 | 删掉多余的新增笔刷，**完全改回原 fork 软件（原版 OwlLuna）自带的笔刷**；同时**放低笔宽下限**，支持比原自带下限更细的笔宽 | Build 49（`1113caf`）已在 `PenOptions.swift` 恢复原分叉 `PenRoll` 原生画笔选择器，`ToolPreset.swift` 保持放低的最细下限并兼容旧自定义笔种解码 | Build 49 | 已修待真机验 |
 | 12 | 笔刷手感 | 从最细到更粗全宽度调整均须保持原版笔刷正常效果，不因调细篡改效果；**严禁书写中是一个宽度/效果、抬笔后突然跳变成另一种宽度/效果**，做到无缝一致 | Build 49（`1113caf`）将 `ToolPreset.isFine` 严格收窄为仅低于系统下限时启用，`fineLanded` 保留原始笔触点尺寸按相似变换等比缩放，消除原生与细笔抬笔跳变 | Build 49 | 已修待真机验 |
 | 13 | 导入回归 | **导入功能实机依旧无法导入**（点击无法正常导入文件）。Build 30 已明确为打开笔记后的工具栏或插入菜单，Build 47 再次反馈。另验资料库和系统入口 | Build 47 固定等待后可能丢请求。Build 48（`7fb1623`）已改为 `queuePageFile` → `OwlPresenter` → `receiveFile` 并合入资料库导入串行调度与 `ShelfView.dialogs` 修复，已过 Xcode 编译，待真机验证。见 [文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md) | Build 48 | 已修待真机验 |
@@ -582,3 +582,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-24 05:58 | [Antigravity] 启动第 2 棒 Build 49（分支 `codex/ipad16-build49`，基于 `codex/owlluna-handoff` @ `5c76004`）。已创建规格卡 `Docs/ZoomNotesParity/cards/2-书写图层与手势.md`，按三组推进 8 项：组 1（#11 画笔恢复原生 `PenRoll`、#12 细笔无跳变、#24 压感橡皮擦与圆形光标）、组 2（#22 隐藏图层可写、#14 图层面板去空白、#15 画笔指定图层）、组 3（#23 提色升级与纯图标按钮、#30 双击适配内容区与双指双击手势）。 | 仅开工具备单主线接力分支；暂不触发云端编译，待全部本地门禁与版本号 49 校验通过后一次推送 `[ipa] Build 49`。 |
 | 2026-12-24 06:52–06:55 | [Antigravity] 第 2 棒 Build 49 全部 8 项（#11、#12、#14、#15、#22、#23、#24、#30）完成编码与 7 项本地门禁校验；首次云端编译 run `51524240178` 仅报 1 处 `PageStack.swift:1048` `PageItem.frame` 错误，修复为 `center`/`size` 后重推 `[ipa] Build 49`（`1113cafeaecd`），run `51526695086`（`macos-15-intel`）全绿通过并发布至 `ipa-build-49`（`33a2095`）。本机独立拉取 `ipa-build-49` 执行 `sha256sum -c SHA256.txt` 与 `verify_release_ipa.py "$IPA" 49` 二次验真全过。 | 验真结果：`OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa`（大小 `28,157,025` 字节，SHA-256 `0245b88c5a336eea766786bab5a5a985a5312f2323c07ec97e28aaff2fa5c030`），主程序与小组件均为 `iOS 16.6 / ARM64 / build 49`（未签名）。已更新首页、交接卡（指向 Build 50）及 30 项总账中 Build 49 全部 8 项为 `已修待真机验`。仅推送交接文档更新至 `codex/owlluna-handoff`（保持 `codex/ipad16-build49` 严格停留在出包提交 `1113caf`）。下一步交付 Build 49 真机复测，下一棒进入第 3 棒 Build 50（视频浮窗与截图 #1–#10）。 |
 | 2026-12-24 07:58 | [Antigravity] 启动第 3 棒 Build 50（分支 `codex/ipad16-build50`，基于 `codex/owlluna-handoff` @ `b11b6c4`）。已创建规格卡 `Docs/ZoomNotesParity/cards/3-视频浮窗与截图.md`，按三组推进 10 项：组 1（#1 截图时间标签移回左上外侧吸附联动、#6 记住上次截图尺寸）、组 2（#2 B 站顶栏仅留网页打开+底栏切换播放器+小窗可用、#3 未点入态禁 WKWebView 交互纯移动、#4 B 站原生进度与音量去重、#5 四角缩放防穿透切集、#7 未点入不显示底部进度条）、组 3（#9 YouTube 默认直接进官方播放器、#8 合规铺满视口、#10 YouTube 截帧+字幕捕获）。 | 暂不触发云端编译，待全部 10 项、版本号 50 与 7 项本地门禁全绿后一次推送 `[ipa] Build 50`。 |
+| 2026-12-24 08:31–08:34 | [Antigravity] 第 3 棒 Build 50 全部 10 项（#1–#10）完成编码与 7 项本地门禁校验；首次云端前检 run `51542144800` 在 macOS 专有单测 `OwlLassoObjectsTests.swift:149` 命中旧内嵌标签坐标断言，更新为外侧正上方坐标并补充记住截图尺寸断言后重推 `[ipa] Build 50`（`43c4b060904b`），run `51543600218`（`macos-15-intel`）全绿通过并发布至 `ipa-build-50`（`366bc12`）。本机独立拉取 `ipa-build-50` 执行 `sha256sum -c SHA256.txt` 与 `verify_release_ipa.py "$IPA" 50` 二次验真全过。 | 验真结果：`OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa`（大小 `28,164,989` 字节，SHA-256 `0add6836713980a2fcfc7563a00b9f3b1c4a3a6d36dd1ed47355a2de221bd0fb`），主程序与小组件均为 `iOS 16.6 / ARM64 / build 50`（未签名）。已更新首页、交接卡（指向 Build 51）、30 项总账中 #1–#10 与 `Feedback.md` 中 `VID-01` 为 `已修待真机验`。仅推送交接文档更新至 `codex/owlluna-handoff`（保持 `codex/ipad16-build50` 严格停留在出包提交 `43c4b06`）。下一步交付 Build 50 真机复测，下一棒进入第 4 棒 Build 51（#26 符号库与其余编辑弹窗）。 |
