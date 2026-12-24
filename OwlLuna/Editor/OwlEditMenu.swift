@@ -3642,8 +3642,6 @@ struct OwlControllerBox: UIViewControllerRepresentable {
 struct OwlEditorWiringHost: View {
     @ObservedObject var session: EditorSession
     @State private var longPressKind: OwlLongPressKind?
-    @State private var query = ""
-    @State private var category: SectionID?
 
     var body: some View {
         ZStack(alignment: .bottom) {
