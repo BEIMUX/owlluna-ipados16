@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum LibraryScope: Hashable {
-    case all, favorites, trash
+    case all, recent, unfiled, favorites, trash
     case folder(UUID)
     /// Everything carrying one tag.
     case tag(String)

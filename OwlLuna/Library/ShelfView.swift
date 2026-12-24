@@ -103,6 +103,8 @@ struct ShelfView: View {
     private var title: String {
         switch scope {
         case .all: String(localized: "All notebooks")
+        case .recent: "最近打开"
+        case .unfiled: "未分类"
         case .favorites: String(localized: "Favourites")
         case .trash: String(localized: "Recently deleted")
         case .folder: folder?.name ?? String(localized: "Folder")
@@ -116,7 +118,7 @@ struct ShelfView: View {
         switch scope {
         case .tag(let name): TagRule(tags: [name])
         case .smart(let id): store.smartShelves.first { $0.id == id }?.rule ?? TagRule(tags: [])
-        case .all, .favorites, .trash, .folder: nil
+        case .all, .recent, .unfiled, .favorites, .trash, .folder: nil
         }
     }
 
@@ -644,7 +646,7 @@ struct ShelfView: View {
     /// A view that mixes shelves says which shelf a notebook is on.
     private var showsFolder: Bool {
         switch scope {
-        case .all, .favorites, .tag, .smart: true
+        case .all, .recent, .unfiled, .favorites, .tag, .smart: true
         case .trash, .folder: false
         }
     }
@@ -1469,6 +1471,12 @@ struct ShelfView: View {
             EmptyShelf(title: String(localized: "Nothing found for “\(searchText)”"), message: String(localized: "Check the spelling, or try other words."))
         } else if scope == .trash {
             EmptyShelf(title: String(localized: "Nothing in the bin"), message: String(localized: "Deleted notebooks stay here for \(trashLength.days) days."))
+        } else if scope == .recent {
+            EmptyShelf(title: "还没有最近打开的笔记", message: "打开一本笔记后，它会出现在这里；点侧栏「全部笔记」可返回全部。",
+                       illustration: { ShelfIllustration(cloth: nil) })
+        } else if scope == .unfiled {
+            EmptyShelf(title: "没有未分类的笔记", message: "不在任何书架里的笔记会出现在这里；点侧栏「全部笔记」可返回全部。",
+                       illustration: { ShelfIllustration(cloth: nil) })
         } else if scope == .favorites {
             EmptyShelf(title: String(localized: "No favourites yet"), message: String(localized: "Touch and hold a notebook, then choose Favourite."),
                        illustration: { FlagIllustration() })

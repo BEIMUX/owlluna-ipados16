@@ -34,14 +34,15 @@ struct LibrarySidebar: View {
     }
 
     /// One pass over the notebooks for every count, instead of one per folder.
-    private var counts: (favorites: Int, byFolder: [UUID: Int]) {
-        var favorites = 0
+    private var counts: (favorites: Int, recent: Int, unfiled: Int, byFolder: [UUID: Int]) {
+        var favorites = 0, recent = 0, unfiled = 0
         var byFolder: [UUID: Int] = [:]
         for notebook in notebooks {
             if notebook.isFavorite { favorites += 1 }
-            if let id = notebook.folder?.id { byFolder[id, default: 0] += 1 }
+            if notebook.lastOpenedAt != nil { recent += 1 }
+            if let id = notebook.folder?.id { byFolder[id, default: 0] += 1 } else { unfiled += 1 }
         }
-        return (favorites, byFolder)
+        return (favorites, recent, unfiled, byFolder)
     }
 
     var body: some View {
@@ -52,6 +53,10 @@ struct LibrarySidebar: View {
         List(selection: $scope) {
             Section {
                 row(String(localized: "All notebooks"), icon: "books.vertical", count: notebooks.count).scoped(.all, chosen: scope)
+                row("最近打开", icon: "clock.arrow.circlepath", count: counts.recent).scoped(.recent, chosen: scope)
+                    .accessibilityIdentifier("sidebar.recent")
+                row("未分类", icon: "tray", count: counts.unfiled).scoped(.unfiled, chosen: scope)
+                    .accessibilityIdentifier("sidebar.unfiled")
                 row(String(localized: "Favourites"), icon: "star", count: counts.favorites).scoped(.favorites, chosen: scope)
                 row(String(localized: "Recently deleted"), icon: "trash", count: nil, bounces: changes.trashBumps).scoped(.trash, chosen: scope)
             }

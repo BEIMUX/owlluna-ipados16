@@ -140,6 +140,8 @@ struct ThumbIndex: View {
         let tree = FolderTree(folders: folders)
         let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         tab(.all, title: String(localized: "All notebooks"), short: String(localized: "All"), icon: "books.vertical", length: length)
+        tab(.recent, title: "最近打开", short: "最近", icon: "clock.arrow.circlepath", length: length)
+        tab(.unfiled, title: "未分类", icon: "tray", length: length)
         tab(.favorites, title: String(localized: "Favourites"), icon: "star", length: length)
         ForEach(tree.children(of: nil), id: \.self) { id in folderTabs(id, depth: 0, tree: tree, byID: byID, length: length) }
         ForEach(store.smartShelves) { shelf in

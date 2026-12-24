@@ -17,6 +17,8 @@ struct ShelfFilter {
         let scoped = records.filter { record in
             switch scope {
             case .all: !record.isTrashed
+            case .recent: !record.isTrashed && record.lastOpenedAt != nil
+            case .unfiled: !record.isTrashed && record.folder == nil
             case .favorites: !record.isTrashed && record.isFavorite
             case .trash: record.isTrashed
             case .folder: !record.isTrashed && record.folder.map { inside.contains($0.id) } ?? false
