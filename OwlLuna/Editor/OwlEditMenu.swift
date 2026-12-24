@@ -2158,10 +2158,35 @@ private struct OwlEditMenuContent: View {
         }
     }
 
+    /// 逐命令全文检索索引：每分类实际命令名（与各 section 内 row 文案同步维护），
+    /// 搜索命中命令名即显示其所属分类（用户 2026-12-24 顺手项）。
+    private func sectionCommands(_ id: SectionID) -> [String] {
+        switch id {
+        case .mainRow: return ["剪切", "拷贝", "粘贴", "删除"]
+        case .eHubSection: return ["对象", "图层", "链接"]
+        case .selectionSection: return ["全选本页内容", "反选", "按类型过滤", "估算选区大小", "选择选项"]
+        case .operationsSection: return ["原位粘贴", "粘贴为图片", "粘贴替换", "拷贝为图片", "抓图", "原位副本", "存入剪辑库", "剪辑库", "长按菜单", "复制", "保存为素材", "符号", "评论", "添加链接", "合并选中文字", "替换为图片", "投影", "挤出", "轮廓长度", "迁移到另一页", "移到新子页面"]
+        case .moreObjectSection: return ["几何拆边", "镜像", "文本转手写训练", "清空手写训练", "微移"]
+        case .textSection: return ["选字", "插入空隙", "识别本页文字", "拷贝选字", "朗读", "查词", "高亮", "下划线", "删除线", "评论", "加链接"]
+        case .propertiesSection: return ["视频时间", "编辑图片", "编辑表格", "符号库", "页面样式", "图层", "PDF 链接目标"]
+        case .pageSection: return ["定位页", "Go Page", "跳到今天", "清空本页", "复制页面属性", "加标签页", "子页面", "恢复隐藏对象", "导入其他页内容"]
+        case .styleSection: return ["使用所选样式", "应用当前样式", "荧光笔移到最底层", "重置铅笔压感", "透明度"]
+        case .orderSection: return ["移到最前", "移到最后", "前移一层", "后移一层"]
+        case .transformSection: return ["水平翻转", "垂直翻转", "旋转", "尺寸更改", "微移"]
+        case .layersGroupLockSection: return ["移到当前图层", "复制当前图层", "合并未锁定图层", "成组", "取消组", "组为图片", "锁定", "解锁", "解锁所有"]
+        case .tableSection: return ["单元格编号", "单元格填日期", "求和", "柱状图", "折线图", "饼图", "提取表格文字", "文字入表"]
+        case .imageSection: return ["编辑图片", "裁剪", "扫描校正", "透视", "裁掉透明边", "降低图片分辨率", "合并为图片", "蒙版", "识别图片文字", "OCR", "更新网络图片", "页面背景图", "压缩全文档图片"]
+        case .filterSizeAlignSection: return ["对齐", "水平分布", "垂直分布", "网格对齐"]
+        case .indexSection: return ["生成自动目录", "生成页面网格", "生成书签网格"]
+        }
+    }
+
     private var visibleSections: [SectionID] {
         SectionID.allCases.filter { id in
             (category == nil || category == id)
-                && (query.isEmpty || sectionTitle(id).localizedCaseInsensitiveContains(query))
+                && (query.isEmpty
+                    || sectionTitle(id).localizedCaseInsensitiveContains(query)
+                    || sectionCommands(id).contains { $0.localizedCaseInsensitiveContains(query) })
         }
     }
 
@@ -2169,7 +2194,7 @@ private struct OwlEditMenuContent: View {
         VStack(alignment: .leading, spacing: Space.x2) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
-                TextField("搜索编辑功能（按分类）", text: $query)
+                TextField("搜索编辑功能（命令或分类）", text: $query)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
@@ -2193,7 +2218,7 @@ private struct OwlEditMenuContent: View {
                 }
             }
             if visibleSections.isEmpty {
-                Text("没有匹配的分类。").font(.footnote).foregroundStyle(Color.textSecondary)
+                Text("没有匹配的命令或分类。").font(.footnote).foregroundStyle(Color.textSecondary)
             }
         }
     }

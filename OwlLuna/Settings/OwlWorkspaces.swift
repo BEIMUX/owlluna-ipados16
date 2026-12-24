@@ -373,37 +373,18 @@ struct OwlWorkspacesView: View {
 
     var body: some View {
         List {
+            // ZoomNotes 9.5.0 p.126 下图：MAIN WORKSPACE 分区（当前项 ✓ + ⓘ 编辑）
+            // 与 WORKSPACES 分区，点名称切换、左滑删除非当前工作区。
             Section {
-                ForEach(workspaces.profiles) { profile in
-                    HStack(spacing: Space.x3) {
-                        Button { workspaces.switchTo(profile.id) } label: {
-                            HStack(spacing: Space.x3) {
-                                Image(systemName: profile.id == workspaces.currentID ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(profile.id == workspaces.currentID ? Color.accentColor : Color.textSecondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.name).foregroundStyle(Color.ink)
-                                    Text(summary(profile)).font(.footnote).foregroundStyle(Color.textSecondary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("workspace.switch.\(profile.name)")
-                        // Not a NavigationLink in the row: in a List that
-                        // would claim the whole row's tap from the switch.
-                        Button("编辑") { editingID = profile.id }
-                            .buttonStyle(.borderless)
-                            .font(.subheadline)
-                            .fixedSize()
-                    }
-                    .swipeActions(edge: .trailing) {
-                        if !profile.isMain && profile.id != workspaces.currentID {
-                            Button(role: .destructive) { deleting = profile } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
-                    }
+                ForEach(workspaces.profiles.filter(\.isMain)) { profile in
+                    workspaceRow(profile)
+                }
+            } header: {
+                Text("主工作区")
+            }
+            Section {
+                ForEach(workspaces.profiles.filter { !$0.isMain }) { profile in
+                    workspaceRow(profile)
                 }
             } header: {
                 Text("工作区")
@@ -455,6 +436,44 @@ struct OwlWorkspacesView: View {
                 deleting = nil
             }
             Button("取消", role: .cancel) { deleting = nil }
+        }
+    }
+
+    @ViewBuilder
+    private func workspaceRow(_ profile: OwlWorkspaces.Profile) -> some View {
+        HStack(spacing: Space.x3) {
+            Button { workspaces.switchTo(profile.id) } label: {
+                HStack(spacing: Space.x3) {
+                    Image(systemName: profile.id == workspaces.currentID ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(profile.id == workspaces.currentID ? Color.accentColor : Color.textSecondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(profile.name).foregroundStyle(Color.ink)
+                        Text(summary(profile)).font(.footnote).foregroundStyle(Color.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("workspace.switch.\(profile.name)")
+            // Not a NavigationLink in the row: in a List that
+            // would claim the whole row's tap from the switch.
+            Button { editingID = profile.id } label: {
+                Image(systemName: "info.circle")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text("编辑工作区\(profile.name)"))
+            .accessibilityIdentifier("workspace.edit.\(profile.name)")
+        }
+        .swipeActions(edge: .trailing) {
+            if !profile.isMain && profile.id != workspaces.currentID {
+                Button(role: .destructive) { deleting = profile } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
         }
     }
 
