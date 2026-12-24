@@ -1045,8 +1045,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             masterItems: OwlLayers.masterItems(in: document.pages, notebook: document.id),
             notebook: document.id
         )
-        for item in items where !item.frame.isEmpty {
-            content = content.union(item.frame)
+        for item in items where item.size.width > 0 && item.size.height > 0 {
+            let box = CGRect(x: item.center.x - item.size.width / 2,
+                             y: item.center.y - item.size.height / 2,
+                             width: item.size.width,
+                             height: item.size.height)
+            content = content.union(box)
         }
         guard !content.isNull, !content.isEmpty else {
             fit(.page)
