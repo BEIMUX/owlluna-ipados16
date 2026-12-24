@@ -140,10 +140,47 @@ struct OwlVideoItemPairs {
     }
 
     /// Shared between insertion and later resize/rotate/crop, in page points.
+    /// Placed directly OUTSIDE the top-left corner of the screenshot (#1) so
+    /// the timestamp never obscures the captured video frame.
     static func labelCenter(shot: PageItem, label: CGSize) -> CGPoint {
         let corner = upperLeft(shot)
-        return CGPoint(x: corner.x + 6 + label.width / 2,
-                       y: corner.y + 6 + label.height / 2)
+        return CGPoint(x: corner.x + label.width / 2,
+                       y: corner.y - 2 - label.height / 2)
+    }
+
+    static let lastScreenshotWidthKey = "owlVideo.lastScreenshotWidth"
+
+    static func rememberedScreenshotWidth(defaults: UserDefaults = .standard) -> CGFloat? {
+        let stored = defaults.double(forKey: lastScreenshotWidthKey)
+        return stored.isFinite && stored >= 60 ? CGFloat(stored) : nil
+    }
+
+    static func rememberScreenshotWidth(_ width: CGFloat, defaults: UserDefaults = .standard) {
+        guard width.isFinite, width >= 60 else { return }
+        defaults.set(Double(width), forKey: lastScreenshotWidthKey)
+    }
+
+    /// Computes screenshot insertion size preserving natural aspect ratio (#6).
+    /// First time uses the default sheet ratio; after the user resizes a video
+    /// screenshot, subsequent screenshots reuse that width (clamped to sheet).
+    static func fittedScreenshotSize(natural: CGSize, sheet: CGSize, rememberedWidth: CGFloat?) -> CGSize {
+        guard natural.width > 0, natural.height > 0 else { return natural }
+        if let rememberedWidth, rememberedWidth.isFinite, rememberedWidth >= 60 {
+            let maxWidth = max(60, sheet.width * 0.90)
+            let maxHeight = max(60, sheet.height * 0.85)
+            let clampedWidth = min(max(rememberedWidth, 60), maxWidth)
+            let aspect = natural.height / natural.width
+            var width = clampedWidth
+            var height = width * aspect
+            if height > maxHeight {
+                height = maxHeight
+                width = height / aspect
+            }
+            return CGSize(width: width.rounded(), height: height.rounded())
+        }
+        let fit = min(sheet.width * 0.52 / natural.width, sheet.height * 0.36 / natural.height)
+        return CGSize(width: (natural.width * fit).rounded(),
+                      height: (natural.height * fit).rounded())
     }
 
     private static func upperLeft(_ item: PageItem) -> CGPoint {

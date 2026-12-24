@@ -1035,13 +1035,17 @@ final class EditorSession: ObservableObject {
         let page = document.pages[index]
         let sheet = page.sheetSize
         let image = savedImage.map { stored -> (file: String, size: CGSize) in
-            let fit = min(sheet.width * 0.52 / stored.size.width, sheet.height * 0.36 / stored.size.height)
-            return (stored.file, CGSize(width: (stored.size.width * fit).rounded(),
-                                        height: (stored.size.height * fit).rounded()))
+            let size = OwlVideoItemPairs.fittedScreenshotSize(
+                natural: stored.size,
+                sheet: sheet,
+                rememberedWidth: OwlVideoItemPairs.rememberedScreenshotWidth()
+            )
+            return (stored.file, size)
         }
         let chipSize = PageLinkArt.compactSize(for: link.label, recording: link.owlRecordingLink)
+        let outsideChipHeight = image != nil ? max(44, chipSize.height) + 2 : 0
         let blockWidth = max(chipSize.width, image?.size.width ?? 0)
-        let blockHeight = max(chipSize.height, image?.size.height ?? 0)
+        let blockHeight = image != nil ? (outsideChipHeight + (image?.size.height ?? 0)) : chipSize.height
         let margin: CGFloat = 44, gap: CGFloat = 18
         // Append after the last thing on THIS page, whatever it was:
         // handwriting, something she added, or the previous screenshot.
@@ -1097,7 +1101,7 @@ final class EditorSession: ObservableObject {
         if let image {
             var shot = PageItem(content: .image(file: image.file),
                                 center: CGPoint(x: x + image.size.width / 2,
-                                                y: y + image.size.height / 2),
+                                                y: y + outsideChipHeight + image.size.height / 2),
                                 size: image.size)
             shot.source = OwlVideoItemPairs.markSource
             chip.owlVideoShotID = shot.id

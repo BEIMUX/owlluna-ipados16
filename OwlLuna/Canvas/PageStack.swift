@@ -2234,7 +2234,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard keeping, !document.isReadOnly, let slot, slot.page.items.contains(item), crop != (item.crop ?? PageItem.wholePicture) else { return }
         document.updateItems(onPage: slot.page.id, actionName: String(localized: "Crop")) { items in
             guard let current = items.first(where: { $0.id == item.id }) else { return }
-            let replacements = OwlVideoItemPairs(items).arranging(current.cropped(to: crop), in: items)
+            let cropped = current.cropped(to: crop)
+            if cropped.source == OwlVideoItemPairs.markSource, cropped.assetFile != nil {
+                OwlVideoItemPairs.rememberScreenshotWidth(cropped.size.width)
+            }
+            let replacements = OwlVideoItemPairs(items).arranging(cropped, in: items)
             OwlVideoItemPairs.apply(replacements, to: &items)
         }
     }
@@ -2283,6 +2287,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         selectionView?.show(item)
         guard final, !replacements.isEmpty else { return }
+        if item.source == OwlVideoItemPairs.markSource, item.assetFile != nil,
+           let prior = current.first(where: { $0.id == item.id }),
+           abs(prior.size.width - item.size.width) > 0.5 || abs(prior.size.height - item.size.height) > 0.5 {
+            OwlVideoItemPairs.rememberScreenshotWidth(item.size.width)
+        }
         document.updateItems(onPage: selection.pageID, actionName: String(localized: "Arrange")) { items in
             OwlVideoItemPairs.apply(replacements, to: &items)
         }
