@@ -246,14 +246,14 @@ struct OwlGrabToolView: View {
                 }
                 path.closeSubpath()
             }
-            .stroke(Color.accentColor, lineWidth: 2)
+            .stroke(Color.mustard, lineWidth: 2)
         } else if let rect {
             let view = CGRect(x: frame.minX + rect.minX * scale,
                               y: frame.minY + rect.minY * scale,
                               width: rect.width * scale,
                               height: rect.height * scale)
             Rectangle()
-                .stroke(Color.accentColor, lineWidth: 2)
+                .stroke(Color.mustard, lineWidth: 2)
                 .frame(width: view.width, height: view.height)
                 .position(x: view.midX, y: view.midY)
             // Corner handles resize; the middle drags (gesture below
@@ -266,7 +266,9 @@ struct OwlGrabToolView: View {
             Text("\(Int(rect.width * 2)) × \(Int(rect.height * 2)) px")
                 .font(.caption2.monospacedDigit())
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.thinMaterial, in: Capsule())
+                .background(Color.board, in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.hairline) }
+            .foregroundStyle(Color.ink)
                 .position(x: view.midX, y: max(14, view.minY - 14))
         }
     }
@@ -372,7 +374,9 @@ struct OwlGrabToolView: View {
                 .disabled(!usable)
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.thinMaterial, in: Capsule())
+            .background(Color.board, in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.hairline) }
+            .foregroundStyle(Color.ink)
         }
         .padding(.bottom, 18)
     }

@@ -112,17 +112,20 @@ struct OwlViewBookmarksPanel: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("视图书签").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("视图书签").font(.headline).foregroundStyle(Color.onPrimaryCloth)
+                    .accessibilityAddTraits(.isHeader)
                 Text("保存当前页、位置和缩放，点一下回到那个视图")
-                    .font(.caption).foregroundStyle(Color.textSecondary)
+                    .font(.caption).foregroundStyle(Color.onPrimaryCloth)
             }
             Spacer(minLength: 0)
             Button("完成") { dismiss() }
+                .foregroundStyle(Color.onPrimaryCloth)
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityIdentifier("editor.bookmarks.done")
         }
         .padding(.horizontal, Space.x3)
         .frame(minHeight: 54)
+        .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
     }
 
     private var footer: some View {

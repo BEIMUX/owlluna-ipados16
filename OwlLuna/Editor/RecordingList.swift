@@ -77,7 +77,7 @@ struct RecordingList: View {
                                  reconnect: { reconnecting = recording })
                     .ledgerSwipe {
                         if !recorder.isReadOnly {
-                            Button(role: .destructive) { deleting = recording } label: { Label("Delete", systemImage: "trash") }
+                            Button(role: .destructive) { deleting = recording } label: { Label("删除", systemImage: "trash") }
                         }
                     }
                 }
@@ -92,14 +92,14 @@ struct RecordingList: View {
             .overlay {
                 if recorder.recordings.isEmpty {
                     ScrollView {
-                        EmptyPlate("No Recordings", systemImage: "waveform",
+                        EmptyPlate("暂无录音", systemImage: "waveform",
                                    message: Text("Tap the microphone to record a lecture or meeting alongside your notes."))
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .background(Color.surface)
                 }
             }
-            .navigationTitle("Recordings")
+            .navigationTitle("录音")
             .barGround(.surface)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar((panelClose != nil || anchored) && path.isEmpty ? .hidden : .automatic, for: .navigationBar)
@@ -107,17 +107,17 @@ struct RecordingList: View {
                 TranscriptView(recorder: recorder, recordingID: id, replay: replay)
             }
         }
-        .notice("Rename Recording", isPresented: Binding(isPresent: $renaming),
+        .notice("录音改名", isPresented: Binding(isPresent: $renaming),
                 message: Text("Leave it empty to name it after when it was recorded.")) {
-            TextField("Name", text: $name)
+            TextField("名称", text: $name)
                 .accessibilityIdentifier("recording.rename.field")
         } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let renaming { recorder.rename(renaming, to: name) } }
+            Button("取消", role: .cancel) {}
+            Button("保存") { if let renaming { recorder.rename(renaming, to: name) } }
         }
         .notice("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(isPresent: $deleting), message: Text(deleteMessage)) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Recording", role: .destructive) { if let deleting { recorder.delete(deleting) } }
+            Button("取消", role: .cancel) {}
+            Button("删除录音", role: .destructive) { if let deleting { recorder.delete(deleting) } }
         }
         .fileImporter(isPresented: Binding(
             get: { reconnecting != nil },
@@ -175,7 +175,7 @@ private struct RecordingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.x3) {
                 Button { recorder.togglePlayback(recording) } label: {
-                    Label(playing ? "Stop" : "Play", systemImage: playing ? "stop.circle.fill" : "play.circle.fill")
+                    Label(playing ? "停止" : "播放", systemImage: playing ? "stop.circle.fill" : "play.circle.fill")
                 }
                 .buttonStyle(.barIcon)
                 .disabled(recorder.isRecording)
@@ -195,12 +195,12 @@ private struct RecordingRow: View {
                 .accessibilityElement(children: .combine)
                 HStack(spacing: 0) {
                     Button(action: openTranscript) {
-                        Label("Transcript", systemImage: "quote.bubble").symbolVariant(recording.transcriptFile == nil ? .none : .fill)
+                        Label("文字稿", systemImage: "quote.bubble").symbolVariant(recording.transcriptFile == nil ? .none : .fill)
                     }
                     .accessibilityValue(Text(recorder.transcribing[recording.id] != nil ? "Transcribing" : recording.transcriptFile == nil ? "Not transcribed" : "Transcribed"))
                     .accessibilityIdentifier("recording.transcript.\(number)")
                     if let replay {
-                        Button { replay(recording, 0) } label: { Label("Replay with Ink", systemImage: "pencil.and.scribble") }
+                        Button { replay(recording, 0) } label: { Label("带笔迹回放", systemImage: "pencil.and.scribble") }
                             .disabled(recorder.isRecording)
                             .accessibilityHint(Text("Plays the recording while the ink written during it appears"))
                             .accessibilityIdentifier("recording.replay.\(number)")
@@ -260,11 +260,11 @@ private struct RecordingRow: View {
             }
             if !recorder.isReadOnly {
                 MenuBreak()
-                Button(role: .destructive, action: delete) { Label("Delete", systemImage: "trash") }
+                Button(role: .destructive, action: delete) { Label("删除", systemImage: "trash") }
                     .accessibilityIdentifier("recording.delete")
             }
         } label: {
-            Label("Recording Options", systemImage: "ellipsis")
+            Label("录音选项", systemImage: "ellipsis")
         }
         .accessibilityIdentifier("recording.options.\(number)")
     }
