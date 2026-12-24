@@ -328,7 +328,7 @@ struct TypeStrip: View {
                 }
             }
         }
-        .frame(height: 36)
+        .frame(height: 44)
     }
 
     private func colourLabel(_ title: String, symbol: String) -> some View {
@@ -338,7 +338,7 @@ struct TypeStrip: View {
         }
         .foregroundStyle(Color.textSecondary)
         .fixedSize()
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
         .gesture(move)
         .trayDragFreeze()
@@ -429,6 +429,7 @@ struct OwlTextMoreFormats: View {
     let box: TextBox
     var snapshot: (box: TextBox, rich: OwlRichText?)?
     var openFormula: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var notice: String?
 
     private var item: PageItem? { session.selectedItem }
@@ -436,6 +437,9 @@ struct OwlTextMoreFormats: View {
     private var fullRange: NSRange { NSRange(location: 0, length: (box.string as NSString).length) }
 
     var body: some View {
+        PanelChrome(fill: Color.board, done: { dismiss() }) {
+            Text("文字格式")
+        } content: {
         VStack(alignment: .leading, spacing: Space.x2) {
             HStack(spacing: Space.x2) {
                 toggle("删除线", symbol: "strikethrough", on: strikeOn) {
@@ -447,7 +451,7 @@ struct OwlTextMoreFormats: View {
                 Spacer(minLength: 0)
                 Button { openFormula() } label: {
                     Label("插入公式", systemImage: "function")
-                        .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                        .frame(minHeight: 44).padding(.horizontal, Space.x2)
                         .background(Color.well, in: RoundedRectangle.plate)
                         .contentShape(Rectangle())
                 }
@@ -474,25 +478,25 @@ struct OwlTextMoreFormats: View {
             }
             HStack(spacing: Space.x2) {
                 Button("取消本次编辑", role: .destructive) { cancelEditing() }
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("editor.type.cancel")
                 Spacer(minLength: 0)
                 Button("转个人手写训练") {
                     let count = OwlHandwritingTraining.train(from: box.string)
                     notice = "已加入 \(count) 条训练样本（只存在本机）。"
                 }
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
                 Button("清空训练", role: .destructive) {
                     OwlHandwritingTraining.clear()
                     notice = "个人手写训练样本已清空。"
                 }
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
             }
             .font(.subheadline)
         }
         .padding(Space.x3)
         .frame(width: 360)
-        .background(Color.board)
+        }
     }
 
     private var strikeOn: Bool? {
@@ -511,7 +515,7 @@ struct OwlTextMoreFormats: View {
                     setParagraph { $0.heading = level }
                 }
                 .font(.subheadline.weight(heading == level ? .semibold : .regular))
-                .frame(minWidth: 44, minHeight: 36)
+                .frame(minWidth: 44, minHeight: 44)
                 .background(heading == level ? Color.well : Color.clear, in: RoundedRectangle.plate)
                 .overlay {
                     if heading == level {
@@ -532,7 +536,7 @@ struct OwlTextMoreFormats: View {
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .frame(minHeight: 36).padding(.horizontal, Space.x2)
+                .frame(minHeight: 44).padding(.horizontal, Space.x2)
                 .background(on == true ? Color.well : Color.clear, in: RoundedRectangle.plate)
                 .overlay {
                     if on == true {
@@ -552,11 +556,11 @@ struct OwlTextMoreFormats: View {
         HStack(spacing: Space.x1) {
             Text(title).font(.subheadline).foregroundStyle(Color.ink)
             Button { set(value, max(range.lowerBound, value - 1)) } label: {
-                Image(systemName: "minus").frame(width: 32, height: 36).contentShape(Rectangle())
+                Image(systemName: "minus").frame(width: 32, height: 44).contentShape(Rectangle())
             }
             Text("\(value)").font(.subheadline.monospacedDigit()).frame(minWidth: 24)
             Button { set(value, min(range.upperBound, value + 1)) } label: {
-                Image(systemName: "plus").frame(width: 32, height: 36).contentShape(Rectangle())
+                Image(systemName: "plus").frame(width: 32, height: 44).contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)

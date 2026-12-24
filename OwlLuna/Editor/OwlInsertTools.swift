@@ -350,7 +350,7 @@ struct OwlTablePanel: View {
                                     .font(.footnote.weight(tab == entry.key ? .semibold : .regular))
                                     .foregroundStyle(Color.ink)
                                     .padding(.horizontal, Space.x2)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(tab == entry.key ? Color.well : Color.paper, in: Capsule())
                                     .overlay { Capsule().strokeBorder(tab == entry.key ? Color.accentColor : Color.hairline) }
                                     .contentShape(Capsule())
@@ -380,7 +380,7 @@ struct OwlTablePanel: View {
                 }
                 .padding(Space.x3)
             }
-            .frame(width: 500)
+            .frame(width: 440)
             .frame(maxHeight: 680)
         }
         .onAppear(perform: load)
