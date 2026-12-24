@@ -2,7 +2,7 @@
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build51)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build52)
 
 ## 首先看这里
 
@@ -14,13 +14,13 @@
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | **Build 51**，分支 `codex/ipad16-build51`（IPA 对应源码提交 `0cc79398a8f766f1b7e3de8be2a3368f13468dd1`）。已完成第 4 棒 4A–4D 符号库与编辑弹窗重构（#26）并通过 GitHub Actions `macos-15-intel` 真编译与本机二次验真，待用户 iPadOS 16.6 真机实测。 |
-| 当前工作 | **第 4 棒 Build 51 已完成编包验真并交付真机测试**；下一步按单主线接力排期进入 **第 5 棒 Build 52**（外层主设置对标 ZoomNotes，SET-01）。 |
-| 已交付的最近安装包 | **[Build 51 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-51)，源码 `0cc79398a8f7`，大小 `28,287,158` 字节，SHA-256 `9455638afd91aebf7c70ffb0f0fac95318eb511b90e0ded8de2e6b2a625481d6`；待真机实测）。历史版本：[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
+| 已推送的完整源码阶段 | **Build 52**，分支 `codex/ipad16-build52`（IPA 对应源码提交 `fc2e1d6924fc7a04a168f3966bfe9366733d2b0c`）。已完成第 5 棒外层主设置分类对标（SET-01）+ 编辑菜单逐命令搜索顺手项，并通过 GitHub Actions `macos-15-intel` 真编译与本机二次验真，待用户 iPadOS 16.6 真机实测（与 Build 51 #26 合并测）。 |
+| 当前工作 | **第 5 棒 Build 52 已完成编包验真**；下一步按单主线接力排期进入 **第 6 棒 Build 53**（首页仅新增侧栏分类 + 总回归）。Build 51 #26 与 Build 52 SET-01 均「已修待真机验」，用户决定合并一起测。 |
+| 已交付的最近安装包 | **[Build 52 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-52)，源码 `fc2e1d6924fc`，大小 `28,360,150` 字节，SHA-256 `634c2ce194f4e581b60daf4a25ff89358e40016d4f83bd30f8dd680c108c980d`；待真机实测）。历史版本：[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。 每次新增反馈都要记录出处、编号、阶段、验收步骤和实际验证结果。 |
 
-**51 的验证进度** · ① 源码/语法检查：`git diff --check`、`build_version.py`（51）、全项目 `swiftc -frontend -parse`（Swift 6.2）通过；② 可移植自动化测试：`test_stage_ipa.py`（3/3）、`check_feedback.py`（30+16）、完整 `Verify-Portable.sh` 与隔离 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51578920348`（`macos-15-intel`，全部步骤 `success`；首次 run `51578014077` 因 1 处误加状态声明失败，集中修复后重推）及本机独立 `sha256sum -c` + `verify_release_ipa.py` 二次验真通过（主程序与小组件均为 `iOS 16.6 / ARM64 / build 51`，未签名）；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测**：**待用户 iPadOS 16.6 真机安装验证**（#26 标为 `已修待真机验`）。
+**52 的验证进度** · ① 源码/语法检查：`git diff --check`、`build_version.py`（52）、全项目 `swiftc -frontend -parse`（Swift 6.2）通过；② 可移植自动化测试：`test_stage_ipa.py`（3/3）、`check_feedback.py`（30+16）、完整 `Verify-Portable.sh` 与隔离 `run_all_j.py`（7/7）通过；③ 设备 IPA 编译：GitHub Actions run `51586704142`（`macos-15-intel`，全部步骤 `success`）及本机独立 `sha256sum -c` + `verify_release_ipa.py` 二次验真通过（主程序与小组件均为 `iOS 16.6 / ARM64 / build 52`，未签名）；④ iPad 模拟器：Linux 容器无 `xcrun` 未运行；⑤ **真机实测**：**待用户 iPadOS 16.6 真机安装验证**（SET-01 与 #26 均标为 `已修待真机验`，合并一起测）。
 
 [单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [最新排期](#最新排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
@@ -30,11 +30,11 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build51` @ `0cc79398a8f7`（已发布 `ipa-build-51`，SHA-256 `9455638afd91aebf7c70ffb0f0fac95318eb511b90e0ded8de2e6b2a625481d6`）；最新交接分支：`codex/owlluna-handoff`（下一棒 Build 52 从此切出） |
-| 2. 上一棒已完成项 | **第 4 棒 Build 51 已闭环出包**：[Muse] 承接 Antigravity 规格卡（`aafeb3c`）完成 4A 符号库双列卡+暂存分段+多选批量/工具搜索、4B 纸张四段跳转+文档结构概览、4C 编辑菜单分类筛选+EHub 纯中文页签+文字 PanelChrome+形状实时预览、4D 图片蒙版分段+抓图/书签/放大窗/识别外壳统一+录音中文化，通过 Actions run `51578920348` 与本机二次验真（#26 标 `已修待真机验`）。见[第 4 棒验收卡](Docs/ZoomNotesParity/cards/4-符号库与编辑弹窗.md)。 |
-| 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47）、`OwlPresenter` 串行调度与编辑器顶栏/下方收藏/自定义工具/导出面板（Build 48）、原生 `PenRoll`/无跳变细笔/压感圆圈橡皮/隐藏层可写/指定图层/双击内容适配（Build 49）、视频浮窗隔离/去重/四角缩放/外侧时间标签/记住截图尺寸/YouTube 官方播放器与截帧（Build 50）、符号库双列卡/暂存分段/多选批量与编辑弹窗四段式外壳（Build 51，除真机反馈回归外勿推翻） |
-| 4. 下一棒唯一目标 | **第 5 棒 Build 52（外层主设置对标 ZoomNotes，SET-01）**：对照官方 `ZoomNotes 9.5.0` 手册 p.125–129 主设置真图与 `REF-C.md`，保留现有入口与 OwlLuna 独有设置，统一复用 `PanelChrome` 外壳与 OwlLuna 配色皮肤，验证保存/切换工作区/重开。 |
-| 5. 中途断点说明 | 无未完成 WIP；Build 51 已出包待真机实测。Build 52 启动前需先写 `Docs/ZoomNotesParity/cards/5-外层主设置.md`（或按 MultiAgent Guide 命名）。 |
+| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build52` @ `fc2e1d6924fc`（已发布 `ipa-build-52`，SHA-256 `634c2ce194f4e581b60daf4a25ff89358e40016d4f83bd30f8dd680c108c980d`）；最新交接分支：`codex/owlluna-handoff`（下一棒 Build 53 从此切出） |
+| 2. 上一棒已完成项 | **第 5 棒 Build 52 已闭环出包**：[Muse] 按 9.5.0 p.126 完成 5A 主设置八分类骨架与既有 16 区归类（存储键不变）、5B 工作区主/其他两分区+ⓘ 编辑、顺手项编辑菜单逐命令全文检索，通过 Actions run `51586704142` 与本机二次验真（SET-01 标 `已修待真机验`，#26 状态不变，合并一起测；Switch 暂缓、符号导出维持 JSON 为用户决定）。见[第 5 棒验收卡](Docs/ZoomNotesParity/cards/5-外层主设置.md)。 |
+| 3. 已封板勿动模块 | 子文档跨页搬运/防环（Build 43）、子文档展开导出底层算法（Build 44）、链接返回栈与关系图（Build 45）、G02 空隙保护与 B05/B06 旋转（Build 46）、D07 公式解析器 `OwlFormulaNode.swift`（Build 47）、`OwlPresenter` 串行调度与编辑器顶栏/下方收藏/自定义工具/导出面板（Build 48）、原生 `PenRoll`/无跳变细笔/压感圆圈橡皮/隐藏层可写/指定图层/双击内容适配（Build 49）、视频浮窗隔离/去重/四角缩放/外侧时间标签/记住截图尺寸/YouTube 官方播放器与截帧（Build 50）、符号库双列卡/暂存分段/多选批量与编辑弹窗四段式外壳（Build 51）、主设置八分类骨架与工作区两分区（Build 52，除真机反馈回归外勿推翻） |
+| 4. 下一棒唯一目标 | **第 6 棒 Build 53（首页仅新增侧栏分类 + 总回归，HOME-02）**：仅在现有侧栏补充类似 ZoomNotes 的分类、筛选与返回全部笔记，不重排首页、不删日历/打卡/闪卡/日记；核对全部原始编号与文件导入各路径，无真机证据继续保留待验状态。 |
+| 5. 中途断点说明 | 无未完成 WIP；Build 51 #26 与 Build 52 SET-01 已出包待真机实测（合并一起测）。Build 53 启动前需先写 `Docs/ZoomNotesParity/cards/6-侧栏分类与总回归.md`（或按 MultiAgent Guide 命名）。 |
 | 6. 已确认边界 | **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。待用户澄清此前口述的“`.nomad` 文件导入”是否为 `.znd`/`.zndpz` 语音误识别或另指特定格式。 |
 
 ## 如果此刻中断
@@ -600,3 +600,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-24 12:34 | [Muse] 5B 完成：界面（外观/笔托盘/App 图标）、自动备份（既有备份/恢复/自动备份全集）、关于（版本/隐私/支持/源码/致谢）随 5A 分类骨架归类保留；工作区列表按 9.5.0 p.126 下图拆「主工作区/工作区」两分区，当前项 ✓、编辑改 ⓘ 44pt 热区、点名切换与左滑删除规则不变（主工作区不可删、当前先切走才能删），新建/预设区保留。改动文件语法解析与 `git diff --check` 通过。 | 做顺手项（编辑菜单逐命令全文检索）独立提交；真机待验工作区切换/编辑/删除与备份恢复。 |
 | 2026-12-24 12:36 | [Muse] 顺手项完成：编辑菜单搜索由按分类标题匹配改逐命令全文检索（每分类建实际命令名索引，命中命令名显示所属分类，分类标题仍可搜），占位文案改「搜索编辑功能（命令或分类）」。Switch 未动、符号导出维持 JSON（用户决定）。语法解析与 `git diff --check` 通过。 | 整棒收口：升版本号 52 并跑全部本地门禁。 |
 | 2026-12-24 12:42 | [Muse] 第 5 棒 Build 52 整棒完成，4 处 `CURRENT_PROJECT_VERSION` 升至 52。本地门禁全过：`git diff --check`、`GITHUB_REF_NAME=codex/ipad16-build52 python3 -B Verification/build_version.py`（输出 52）、全仓 `swiftc -frontend -parse`（Swift 6.2 临时工具链）、`test_stage_ipa.py`（3/3）、`check_feedback.py`（30+16）、完整 `Verify-Portable.sh`（退出 0，补装 python-pptx/docx 后）、隔离副本 `run_all_j.py`（7/7）。 | 以 `[ipa] Build 52` 推送 `codex/ipad16-build52` 触发一次 Actions，同一最终树同步 `codex/owlluna-handoff`；出包后拉取 `ipa-build-52` 做 SHA-256 与 `verify_release_ipa.py` 二次验真，SET-01 届时标「已修待真机验」，#26 状态不变。 |
+| 2026-12-24 12:59 | [Muse] Build 52 云端编译 run `51586704142`（`macos-15-intel`，源码 `fc2e1d6924fc`）全部步骤 `success` 并发布至 `ipa-build-52`（`20ab4e5`）。本机独立拉取执行 `sha256sum -c SHA256.txt` 与 `verify_release_ipa.py "$IPA" 52` 二次验真全过。 | 验真结果：`OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa`（大小 `28,360,150` 字节，SHA-256 `634c2ce194f4e581b60daf4a25ff89358e40016d4f83bd30f8dd680c108c980d`），主程序与小组件均为 `iOS 16.6 / ARM64 / build 52`（未签名）。已更新首页、交接卡（指向 Build 53）及 `Feedback.md` 中 SET-01 为 `已修待真机验`（#26 状态不变，合并一起测）。仅推送交接文档更新至 `codex/owlluna-handoff`（保持 `codex/ipad16-build52` 严格停留在出包提交 `fc2e1d6`）。下一棒进入第 6 棒 Build 53（首页侧栏分类+总回归）。 |
