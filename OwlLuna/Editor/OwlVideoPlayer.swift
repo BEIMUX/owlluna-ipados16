@@ -3025,6 +3025,10 @@ private struct OwlVideoPictureGestures {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let gestures, let view = gestureRecognizer.view else { return false }
+            if !gestures.fullscreen, !(gestureRecognizer is UIPinchGestureRecognizer),
+               OwlVideoCorner.contains(touch.location(in: view), in: view.bounds.size) {
+                return false
+            }
             if gestureRecognizer is UIPinchGestureRecognizer {
                 // Resize in every mode, official players included;
                 // fullscreen has nothing to resize.
@@ -3381,13 +3385,16 @@ struct OwlVideoFloatingPlayer: View {
     private func layout(container: CGSize) -> PanelLayout {
         // Optional rows give way in a short iPad split so revealing controls
         // does not replace and remount an already-playing official video.
-        let minimum: CGFloat = playback.usesUncoveredPlayer ? 200 : 1
+        // #2: allow smaller Bilibili/YouTube floating windows without blocking playback.
+        let minimum: CGFloat = playback.usesUncoveredPlayer ? 120 : 1
         var room = max(0, container.height - 40 - minimum)
         let statusVisible = hasStatus && room >= 31
         if statusVisible { room -= 31 }
-        // Progress + time are resident in the bottom row (F05), not
-        // behind a tap; allocate them before the tap-revealed header.
-        let progressVisible = !playback.youtubeDirect && room >= 32
+        // #7: never show the bottom progress bar before tapping into control mode;
+        // #4: avoid duplicating Bilibili native/embed player's own progress bar.
+        let progressVisible = controlsVisible && !playback.youtubeDirect
+            && !playback.showsBilibiliOriginal && !playback.showsBilibiliEmbed
+            && room >= 32
         if progressVisible { room -= 32 }
         let headerVisible = (controlsVisible || playback.error != nil) && room >= 38
         let chromeHeight: CGFloat = 40 + (headerVisible ? 38 : 0) + (progressVisible ? 32 : 0) + (statusVisible ? 31 : 0)
@@ -3404,7 +3411,7 @@ struct OwlVideoFloatingPlayer: View {
         let width = playback.presentation == .inline && !fullscreen
             ? min(340, container.width)
             : min(max(liveWidth ?? CGFloat(storedWidth), 286), container.width)
-        let videoHeight = min(availableHeight, max(playback.usesUncoveredPlayer ? 200 : 1, width * 9 / 16))
+        let videoHeight = min(availableHeight, max(playback.usesUncoveredPlayer ? 120 : 1, width * 9 / 16))
         let defaultX = playback.presentation == .inline
             ? (playback.inlineAnchorRect?.minX ?? container.width - width - 12)
             : (storedX < 0 ? container.width - width - 12 : CGFloat(storedX))
@@ -3438,8 +3445,8 @@ struct OwlVideoFloatingPlayer: View {
             } else {
                 VStack(spacing: 0) {
                     if frame.headerVisible { header(container: container, width: frame.width) }
-                    let minimumWidth: CGFloat = playback.usesUncoveredPlayer ? 200 : 1
-                    let minimumHeight: CGFloat = playback.usesUncoveredPlayer ? 200 : 1
+                    let minimumWidth: CGFloat = playback.usesUncoveredPlayer ? 180 : 1
+                    let minimumHeight: CGFloat = playback.usesUncoveredPlayer ? 120 : 1
                     if frame.width >= minimumWidth, frame.videoHeight >= minimumHeight {
                         playerContent(container: container, frame: frame)
                     } else if frame.videoHeight > 0 {
@@ -3505,14 +3512,11 @@ struct OwlVideoFloatingPlayer: View {
             }
             if !fullscreen {
                 // Four corner resize handles, usable whether or not
-                // the controls are showing. They sit above the picture
-                // host, so their drags never reach the pan recognizer;
-                // the slider and bottom buttons are outside this area.
+                // the controls are showing. High-priority gesture + hit
+                // backing ensures WKWebView never steals corner drags (#5).
                 ForEach(OwlVideoCorner.allCases, id: \.self) { corner in
-                    // Gesture first, then placement: the hot zone stays
-                    // the handle's own 40x40, not the whole picture.
                     OwlVideoCornerHandle(corner: corner)
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                             .onChanged { value in
                                 handleCornerDrag(corner, translation: value.translation,
                                                  frame: frame, container: container, finished: false)
@@ -3539,21 +3543,9 @@ struct OwlVideoFloatingPlayer: View {
                 }
             }
             if let url = playback.bilibiliLink {
+                // #2: keep only one clean "网页打开" icon on Bilibili top-left
+                // (player switch lives on the bottom bar right side).
                 externalPlayerLink(url, title: "在 B 站打开", width: 32)
-                compact(playback.showsBilibiliEmbed ? "film" : "play.rectangle.on.rectangle",
-                        playback.showsBilibiliEmbed
-                            ? "切回自带播放器（可截图带字幕）"
-                            : "切到 B 站官方外链播放器", width: 32) {
-                    showStatus = true
-                    playback.toggleBilibiliEmbed()
-                    controlsVisible = false
-                }
-                changeBilibiliPlayer(width: 32)
-                if playback.showsBilibiliOriginal {
-                    compact(playback.wantsBiliFocus ? "rectangle.and.text.magnifyingglass" : "rectangle.expand.vertical",
-                            playback.wantsBiliFocus ? "显示 B 站页面（用于登录等）" : "仅显示 B 站播放器",
-                            width: 32, action: playback.toggleBiliFocus)
-                }
             } else if let url = playback.youTubeLink {
                 externalPlayerLink(url, title: "在 YouTube 打开", width: 32)
                 compact("safari", "在 Safari 浮层打开（可登录播放，不能记录时间点）", width: 32,
@@ -3682,8 +3674,10 @@ struct OwlVideoFloatingPlayer: View {
         if picturePan == .some(.move) {
             movePanel(translation, container: container, finished: phase == .ended)
         } else if let swipe {
+            let nativeBiliHUD = playback.showsBilibiliOriginal || playback.showsBilibiliEmbed
             switch swipe.kind {
             case .seek:
+                guard !nativeBiliHUD else { break }
                 playback.isScrubbing = true
                 let target = OwlVideoGestureRules.seekTarget(start: swipe.startPosition, dx: Double(translation.width),
                                                              width: Double(size.width), duration: playback.duration)
@@ -3692,6 +3686,7 @@ struct OwlVideoFloatingPlayer: View {
                 swipeIndicator = "\(Self.clock(target))  \(delta >= 0 ? "+" : "")\(delta)s"
                 if phase == .ended { playback.seek(to: target) }
             case .volume:
+                guard !nativeBiliHUD else { break }
                 // Full picture height of travel = full range (F05).
                 let value = min(max(swipe.startVolume
                     - Double(translation.height) / Double(max(size.height, 1)), 0), 1)
@@ -4204,8 +4199,11 @@ struct OwlVideoFloatingPlayer: View {
                 compact("goforward.10", "前进 10 秒") { playback.jump(by: 10) }.disabled(!playback.ready)
             }
             Spacer(minLength: 2)
-            if playback.bilibiliLink != nil || playback.isYouTube
-                || !playback.isWeb {
+            if playback.bilibiliLink != nil {
+                // #2: replace the ineffective Bilibili caption button on the bottom-right
+                // with a direct player-switcher icon accessible even in small windows.
+                changeBilibiliPlayer(width: iconWidth)
+            } else if playback.isYouTube || !playback.isWeb {
                 captionButton(iconWidth: iconWidth)
             }
             if !playback.youtubeDirect {
@@ -4369,6 +4367,10 @@ private struct HostedPublicPlayer: UIViewRepresentable {
         }
         if let gestures {
             context.coordinator.configureScroll(of: view)
+            // #3: before tapping into control mode, disable WKWebView touch
+            // delivery completely so dragging anywhere on the floating window
+            // ONLY moves the window and never triggers web volume/seek/episode swaps.
+            view.isUserInteractionEnabled = gestures.controlsVisible
             // Page scrolling only when the pan is not ours: browsing
             // the Bilibili page, or a not-yet-ready official page
             // (consent/login), with controls showing. Otherwise the

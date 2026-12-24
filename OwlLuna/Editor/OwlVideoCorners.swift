@@ -56,6 +56,17 @@ enum OwlVideoCorner: CaseIterable {
                        max(0, container.height - chromeHeight - videoHeight(width)))
         return (width, origin)
     }
+    /// Whether a point inside the video surface belongs to one of the four
+    /// corner resize hot zones, so the picture pan/tap driver never steals it (#5).
+    static func contains(_ point: CGPoint, in size: CGSize) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        let side: CGFloat = min(44, min(size.width, size.height) * 0.35)
+        let nearLeft = point.x <= side
+        let nearRight = point.x >= size.width - side
+        let nearTop = point.y <= side
+        let nearBottom = point.y >= size.height - side
+        return (nearLeft || nearRight) && (nearTop || nearBottom)
+    }
 }
 
 struct OwlVideoCornerHandle: View {
@@ -64,8 +75,9 @@ struct OwlVideoCornerHandle: View {
     var body: some View {
         // Touch zone only: nothing is drawn over the picture, neither
         // at rest nor while dragging. Color.clear plus an explicit
-        // content shape keeps the full 40x40 corner draggable.
+        // content shape keeps the full 40x40 corner draggable over WKWebView.
         Color.clear
+            .background(Color.black.opacity(0.001))
             .frame(width: 40, height: 40)
             .contentShape(Rectangle())
             .accessibilityLabel(corner.accessibilityLabel)
