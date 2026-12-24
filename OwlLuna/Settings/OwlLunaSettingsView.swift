@@ -68,27 +68,58 @@ struct OwlLunaSettingsView: View {
     private let author = URL(string: "https://github.com/owaisazmal")!
     private let website = URL(string: "https://owaisazmal.github.io/OwlLuna")!
 
+    /// ZoomNotes 9.5.0 p.126 主设置分类（通用/防误触/触控笔/界面/绘图/工作区/自动备份/关于）：
+    /// 首页只列分类、点行进子页；既有设置与存储键一项不丢，仅按 REF-C 迁移表归类。
+    private enum Category: String, CaseIterable, Identifiable {
+        case general, palm, stylus, interface, drawing, workspaces, backup, about
+        var id: String { rawValue }
+        var title: LocalizedStringKey {
+            switch self {
+            case .general: return "通用"
+            case .palm: return "防误触"
+            case .stylus: return "触控笔"
+            case .interface: return "界面"
+            case .drawing: return "绘图"
+            case .workspaces: return "工作区"
+            case .backup: return "自动备份"
+            case .about: return "关于"
+            }
+        }
+        var systemImage: String {
+            switch self {
+            case .general: return "gearshape"
+            case .palm: return "hand.raised"
+            case .stylus: return "pencil.tip"
+            case .interface: return "rectangle.3.group"
+            case .drawing: return "scribble.variable"
+            case .workspaces: return "square.grid.2x2"
+            case .backup: return "icloud.and.arrow.up"
+            case .about: return "info.circle"
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: Space.x8) {
-                appearanceSection
-                inputSection
-                pencilSection
-                if !Device.isMac { fingerSection }
-                workspaceSection
-                penTraySection
-                paperSection
-                if UIApplication.shared.supportsAlternateIcons {
-                    SettingsSection("App Icon") { AppIconPicker().settingsRow() }
+                SettingsSection("分类") {
+                    ForEach(Category.allCases) { category in
+                        NavigationLink {
+                            categoryPage(category)
+                        } label: {
+                            HStack(spacing: Space.x3) {
+                                Label(category.title, systemImage: category.systemImage)
+                                Spacer(minLength: 0)
+                                if category == .workspaces {
+                                    Text(workspaces.current.name).foregroundStyle(Color.textSecondary)
+                                }
+                                SettingsRowGlyph(systemName: "chevron.forward")
+                            }
+                        }
+                        .buttonStyle(.settingsRow)
+                        .accessibilityIdentifier("settings.category.\(category.rawValue)")
+                    }
                 }
-                recordingsSection
-                journalSection
-                historySection
-                trashSection
-                searchSection
-                syncSection
-                backupSection
-                aboutSection
             }
             .settingsPage("Settings")
             .toggleStyle(.owlLuna)
@@ -111,6 +142,44 @@ struct OwlLunaSettingsView: View {
             if case .success(let url) = result { restore(url) }
         }
         .notice("Backup", message: $backupMessage)
+    }
+
+    @ViewBuilder
+    private func categoryPage(_ category: Category) -> some View {
+        VStack(alignment: .leading, spacing: Space.x8) {
+            switch category {
+            case .general:
+                paperSection
+                recordingsSection
+                journalSection
+                historySection
+                trashSection
+                searchSection
+                syncSection
+            case .palm:
+                inputSection
+                if !Device.isMac { fingerSection }
+            case .stylus:
+                stylusSection
+            case .interface:
+                appearanceSection
+                penTraySection
+                if UIApplication.shared.supportsAlternateIcons {
+                    SettingsSection("App Icon") { AppIconPicker().settingsRow() }
+                }
+            case .drawing:
+                drawingSection
+            case .workspaces:
+                workspaceSection
+            case .backup:
+                backupSection
+            case .about:
+                aboutSection
+            }
+        }
+        .settingsPage(category.title)
+        .toggleStyle(.owlLuna)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var appearanceSection: some View {
@@ -217,11 +286,10 @@ struct OwlLunaSettingsView: View {
         }
     }
 
-    /// Without a Pencil the same gestures are drawn with a finger, and there is nothing to double-tap or squeeze.
-    private var pencilSection: some View {
-        SettingsSection(hasPencil ? "Apple Pencil" : "Drawing", note: !hasPencil
-                        ? "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line."
-                        : "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line. For Double-Tap and Squeeze, “System Setting” follows Settings › Apple Pencil.") {
+    /// 绘图（ZoomNotes Drawing）：平滑修整、形状拉直、圈选与涂抹擦除，
+    /// 自原 Apple Pencil 区拆出，开关与存储键不变。
+    private var drawingSection: some View {
+        SettingsSection("绘图", note: "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line.") {
             Toggle("抬笔后修整原生笔迹", isOn: $allowLiftSmoothing).settingsRow()
             if allowLiftSmoothing { LineSmoothnessSetting(level: $lineSmoothness) }
             Toggle("Straighten Shapes", isOn: $snapsShapes).settingsRow()
@@ -233,7 +301,15 @@ struct OwlLunaSettingsView: View {
                 .accessibilityIdentifier("settings.pencil.scribble")
                 .settingsRow()
             if scribbleErases { ScribbleSensitivitySetting(level: $scribbleSensitivity) }
-            if hasPencil {
+        }
+    }
+
+    /// 触控笔（ZoomNotes Stylus，9.5.0 p.128–129）：Apple Pencil 双击/捏合动作，
+    /// “System Setting” 跟随系统设置；无 Pencil 时只说明、不自创开关。
+    @ViewBuilder
+    private var stylusSection: some View {
+        if hasPencil {
+            SettingsSection("Apple Pencil", note: "For Double-Tap and Squeeze, “System Setting” follows Settings › Apple Pencil.") {
                 SettingsChoiceRow(title: "Double-Tap", value: pencilDoubleTap.displayName, selection: $pencilDoubleTap) {
                     ForEach(GestureAction.pencilChoices) { Text($0.displayName).owlLunaTag($0) }
                 }
@@ -246,6 +322,12 @@ struct OwlLunaSettingsView: View {
                 }
                 Text("系统不向 App 提供笔身三击。双击设置不受影响。")
                     .font(.footnote)
+                    .foregroundStyle(Color.textSecondary)
+                    .settingsRow()
+            }
+        } else {
+            SettingsSection("触控笔", note: "未检测到 Apple Pencil。连接并用笔书写一次后，这里会出现双击等笔身动作设置；手指手势在「防误触」分类里。") {
+                Text("暂无可设置的触控笔")
                     .foregroundStyle(Color.textSecondary)
                     .settingsRow()
             }
