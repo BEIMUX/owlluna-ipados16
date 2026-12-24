@@ -472,6 +472,12 @@ struct OwlDocumentPropertiesView: View {
                         LabeledContent("来自模板", value: "\(name) v\(Int(manifest.extra["owlTemplateVersion"]?.doubleValue ?? 1))（已冻结）")
                     }
                 }
+                Section("结构概览") {
+                    LabeledContent("子页面", value: "\(document.pages.filter { $0.owlParentID != nil }.count) 页")
+                    LabeledContent("书签", value: "\(document.pages.filter { $0.bookmark != nil }.count) 个")
+                    LabeledContent("图层", value: manifest.extra["owlLayers"] == nil ? "默认图层" : "已自定义图层")
+                    LabeledContent("日程", value: "在页面管理的日程入口查看")
+                }
                 Section {
                     Toggle("只读", isOn: Binding(get: { readOnly }, set: changeReadOnly))
                         .disabled(document.fileReadOnly)

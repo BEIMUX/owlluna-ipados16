@@ -715,13 +715,14 @@ struct ZoomWindowSettingsView: View {
     }
 
     var body: some View {
+        PanelChrome(fill: Color.board, done: { dismiss() }) {
+            Text("放大窗 · 边距与行距")
+        } content: {
         VStack(spacing: Space.x2) {
             HStack {
-                Button("取消") { dismiss() }
+                Button("取消") { dismiss() }.frame(minHeight: 44)
                 Spacer()
-                Text("边距与行距").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-                Spacer()
-                Button("应用") { apply() }.accessibilityIdentifier("zoom.apply")
+                Button("应用") { apply() }.frame(minHeight: 44).accessibilityIdentifier("zoom.apply")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x2) {
@@ -741,8 +742,8 @@ struct ZoomWindowSettingsView: View {
             }
         }
         .padding(Space.x3)
-        .frame(maxWidth: 320)
-        .background(Color.board)
+        .frame(maxWidth: 340)
+        }
     }
 
     private func apply() {
@@ -768,7 +769,7 @@ struct ZoomWindowSettingsView: View {
             .keyboardType(.numbersAndPunctuation)
             .multilineTextAlignment(.trailing)
             .font(.subheadline.monospacedDigit())
-            .frame(width: 84, height: 36)
+            .frame(width: 84, height: 44)
             .padding(.horizontal, Space.x1)
             .background(Color.well, in: RoundedRectangle.plate)
             .accessibilityLabel(Text(title))

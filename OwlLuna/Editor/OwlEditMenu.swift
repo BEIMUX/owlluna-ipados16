@@ -2105,6 +2105,8 @@ private struct OwlEditMenuContent: View {
     @State private var showingClipLibrary = false
     @State private var showingGapPanel = false
     @State private var longPressKind: OwlLongPressKind?
+    @State private var query = ""
+    @State private var category: SectionID?
 
     init(session: EditorSession, close: @escaping () -> Void, targets: [PageItem]) {
         self.session = session
@@ -2133,6 +2135,67 @@ private struct OwlEditMenuContent: View {
     // result-builder value and keep offscreen groups out of initial layout.
     private enum SectionID: CaseIterable, Hashable {
         case mainRow, eHubSection, selectionSection, operationsSection, moreObjectSection, textSection, propertiesSection, pageSection, styleSection, orderSection, transformSection, layersGroupLockSection, tableSection, imageSection, filterSizeAlignSection, indexSection
+    }
+
+    private func sectionTitle(_ id: SectionID) -> String {
+        switch id {
+        case .mainRow: "常用"
+        case .eHubSection: "对象"
+        case .selectionSection: "选择"
+        case .operationsSection: "操作"
+        case .moreObjectSection: "更多"
+        case .textSection: "文字"
+        case .propertiesSection: "属性"
+        case .pageSection: "页面"
+        case .styleSection: "样式"
+        case .orderSection: "顺序"
+        case .transformSection: "变换"
+        case .layersGroupLockSection: "图层"
+        case .tableSection: "表格"
+        case .imageSection: "图片"
+        case .filterSizeAlignSection: "对齐"
+        case .indexSection: "索引"
+        }
+    }
+
+    private var visibleSections: [SectionID] {
+        SectionID.allCases.filter { id in
+            (category == nil || category == id)
+                && (query.isEmpty || sectionTitle(id).localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    private var filterBar: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
+                TextField("搜索编辑功能（按分类）", text: $query)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(Text("清除搜索"))
+                }
+            }
+            .padding(.horizontal, 8).frame(minHeight: 44)
+            .background(Color.well, in: RoundedRectangle.plate)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Space.x2) {
+                    Button("全部") { category = nil }
+                        .buttonStyle(.owlLuna(category == nil ? .primary : .secondary, compact: true))
+                        .frame(minHeight: 44)
+                    ForEach(SectionID.allCases, id: \.self) { id in
+                        Button(sectionTitle(id)) { category = category == id ? nil : id }
+                            .buttonStyle(.owlLuna(category == id ? .primary : .secondary, compact: true))
+                            .frame(minHeight: 44)
+                            .accessibilityAddTraits(category == id ? .isSelected : [])
+                    }
+                }
+            }
+            if visibleSections.isEmpty {
+                Text("没有匹配的分类。").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
     }
 
     @inline(never)
@@ -2172,7 +2235,8 @@ private struct OwlEditMenuContent: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.well, in: RoundedRectangle.plate)
                     }
-                    ForEach(SectionID.allCases, id: \.self) { id in
+                    filterBar
+                    ForEach(visibleSections, id: \.self) { id in
                         sectionView(id)
                     }
                 }
@@ -2286,7 +2350,7 @@ private struct OwlEditMenuContent: View {
             } label: {
                 HStack(spacing: Space.x2) {
                     Image(systemName: "square.grid.2x2").frame(width: 22)
-                    Text("对象 · 图层 · 链接（E01–E08）").font(.subheadline.weight(.semibold))
+                    Text("对象 · 图层 · 链接").font(.subheadline.weight(.semibold))
                     Spacer()
                     Image(systemName: showEHub ? "chevron.up" : "chevron.down")
                         .font(.caption.weight(.semibold))
@@ -3578,6 +3642,8 @@ struct OwlControllerBox: UIViewControllerRepresentable {
 struct OwlEditorWiringHost: View {
     @ObservedObject var session: EditorSession
     @State private var longPressKind: OwlLongPressKind?
+    @State private var query = ""
+    @State private var category: SectionID?
 
     var body: some View {
         ZStack(alignment: .bottom) {

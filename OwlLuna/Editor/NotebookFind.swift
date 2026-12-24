@@ -701,8 +701,10 @@ struct OwlRecognitionPanel: View {
     @State private var teachRight = ""
 
     var body: some View {
+        PanelChrome(fill: Color.board, done: { dismiss() }) {
+            Text("识别文字")
+        } content: {
         VStack(alignment: .leading, spacing: Space.x3) {
-            Text("识别文字").font(.headline).foregroundStyle(Color.ink)
             HStack(spacing: Space.x2) {
                 Picker("语言", selection: $language) {
                     ForEach(OwlRecognition.languages, id: \.code) { Text($0.title).tag($0.code) }
@@ -772,8 +774,8 @@ struct OwlRecognitionPanel: View {
             .accessibilityIdentifier("recognition.makeCopy")
         }
         .padding(Space.x4)
-        .frame(idealWidth: 520, idealHeight: 560)
-        .background(Color.board)
+        .frame(idealWidth: 440, idealHeight: 560)
+        }
     }
 
     private func run() {

@@ -491,7 +491,7 @@ struct OwlImageMaskPanel: View {
     }
 
     var body: some View {
-        PanelChrome(fill: .board) {
+        PanelChrome(fill: .board, done: close) {
             Text("图片编辑（蒙版/校正）")
         } content: {
             ScrollView {
@@ -508,6 +508,7 @@ struct OwlImageMaskPanel: View {
                     }
                     .pickerStyle(.segmented)
 
+                    Text("蒙版").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                     Picker("蒙版形状", selection: $state.maskShape) {
                         ForEach(OwlImageEditState.MaskShape.allCases,
                                 id: \.self) { shape in
@@ -521,6 +522,7 @@ struct OwlImageMaskPanel: View {
                             Slider(value: $state.maskInset, in: 0...0.4)
                         }
                     }
+                    Text("透明").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                     HStack {
                         Text("不透明度 \(Int(state.opacity * 100))%")
                         Slider(value: $state.opacity, in: 0...1)
@@ -534,6 +536,7 @@ struct OwlImageMaskPanel: View {
                             get: { state.threshold ?? 0.92 },
                             set: { state.threshold = $0 }), in: 0.3...1)
                     }
+                    Text("透视").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                     Toggle("透视校正（拖四角）", isOn: $usePerspective)
                     if usePerspective {
                         quadEditor
@@ -556,8 +559,8 @@ struct OwlImageMaskPanel: View {
                             close()
                         }
                         Spacer()
-                        Button("取消", role: .cancel, action: close)
-                        Button("确认") { apply() }
+                        Button("取消", role: .cancel, action: close).frame(minHeight: 44)
+                        Button("确认") { apply() }.frame(minHeight: 44)
                             .fontWeight(.semibold)
                             .disabled(confirmDisabled)
                     }
@@ -585,11 +588,11 @@ struct OwlImageMaskPanel: View {
                     }
                     path.closeSubpath()
                 }
-                .stroke(confirmDisabled ? Color.red : Color.accentColor,
+                .stroke(confirmDisabled ? Color.red : Color.mustard,
                         lineWidth: 2)
                 ForEach(0..<4, id: \.self) { index in
-                    Circle().fill(Color.accentColor)
-                        .frame(width: 22, height: 22)
+                    Circle().fill(Color.mustard)
+                        .frame(width: 44, height: 44).contentShape(Circle())
                         .position(x: quad[index].x * proxy.size.width,
                                   y: quad[index].y * proxy.size.height)
                         .gesture(DragGesture().onChanged { value in

@@ -53,6 +53,7 @@ struct PaperDrawer: View {
     @State private var subTitle = ""
     @State private var styleNotice: String?
     @State private var sizeUnit: OwlPaperUnit = .points
+    @State private var paperTab = 0
     @AppStorage("owlFlowHorizontal") private var flowHorizontal = false
     @AppStorage("owlFlowSpread") private var flowSpread = false
     @AppStorage("owlFlowCoverSingle") private var flowCoverSingle = true
@@ -111,11 +112,13 @@ struct PaperDrawer: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x5) {
-                        controls
+                        paperSegmentBar(proxy)
+                        controls.id("paper.sizeSection")
                         Divider().overlay(Color.hairline)
                         PaperGallery(template: Binding(get: { selectedTemplate }, set: { template = $0 }), color: selectedColor,
                                      pageSize: previewSize, hint: { _ in hint }, onPick: pick, only: isBoard ? Whiteboard.templates : nil,
                                      own: isBoard ? nil : PaperGallery.Own(root: document.package.root, chosen: selectedPaper, hint: hint, onPick: pickPaper))
+                            .id("paper.templates")
                     }
                     .padding(Space.x5)
                 }
@@ -136,15 +139,40 @@ struct PaperDrawer: View {
         ZStack(alignment: .trailing) {
             Text(mode.isAdding ? "选择纸张" : "页面设置")
                 .font(.headline)
-                .foregroundStyle(Color.ink)
-                .frame(maxWidth: .infinity)
+                .foregroundStyle(Color.onPrimaryCloth)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityAddTraits(.isHeader)
-            Button("Done") { dismiss() }.buttonStyle(.owlLuna(.primary, inBar: true))
+            Button("完成") { dismiss() }
+                .foregroundStyle(Color.onPrimaryCloth)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, Space.x4)
-        .padding(.vertical, Space.x2)
-        .background(Color.surface)
+        .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
+    }
+
+    /// Four-segment jump bar (Build 51 4B): templates / size & margins /
+    /// lines & reading / defaults & sub-pages, one scroll, nothing hidden.
+    private func paperSegmentBar(_ proxy: ScrollViewProxy) -> some View {
+        let tabs = [("纸张模板", "paper.templates"), ("尺寸与边距", "paper.sizeSection"),
+                    ("线条与阅读", "paper.lines"), ("默认与子页", "paper.defaults")]
+        return HStack(spacing: 4) {
+            ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                Button(tab.0) {
+                    paperTab = index
+                    withAnimation { proxy.scrollTo(tab.1, anchor: .top) }
+                }
+                .font(.subheadline.weight(paperTab == index ? .bold : .regular))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(paperTab == index ? Color.onMustard : Color.ink)
+                .background(paperTab == index ? Color.mustard : Color.paper, in: RoundedRectangle.plate)
+                .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(paperTab == index ? .isSelected : [])
+                .accessibilityIdentifier("paper.segment.\(index)")
+            }
+        }
     }
 
     private var controls: some View {
@@ -153,12 +181,12 @@ struct PaperDrawer: View {
                 .disabled(keepsOwnColours)
                 .opacity(keepsOwnColours ? 0.45 : 1)
             if keepsOwnColours {
-                Text("Your own paper keeps its own colours.")
+                Text("自备纸张保留其自身颜色。")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if night, !selectedColor.isDark {
-                Text("In Dark Mode this paper is shown dark. It keeps its colour when exported.")
+                Text("深色模式下此纸张显示为深色，导出时保留原色。")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -241,9 +269,9 @@ struct PaperDrawer: View {
                 if !isBoard {
                     customSizeRow
                     textureRow
-                    lineRows
+                    lineRows.id("paper.lines")
                     editingSpaceRows
-                    defaultRows
+                    defaultRows.id("paper.defaults")
                 }
                 subpageRows
             }
@@ -972,13 +1000,13 @@ private struct OwnPaperSection: View {
                 guard let item else { return }
                 Task { await add(item) }
             }
-            .notice("Rename Paper", isPresented: Binding(isPresent: $renaming)) {
-                TextField("Name", text: $newName)
+            .notice("纸张改名", isPresented: Binding(isPresent: $renaming)) {
+                TextField("名称", text: $newName)
             } actions: {
                 Button("Cancel", role: .cancel) {}
                 Button("Save") { if let renaming { rename(renaming, to: newName) } }
             }
-            .notice("Something went wrong", message: $failure)
+            .notice("出错了", message: $failure)
             .pdfPasswordNotice(unlocking, message: Text("Type its password to use it as paper."))
     }
 
@@ -1028,7 +1056,7 @@ private struct OwnPaperSection: View {
     }
 
     private var header: some View {
-        Text("My Paper").metaStyle(layout == .strip ? .caption : .footnote).accessibilityAddTraits(.isHeader)
+        Text("我的纸张").metaStyle(layout == .strip ? .caption : .footnote).accessibilityAddTraits(.isHeader)
     }
 
     private func tile<Miniature: View, Name: View>(@ViewBuilder _ miniature: () -> Miniature, @ViewBuilder name: () -> Name) -> some View {
@@ -1041,9 +1069,9 @@ private struct OwnPaperSection: View {
     }
 
     private var addButton: some View {
-        OwlLunaMenu(Text("Add Paper")) {
-            Button { importing = true } label: { Label("From Files…", systemImage: "folder") }
-            Button { pickingPhoto = true } label: { Label("From Photos…", systemImage: "photo") }
+        OwlLunaMenu(Text("添加纸张")) {
+            Button { importing = true } label: { Label("从文件…", systemImage: "folder") }
+            Button { pickingPhoto = true } label: { Label("从照片…", systemImage: "photo") }
         } label: {
             Rectangle()
                 .fill(Color.paper)

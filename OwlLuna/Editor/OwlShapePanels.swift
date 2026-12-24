@@ -61,7 +61,10 @@ struct OwlShapePanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x4) {
                     if let spec {
+                        shapePreview(spec)
+                        Text("填充").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                         fillSection(spec)
+                        Text("描边与几何").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                         strokeSection(spec)
                         if spec.kind == .polygon {
                             Stepper("边数 \(spec.sides)", value: Binding(
@@ -81,7 +84,7 @@ struct OwlShapePanel: View {
                         patternSection(spec)
                         windowSection(spec)
                         booleanSection
-                        Text("拖动形状移动，四角缩放，旋转柄转动；连接在它上面的线会贴着边跟随。区域倒色与逐点自定义形状在编辑菜单 E02。")
+                        Text("拖动形状移动，四角缩放，旋转柄转动；连接在它上面的线会贴着边跟随。区域倒色与逐点自定义形状在编辑菜单「形状」分类。")
                             .font(.footnote).foregroundStyle(Color.textSecondary)
                     } else {
                         Text("先选中页面上的一个形状。").font(.subheadline).foregroundStyle(Color.textSecondary)
@@ -94,6 +97,44 @@ struct OwlShapePanel: View {
             .frame(maxHeight: 620)
         }
         .accessibilityIdentifier("editor.shape.panel")
+    }
+
+    /// Live preview (Build 51 4C): fill, stroke and geometry as edited.
+    private func shapePreview(_ spec: OwlShapeSpec) -> some View {
+        let fill = spec.fill.map { Color(uiColor: ToolPreset.uiColor($0)).opacity(spec.fillOpacity) }
+        let stroke = Color(uiColor: ToolPreset.uiColor(spec.stroke))
+        return ZStack {
+            Color.paper
+            shapePath(spec)
+                .fill(fill ?? Color.clear)
+            shapePath(spec)
+                .stroke(stroke, lineWidth: max(1, spec.strokeWidth))
+        }
+        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96)
+        .clipShape(RoundedRectangle.plate)
+        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+        .accessibilityLabel(Text("形状预览：\(spec.kind.title)"))
+    }
+
+    private func shapePath(_ spec: OwlShapeSpec) -> Path {
+        let rect = CGRect(x: 60, y: 14, width: 280, height: 68)
+        switch spec.kind {
+        case .ellipse:
+            return Path(ellipseIn: rect)
+        case .rectangle:
+            return Path(roundedRect: rect, cornerRadius: min(spec.cornerRadius, 30))
+        case .triangle, .diamond, .polygon, .path:
+            let sides = spec.kind == .triangle ? 3 : spec.kind == .diamond ? 4 : max(3, spec.sides)
+            var path = Path()
+            for i in 0..<sides {
+                let angle = -Double.pi / 2 + Double(i) * 2 * Double.pi / Double(sides)
+                let point = CGPoint(x: rect.midX + cos(angle) * rect.width / 2,
+                                    y: rect.midY + sin(angle) * rect.height / 2)
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+            return path
+        }
     }
 
     private func fillSection(_ spec: OwlShapeSpec) -> some View {
@@ -145,7 +186,7 @@ struct OwlShapePanel: View {
                         }
                     }
                     .font(.caption.weight(spec.fillPattern == option.0 ? .bold : .regular))
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(spec.fillPattern == option.0 ? Color.white : Color.ink)
                     .background(spec.fillPattern == option.0 ? Color.accentColor : Color.paper,
                                 in: RoundedRectangle.plate)
@@ -167,7 +208,7 @@ struct OwlShapePanel: View {
                             session.updateSelectedShape { $0.tileAxis = option.0 }
                         }
                         .font(.caption.weight(spec.tileAxis == option.0 ? .bold : .regular))
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(spec.tileAxis == option.0 ? Color.white : Color.ink)
                         .background(spec.tileAxis == option.0 ? Color.accentColor : Color.paper,
                                     in: RoundedRectangle.plate)
@@ -199,7 +240,7 @@ struct OwlShapePanel: View {
                         }
                     }
                     .font(.caption.weight(spec.windowKind == option.0 ? .bold : .regular))
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(spec.windowKind == option.0 ? Color.white : Color.ink)
                     .background(spec.windowKind == option.0 ? Color.accentColor : Color.paper,
                                 in: RoundedRectangle.plate)

@@ -11,6 +11,8 @@ struct OwlEHubView: View {
 
     private let sections = ["E01", "E02", "E03", "E04", "E05", "E06", "E07", "E08"]
     private let titles = ["连接", "形状", "表格", "符号", "图层", "子文档", "链接", "目录"]
+    private let icons = ["link", "square.on.circle", "tablecells", "face.smiling",
+                         "square.3.layers.3d", "doc.on.doc", "arrow.up.right.square", "list.bullet"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x3) {
@@ -21,18 +23,18 @@ struct OwlEHubView: View {
                         section = key
                     } label: {
                         VStack(spacing: 1) {
-                            Text(key).font(.caption2.weight(.bold))
+                            Image(systemName: icons[index]).font(.caption.weight(.semibold))
                             Text(titles[index]).font(.caption2)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .foregroundStyle(section == key ? Color.white : Color.ink)
-                        .background(section == key ? Color.accentColor : Color.paper,
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(section == key ? Color.onMustard : Color.ink)
+                        .background(section == key ? Color.mustard : Color.paper,
                                     in: RoundedRectangle.plate)
                         .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text("\(key) \(titles[index])"))
+                    .accessibilityLabel(Text(titles[index]))
                     .accessibilityAddTraits(section == key ? [.isSelected] : [])
                 }
             }
@@ -74,7 +76,7 @@ enum OwlEUI {
             }
             .foregroundStyle(Color.ink)
             .padding(.horizontal, Space.x2)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .background(Color.paper, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
             .contentShape(Rectangle())
@@ -98,9 +100,9 @@ enum OwlEUI {
             ForEach(options, id: \.0) { option in
                 Button(option.1) { pick(option.0) }
                     .font(.caption.weight(current == option.0 ? .bold : .regular))
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .foregroundStyle(current == option.0 ? Color.white : Color.ink)
-                    .background(current == option.0 ? Color.accentColor : Color.paper,
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(current == option.0 ? Color.onMustard : Color.ink)
+                    .background(current == option.0 ? Color.mustard : Color.paper,
                                 in: RoundedRectangle.plate)
                     .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
                     .buttonStyle(.plain)

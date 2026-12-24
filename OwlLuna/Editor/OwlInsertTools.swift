@@ -350,7 +350,7 @@ struct OwlTablePanel: View {
                                     .font(.footnote.weight(tab == entry.key ? .semibold : .regular))
                                     .foregroundStyle(Color.ink)
                                     .padding(.horizontal, Space.x2)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(tab == entry.key ? Color.well : Color.paper, in: Capsule())
                                     .overlay { Capsule().strokeBorder(tab == entry.key ? Color.accentColor : Color.hairline) }
                                     .contentShape(Capsule())
@@ -380,7 +380,7 @@ struct OwlTablePanel: View {
                 }
                 .padding(Space.x3)
             }
-            .frame(width: 500)
+            .frame(width: 440)
             .frame(maxHeight: 680)
         }
         .onAppear(perform: load)
@@ -858,6 +858,10 @@ struct OwlSymbolPanel: View {
     @State private var symbolNameDraft = ""
     @State private var loaded = false
     @State private var symbolRefresh = 0
+    /// ZoomNotes Symbols (9.5.0 p.82): `Symbols | Saved` segment; Saved is
+    /// the staged-clip library, Select is the bottom-bar batch mode.
+    @State private var tab = 0
+    @State private var selecting = false
 
     private func finish() {
         if let close { close() } else { dismiss() }
@@ -880,8 +884,12 @@ struct OwlSymbolPanel: View {
             Text("符号库")
         } content: {
             VStack(spacing: 0) {
-                headerRow
+                segmentRow
+                if tab == 0 { headerRow }
                 HairlineRule()
+                if tab == 1 {
+                    OwlClipLibraryView(session: session)
+                } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x4) {
                         if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
@@ -890,7 +898,8 @@ struct OwlSymbolPanel: View {
                                 symbolRefresh += 1
                             }
                         }
-                        OwlSymbolShelf(session: session, search: search, sets: sets, refresh: symbolRefresh)
+                        OwlSymbolShelf(session: session, search: search, sets: sets, refresh: symbolRefresh,
+                                       selecting: $selecting)
                         ForEach(sets) { set in
                             savedStrip(name: set.name, setID: set.id, set: set)
                         }
@@ -906,8 +915,13 @@ struct OwlSymbolPanel: View {
                     .padding(Space.x4)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                }
+                if tab == 0 {
+                    HairlineRule()
+                    bottomBar
+                }
             }
-            .frame(width: 540)
+            .frame(width: 420)
             .frame(maxHeight: 680)
         }
         .onAppear(perform: load)
@@ -956,13 +970,79 @@ struct OwlSymbolPanel: View {
         sets = OwlSymbolSets.sets()
     }
 
+    private var segmentRow: some View {
+        Picker("符号库分段", selection: $tab) {
+            Label("符号", systemImage: "face.smiling").tag(0)
+            Label("暂存", systemImage: "tray.and.arrow.down").tag(1)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, Space.x4)
+        .padding(.top, Space.x2)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("editor.symbols.segment")
+    }
+
+    /// Bottom action bar (ZoomNotes 9.5.0 p.82): `+ | ≡` left, `Select`
+    /// right; Pin lives in the PanelChrome footer below.
+    private var bottomBar: some View {
+        HStack(spacing: Space.x2) {
+            Button {
+                setNameDraft = ""
+                creatingSet = true
+            } label: {
+                Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("新建符号集"))
+            .accessibilityIdentifier("editor.symbols.newSet.bottom")
+            Menu {
+                Button {
+                    setNameDraft = ""
+                    creatingSet = true
+                } label: { Label("新建符号集", systemImage: "folder.badge.plus") }
+                ForEach(sets) { set in
+                    Menu(set.name) {
+                        Button {
+                            setNameDraft = set.name
+                            renamingSet = set
+                        } label: { Label("改名", systemImage: "pencil") }
+                        Button {
+                            OwlSymbolSets.move(set.id, by: -1)
+                            sets = OwlSymbolSets.sets()
+                        } label: { Label("上移", systemImage: "arrow.up") }
+                        Button {
+                            OwlSymbolSets.move(set.id, by: 1)
+                            sets = OwlSymbolSets.sets()
+                        } label: { Label("下移", systemImage: "arrow.down") }
+                        Button(role: .destructive) {
+                            OwlSymbolSets.remove(set.id)
+                            sets = OwlSymbolSets.sets()
+                            saved = OwlSymbolLibrary.saved()
+                        } label: { Label("删除符号集（符号保留）", systemImage: "trash") }
+                    }
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("符号集管理"))
+            .accessibilityIdentifier("editor.symbols.setsMenu")
+            Spacer(minLength: 0)
+            Button(selecting ? "完成选择" : "选择") { selecting.toggle() }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("editor.symbols.select")
+                .accessibilityAddTraits(selecting ? .isSelected : [])
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Color.ink)
+        .padding(.horizontal, Space.x3)
+    }
+
     private var headerRow: some View {
         HStack(spacing: Space.x2) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
                 TextField("搜索符号", text: $search)
             }
-            .padding(.horizontal, 8).frame(height: 32)
+            .padding(.horizontal, 8).frame(minHeight: 44)
             .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
             Button {
                 setNameDraft = ""
@@ -972,7 +1052,7 @@ struct OwlSymbolPanel: View {
                     .font(.footnote)
                     .foregroundStyle(Color.ink)
                     .padding(.horizontal, Space.x2)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
                     .background(Color.paper, in: Capsule())
                     .overlay { Capsule().strokeBorder(Color.hairline) }
                     .contentShape(Capsule())
@@ -1019,7 +1099,7 @@ struct OwlSymbolPanel: View {
                         } label: {
                             Image(systemName: "ellipsis")
                                 .foregroundStyle(Color.textSecondary)
-                                .frame(width: 36, height: 32).contentShape(Rectangle())
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text("符号集 \(set.name) 的操作"))
