@@ -75,8 +75,9 @@ assert "owlClipboardItems()" not in edit
 assert "defer { self.toolbox.finishEraserRub() }" in stack
 assert stack.count("preferred: UIPencilInteraction.preferredTapAction, doubleTap: true") == 2
 assert "case .doubleTap: .fitPage" in read("Canvas/PencilGestures")
-assert "fit(.page)" in stack.split("case .fitPage:", 1)[1].split("case .toggleTools", 1)[0]
-assert "FineInkSample.diameters(live" in preset
+assert "fitContentOrPage()" in stack.split("case .fitPage:", 1)[1].split("case .toggleTools", 1)[0]
+assert "fit(.page)" in between(stack, "func fitContentOrPage()", "private var pendingPage")
+assert "var isFine: Bool { landedScale < 1 }" in preset and "2 + native / 2" not in preset
 assert "median * factor" not in preset
 assert "let candidates: [Data?]" in read("Library/OwlZNDPackage")
 assert "soundFiles.removeFirst()" not in read("Library/OwlZNDPackage")
