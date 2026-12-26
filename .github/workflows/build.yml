@@ -134,6 +134,22 @@ jobs:
           path: legacy-build.log
           if-no-files-found: warn
           retention-days: 14
+      - name: Run iPad Simulator Visual Audit (zh-Hans screenshots)
+        if: success()
+        continue-on-error: true
+        run: |
+          python3 -u Verification/Run-VisualAudit.py 2>&1 | tee visual-audit.log
+      - name: Upload visual audit screenshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: OwlLuna-ipad-visual-audit
+          path: |
+            visual-audit-output/*
+            visual-audit.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Push CI report to ci-reports branch
         if: always()
         continue-on-error: true
@@ -142,12 +158,15 @@ jobs:
           JOB_STATUS: ${{ job.status }}
         run: |
           set -uo pipefail
+          SRC_ROOT="$PWD"
+          build_num="$(python3 -B Verification/build_version.py 2>/dev/null || echo unknown)"
           report="$RUNNER_TEMP/ci-report-${GITHUB_RUN_ID}.md"
           {
             echo "# CI report ${GITHUB_RUN_ID}"
             echo
             echo "- Commit: ${GITHUB_SHA}"
             echo "- Ref: ${GITHUB_REF}"
+            echo "- Build: ${build_num}"
             echo "- Job status: ${JOB_STATUS}"
             echo "- Run attempt: ${GITHUB_RUN_ATTEMPT}"
             if [ -f xcode-version.txt ]; then
@@ -158,6 +177,13 @@ jobs:
               echo "## Staged IPA Metadata"
               echo '```json'
               cat release/OwlLuna-Build*-unsigned.json
+              echo '```'
+            fi
+            if [ -d "$SRC_ROOT/visual-audit-output" ]; then
+              echo
+              echo "## Visual Audit Screenshots (visual-audit/build-${build_num}/)"
+              echo '```'
+              ls -la "$SRC_ROOT/visual-audit-output" || true
               echo '```'
             fi
             echo
@@ -190,7 +216,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           cp "$report" "ci-report-${GITHUB_RUN_ID}.md"
           git add "ci-report-${GITHUB_RUN_ID}.md"
-          git commit -m "CI report ${GITHUB_RUN_ID} (${JOB_STATUS})"
+          if [ -d "$SRC_ROOT/visual-audit-output" ] && [ -n "$(ls -A "$SRC_ROOT/visual-audit-output" 2>/dev/null)" ]; then
+            rm -rf "visual-audit/build-${build_num}"
+            mkdir -p "visual-audit/build-${build_num}"
+            cp -R "$SRC_ROOT/visual-audit-output/"* "visual-audit/build-${build_num}/"
+            git add "visual-audit/build-${build_num}"
+          fi
+          git commit -m "CI report ${GITHUB_RUN_ID} (${JOB_STATUS}) + build ${build_num} visual audit"
           if ! git push origin ci-reports; then
             git pull --rebase origin ci-reports
             git push origin ci-reports

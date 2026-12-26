@@ -79,4 +79,5 @@ mkdir "$scratch/input"
 sed '/^extension PageItem/,$d' OwlLuna/Models/OwlTableE.swift > "$scratch/input/TableGeometry.swift"
 run_suite OwlTable OwlLuna/Models/OwlTable.swift "$scratch/input/TableGeometry.swift"
 python3 Verification/check_interaction.py
+python3 Verification/check_chinese_ui.py
 python3 Verification/check_document_reader.py --model

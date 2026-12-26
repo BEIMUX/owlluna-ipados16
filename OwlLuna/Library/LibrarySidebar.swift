@@ -129,6 +129,7 @@ struct LibrarySidebar: View {
             }
             Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 .keyboardShortcut(",", modifiers: .command)
+                .accessibilityIdentifier("sidebar.settings")
         })
         .notice("New Folder", isPresented: $creatingFolder, message: creatingInside.map { Text("Inside \($0.name)") }) {
             TextField("Name", text: $folderName)

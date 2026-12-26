@@ -126,7 +126,9 @@ struct OwlLunaSettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.buttonStyle(.owlLuna(.primary, inBar: true))
+                    Button("Done") { dismiss() }
+                        .buttonStyle(.owlLuna(.primary, inBar: true))
+                        .accessibilityIdentifier("settings.done")
                 }
                 .boardBackground()
             }
