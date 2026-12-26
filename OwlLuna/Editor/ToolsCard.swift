@@ -131,7 +131,8 @@ private struct ZNToolsGridPanel: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(width: 392, idealHeight: 500, maxHeight: 580)
+                .frame(width: 392)
+                .frame(idealHeight: 500, maxHeight: 580)
             }
         }
     }
