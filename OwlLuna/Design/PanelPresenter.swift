@@ -831,54 +831,66 @@ struct PanelChrome<Title: View, Content: View>: View {
     var done: (() -> Void)?
     @ViewBuilder var title: Title
     @ViewBuilder var content: Content
-    @State private var gate = TrayHoldGate()
     @Environment(\.panelPin) private var pin
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Space.x3) {
+            HStack(spacing: Space.x2) {
                 title
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: OwlChromeMetrics.hit, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .modifier(PanelDragSurface())
                     .accessibilityAddTraits(.isHeader)
                 if let done {
-                    Button { if !gate.tapSuppressed { done() } } label: {
-                        Text("Done").frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
+                    Button(action: done) {
+                        Text("Done")
+                            .padding(.horizontal, Space.x2)
+                            .frame(minWidth: 52, minHeight: OwlChromeMetrics.hit)
                             .contentShape(Rectangle())
                     }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.defaultAction)
-                        .trayHold(gate: gate) {}
-                        .accessibilityIdentifier("panel.done")
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("panel.done")
                 }
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.onPrimaryCloth)
-            .padding(.horizontal, Space.x3)
+            .padding(.leading, Space.x3)
+            .padding(.trailing, Space.x2)
             .frame(minHeight: OwlChromeMetrics.hit)
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(2)
             .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
-            .modifier(PanelDragSurface())
             content
             if let pin, done != nil {
                 Divider()
                 HStack(spacing: 0) {
                     Button { pin.wrappedValue.toggle() } label: {
-                        Label(pin.wrappedValue ? "取消固定" : "固定面板",
-                              systemImage: pin.wrappedValue ? "pin.slash" : "pin")
+                        Label(pin.wrappedValue ? "已固定（点画布不关）" : "固定面板",
+                              systemImage: pin.wrappedValue ? "pin.fill" : "pin")
                             .padding(.horizontal, Space.x3)
                             .frame(minWidth: OwlChromeMetrics.hit, minHeight: OwlChromeMetrics.hit)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .foregroundStyle(pin.wrappedValue ? Color.accentColor : Color.ink)
                     .accessibilityIdentifier("panel.pin")
                     Spacer(minLength: 0)
-                    Image(systemName: "line.3.horizontal").frame(width: 64, height: OwlChromeMetrics.hit)
-                        .contentShape(Rectangle()).modifier(PanelDragSurface())
-                        .accessibilityLabel(Text("长按拖动面板"))
+                    HStack(spacing: 4) {
+                        Text("拖动")
+                            .font(.caption2)
+                            .foregroundStyle(Color.textSecondary)
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .padding(.horizontal, Space.x3)
+                    .frame(minWidth: 64, minHeight: OwlChromeMetrics.hit)
+                    .contentShape(Rectangle())
+                    .modifier(PanelDragSurface())
+                    .accessibilityLabel(Text("长按拖动面板"))
                 }
                 .font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
+                .background(Color.well.opacity(0.45))
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
             }

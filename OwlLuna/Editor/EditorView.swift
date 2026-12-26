@@ -978,13 +978,17 @@ fileprivate struct EditorContent: View {
             .presentationCornerRadius(Radius.sheet)
             .appModels()
         }
-        .sheet(isPresented: $showingPages) {
+        .sheet(isPresented: Binding(
+            get: { showingPages && (!headerPlan.regularLeading || inStrip) },
+            set: { if !$0 { showingPages = false } }
+        )) {
             PageNavigator(session: session)
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
         }
         .sheet(isPresented: $showingProperties) {
             OwlDocumentPropertiesView(document: document, session: session)
+                .frame(idealWidth: 420, maxWidth: 480, idealHeight: 540)
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
                 .presentationDetents([.medium, .large])
@@ -994,7 +998,12 @@ fileprivate struct EditorContent: View {
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
         }
-        .sheet(item: $export) { job in ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels() }
+        .sheet(item: Binding(
+            get: { (compactHeader || inStrip) ? export : nil },
+            set: { if $0 == nil { export = nil } }
+        )) { job in
+            ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels()
+        }
         .sheet(item: $editingCover) { record in
             CoverEditorView(record: record)
                 .presentationCornerRadius(Radius.sheet)
@@ -2212,6 +2221,16 @@ fileprivate struct EditorContent: View {
 
     private var pagesButton: some View {
         Button { showingPages = true } label: { Label("页面", systemImage: "rectangle.stack") }
+            .popover(isPresented: Binding(
+                get: { showingPages && headerPlan.regularLeading && !inStrip },
+                set: { if !$0 { showingPages = false } }
+            ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                PageNavigator(session: session)
+                    .frame(idealWidth: 420, maxWidth: 460, idealHeight: 560, maxHeight: 640)
+                    .presentationBackground(Color.board)
+                    .presentationCompactAdaptation(.popover)
+                    .appModels()
+            }
             .accessibilityIdentifier("editor.pages")
     }
 
@@ -2288,6 +2307,7 @@ fileprivate struct EditorContent: View {
     }
 
     private func requestExport() {
+        closeFloatingPanelsBeforeSystemPicker()
         pickerQueue.enqueue(.export(session.shownPage?.id), busy: pickerBusy || export != nil)
     }
 
@@ -2296,6 +2316,16 @@ fileprivate struct EditorContent: View {
             Label("导出与分享", systemImage: "square.and.arrow.up")
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
+        }
+        .popover(item: Binding(
+            get: { (!compactHeader && !inStrip) ? export : nil },
+            set: { if $0 == nil { export = nil } }
+        ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) { job in
+            ExportSheet(job: job)
+                .frame(idealWidth: 376, maxWidth: 410, idealHeight: 560, maxHeight: 640)
+                .presentationBackground(Color.board)
+                .presentationCompactAdaptation(.popover)
+                .appModels()
         }
         .accessibilityIdentifier("editor.export")
     }
@@ -3672,6 +3702,7 @@ extension EditorContent {
     }
 
     fileprivate func startScan() {
+        closeFloatingPanelsBeforeSystemPicker()
         guard let page = session.shownPage, !document.isReadOnly else {
             errorMessage = "请先打开可编辑的笔记页。"
             return
@@ -3682,6 +3713,7 @@ extension EditorContent {
 
     fileprivate func startPhotos() {
         guard !checkingCamera, !photoCoverActive, !nativePhotoBusy else { return }
+        closeFloatingPanelsBeforeSystemPicker()
         session.canvas?.select(nil)
         guard let target = session.cameraTarget() else {
             errorMessage = "当前页面不能插入照片。"

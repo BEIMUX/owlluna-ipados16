@@ -111,10 +111,15 @@ private struct OwlPresentationHost: UIViewRepresentable {
             watcher = Task { @MainActor [weak self] in
                 let start = ContinuousClock.now
                 var gate = OwlPresentationGate()
+                var clearedStalePopover = false
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
                     guard let self, self.token == next else { return }
-                    switch gate.sample(ready: self.ready, elapsed: start.duration(to: .now)) {
+                    let elapsed = start.duration(to: .now)
+                    if !clearedStalePopover, !self.blocked, elapsed >= .milliseconds(220) {
+                        clearedStalePopover = self.dismissBlockingPopoverIfNeeded()
+                    }
+                    switch gate.sample(ready: self.ready, elapsed: elapsed) {
                     case .wait: continue
                     case .present: self.finish?(next, true)
                     case .timedOut: self.finish?(next, false)
@@ -124,11 +129,32 @@ private struct OwlPresentationHost: UIViewRepresentable {
             }
         }
 
-        private var ready: Bool {
-            guard !blocked, let window, window.windowScene?.activationState == .foregroundActive else { return false }
+        private func nearestHostController() -> UIViewController? {
             var responder: UIResponder? = self
             while let current = responder, !(current is UIViewController) { responder = current.next }
-            guard var host = responder as? UIViewController else { return false }
+            return responder as? UIViewController
+        }
+
+        private func dismissBlockingPopoverIfNeeded() -> Bool {
+            guard let window, var host = nearestHostController() else { return false }
+            while host.viewIfLoaded?.window === window {
+                if let presented = host.presentedViewController,
+                   !presented.isBeingDismissed,
+                   presented.modalPresentationStyle == .popover {
+                    presented.dismiss(animated: false)
+                    return true
+                }
+                guard let parent = host.parent else { break }
+                host = parent
+            }
+            return false
+        }
+
+        private var ready: Bool {
+            guard !blocked, let window, let scene = window.windowScene else { return false }
+            let state = scene.activationState
+            guard state == .foregroundActive || state == .foregroundInactive else { return false }
+            guard var host = nearestHostController() else { return false }
             while true {
                 guard host.viewIfLoaded?.window === window, !host.isBeingDismissed,
                       !host.isBeingPresented, host.transitionCoordinator == nil,
