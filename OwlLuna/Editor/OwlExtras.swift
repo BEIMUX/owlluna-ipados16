@@ -1213,118 +1213,197 @@ struct OwlLayersPanel: View {
 
     var body: some View {
         PanelChrome(fill: Color.board, done: { dismiss() }) {
-            Text("图层")
+            HStack(spacing: Space.x2) {
+                Text(masterMode ? "母版图层" : "图层")
+                Spacer(minLength: 4)
+                Button {
+                    managing = false
+                    masterMode.toggle()
+                } label: {
+                    Text(masterMode ? "返回页面层" : "母版层")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.onPrimaryCloth.opacity(0.16), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("editor.layers.master")
+                .accessibilityHint(Text("主图层上的对象在每一页显示"))
+            }
         } content: {
             VStack(spacing: 0) {
+                // ZoomNotes p.93 标准工具行：左 (+ | ≡) · 右 (管理)
                 HStack(spacing: Space.x2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
-                        TextField("搜索", text: $search)
+                    Button(action: addLayer) {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 38, height: 38)
+                            .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 8).frame(height: 32)
-                    .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
-                    Button(action: addLayer) { Image(systemName: "plus").font(.body.weight(.semibold)) }
-                        .frame(width: 36, height: 36).contentShape(Rectangle())
-                        .accessibilityLabel(Text(masterMode ? "添加主图层" : "添加图层"))
-                        .accessibilityIdentifier("editor.layers.add")
-                    Button(managing ? "完成" : "管理") { managing.toggle() }
-                        .font(.subheadline)
-                        .frame(minWidth: 40, minHeight: 36)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(masterMode ? "添加主图层" : "添加图层"))
+                    .accessibilityIdentifier("editor.layers.add")
+
+                    Menu {
+                        Button {
+                            if pageIndependent {
+                                confirmingJoin = true
+                            } else {
+                                setIndependent(true)
+                            }
+                        } label: {
+                            Label(
+                                pageIndependent ? "本页独立层（点击恢复全本共用）" : "切换为本页独立图层",
+                                systemImage: pageIndependent ? "checkmark.square.fill" : "square"
+                            )
+                        }
+                        .disabled(session.document.isReadOnly || removing)
+
+                        Divider()
+
+                        Button {
+                            for idx in layers.indices where !layers[idx].isMaster {
+                                layers[idx].visible = true
+                            }
+                            persist()
+                        } label: {
+                            Label("显示全部普通图层", systemImage: "eye")
+                        }
+
+                        Button {
+                            for idx in layers.indices where !layers[idx].isMaster {
+                                layers[idx].locked = false
+                            }
+                            persist()
+                        } label: {
+                            Label("解锁全部普通图层", systemImage: "lock.open")
+                        }
+                        .disabled(session.document.isReadOnly)
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.body.weight(.medium))
+                            .frame(width: 38, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text("图层选项"))
+                    .accessibilityIdentifier("editor.layers.optionsMenu")
+
+                    if pageIndependent {
+                        Text("本页独立")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.well, in: Capsule())
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button(managing ? "完成排序" : "管理") { managing.toggle() }
+                        .font(.subheadline.weight(managing ? .semibold : .regular))
+                        .foregroundStyle(managing ? Color.accentColor : Color.ink)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 44, minHeight: 38)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                         .disabled(masterMode || !search.isEmpty)
                         .accessibilityIdentifier("editor.layers.manage")
                         .accessibilityHint(Text("拖动排序图层"))
-                    Button(masterMode ? "页面" : "母版") {
-                        managing = false
-                        masterMode.toggle()
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+
+                // 常驻紧凑搜索框
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.footnote)
+                        .foregroundStyle(Color.textSecondary)
+                    TextField("搜索图层", text: $search)
+                        .font(.subheadline)
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(Color.textSecondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .font(.subheadline.weight(masterMode ? .semibold : .regular))
-                    .foregroundStyle(masterMode ? Color.accentColor : Color.ink)
-                    .frame(minWidth: 40, minHeight: 36)
-                    .accessibilityIdentifier("editor.layers.master")
-                    .accessibilityHint(Text("主图层上的对象在每一页显示"))
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                if masterMode {
-                    Text(layers.contains(where: \.isMaster)
-                         ? "主图层对象在每一页显示；设为当前后添加对象，再切走并锁定。"
-                         : "还没有主图层。点 + 新建，设为当前后添加对象，它们会出现在每一页。")
-                        .font(.caption2).foregroundStyle(Color.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.bottom, 4)
-                }
-                if pageIndependent {
-                    Text("普通图层的设置只影响本页，母版设置仍由整本笔记共用。")
-                        .font(.caption2).foregroundStyle(Color.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.bottom, 2)
-                }
-                if let current = layers.first(where: { $0.id == currentID }), current.isMaster {
-                    let affected = session.document.pages.filter { !$0.isBoard && current.showsOn(pageID: $0.id) }.count
-                    Text("正在编辑母版「\(current.name)」：改动影响 \(affected) 页（共 \(session.document.pages.count) 页）。普通页上母版只读，显式设为当前才可写。")
-                        .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.bottom, 4)
-                }
-                HStack(spacing: Space.x2) {
-                    Toggle("页面独立层（本页复制定义）", isOn: Binding(
-                        get: { pageIndependent },
-                        set: { if $0 { setIndependent(true) } else { confirmingJoin = true } }))
-                        .font(.caption).foregroundStyle(Color.ink)
-                        .disabled(session.document.isReadOnly || removing)
-                    Spacer()
-                }
-                .padding(.horizontal, 12).padding(.bottom, 4)
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+
                 if let current = layers.first(where: { $0.id == currentID }) {
-                    if !OwlLayerLogic.isWritable(current) {
-                        Text("当前图层「\(current.name)」已锁定，不能写入；点另一层名或解锁后可写。")
+                    if current.isMaster {
+                        let affected = session.document.pages.filter { !$0.isBoard && current.showsOn(pageID: $0.id) }.count
+                        Text("母版「\(current.name)」生效于 \(affected) 页")
                             .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.bottom, 4)
+                    } else if !OwlLayerLogic.isWritable(current) {
+                        Text("当前层「\(current.name)」已锁定禁写")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(Color.tomato)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.bottom, 4)
                     } else if !current.visible {
-                        Text("当前图层「\(current.name)」已隐藏，仍可写入；取消隐藏后即可看到新增内容。")
+                        Text("当前层「\(current.name)」已隐藏（允许继续正常写入）")
                             .font(.caption2).foregroundStyle(Color.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.bottom, 4)
                     }
                 }
+
                 Divider()
-                OwlLayerStripsView(layers: layers, currentID: currentID) { layer in
-                    choose(layer)
-                }
-                Divider()
+
                 List {
-                    ForEach(layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.contains(search)) }) { layer in
-                        layerRow(layer)
-                            .listRowBackground(Color.board)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 8))
-                    }
-                    .onMove { from, to in
-                        guard search.isEmpty, !masterMode else { return }
-                        guard !from.contains(0), to > 0 else {
-                            copyStatus = "基础层保留在首位，避免未标记的旧内容改变归属。"
-                            return
+                    Section {
+                        ForEach(layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }) { layer in
+                            layerRow(layer)
+                                .listRowBackground(Color.board)
+                                .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 10))
                         }
-                        layers.move(fromOffsets: from, toOffset: to)
-                        persist()
+                        .onMove { from, to in
+                            guard search.isEmpty, !masterMode else { return }
+                            guard !from.contains(0), to > 0 else {
+                                copyStatus = "基础层固定在首位，确保旧内容归属稳定。"
+                                return
+                            }
+                            layers.move(fromOffsets: from, toOffset: to)
+                            persist()
+                        }
+                    } header: {
+                        Text(masterMode ? "母版层" : "页面图层")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.textSecondary)
                     }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(managing && search.isEmpty && !masterMode ? .active : .inactive))
-                .frame(minHeight: 160, maxHeight: 340)
+                .frame(minHeight: 200, idealHeight: 310, maxHeight: 380)
+
                 Divider()
-                HStack(spacing: Space.x2) {
-                    Text("背景").font(.caption).foregroundStyle(Color.textSecondary)
-                    OwlOpacitySlider(value: $backgroundOpacity, height: 24) { opacity in
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("页面背景不透明度")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.textSecondary)
+                        Spacer()
+                        Text(backgroundOpacity.formatted(.percent.precision(.fractionLength(0))))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    OwlOpacitySlider(value: $backgroundOpacity, height: 22) { opacity in
                         OwlLayers.setBackgroundOpacity(opacity, notebook: session.document.id)
                     }
                     .accessibilityLabel(Text("背景不透明度"))
-                    Text(backgroundOpacity.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.caption.monospacedDigit()).foregroundStyle(Color.textSecondary)
-                        .frame(width: 38, alignment: .trailing)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
                 if let copyStatus {
                     Text(copyStatus).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1332,7 +1411,7 @@ struct OwlLayersPanel: View {
                         .padding(.horizontal, 12).padding(.bottom, 6)
                 }
             }
-            .frame(width: 360)
+            .frame(width: 328)
         }
         .disabled(removing)
         .legacyOnChange(of: session.shownPage?.id) { _, _ in reloadLayers() }

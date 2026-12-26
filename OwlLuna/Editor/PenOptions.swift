@@ -1,7 +1,7 @@
 import SwiftUI
 import PencilKit
 
-/// A real anchored popover keeps the pen panel's numeric fields and native keyboard in one presentation.
+/// ZoomNotes 9.5.0 p.46 五合一紧凑画笔弹窗（样式 | 自定义 | 图层 | 尺规 | 收藏）。
 struct OwlPenOptionsCard: View {
     let id: UUID
     @ObservedObject var toolbox: Toolbox
@@ -13,13 +13,9 @@ struct OwlPenOptionsCard: View {
 
     var body: some View {
         PanelChrome(fill: Color.board, done: finish) {
-            Text("Pen Options")
+            Text("画笔")
         } content: {
-            ScrollView {
-                PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, session: session, closePanel: finish, remove: remove)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(idealHeight: 640, maxHeight: 720)
+            PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, session: session, closePanel: finish, remove: remove)
         }
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
@@ -27,8 +23,31 @@ struct OwlPenOptionsCard: View {
     }
 }
 
-/// A pen's kind, colour, width and opacity, changed where it stands in the tray.
+/// 画笔五合一紧凑面板：样式（原版 PenRoll + 色板 + 线宽/不透明度）、自定义（自由混色 + 三击手势）、图层（指定写入图层 #15）、尺规、收藏。
 struct PenOptions: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case style, custom, layer, rulers, saved
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .style: return "样式"
+            case .custom: return "自定义"
+            case .layer: return "图层"
+            case .rulers: return "尺规"
+            case .saved: return "收藏"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .style: return "paintbrush.pointed"
+            case .custom: return "slider.horizontal.3"
+            case .layer: return "square.3.layers.3d"
+            case .rulers: return "ruler"
+            case .saved: return "star"
+            }
+        }
+    }
+
     let id: UUID
     @ObservedObject var toolbox: Toolbox
     let onDark: Bool
@@ -39,86 +58,324 @@ struct PenOptions: View {
     var closePanel: (() -> Void)? = nil
     let remove: () -> Void
     @AppStorage(SettingsKey.evenHighlights) private var evenHighlights = false
+    @State private var tab: Tab = .style
     @State private var customColour = false
+    @State private var savedNotice: String?
+    @ObservedObject private var collections = PenCollections.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if let pen = toolbox.preset(id), let ink = pen.inkType {
-            content(pen, ink)
-                .frame(width: 344 + Space.x4 * 2)
+            VStack(spacing: 0) {
+                tabStrip
+                Divider()
+                ScrollView {
+                    content(pen, ink)
+                        .padding(Space.x3)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(idealHeight: 420, maxHeight: 500)
+                place(pen)
+                    .padding(.horizontal, Space.x3)
+                    .padding(.bottom, Space.x2)
+            }
+            .frame(width: 356)
         }
     }
 
+    private var tabStrip: some View {
+        HStack(spacing: 4) {
+            ForEach(Tab.allCases) { item in
+                let selected = tab == item
+                Button {
+                    withAnimation(Motion.quick) { tab = item }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                        Text(item.title)
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(selected ? Color.accentColor : Color.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(
+                        selected ? Color.paper : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 7).strokeBorder(Color.hairline, lineWidth: 1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("editor.pen.tab.\(item.rawValue)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, Space.x2)
+        .padding(.vertical, 6)
+        .background(Color.well.opacity(0.55))
+    }
+
+    @ViewBuilder
     private func content(_ pen: ToolPreset, _ ink: PKInkingTool.InkType) -> some View {
         let width = pen.widthName
         let night = scheme == .dark && !onDark
-        // The label shows the ink as faint as it is set; the tools of the roll and the bars are drawn at full strength.
         let colour = ToolSwatch.ink(pen, onDark: onDark, night: night, turned: turned)
         let solid = ToolSwatch.ink(pen, onDark: onDark, solid: true, turned: turned)
         let paper = ToolSwatch.paper(onDark: onDark, night: night), faintest = ToolPreset.leastOpacity
         let colourName = pen.colorName(light: light)
-        // At the largest text sizes the name goes under the label, where it has the whole width.
         let stacked = textSize.isAccessibilitySize
         let header = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.x2)) : AnyLayout(HStackLayout(spacing: Space.x3))
-        return VStack(alignment: .leading, spacing: Space.x2) {
-            header {
-                InkLabel(kind: ink, breadth: pen.widthTravel, ink: colour, paper: paper, night: night)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(pen.kindName).font(.headline).foregroundStyle(Color.ink)
-                    Text(pen.opacity < 1 ? "\(colourName), \(pen.opacityName)" : colourName).font(.footnote).foregroundStyle(Color.textSecondary)
+
+        switch tab {
+        case .style:
+            VStack(alignment: .leading, spacing: Space.x2) {
+                header {
+                    InkLabel(kind: ink, breadth: pen.widthTravel, ink: colour, paper: paper, night: night)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(pen.kindName).font(.headline).foregroundStyle(Color.ink)
+                        Text(pen.opacity < 1 ? "\(colourName) · \(pen.opacityName)" : colourName)
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+
+                // 原分叉原生 PencilKit PenRoll 选择器（#11 零自创笔刷，保留原版手感）
+                PenRoll(kind: Binding(get: { ink }, set: { next in
+                    toolbox.changePen(id) { $0.switchNativeInk(to: next) }
+                }), ink: solid, paper: paper, night: night)
+                    .accessibilityIdentifier("editor.tools.pen.kind")
+
+                colourGrid(pen, ink)
+
+                WidthBar(travel: Binding(get: { pen.widthTravel }, set: { travel in
+                    toolbox.changePen(id) { $0.width = ToolPreset.width(at: travel, of: ink) }
+                }), ink: solid, paper: paper, night: night, value: width, identifier: "editor.tools.pen.width",
+                         input: (pen.width, ToolPreset.widths(of: ink), false, { width in
+                             toolbox.changePen(id) { $0.width = width }
+                         }))
+                if pen.isHairline {
+                    Text("发丝线（0 pt）：屏幕至少 1 物理像素，导出按 0.15 pt。")
+                        .font(.caption).foregroundStyle(Color.textSecondary)
+                } else if pen.width < Double(ink.validWidthRange.lowerBound) {
+                    Text("极细线模式：落笔与抬笔保持同源粗细，零跳变。")
+                        .font(.caption).foregroundStyle(Color.textSecondary)
+                }
+
+                WidthBar(measure: .opacity, travel: Binding(get: { (pen.opacity - faintest) / (1 - faintest) }, set: { travel in
+                    toolbox.changePen(id) { $0.opacity = ((faintest + (1 - faintest) * travel) * 100).rounded() / 100 }
+                }), ink: solid, paper: paper, night: night, turned: turned, value: pen.opacityName,
+                         identifier: "editor.tools.pen.opacity", input: (pen.opacity * 100, faintest * 100...100, true, { percent in
+                             toolbox.changePen(id) { $0.opacity = percent / 100 }
+                         }))
+
+                if let session { assignedLayerRow(pen, session: session) }
+                if let session, session.inkLook != nil { selectedInkStyle(pen, session: session) }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            // Restore the original fork's native PencilKit PenRoll selector (#11).
-            PenRoll(kind: Binding(get: { ink }, set: { next in
-                toolbox.changePen(id) { $0.switchNativeInk(to: next) }
-            }), ink: solid, paper: paper, night: night)
-                .accessibilityIdentifier("editor.tools.pen.kind")
-            // The pen's own colours as a plain grid of tiles, with a custom
-            // colour entry under it — not the full palette manager, which
-            // lives on the tray's 笔颜色 shortcut.
-            colourGrid(pen, ink)
-            WidthBar(travel: Binding(get: { pen.widthTravel }, set: { travel in
-                toolbox.changePen(id) { $0.width = ToolPreset.width(at: travel, of: ink) }
-            }), ink: solid, paper: paper, night: night, value: width, identifier: "editor.tools.pen.width",
-                     input: (pen.width, ToolPreset.widths(of: ink), false, { width in
-                         toolbox.changePen(id) { $0.width = width }
-                     }))
-            if pen.isHairline {
-                Text("发丝线：存为 0，屏幕至少一个物理像素，导出按 0.15 pt。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if pen.width < Double(ink.validWidthRange.lowerBound) {
-                Text("比系统最细还细：书写时即按设定的粗细连续成线，松手后保持同一粗细。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+
+        case .custom:
+            VStack(alignment: .leading, spacing: Space.x3) {
+                Text("自由混色").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                InkMixer(color: ToolPreset.uiColor(pen.tint), inset: false) { mixed in
+                    toolbox.changePen(id) { $0.setTint(ToolPreset.bytes(of: mixed) | 0xFF) }
+                }
+                if ink == .marker {
+                    Divider()
+                    evenColour
+                }
+                Divider()
+                OwlTripleTapSettings()
             }
-            // The slider moves in single percentage points; the number field can enter values directly.
-            WidthBar(measure: .opacity, travel: Binding(get: { (pen.opacity - faintest) / (1 - faintest) }, set: { travel in
-                toolbox.changePen(id) { $0.opacity = ((faintest + (1 - faintest) * travel) * 100).rounded() / 100 }
-            }), ink: solid, paper: paper, night: night, turned: turned, value: pen.opacityName,
-                     identifier: "editor.tools.pen.opacity", input: (pen.opacity * 100, faintest * 100...100, true, { percent in
-                         toolbox.changePen(id) { $0.opacity = percent / 100 }
-                     }))
-            if pen.opacity <= 0 {
-                Text("不透明度 0%：完全透明，笔迹仍在页面上，可用套索或对象列表找回。")
-                    .font(.footnote).foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+
+        case .layer:
+            assignedLayerTab(pen)
+
+        case .rulers:
+            VStack(alignment: .leading, spacing: Space.x2) {
+                OwlRulerSettings(toolbox: toolbox)
             }
-            if ink == .marker { evenColour }
-            if let session { assignedLayerRow(pen, session: session) }
-            if let session, session.inkLook != nil { selectedInkStyle(pen, session: session) }
-            Divider()
-            OwlTripleTapSettings()
-            Divider()
-            OwlRulerSettings(toolbox: toolbox)
-            place(pen)
+
+        case .saved:
+            savedPresetsTab(pen)
         }
-        .padding(Space.x4)
+    }
+
+    @ViewBuilder
+    private func assignedLayerTab(_ pen: ToolPreset) -> some View {
+        if let session {
+            let layers: [OwlLayer] = {
+                if let page = session.shownPage {
+                    return OwlLayers.definitions(for: page, notebook: session.document.id).filter { !$0.isMaster }
+                }
+                return OwlLayers.layers(notebook: session.document.id).filter { !$0.isMaster }
+            }()
+            VStack(alignment: .leading, spacing: Space.x2) {
+                Text("此画笔书写自动归入的目标图层（隐藏未锁定层同样允许直接写入）：")
+                    .font(.caption)
+                    .foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    toolbox.changePen(id) { $0.assignedLayerID = nil }
+                } label: {
+                    HStack {
+                        Image(systemName: pen.assignedLayerID == nil ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(pen.assignedLayerID == nil ? Color.accentColor : Color.textSecondary)
+                        Text("跟随当前活动图层")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.ink)
+                        Spacer()
+                    }
+                    .padding(.horizontal, Space.x3)
+                    .frame(minHeight: 44)
+                    .background(Color.paper, in: RoundedRectangle.plate)
+                    .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                ForEach(layers) { layer in
+                    let isChosen = pen.assignedLayerID == layer.id
+                    Button {
+                        toolbox.changePen(id) { $0.assignedLayerID = layer.id }
+                    } label: {
+                        HStack(spacing: Space.x2) {
+                            Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(isChosen ? Color.accentColor : Color.textSecondary)
+                            Text(layer.name)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if layer.locked {
+                                Text("已锁定")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.tomato)
+                            } else if !layer.visible {
+                                Text("已隐藏·可写")
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.textSecondary)
+                            }
+                        }
+                        .padding(.horizontal, Space.x3)
+                        .frame(minHeight: 44)
+                        .background(Color.paper, in: RoundedRectangle.plate)
+                        .overlay { RoundedRectangle.plate.strokeBorder(isChosen ? Color.accentColor : Color.hairline) }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else {
+            Text("打开笔记页面后可绑定专属写入图层。")
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+        }
+    }
+
+    @ViewBuilder
+    private func savedPresetsTab(_ pen: ToolPreset) -> some View {
+        let activeGroup = collections.current ?? collections.collections.first
+        VStack(alignment: .leading, spacing: Space.x2) {
+            HStack {
+                Text(activeGroup.map { "当前笔组：\($0.name)" } ?? "收藏笔组")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.ink)
+                Spacer()
+                Button {
+                    if collections.collections.isEmpty { collections.create() }
+                    if let targetID = (collections.current ?? collections.collections.first)?.id {
+                        if collections.duplicate(of: pen, in: targetID) != nil {
+                            savedNotice = "该笔组中已有相同参数的画笔预设。"
+                        } else if collections.append(pen, to: targetID) {
+                            savedNotice = "已将当前画笔存入「\(collections.current?.name ?? "笔组")」。"
+                        }
+                    }
+                } label: {
+                    Label("存入收藏", systemImage: "plus.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 36)
+                        .background(Color.well, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("editor.pen.saved.addCurrent")
+            }
+
+            if let savedNotice {
+                Text(savedNotice)
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            if collections.collections.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(collections.collections) { group in
+                            let selected = group.id == activeGroup?.id
+                            Button(group.name) {
+                                collections.select(group.id)
+                            }
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.onPrimaryCloth : Color.ink)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(selected ? Color.primaryCloth : Color.well, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if let group = activeGroup, !group.pens.isEmpty {
+                ForEach(group.pens) { preset in
+                    Button {
+                        toolbox.changePen(id) {
+                            $0.ink = preset.ink
+                            $0.color = preset.color
+                            $0.width = preset.width
+                            $0.opacity = preset.opacity
+                            $0.tint = preset.tint
+                        }
+                    } label: {
+                        HStack(spacing: Space.x2) {
+                            Circle()
+                                .fill(InkStyle.shown(preset.tint, light: light))
+                                .frame(width: 18, height: 18)
+                                .overlay { Circle().strokeBorder(Color.hairline, lineWidth: 1) }
+                            Text("\(preset.kindName) · \(preset.widthName)")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.ink)
+                            if preset.opacity < 1 {
+                                Text(preset.opacityName)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.textSecondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, Space.x3)
+                        .frame(minHeight: 42)
+                        .background(Color.paper, in: RoundedRectangle.plate)
+                        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Text("当前笔组暂无收藏画笔，点右上角「存入收藏」即可一键保存。")
+                    .font(.footnote)
+                    .foregroundStyle(Color.textSecondary)
+                    .padding(.vertical, Space.x2)
+            }
+        }
     }
 
     private func assignedLayerRow(_ pen: ToolPreset, session: EditorSession) -> some View {
