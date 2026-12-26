@@ -879,7 +879,11 @@ struct OwlSymbolPanel: View {
             .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
+    @State private var showingSaveDraft = false
+    @State private var showingBuiltinGlyphs = false
+
     var body: some View {
+        let hasActivePick = session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso
         PanelChrome(fill: Color.board, done: finish) {
             Text("符号库")
         } content: {
@@ -890,39 +894,102 @@ struct OwlSymbolPanel: View {
                 if tab == 1 {
                     OwlClipLibraryView(session: session)
                 } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.x4) {
-                        if session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso {
-                            OwlSymbolSaveView(session: session) {
-                                sets = OwlSymbolSets.sets()
-                                symbolRefresh += 1
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.x3) {
+                            if hasActivePick {
+                                VStack(alignment: .leading, spacing: Space.x2) {
+                                    Button {
+                                        withAnimation(Motion.quick) { showingSaveDraft.toggle() }
+                                    } label: {
+                                        HStack(spacing: Space.x2) {
+                                            Image(systemName: showingSaveDraft ? "chevron.down.circle.fill" : "plus.circle.fill")
+                                                .foregroundStyle(Color.accentColor)
+                                            Text("将当前选区存为新符号")
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(Color.ink)
+                                            Spacer()
+                                            Text(showingSaveDraft ? "收起" : "展开")
+                                                .font(.caption)
+                                                .foregroundStyle(Color.textSecondary)
+                                        }
+                                        .padding(.horizontal, Space.x3)
+                                        .frame(minHeight: 42)
+                                        .background(Color.paper, in: RoundedRectangle.plate)
+                                        .overlay { RoundedRectangle.plate.strokeBorder(Color.accentColor.opacity(0.45)) }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("editor.symbols.toggleSaveSelection")
+
+                                    if showingSaveDraft {
+                                        OwlSymbolSaveView(session: session) {
+                                            sets = OwlSymbolSets.sets()
+                                            symbolRefresh += 1
+                                            showingSaveDraft = false
+                                        }
+                                        .padding(Space.x3)
+                                        .background(Color.paper, in: RoundedRectangle.plate)
+                                        .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                                    }
+                                }
+                            }
+
+                            OwlSymbolShelf(session: session, search: search, sets: sets, refresh: symbolRefresh,
+                                           selecting: $selecting)
+
+                            // 仅在存在历史单项旧符号时显示兼容分组，彻底杜绝空集重复占位
+                            if !saved.isEmpty {
+                                ForEach(sets) { set in
+                                    if !symbols(in: set.id).isEmpty {
+                                        savedStrip(name: set.name, setID: set.id, set: set)
+                                    }
+                                }
+                                if !symbols(in: nil).isEmpty {
+                                    savedStrip(name: sets.isEmpty ? "历史符号" : "未分组历史符号", setID: nil, set: nil)
+                                }
+                            }
+
+                            // 内置基础图形符号收进可折叠抽屉（搜索非空时若命中自动展开）
+                            let forceShowGlyphs = !search.isEmpty && OwlSymbolSets.glyphSets.contains { !glyphs(in: $0).isEmpty }
+                            VStack(alignment: .leading, spacing: Space.x2) {
+                                Button {
+                                    withAnimation(Motion.quick) { showingBuiltinGlyphs.toggle() }
+                                } label: {
+                                    HStack {
+                                        Label("内置常用标记与几何符号", systemImage: "sparkles.rectangle.stack")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(Color.ink)
+                                        Spacer()
+                                        Image(systemName: (showingBuiltinGlyphs || forceShowGlyphs) ? "chevron.up" : "chevron.down")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color.textSecondary)
+                                    }
+                                    .padding(.horizontal, Space.x3)
+                                    .frame(minHeight: 40)
+                                    .background(Color.well.opacity(0.6), in: RoundedRectangle.plate)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("editor.symbols.toggleBuiltinGlyphs")
+
+                                if showingBuiltinGlyphs || forceShowGlyphs {
+                                    ForEach(OwlSymbolSets.glyphSets, id: \.name) { set in
+                                        glyphStrip(set)
+                                    }
+                                }
                             }
                         }
-                        OwlSymbolShelf(session: session, search: search, sets: sets, refresh: symbolRefresh,
-                                       selecting: $selecting)
-                        ForEach(sets) { set in
-                            savedStrip(name: set.name, setID: set.id, set: set)
-                        }
-                        if !symbols(in: nil).isEmpty || sets.isEmpty {
-                            savedStrip(name: sets.isEmpty ? "我的符号" : "未分组", setID: nil, set: nil)
-                        }
-                        ForEach(OwlSymbolSets.glyphSets, id: \.name) { set in
-                            glyphStrip(set)
-                        }
-                        Text("点按插入到当前页；长按看预览与选项（移动到集、排序、改名、删除）。")
-                            .font(.footnote).foregroundStyle(Color.textSecondary)
+                        .padding(Space.x3)
                     }
-                    .padding(Space.x4)
-                }
-                .scrollBounceBehavior(.basedOnSize)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
                 if tab == 0 {
                     HairlineRule()
                     bottomBar
                 }
             }
-            .frame(width: 420)
-            .frame(maxHeight: 680)
+            .frame(width: 368)
+            .frame(idealHeight: 540, maxHeight: 640)
         }
         .onAppear(perform: load)
         .alert("创建符号集", isPresented: $creatingSet) {
@@ -1037,31 +1104,26 @@ struct OwlSymbolPanel: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: Space.x2) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
-                TextField("搜索符号", text: $search)
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+            TextField("搜索符号…", text: $search)
+                .font(.subheadline)
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 8).frame(minHeight: 44)
-            .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
-            Button {
-                setNameDraft = ""
-                creatingSet = true
-            } label: {
-                Label("新建集", systemImage: "plus")
-                    .font(.footnote)
-                    .foregroundStyle(Color.ink)
-                    .padding(.horizontal, Space.x2)
-                    .frame(minHeight: 44)
-                    .background(Color.paper, in: Capsule())
-                    .overlay { Capsule().strokeBorder(Color.hairline) }
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("editor.symbols.newSet")
         }
-        .padding(.horizontal, Space.x4)
-        .padding(.vertical, Space.x2)
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, Space.x3)
+        .padding(.vertical, 6)
     }
 
     /// One set strip: its name and count, its … menu, and every symbol in

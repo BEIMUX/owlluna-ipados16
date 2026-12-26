@@ -177,7 +177,7 @@ struct OwlSymbolShelf: View {
 
     @ViewBuilder
     private func row(_ pack: OwlSymbolPack, peers: [OwlSymbolPack]) -> some View {
-        VStack(spacing: Space.x1) {
+        VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 OwlStampSurface(session: session, pack: pack, thumbnail: true) { target in
                     if selecting.wrappedValue {
@@ -186,20 +186,64 @@ struct OwlSymbolShelf: View {
                         start(pack, target: target, includeMovie: false)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104)
-                .background(Color.paper)
+                .frame(maxWidth: .infinity, minHeight: 118, maxHeight: 118)
+                .background(Color.paper, in: RoundedRectangle(cornerRadius: 6))
                 .overlay {
-                    RoundedRectangle.plate.strokeBorder(
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(
                         chosen.contains(pack.id) ? Color.mustard : Color.hairline,
                         lineWidth: chosen.contains(pack.id) ? 2.5 : 1)
                 }
                 .accessibilityHidden(true)
+
                 if selecting.wrappedValue {
                     Image(systemName: chosen.contains(pack.id) ? "checkmark.circle.fill" : "circle")
-                        .font(.title3).foregroundStyle(Color.ink)
-                        .padding(6).allowsHitTesting(false)
+                        .font(.title3)
+                        .foregroundStyle(chosen.contains(pack.id) ? Color.accentColor : Color.ink)
+                        .padding(6)
+                        .allowsHitTesting(false)
+                } else {
+                    HStack(spacing: 2) {
+                        Button { update(pack.id, .favorite) } label: {
+                            Image(systemName: pack.favorite == true ? "star.fill" : "star")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(pack.favorite == true ? Color.mustard : Color.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(pack.favorite == true ? "取消收藏" : "收藏")
+
+                        Menu {
+                            Button(preview == pack.id ? "收起详情" : "详情与外链") { preview = preview == pack.id ? nil : pack.id }
+                            if pack.containsMovieBytes {
+                                Button("连同视频放置") { start(pack, target: nil, includeMovie: true) }
+                            }
+                            Button("改名…") { draftName = pack.name; renaming = pack.id }
+                            Menu("移至符号集") {
+                                Button("未分组") { move(pack.id, to: nil) }
+                                ForEach(sets) { set in Button(set.name) { move(pack.id, to: set.id) } }
+                            }
+                            if let i = peers.firstIndex(where: { $0.id == pack.id }) {
+                                if i > 0 { Button("前移") { update(pack.id, .swap(peers[i - 1].id)) } }
+                                if i + 1 < peers.count { Button("后移") { update(pack.id, .swap(peers[i + 1].id)) } }
+                            }
+                            Divider()
+                            Button("删除", role: .destructive) { removing = pack }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(Text("管理符号 \(pack.name)"))
+                    }
+                    .padding(3)
+                    .background(Color.board.opacity(0.86), in: Capsule())
+                    .padding(4)
                 }
             }
+
             Button {
                 if selecting.wrappedValue {
                     if chosen.contains(pack.id) { chosen.remove(pack.id) } else { chosen.insert(pack.id) }
@@ -207,51 +251,28 @@ struct OwlSymbolShelf: View {
                     start(pack, target: nil, includeMovie: false)
                 }
             } label: {
-                VStack(spacing: 1) {
-                    Text(pack.name).font(.subheadline).foregroundStyle(Color.ink)
-                        .lineLimit(1).multilineTextAlignment(.center)
+                VStack(spacing: 2) {
+                    Text(pack.name)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
                     Text(pack.createdAt, format: .dateTime.year().month().day().hour().minute())
-                        .font(.caption2).foregroundStyle(Color.textSecondary).lineLimit(1)
-                    let groupName = sets.first { $0.id == groupID(pack.id) }?.name ?? "未分组"
-                    Text("\(groupName) · \(pack.objectCount) 个对象\(pack.hasInk ? "＋笔迹" : "")\(pack.hasLocalVideo ? " · 视频引用" : "")")
-                        .font(.caption2).foregroundStyle(Color.textSecondary).lineLimit(1)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(selecting.wrappedValue ? "选择符号 \(pack.name)" : "放置符号 \(pack.name)"))
             .accessibilityAddTraits(chosen.contains(pack.id) ? .isSelected : [])
-            HStack(spacing: 0) {
-                Button { update(pack.id, .favorite) } label: {
-                    Image(systemName: pack.favorite == true ? "star.fill" : "star")
-                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(pack.favorite == true ? "取消收藏" : "收藏")
-                Menu {
-                    Button(preview == pack.id ? "收起预览" : "预览与外链") { preview = preview == pack.id ? nil : pack.id }
-                    if pack.containsMovieBytes {
-                        Button("连同视频放置") { start(pack, target: nil, includeMovie: true) }
-                    }
-                    Button("改名") { draftName = pack.name; renaming = pack.id }
-                    Menu("移至符号集") {
-                        Button("未分组") { move(pack.id, to: nil) }
-                        ForEach(sets) { set in Button(set.name) { move(pack.id, to: set.id) } }
-                    }
-                    if let i = peers.firstIndex(where: { $0.id == pack.id }) {
-                        if i > 0 { Button("上移") { update(pack.id, .swap(peers[i - 1].id)) } }
-                        if i + 1 < peers.count { Button("下移") { update(pack.id, .swap(peers[i + 1].id)) } }
-                    }
-                    Button("删除", role: .destructive) { removing = pack }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text("管理符号 \(pack.name)"))
-            }
+
             if preview == pack.id { OwlSymbolPreview(pack: pack) }
         }
-        .padding(Space.x2)
-        .background(Color.paper, in: RoundedRectangle.plate)
+        .padding(6)
+        .background(Color.well.opacity(0.42), in: RoundedRectangle.plate)
         .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
     }
 
