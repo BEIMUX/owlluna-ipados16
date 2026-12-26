@@ -3530,14 +3530,28 @@ fileprivate struct EditorContent: View {
             isCovered || scanning || takingPhotos || export != nil
     }
 
+    /// 发起系统文件/相册/相机/导出选择器前主动清空所有浮动气泡状态，根治 pickerBlocked 自锁超时。
+    fileprivate func closeFloatingPanelsBeforeSystemPicker() {
+        showingMediaInsert = false
+        showingCameraDenied = false
+        showingOwlVideos = false
+        showingOwlEpisodes = false
+        showingLayers = false
+        showingSymbols = false
+        showingToolSettings = false
+        showingRecordings = false
+        showingTable = false
+        session.owlPanelRequest = nil
+    }
+
     private func enqueueFile(_ target: FileTarget) {
+        closeFloatingPanelsBeforeSystemPicker()
         // Commit allowedContentTypes before presenting the system importer.
         if pickerQueue.enqueue(.file(target), busy: pickerBusy) { fileTarget = target }
     }
 
     private func queuePhotos(asPage: Bool) {
-        showingMediaInsert = false
-        showingCameraDenied = false
+        closeFloatingPanelsBeforeSystemPicker()
         guard !document.isReadOnly, let page = session.shownPage else {
             errorMessage = "请先打开可编辑的笔记页。"
             return
