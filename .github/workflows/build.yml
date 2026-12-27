@@ -15,7 +15,7 @@ on:
           - macos-26
           - macos-15
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-15'
 
 permissions:
   contents: write
@@ -34,8 +34,8 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 35
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode

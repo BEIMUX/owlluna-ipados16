@@ -76,7 +76,7 @@ def main() -> int:
     cmd = [
         "xcodebuild", "test",
         "-project", "OwlLuna.xcodeproj",
-        "-scheme", "OwlLunaEditorSmoke",
+        "-scheme", "OwlLunaVisualAudit",
         "-configuration", "Debug",
         "-destination", f"platform=iOS Simulator,id={udid}",
         "-parallel-testing-enabled", "NO",
