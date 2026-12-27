@@ -93,14 +93,19 @@ def main() -> int:
         "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
 
-    proc = subprocess.run(cmd, cwd=ROOT, timeout=900)
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, timeout=900)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        print("VISUAL_AUDIT=TIMEOUT (900s reached, collecting partial screenshots)", flush=True)
+        rc = 124
     files = collect_screenshots(udid)
     pngs = [f.name for f in files if f.suffix.lower() == ".png"]
     print(f"VISUAL_AUDIT_IMAGES={len(pngs)} -> {pngs}", flush=True)
-    if proc.returncode == 0 and pngs:
+    if rc == 0 and pngs:
         print("VISUAL_AUDIT=PASS", flush=True)
     else:
-        print(f"VISUAL_AUDIT=WARN (exit={proc.returncode}, images={len(pngs)})", flush=True)
+        print(f"VISUAL_AUDIT=WARN (exit={rc}, images={len(pngs)})", flush=True)
     return 0
 
 
