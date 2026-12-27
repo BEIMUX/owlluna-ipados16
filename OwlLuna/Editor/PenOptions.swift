@@ -343,7 +343,7 @@ struct PenOptions: View {
                             $0.color = preset.color
                             $0.width = preset.width
                             $0.opacity = preset.opacity
-                            $0.tint = preset.tint
+                            $0.setTint(preset.tint)
                         }
                     } label: {
                         HStack(spacing: Space.x2) {
