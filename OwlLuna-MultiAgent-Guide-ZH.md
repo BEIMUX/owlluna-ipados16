@@ -2,7 +2,7 @@
 
 > 2026-12-28 补录。接手时一并查阅 [20:24 实机录屏拆解与 23 张图](Docs/ZoomNotesParity/录屏对照与计划核查.md)。区分实机行为、开发建议与用户确认的排期。
 
-> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)，后续三阶段原始细目待补。当前接手见 [工作顺序与验收依据](Docs/ZoomNotesParity/Build55之后的接力安排.md)、[Build 56 导入验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
+> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)。笔记内文件导入已发布 [Build 56](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)。后续三阶段原始细目待补。当前接手见 [工作顺序与验收依据](Docs/ZoomNotesParity/Build55之后的接力安排.md)、[Build 56 导入验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
 
 
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
@@ -142,7 +142,7 @@
      python3 Verification/run_all_j.py
      ```
    - 递增构建号（`project.pbxproj` 主程序与小组件 4 处 `CURRENT_PROJECT_VERSION`，不动测试 target 的 `= 1;`。从 Build 48 起 `Build-Legacy.sh` 通过 `Verification/build_version.py` 自动读取，推送前用 `GITHUB_REF_NAME=codex/ipad16-buildXX python3 -B Verification/build_version.py` 校验分支与四处版本一致，XX 替换为实际编号）；
-   - 从最新基线切/推 `codex/ipad16-buildXX`，以 **`[ipa] Build XX: ...`** 提交标题触发 公开仓库 GitHub Actions（默认标准 `macos-15`，Build 55 因排队超时单独回退标准 `macos-15-intel`）真 Xcode 编译；轮询等待编译成功（若编译报错，当棒修掉重验），随后 `git fetch origin ipa-build-XX` 在本地跑 `sha256sum -c SHA256.txt` 与 `python3 Verification/verify_release_ipa.py "$ipa" <build>` 复验通过。
+   - 从最新基线切/推 `codex/ipad16-buildXX`，以 **`[ipa] Build XX: ...`** 提交标题触发 公开仓库 GitHub Actions（默认标准 `macos-15`，Build 55、56 因排队超时回退标准 `macos-15-intel`）真 Xcode 编译；轮询等待编译成功（若编译报错，当棒修掉重验），随后 `git fetch origin ipa-build-XX` 在本地跑 `sha256sum -c SHA256.txt` 与 `python3 Verification/verify_release_ipa.py "$ipa" <build>` 复验通过。
    - 单独读 `ci-reports` 里的 `ci-report-<run>.md` 和 `visual-audit/build-<版本>/`。核对本轮 `VISUAL_AUDIT` 状态、12 张核心 PNG、清单与裁顶标记、两个交互用例及实际画面。07b 为额外附图。设备包成功不代表界面通过，缺图或超时记入断点，禁止为补图重复打包。
 5. **覆盖更新交接卡并交付**：
    先 `git fetch origin` 确认交接分支无他人新提交，更新 `OwlLuna-Codex-Handoff-ZH.md` 首页状态表、「当前接力棒交接卡」、台账状态（`已修待真机验`）与末尾 UTC 日志，快进推送 `codex/owlluna-handoff`。向用户输出中文摘要（四层验证分开报告）+ IPA 下载直链 + 3–8 步真机核对表。

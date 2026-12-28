@@ -1,6 +1,6 @@
 # Build 56 · 笔记内文件导入验收卡
 
-**状态**　源码已集成，本地检查通过，等待 Xcode 与真机验证。依据用户 Build 30 和 47 的 #13、#27，相关 #18、#28，及 [IMP-01、02、06、07](../Feedback.md)。参考 [录屏 02:53–03:07 图 07](https://github.com/BEIMUX/owlluna-ipados16/blob/29cc12984ec7d0d243c50bf0d4e4a6f57bc9e308/docs/zoomnotes-reference/assets/zoomnotes_refs/07_all_tools_grid_part2.jpg)、9.5.0 官方手册第 18、65–74 页与中文第 15 页图 1。
+**状态**　[源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)、[未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)、[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903)。设备已出包，模拟器运行中，待真机验证。依据用户 Build 30 和 47 的 #13、#27，相关 #18、#28，及 [IMP-01、02、06、07](../Feedback.md)。参考 [录屏 02:53–03:07 图 07](https://github.com/BEIMUX/owlluna-ipados16/blob/29cc12984ec7d0d243c50bf0d4e4a6f57bc9e308/docs/zoomnotes-reference/assets/zoomnotes_refs/07_all_tools_grid_part2.jpg)、9.5.0 官方手册第 18、65–74 页与中文第 15 页图 1。
 
 **起点**　Build 55 的编辑菜单模拟器用例通过，文件导入用例在进入笔记后超时，未证实系统选择器能弹出。图 07 中导入 PDF、导入图片和相册各有用途。现有 `.picture` 通向相册，文件需从更多或插入进入。需区分缺少入口、点击未响应、选择后未写入三类问题。
 

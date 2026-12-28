@@ -16,11 +16,13 @@
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | **R2 · Build 55**，分支 `codex/ipad16-build55`，[出包源码](https://github.com/BEIMUX/owlluna-ipados16/commit/e0c5fc61fdc46ab350a655e3b149e2ef45fdddc2)。统一笔迹、对象和组合选区，拆分编辑菜单与弹窗，细笔按落笔参数保存，修正压力与速度橡皮宽度越界。保留 R1 外壳与原首页。 |
-| 当前工作 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。代码和用例已集成，本地门禁通过。未收到用户真机复核。 |
-| 已交付的最近安装包 | **[Build 55 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)**，28,533,997 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55) `947f7b63cb4b`。SHA-256 `1bc0c1651a839694d1755f656738a2f8acb4b219300b8d92c6a085f2dea764b8`。历史版本：[Build 54](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)、[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
+| 已推送的完整源码阶段 | **Build 56 · 笔记内文件导入**，分支 `codex/ipad16-build56`，[源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)。工具总表与可配置笔栏分开提供导入 PDF、导入图片及相册。添加面板第一行与更多菜单保留通用导入。 |
+| 当前工作 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903) 已发布设备包，模拟器在运行。#13、#27 待真机。 |
+| 已交付的最近安装包 | **[Build 56 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)**，28,566,355 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-56) `593dafd129e8`。SHA-256 `80b124baf15deea142fda54f8d037c550fb623fd26f9d5e16b81a483b1b83af5`。历史版本：[Build 55](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55)、[Build 54](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)、[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **2026-12-26 用户要求重新审视项目计划并批准「净室重铸五阶段规划（R1–R5）」**，要求严格对照全部原始需求，根治此前多版推进效果不佳的架构与交互症结。 |
+
+**56 的验证进度**　Linux 测试、设备包编译、主程序及小组件读取、匿名 GitHub 直链回读与哈希校验均通过。首次 Apple Silicon 调度因平台容量不足取消，无编译步骤。随后标准 Intel 实际完成一次设备编译。
 
 **55 的验证进度**　全工程 Swift 语法、J 工程组、打包脚本、截图采集脚本和完整可移植测试通过。反馈台账保留 30+16 条，中文门禁核验 1622 条。第一次请求因 GitHub ARM64 机器不足，排队结束前未执行编译。标准 Intel 机器使用 Xcode 26.3 完成一次实际设备构建。Git 分支与匿名直链下载的包哈希一致，主程序和小组件的版本、架构、最低系统与中文资源均已核验。
 
@@ -36,11 +38,11 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | `codex/ipad16-build55` @ `e0c5fc61fdc4`，[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)。继续开发前从 `codex/owlluna-handoff` 读取最新交接。 |
-| 2. 上一阶段已完成项 | R2 统一选区，菜单分拆，弹窗通过关闭回调衔接，补足笔与橡皮回归，更新中文截图和交互测试。详见[验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
+| 1. 当前源码基准与最新交接分支 | `codex/ipad16-build56` @ `4152691f2719`，[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)。继续开发前从 `codex/owlluna-handoff` 读取最新交接。 |
+| 2. 上一阶段已完成项 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。文件选择器独立请求、原页 ID、命令分类与失败复位。保留 R2 的选区与编辑菜单。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
-| 4. 下一阶段唯一目标 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。先验证工具总表、可配置工具栏、更多和插入四处，再验证实际插页、保存与重开。见 [Codex 接力建议](Docs/ZoomNotesParity/Build55之后的接力安排.md)。 |
-| 5. 中途断点说明 | 56 本地验证完成，公开标准 Intel 已接单。[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903) 对应源码 4152691f2719，继续跟踪设备发布和模拟器。首个 Apple Silicon 任务排队到期，实际编译零次。 |
+| 4. 下一阶段唯一目标 | 先核对 [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md) 的验收结果，按[接力安排](Docs/ZoomNotesParity/Build55之后的接力安排.md)保留其他文件来源和导出专项。视频手势与截图另验，避免交叉改播放器。 |
+| 5. 中途断点说明 | [Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903) 已发布设备包。模拟器运行中，待取 ci-reports 的本次记录。请勿重复打包。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -130,11 +132,12 @@
 |---|---|---|
 | R1 · Build 54 | 清理弹窗和点击冲突，整合笔、工具、符号、图层、页面与导出，保留首页并纳入侧栏分类 | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/c32cc4873801b35ffc7320ba7835294b89ffa06a)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54) 均已上传并复核。模拟器超时，待真机验收 |
 | R2 · Build 55 | [单一选区、编辑菜单稳定性、笔与橡皮复核、Apple Silicon 模拟器截图](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/e0c5fc61fdc46ab350a655e3b149e2ef45fdddc2)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa) 已上传并核验，真机待验 |
+| Build 56 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md) | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa) 已核验，真机待验 |
 | R3–R5 | 用户说明 Antigravity 据录屏调整过计划。[录屏拆解、23 张原图与计划核查](Docs/ZoomNotesParity/录屏对照与计划核查.md)收录 P0–P2 建议 | 尚未找到项目分阶段对应原文。#13 仍追踪，文件导入专项为接续建议 |
 
 ### 后续接力建议
 
-[Build 55 之后的接力安排](Docs/ZoomNotesParity/Build55之后的接力安排.md)将 30 项反馈、16 条专项和约束、67 项规格与 18 个录屏片段分配到后续工作。下一步按 [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)处理笔记内文件导入，再单独复核视频交互与截图。此顺序由 Codex 依据现有反馈提出，取得 Antigravity 修订版后对照更新。
+[Build 55 之后的接力安排](Docs/ZoomNotesParity/Build55之后的接力安排.md)将 30 项反馈、16 条专项和约束、67 项规格与 18 个录屏片段分配到后续工作。已按 [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)交付笔记内文件导入，待验后单独复核视频交互与截图。此顺序由 Codex 依据现有反馈提出，取得 Antigravity 修订版后对照更新。
 
 ### 原反馈的首次排期（保留追踪）
 
@@ -315,6 +318,7 @@ python3 Verification/Run-EditorSmoke.py
 | [53](Docs/ZoomNotesParity/cards/6-侧栏分类与总回归.md) | 最近打开与未分类，随 54 发布 | [阶段源码](https://github.com/BEIMUX/owlluna-ipados16/commit/65acd61) |
 | [54](https://github.com/BEIMUX/owlluna-ipados16/commit/c32cc4873801b35ffc7320ba7835294b89ffa06a) | R1 弹窗、画笔与工具总表 | [发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54) |
 | [55](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | R2 选区、菜单与笔迹 | [发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55) |
+| [56](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md) | 笔记内文件导入 | [发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-56) |
 
 ## 用户使用习惯与验收细节
 
@@ -712,3 +716,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 17:39 | [Codex] 17:39 GitHub 将 52346926194 标为 cancelled，job 无步骤无开始时间。 | 检查 GitHub 取消注解与远端 SHA，确认无编译或发布后才考虑免费标准 Intel。 |
 | 2026-12-28 17:39 | [Codex] GitHub 公开注解确认 macOS arm64 容量不足、hosted runner 多次未接单。实际设备编译 0 次，交接 d1c9038、设备源码 bb4875b、无 56 IPA。 | 只将 56 定向至公开标准 macos-15-intel。保留公开仓库、分支、触发与构建次数限制。 |
 | 2026-12-28 17:40 | [Codex] 两分支均为 4152691f2719。标准 Intel 运行 52349704903，job 161913912274 已接单。 | 跟踪首次实际编译，发布后核对 IPA 分支、版本、架构、哈希与直链，再独立追踪模拟器。 |
+| 2026-12-28 17:58 | [Codex] 交接 aa167eb 已核对，17:40 到 17:58 持续轮询，Xcode 设备编译和校验步骤仍在运行。 | 不另开任务，等待发布并复验。 |
+| 2026-12-28 18:04 | [Codex] 18:04 确认设备打包和发布成功。 | 拉取 ipa-build-56 到独立临时目录，核对发行包和未登录 HTTP 访问。 |
+| 2026-12-28 18:04 | [Codex] 已核验 ipa-build-56 @ 593dafd129e8，28,566,355 字节，主程序与小组件 16.6 / ARM64 / 56。GitHub 匿名直链哈希与 SHA256.txt 完全一致，已向用户发送下载链接。 | 更新首页、接力卡、版本记录、专项与验收卡，模拟器仍在运行，暂不判通过。 |
+| 2026-12-28 18:05 | [Codex] Build 56 已登记，check_feedback.py 确认 30 项反馈与 16 条专项保留，git diff --check 通过。 | 推送发行记录到交接分支。保持应用和构建分支不变，继续轮询模拟器。 |
