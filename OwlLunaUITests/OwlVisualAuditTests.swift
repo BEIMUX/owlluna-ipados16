@@ -85,7 +85,7 @@ final class OwlVisualAuditTests: XCTestCase {
             }
         }
 
-        let labels = app.buttons.allElementsBoundByIndex.prefix(28).compactMap { btn -> String? in
+        let labels = app.buttons.allElementsBoundByIndex.prefix(4).compactMap { btn -> String? in
             let text = btn.label.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : text
         }

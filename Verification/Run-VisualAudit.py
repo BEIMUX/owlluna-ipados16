@@ -123,24 +123,27 @@ def main() -> int:
         "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
 
+    imports = [
+        "-only-testing:OwlLunaTests/OwlFileImportTests",
+        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
+    ]
     gallery = [
         "-only-testing:OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery",
     ]
     smoke = [
         "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testEditMenuCanOpenAndScroll",
-        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
     ]
     started = time.time()
     deadline = time.monotonic() + 2700
-    # XCTest orders classes itself. Finish and copy the gallery before the
-    # editor checks can consume the remaining time or reset the container.
-    gallery_rc = run_phase("test", options, gallery, deadline)
+    # Run the current regression first, then reuse the same simulator products.
+    import_rc = run_phase("test", options, imports, deadline)
+    gallery_rc = run_phase("test-without-building", options, gallery, deadline) if import_rc != 124 else 124
     sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     complete = collect_screenshots(sim_data, started, OUT_DIR)
     smoke_rc = run_phase("test-without-building", options, smoke, deadline) if gallery_rc != 124 else 124
-    if gallery_rc or smoke_rc or not complete:
-        print(f"VISUAL_AUDIT=INCOMPLETE (gallery={gallery_rc}, editor={smoke_rc})", flush=True)
-        return gallery_rc or smoke_rc or 1
+    if import_rc or gallery_rc or smoke_rc or not complete:
+        print(f"VISUAL_AUDIT=INCOMPLETE (imports={import_rc}, gallery={gallery_rc}, editor={smoke_rc})", flush=True)
+        return import_rc or gallery_rc or smoke_rc or 1
     print("VISUAL_AUDIT=PASS", flush=True)
     return 0
 

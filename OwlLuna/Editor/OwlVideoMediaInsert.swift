@@ -224,7 +224,6 @@ struct OwlMediaInsertMenu: View {
     var addVideo: () -> Void
     var takePhoto: () -> Void
     var scan: () -> Void
-    var file: () -> Void
     var web: () -> Void
     var map: () -> Void
     var clipboard: () -> Void
@@ -237,9 +236,6 @@ struct OwlMediaInsertMenu: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             Divider()
-            row("导入文件…", "folder", action: file)
-                .accessibilityIdentifier("editor.insert.file")
-                .accessibilityHint("选择 PDF、Office 文档、Markdown、表格、图片或视频")
             row("拍照", "camera", action: takePhoto)
             row("扫描（落到当前页）", "doc.viewfinder", action: scan)
             row("网页快照…", "globe", action: web)

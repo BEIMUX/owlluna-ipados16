@@ -3230,6 +3230,15 @@ fileprivate struct EditorContent: View {
         .panel("添加", isPresented: $showingMediaInsert, adapts: true) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x2) {
+                    Button { queuePageFile() } label: {
+                        Label("导入文件…", systemImage: "folder")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editor.insert.file")
+                    .accessibilityHint("选择 PDF、Office 文档、Markdown、表格、图片或视频")
+                    Divider()
                     addRow("Page Before Current", "arrow.up.doc") { session.addPage(before: session.currentPage) }
                     addRow("Page After Current", "doc.badge.plus") { session.addPage(after: session.currentPage) }
                     addRow("Page at End", "arrow.down.doc") { session.addPageAtEnd() }
@@ -3241,7 +3250,6 @@ fileprivate struct EditorContent: View {
                         addVideo: { queuePageFile(videoOnly: true) },
                         takePhoto: { showingMediaInsert = false; startPhotos() },
                         scan: { showingMediaInsert = false; startScan() },
-                        file: { queuePageFile() },
                         web: { showingMediaInsert = false; owlVideoLinkText = ""; addingOwlVideoLink = true },
                         map: { showingMediaInsert = false; insertMapSnapshotHere() },
                         clipboard: { showingMediaInsert = false; insertClipboardHere() })

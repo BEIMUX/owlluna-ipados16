@@ -13,10 +13,12 @@ assert 'case .pageFile(_, .image): return [.image]' in picker
 assert 'filePresentation.take(id)' in editor
 assert 'case .importPDF: queuePageFile(filter: .pdf)' in editor
 assert 'case .importImage: queuePageFile(filter: .image)' in editor
-for text in ['insertPanels(on: moreButton)', 'editor.more.importFile', 'file: { queuePageFile() }',
+for text in ['insertPanels(on: moreButton)', 'editor.more.importFile', 'editor.insert.file',
              'enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id, filter))', '.owlPresenter($pickerQueue',
              'importFileOnPage(url, pageID: id', 'session.insertPageFile(url, kind: kind, pageID: id']:
     assert text in editor, text
+assert editor.index('editor.insert.file') < editor.index('addRow("Page Before Current"')
+assert editor.count('Button { queuePageFile() }') >= 2
 assert 'insert(pages, at: try position() + 1' in model
 assert 'let index = document.index(of: pageID)' in model
 assert 'staged.removeAll()' in model

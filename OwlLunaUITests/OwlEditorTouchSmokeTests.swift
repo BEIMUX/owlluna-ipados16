@@ -119,8 +119,9 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
         let app = launchEditor("ImportPickerRegression")
         tap("notebook.Studio Notes 2", in: app)
-        for viaInsert in [false, true, false] {
-            if viaInsert {
+        for entry in ["more", "insert", "more", "importPDF", "importImage"] {
+            print("IMPORT_PICKER_ATTEMPT=\(entry)")
+            if entry == "insert" {
                 let add = element("editor.add", in: app)
                 if add.exists && add.isHittable {
                     tap("editor.add", in: app)
@@ -129,9 +130,20 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                     tap("editor.more.add", in: app)
                 }
                 tap("editor.insert.file", in: app)
-            } else {
+            } else if entry == "more" {
                 tap("editor.more", in: app)
                 tap("editor.more.importFile", in: app)
+            } else {
+                tap("editor.tools.card", in: app)
+                let grid = element("editor.tools.card.list", in: app)
+                assertPresent(grid, in: app, id: "editor.tools.card.list")
+                let id = "editor.tools.card.\(entry)"
+                let tile = element(id, in: app)
+                for _ in 0..<3 {
+                    if tile.exists && tile.isHittable { break }
+                    grid.swipeUp()
+                }
+                tap(id, in: app)
             }
             let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"] as NSArray)).firstMatch
             XCTAssertTrue(cancel.waitForExistence(timeout: 8), "File browser never opened")
@@ -140,6 +152,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
             )).firstMatch
             XCTAssertTrue(browser.waitForExistence(timeout: 5), "Missing document browser controls")
             XCTAssertTrue(cancel.isHittable)
+            print("IMPORT_PICKER_VISIBLE=\(entry)")
             cancel.tap()
             let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
                                                   object: element("editor.more", in: app))

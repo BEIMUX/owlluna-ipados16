@@ -10,14 +10,14 @@
 
 **用户已批准「净室重铸五阶段路线（R1–R5）」。保留 OwlLuna 现有首页、书架布局、原有卡片与入口，仅新增侧栏分类；彻底根治旧版多弹窗/多工具栏叠床架屋、手势吞点击与英文漏译，按 ZoomNotes 9.5.0 官方真图 1:1 重铸编辑器壳层与高密度紧凑 Popover。**
 
-**文件导入 · Build 48 / R1 Build 54 加固 · 第 13 项 · 已修待真机验**　打开笔记后从工具栏和插入菜单导入，另验资料库、侧栏、系统打开及旧笔记迁移。见[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。
+**文件导入 · Build 56 笔记内导入 · 第 13 项 · 已修待真机验**　打开笔记后从工具栏和插入菜单导入，另验资料库、侧栏、系统打开及旧笔记迁移。见[文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。
 
 | 项目 | 接手状态 |
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 已推送的完整源码阶段 | **R2 · Build 55**，分支 `codex/ipad16-build55`，[出包源码](https://github.com/BEIMUX/owlluna-ipados16/commit/e0c5fc61fdc46ab350a655e3b149e2ef45fdddc2)。统一笔迹、对象和组合选区，拆分编辑菜单与弹窗，细笔按落笔参数保存，修正压力与速度橡皮宽度越界。保留 R1 外壳与原首页。 |
-| 当前工作 | [R2 验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。设备包已发布并独立核验。[Actions 52266719832](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52266719832) 的模拟器编辑菜单用例通过，文件选择器测试未跑完，截图用例未启动。真机待验。 |
+| 当前工作 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。代码和用例已集成，本地门禁通过。未收到用户真机复核。 |
 | 已交付的最近安装包 | **[Build 55 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)**，28,533,997 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55) `947f7b63cb4b`。SHA-256 `1bc0c1651a839694d1755f656738a2f8acb4b219300b8d92c6a085f2dea764b8`。历史版本：[Build 54](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)、[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **2026-12-26 用户要求重新审视项目计划并批准「净室重铸五阶段规划（R1–R5）」**，要求严格对照全部原始需求，根治此前多版推进效果不佳的架构与交互症结。 |
@@ -40,7 +40,7 @@
 | 2. 上一阶段已完成项 | R2 统一选区，菜单分拆，弹窗通过关闭回调衔接，补足笔与橡皮回归，更新中文截图和交互测试。详见[验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。先验证工具总表、可配置工具栏、更多和插入四处，再验证实际插页、保存与重开。见 [Codex 接力建议](Docs/ZoomNotesParity/Build55之后的接力安排.md)。 |
-| 5. 中途断点说明 | Build 56 开发中，工具命令与文件选择器已接入。下步检查目标页保护、补笔记包及模拟器测试。最近可下载版本仍是 55。 |
+| 5. 中途断点说明 | 56 本地验证完成，等 GitHub 集成构建及模拟器结果。55 的导入测试逾时，不能据此判为通过。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -697,3 +697,11 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 17:18 | [Codex] 已接入工具目录和插入面板。核对编辑器持有的选择器状态与原页保护。 | 将文件请求、取消、挂窗超时和类型过滤接入编辑器。 |
 | 2026-12-28 17:18 | [Codex] 已接通独立的文件选择器，文件类型跟随请求，目标页失效保护及超时复位已接线。 | 执行文件路由、命令表、中文界面、全 Swift 语法检查。 |
 | 2026-12-28 17:19 | [Codex] Swift 全量语法、文件分流与呈现、29 个命令、中文 1622 项均通过。 | 保存第一个开发断点并推送交接。继续查异步写入、目标失效和撤销。 |
+| 2026-12-28 17:19 | [Codex] GitHub 已核对交接分支 63d6595，未触发编译。 | 核对图片异步存储、PDF 导入、实际导出及模拟器覆盖。 |
+| 2026-12-28 17:19 | [Codex] 找到现有 testEditorFilePlacementAndScreenshotPair，保留视频配对覆盖。 | 单独增加笔记包重开、撤销重做、失败清理与 PDFKit 读取导出文件测试。 |
+| 2026-12-28 17:20 | [Codex] 文件回读测试语法通过，测试数据在临时目录生成。 | 确认更多、插入、工具总表可见性与按钮尺寸，调整模拟器用例和截图执行顺序。 |
+| 2026-12-28 17:21 | [Codex] 插入的文件行仍排在五个页面动作和媒体行后，窄窗可见性不足。 | 移到添加面板第一行，保持 44 pt。扩展总表两入口及取消重开，优先跑文件回读和导入，再截图与菜单。 |
+| 2026-12-28 17:21 | [Codex] 入口已前置，总表宽度可收缩，模拟器先测导入，截图每张采样 4 个标签。四处版本更新为 56。 | 本地检查导入与交互、全量语法、版本、反馈和审计脚本；隔离目录执行完整门禁。 |
+| 2026-12-28 17:22 | [Codex] 本地分流、交互、中文、反馈、Swift 语法、3 项审计脚本自测及 Build 56 校验通过。 | 从暂存树导出独立测试目录，按顺序执行打包脚本、run_all_j、Verify-Portable。 |
+| 2026-12-28 17:22 | [Codex] 打包脚本三测和 J 工程组通过，Verify-Portable 在运行。 | 集成前用 GitHub 核对交接分支没有被其他开发者推进，构建和产物分支无冲突。 |
+| 2026-12-28 17:23 | [Codex] 完整 Verify-Portable 通过，远端交接仍为 63d6595，未发现 56 分支冲突。 | 同步反馈、验收卡、当前断点。提交第二个普通源码节点。 |

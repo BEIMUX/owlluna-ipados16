@@ -133,9 +133,10 @@ private struct ZNToolsGridPanel: View {
                         }
                         .padding(Space.x3)
                     }
+                    .accessibilityIdentifier("editor.tools.card.list")
                     .scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(width: 392)
+                .frame(minWidth: 0, idealWidth: 392, maxWidth: 392)
                 .frame(idealHeight: 500, maxHeight: 580)
             }
         }
