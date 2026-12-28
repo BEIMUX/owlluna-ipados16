@@ -20,6 +20,10 @@
 | IMP-08 | B03，48 | 逐项核对中文规格第 15 页的 PDF 导入分流与实际入口，区分新本、插页、背景等用途。单一 PDF 路径可用不代表完整支持 | 已修待真机验 |
 | EXP-01 | #28 与原交接，48 | 导出范围、格式、纸面与纸外、背景/图层、链接、PDF 目录和单文件 HTML 媒体均验外部打开与回跳 | 已修待真机验 |
 
+### Build 55 回归
+
+[本次模拟器日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52266719832/job/161633421367)中编辑菜单三轮开关滚动通过。导入测试打开示例笔记后即达到时限，尚无系统浏览器、取消重开或 PDF 插入结果。IMP-01、IMP-02、VID-01 和 REG-01 继续保留，按 [R2 验收卡](cards/R2-选区与编辑稳定性.md)真机核对。
+
 ### Build 48 开发与编译记录
 
 文件、相册、相机、扫描和导出请求现已由 `OwlPresenter` 检查宿主窗口和前一个弹窗的转场，按原页 ID 定位；资料库普通 PDF、选页和选去向改为独立模式，侧栏与新建菜单共用调度。Build 48 源码 `7fb162320c9f` 已通过 GitHub Actions run `51465099011`（`macos-15-intel`）真实 Xcode 编译，并经本机 `sha256sum -c` 与 `verify_release_ipa.py` 二次验真发布至 `ipa-build-48`（SHA-256 `527806d957f22897ee084dde5a81e9ba01cdaf532c312527828e20f1a676fac0`）。`Verification/Verify-EditorImport.py` 覆盖文件分流、重复点击、等待、取消重试及超时；`OwlEditorTouchSmokeTests.testImportPickerFromMoreAndInsertCanReopenAfterCancel` 待 iPad 运行。**上述项目均尚未真机实测，原格式迁移与通用文件保真度仍需逐类真机核验。**

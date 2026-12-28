@@ -36,7 +36,7 @@ jobs:
       cancel-in-progress: false
     # The arm64 pool could not acquire a runner for 55. Keep later stages on Apple Silicon.
     runs-on: ${{ inputs.runner || (github.ref_name == 'codex/ipad16-build55' && 'macos-15-intel') || 'macos-15' }}
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode
@@ -140,7 +140,10 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          python3 -u Verification/Run-VisualAudit.py 2>&1 | tee visual-audit.log
+          if ! python3 -u Verification/Run-VisualAudit.py 2>&1 | tee visual-audit.log; then
+            echo "::warning::iPad visual audit incomplete. See the CI report for individual test results."
+            exit 1
+          fi
       - name: Upload visual audit screenshots
         if: always()
         continue-on-error: true
@@ -182,6 +185,7 @@ jobs:
               echo '```'
             fi
             if [ -f "$SRC_ROOT/visual-audit.log" ]; then
+              grep -E "^Test Case .* (started|passed|failed)" "$SRC_ROOT/visual-audit.log" | tail -15 || true
               grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -12 || true
             fi
             if [ -d "$SRC_ROOT/visual-audit-output" ]; then

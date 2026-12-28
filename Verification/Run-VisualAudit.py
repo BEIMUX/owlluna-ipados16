@@ -3,6 +3,8 @@
 
 import json
 import time
+import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -103,16 +105,12 @@ def main() -> int:
     if dev.get("state") != "Booted":
         subprocess.run(["xcrun", "simctl", "boot", udid], check=False, timeout=90)
 
-    cmd = [
-        "xcodebuild", "test",
+    options = [
         "-project", "OwlLuna.xcodeproj",
         "-scheme", "OwlLunaEditorSmoke",
         "-configuration", "Debug",
         "-destination", f"platform=iOS Simulator,id={udid}",
         "-parallel-testing-enabled", "NO",
-        "-only-testing:OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery",
-        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testEditMenuCanOpenAndScroll",
-        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
         "-jobs", "4",
         "CODE_SIGNING_ALLOWED=NO",
         "CODE_SIGNING_REQUIRED=NO",
@@ -125,20 +123,46 @@ def main() -> int:
         "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
 
+    gallery = [
+        "-only-testing:OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery",
+    ]
+    smoke = [
+        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testEditMenuCanOpenAndScroll",
+        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
+    ]
     started = time.time()
-    try:
-        proc = subprocess.run(cmd, cwd=ROOT, timeout=1800)
-        rc = proc.returncode
-    except subprocess.TimeoutExpired:
-        print("VISUAL_AUDIT=TIMEOUT (1800s reached, collecting partial screenshots)", flush=True)
-        rc = 124
+    deadline = time.monotonic() + 2700
+    # XCTest orders classes itself. Finish and copy the gallery before the
+    # editor checks can consume the remaining time or reset the container.
+    gallery_rc = run_phase("test", options, gallery, deadline)
     sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     complete = collect_screenshots(sim_data, started, OUT_DIR)
-    if rc or not complete:
-        print(f"VISUAL_AUDIT=INCOMPLETE (exit={rc})", flush=True)
-        return rc or 1
+    smoke_rc = run_phase("test-without-building", options, smoke, deadline) if gallery_rc != 124 else 124
+    if gallery_rc or smoke_rc or not complete:
+        print(f"VISUAL_AUDIT=INCOMPLETE (gallery={gallery_rc}, editor={smoke_rc})", flush=True)
+        return gallery_rc or smoke_rc or 1
     print("VISUAL_AUDIT=PASS", flush=True)
     return 0
+
+
+def run_phase(action: str, options: list[str], tests: list[str], deadline: float) -> int:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return 124
+    print(f"VISUAL_AUDIT_PHASE={action} budget={remaining:.0f}s", flush=True)
+    with subprocess.Popen(["xcodebuild", action, *options, *tests], cwd=ROOT, start_new_session=True) as proc:
+        try:
+            return proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            print(f"VISUAL_AUDIT=TIMEOUT ({action})", flush=True)
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=8)
+            except ProcessLookupError:
+                pass
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return 124
 
 
 if __name__ == "__main__":
