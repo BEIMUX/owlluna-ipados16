@@ -6,6 +6,7 @@ import runpy
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
 audit = runpy.run_path(str(Path(__file__).with_name("Run-VisualAudit.py")))
 
@@ -51,6 +52,40 @@ class GalleryTests(unittest.TestCase):
     def test_header_clipped(self):
         self.gallery("clipped", audit["ALLOWED"], clip=True)
         self.assertFalse(self.collect())
+
+
+class AuditSchedulingTests(unittest.TestCase):
+    def simulate(self, results):
+        calls = []
+        clock = [0]
+        def simulate_phase(action, options, tests, deadline):
+            calls.append((action, tests, deadline - clock[0]))
+            clock[0] = deadline
+            return results[len(calls) - 1]
+        device = dict(name="Test iPad", state="Booted", udid="unit-test")
+        with patch.dict(audit["main"].__globals__, pick_ipad_simulator=lambda: device,
+                        run_phase=simulate_phase, collect_screenshots=lambda *_: True), \
+             patch.object(time, "monotonic", side_effect=lambda: clock[0]):
+            rc = audit["main"]()
+        return rc, calls
+
+    def test_one_compile_with_independent_deadlines(self):
+        rc, calls = self.simulate([0, 0, 0, 0, 0])
+        self.assertEqual(rc, 0)
+        self.assertEqual([item[0] for item in calls], ["build-for-testing"] + ["test-without-building"] * 4)
+        self.assertIn("OwlFileImportTests", calls[1][1][0])
+        self.assertIn("testImportPicker", calls[2][1][0])
+        self.assertTrue(all(seconds > 0 for _, _, seconds in calls))
+
+    def test_no_retry_after_build_failure(self):
+        rc, calls = self.simulate([65])
+        self.assertEqual(rc, 65)
+        self.assertEqual(len(calls), 1)
+
+    def test_timeout_keeps_independent_evidence(self):
+        rc, calls = self.simulate([0, 0, 124, 0, 0])
+        self.assertEqual(rc, 124)
+        self.assertEqual(len(calls), 5)
 
 
 if __name__ == "__main__":

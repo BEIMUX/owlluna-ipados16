@@ -1,6 +1,6 @@
 # Build 56 · 笔记内文件导入验收卡
 
-**状态**　[源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)、[未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)、[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903)。设备已出包，模拟器运行中，待真机验证。依据用户 Build 30 和 47 的 #13、#27，相关 #18、#28，及 [IMP-01、02、06、07](../Feedback.md)。参考 [录屏 02:53–03:07 图 07](https://github.com/BEIMUX/owlluna-ipados16/blob/29cc12984ec7d0d243c50bf0d4e4a6f57bc9e308/docs/zoomnotes-reference/assets/zoomnotes_refs/07_all_tools_grid_part2.jpg)、9.5.0 官方手册第 18、65–74 页与中文第 15 页图 1。
+**状态**　[源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)、[未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)、[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903)。设备已出包，模拟器超时，待真机验证。依据用户 Build 30 和 47 的 #13、#27，相关 #18、#28，及 [IMP-01、02、06、07](../Feedback.md)。参考 [录屏 02:53–03:07 图 07](https://github.com/BEIMUX/owlluna-ipados16/blob/29cc12984ec7d0d243c50bf0d4e4a6f57bc9e308/docs/zoomnotes-reference/assets/zoomnotes_refs/07_all_tools_grid_part2.jpg)、9.5.0 官方手册第 18、65–74 页与中文第 15 页图 1。
 
 **起点**　Build 55 的编辑菜单模拟器用例通过，文件导入用例在进入笔记后超时，未证实系统选择器能弹出。图 07 中导入 PDF、导入图片和相册各有用途。现有 `.picture` 通向相册，文件需从更多或插入进入。需区分缺少入口、点击未响应、选择后未写入三类问题。
 
@@ -22,3 +22,7 @@
 - Swift 6.2 Linux 已验文件分流、超时、重复点击、200 次取消重开状态测试，完整 Verify-Portable、J 工程组、3 项打包与 3 项审计脚本自测通过。这些检查不产生系统界面。
 - 已增加 OwlFileImportTests，使用临时笔记包测试坏文件、失效页、PDF 和图片、撤销重做、磁盘回读及导出总页数。模拟器独立检查更多、添加、更多、总表 PDF、总表图片依次打开与取消。
 - 真机保留自定义后直接点笔栏、横竖屏、分屏、iCloud、加密、只读与关闭、批注、导出外观、相册和视频复验。验证时使用副本。
+
+**本次结果**　Xcode 26.3，iPad Pro 11 英寸（M4）模拟器。[CI 报告](https://github.com/BEIMUX/owlluna-ipados16/blob/11194c910b927d8471fd2bfb76817856ef7fa272/ci-report-52349704903.md)、[运行日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903/job/161913912274)。设备包在 18:04 前后发布，整体作业最终超过 70 分钟上限被取消。模拟器 18:04:25 开始，18:46:46 进入界面测试，点击示例笔记后查找 `editor.more` 时达到 45 分钟总时限。未点击更多或导入，没有系统浏览器、取消重开、笔记包回读、菜单用例或截图通过证据。核心图 0/12。
+
+**下一次集成**　交接分支的测试脚本已分开计时。模拟器只编一次，先回读，再测浏览器、截图和菜单。调度与截图脚本的 6 项测试在本地通过，新的执行顺序尚待 macOS 验证。暂不补编。

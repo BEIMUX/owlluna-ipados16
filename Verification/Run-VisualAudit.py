@@ -123,27 +123,31 @@ def main() -> int:
         "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
 
-    imports = [
-        "-only-testing:OwlLunaTests/OwlFileImportTests",
-        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
-    ]
-    gallery = [
-        "-only-testing:OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery",
-    ]
-    smoke = [
-        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testEditMenuCanOpenAndScroll",
-    ]
+    # Building the simulator app took 42 minutes on the Build 56 Intel runner.
+    # Use one build, then give each independent check its own time budget.
+    def phase(name: str, minutes: int, test: str | None = None) -> int:
+        print(f"VISUAL_AUDIT_CHECK={name}", flush=True)
+        action = "test-without-building" if test else "build-for-testing"
+        selection = [f"-only-testing:{test}"] if test else []
+        status = run_phase(action, options, selection, time.monotonic() + 60 * minutes)
+        print(f"VISUAL_AUDIT_RESULT={name} code={status}", flush=True)
+        return status
+
+    build = phase("compile", 50)
+    if build:
+        print(f"VISUAL_AUDIT=INCOMPLETE (compile={build})", flush=True)
+        return build
+    storage = phase("storage", 4, "OwlLunaTests/OwlFileImportTests")
+    editor = "OwlLunaUITests/OwlEditorTouchSmokeTests/"
+    picker = phase("picker", 8, editor + "testImportPickerFromMoreAndInsertCanReopenAfterCancel")
     started = time.time()
-    deadline = time.monotonic() + 2700
-    # Run the current regression first, then reuse the same simulator products.
-    import_rc = run_phase("test", options, imports, deadline)
-    gallery_rc = run_phase("test-without-building", options, gallery, deadline) if import_rc != 124 else 124
+    gallery = phase("gallery", 10, "OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery")
     sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     complete = collect_screenshots(sim_data, started, OUT_DIR)
-    smoke_rc = run_phase("test-without-building", options, smoke, deadline) if gallery_rc != 124 else 124
-    if import_rc or gallery_rc or smoke_rc or not complete:
-        print(f"VISUAL_AUDIT=INCOMPLETE (imports={import_rc}, gallery={gallery_rc}, editor={smoke_rc})", flush=True)
-        return import_rc or gallery_rc or smoke_rc or 1
+    menu = phase("menu", 5, editor + "testEditMenuCanOpenAndScroll")
+    if storage or picker or gallery or menu or not complete:
+        print(f"VISUAL_AUDIT=INCOMPLETE (storage={storage}, picker={picker}, gallery={gallery}, menu={menu})", flush=True)
+        return storage or picker or gallery or menu or 1
     print("VISUAL_AUDIT=PASS", flush=True)
     return 0
 
