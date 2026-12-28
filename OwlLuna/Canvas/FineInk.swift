@@ -143,6 +143,7 @@ struct FineActive {
 
 /// A landed fine line's ribbon, kept up until the canvas is given the stroke.
 struct FinePreview {
+    let pen: ToolPreset
     weak var canvas: PageCanvasView?
     var layer: CAShapeLayer
     var samples: [FineInkSample]
@@ -238,9 +239,9 @@ extension PageCanvasView {
             // The ribbon stays as the landed stroke's preview until the
             // canvas is given that stroke (see `keepFinePreview`).
             if finePendingDates.isEmpty {
-                fineUnboundPreviews.append(FinePreview(canvas: active.canvas, layer: active.layer, samples: active.samples))
+                fineUnboundPreviews.append(FinePreview(pen: active.pen, canvas: active.canvas, layer: active.layer, samples: active.samples))
             } else {
-                finePreviews[finePendingDates.removeFirst()] = FinePreview(canvas: active.canvas, layer: active.layer, samples: active.samples)
+                finePreviews[finePendingDates.removeFirst()] = FinePreview(pen: active.pen, canvas: active.canvas, layer: active.layer, samples: active.samples)
             }
         case .cancelled:
             if fineActive?.touch == ObjectIdentifier(touch) { cancelFineLine() }

@@ -34,13 +34,36 @@ final class OwlVisualAuditTests: XCTestCase {
             el.tap()
             return true
         }
-        el.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        return true
+        return false
     }
 
     @MainActor
     private func capture(_ name: String, note: String, in app: XCUIApplication,
                          topFloorY: CGFloat? = nil, records: inout [ShotRecord]) {
+        let anchors = [
+            "01": "notebook.Studio Notes 2", "02": "settings.done",
+            "03": "editor.more", "04": "editor.favorites.bar", "05": "editor.more",
+            "06": "editor.tools.card.toggleCustomise", "07": "editor.pen.tab.style",
+            "07b": "editor.pen.tab.layer", "08": "editor.layers.add",
+            "09": "editor.symbols.panel", "10": "export.target", "11": "editor.editMenu.panel"
+        ]
+        let key = String(name.prefix { $0 != "_" })
+        if let id = anchors[key] {
+            let control = element(id, in: app)
+            guard control.waitForExistence(timeout: 5) else {
+                XCTFail("\(name) 找不到 \(id)")
+                return
+            }
+            if key == "07" || key == "07b" {
+                guard control.isSelected else { XCTFail("\(name) 画笔分段未选中"); return }
+            }
+        }
+        if key == "03" || key == "05" {
+            guard (app.frame.width > app.frame.height) == (key == "03") else {
+                XCTFail("\(name) 方向不符")
+                return
+            }
+        }
         // 等待转场动画稳定
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         let shot = XCUIScreen.main.screenshot()
@@ -51,7 +74,8 @@ final class OwlVisualAuditTests: XCTestCase {
 
         let filename = "\(name).png"
         let url = outputDir().appendingPathComponent(filename)
-        try? shot.pngRepresentation.write(to: url, options: .atomic)
+        do { try shot.pngRepresentation.write(to: url, options: .atomic) }
+        catch { XCTFail(error.localizedDescription); return }
 
         var clipped = false
         if let floor = topFloorY {
@@ -72,6 +96,10 @@ final class OwlVisualAuditTests: XCTestCase {
             headerClipped: clipped,
             visibleLabelsSample: labels
         ))
+        do {
+            try JSONEncoder().encode(records).write(
+                to: outputDir().appendingPathComponent("visual_audit_summary.json"), options: .atomic)
+        } catch { XCTFail(error.localizedDescription) }
     }
 
     @MainActor
@@ -116,6 +144,7 @@ final class OwlVisualAuditTests: XCTestCase {
             "-skipLaunchAnimation",
             "-freshToolPresets",
             "-owlToolTrayEdge", "top",
+            "-owlFavoritesBarShown", "NO",
         ]
         app.launch()
 
@@ -153,15 +182,16 @@ final class OwlVisualAuditTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         // 6. 工具总表 / 自定义工具 5 列方块网格弹窗
-        if tapIfHittable("editor.tools.card", in: app, timeout: 3) || tapIfHittable("editor.toolSettings", in: app, timeout: 3) {
+        if tapIfHittable("editor.tools.card", in: app, timeout: 3) {
             capture("06_tools_grid_popover", note: "工具总表与自定义工具 5 列紧凑方块网格弹窗（对标 spec_p10 图1）", in: app, topFloorY: topBarMaxY, records: &records)
             closeActivePanel(in: app)
         }
 
         // 7. 画笔五合一弹窗（样式 / 图层等分段）
-        if tapIfHittable("editor.tools.1", in: app, timeout: 3) {
-            _ = tapIfHittable("editor.tools.1", in: app, timeout: 2)
-            if element("editor.tools.pen.options", in: app).waitForExistence(timeout: 3) {
+        let pen = element("editor.tools.1", in: app)
+        if pen.waitForExistence(timeout: 3), pen.isHittable {
+            pen.press(forDuration: 0.75)
+            if element("editor.pen.tab.style", in: app).waitForExistence(timeout: 3) {
                 capture("07_pen_five_tab_style", note: "画笔五合一紧凑弹窗-样式页（对标 spec_p10 图2）", in: app, topFloorY: topBarMaxY, records: &records)
                 if tapIfHittable("editor.pen.tab.layer", in: app, timeout: 1.5) {
                     capture("07b_pen_five_tab_layer", note: "画笔五合一紧凑弹窗-指定写入图层页（#15）", in: app, topFloorY: topBarMaxY, records: &records)
@@ -177,16 +207,19 @@ final class OwlVisualAuditTests: XCTestCase {
         }
 
         // 9. 双列白底大方卡符号库弹窗
-        if tapIfHittable("editor.tools.extra.symbols", in: app, timeout: 2) {
+        var openedSymbols = tapIfHittable("editor.tools.extra.symbols", in: app, timeout: 2)
+        if !openedSymbols && tapIfHittable("editor.add", in: app, timeout: 2) {
+            let row = app.buttons["符号库…"].firstMatch
+            if row.waitForExistence(timeout: 3) {
+                let list = app.scrollViews.containing(.button, identifier: "符号库…").firstMatch
+                for _ in 0..<3 where !row.isHittable && list.exists { list.swipeUp() }
+                if row.isHittable { row.tap(); openedSymbols = true }
+            }
+            if !openedSymbols { closeActivePanel(in: app) }
+        }
+        if openedSymbols {
             capture("09_symbols_two_col_popover", note: "符号库双列白底大方卡弹窗（对标 spec_p37）", in: app, topFloorY: topBarMaxY, records: &records)
             closeActivePanel(in: app)
-        } else if tapIfHittable("editor.more", in: app, timeout: 2) {
-            if tapIfHittable("editor.more.symbols", in: app, timeout: 2) {
-                capture("09_symbols_two_col_popover", note: "符号库双列白底大方卡弹窗（对标 spec_p37）", in: app, topFloorY: topBarMaxY, records: &records)
-                closeActivePanel(in: app)
-            } else {
-                closeActivePanel(in: app)
-            }
         }
 
         // 10. 分享与导出紧凑弹窗
@@ -204,15 +237,17 @@ final class OwlVisualAuditTests: XCTestCase {
         // 12. 真实点击导入文件 -> 验证系统文件选择器确实弹出
         if tapIfHittable("editor.more", in: app, timeout: 3), tapIfHittable("editor.more.importFile", in: app, timeout: 3) {
             let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"] as NSArray)).firstMatch
-            if cancel.waitForExistence(timeout: 8) {
+            let browser = app.descendants(matching: .any).matching(NSPredicate(
+                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad", "iCloud Drive", "iCloud 云盘"] as NSArray
+            )).firstMatch
+            if cancel.waitForExistence(timeout: 8), cancel.isHittable, browser.waitForExistence(timeout: 5) {
                 capture("12_system_import_picker_open", note: "系统文件导入浏览器真实弹出画面（验证 #13 导入必响应）", in: app, records: &records)
                 cancel.tap()
             }
         }
 
-        if let summaryData = try? JSONEncoder().encode(records) {
-            try? summaryData.write(to: dir.appendingPathComponent("visual_audit_summary.json"), options: .atomic)
-        }
+        XCTAssertEqual(records.filter { !$0.step.hasPrefix("07b_") }.count, 12)
+        XCTAssertFalse(records.contains { $0.headerClipped })
         XCTAssertEqual(app.state, .runningForeground)
     }
 }

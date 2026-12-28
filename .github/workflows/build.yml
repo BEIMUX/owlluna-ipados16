@@ -15,7 +15,7 @@ on:
           - macos-26
           - macos-15
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-15'
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -138,6 +138,7 @@ jobs:
         if: success()
         continue-on-error: true
         run: |
+          set -o pipefail
           python3 -u Verification/Run-VisualAudit.py 2>&1 | tee visual-audit.log
       - name: Upload visual audit screenshots
         if: always()
@@ -178,6 +179,9 @@ jobs:
               echo '```json'
               cat release/OwlLuna-Build*-unsigned.json
               echo '```'
+            fi
+            if [ -f "$SRC_ROOT/visual-audit.log" ]; then
+              grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -12 || true
             fi
             if [ -d "$SRC_ROOT/visual-audit-output" ]; then
               echo

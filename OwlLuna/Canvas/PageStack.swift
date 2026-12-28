@@ -1544,12 +1544,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let snapped = typing || canvas === zoomCanvas ? nil : shape(of: drawn, on: canvas, rest: rest)
         // Even handwriting to be read as type lands at the set width first:
         // a fine pen's stroke is clear ink until it is held reshaped.
-        finishLandedStroke(drawn, on: canvas, smooth: !typing && snapped == nil)
+        // PencilKit may deliver its clear stroke after the user has changed tools.
+        // The oldest unbound ribbon owns its colour, thickness and destination.
+        let previewPen = canvas.fineUnboundPreviews.first?.pen ?? canvas.fineActive?.pen
+        let startedFine = drawn?.ink.color.cgColor.alpha == 0 ? previewPen : nil
+        let landedPen = startedFine ?? toolbox.pen
+        finishLandedStroke(drawn, on: canvas, pen: landedPen, smooth: !typing && snapped == nil)
         // C06: the eraser in hand may be set to the current layer only.
         // #15: a pen with an assigned layer routes new strokes to that layer.
-        let assignedLayerID = toolbox.choice == .eraser ? nil : toolbox.pen?.assignedLayerID
+        let erasing = startedFine == nil && toolbox.choice == .eraser
+        let assignedLayerID = erasing ? nil : landedPen?.assignedLayerID
         document.canvasDidChangeInk(id, to: canvas.ink,
-                                    onlyCurrentLayer: toolbox.choice == .eraser && toolbox.eraser.onlyCurrentLayer,
+                                    onlyCurrentLayer: erasing && toolbox.eraser.onlyCurrentLayer,
                                     assignedLayerID: assignedLayerID)
         // #22: if a stroke just landed on a hidden unlocked layer, refresh
         // the display copy so the hidden stroke immediately follows its layer's visibility.
@@ -1587,13 +1593,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// the recorded stroke is similarity-transformed to the set width (see
     /// `ToolPreset.fineLanded`), so the finest widths write, land and stay
     /// continuous lines at exactly the width set, for every ink.
-    private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, smooth: Bool) {
+    private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, pen: ToolPreset?, smooth: Bool) {
         let level = LineSmoothness.current
-        guard let drawn, canvas.tool is PKInkingTool, !document.isReadOnly else { return }
-        let pen = toolbox.pen
+        guard let drawn, !document.isReadOnly else { return }
+        let fine = pen?.isFine == true && drawn.ink.color.cgColor.alpha == 0
+        guard canvas.tool is PKInkingTool || fine else { return }
         let live = canvas.fineUnboundPreviews.first?.samples ?? canvas.fineActive?.samples ?? []
-        var finished: PKStroke? = pen?.isFine == true ? pen?.fineLanded(drawn, live: live) : nil
-        if smooth, level != .standard, !canvas.rulerIsOut, pen?.isFine != true,
+        var finished: PKStroke? = fine ? pen?.fineLanded(drawn, live: live) : nil
+        if smooth, level != .standard, !canvas.rulerIsOut, !fine,
            UserDefaults.standard.bool(forKey: "owlAllowLiftSmoothing") {
             finished = LineSmoothing.reshaped(finished ?? drawn, level, zoom: canvas.zoomScale) ?? finished
         }
@@ -1604,7 +1611,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         if let finished {
             canvas.hold(finished, for: drawn)
-            if pen?.isFine == true {
+            if fine {
                 canvas.keepFinePreview(for: drawn.path.creationDate)
                 if finished.ink.inkType == .marker { canvas.refreshEvenWash() }
             }

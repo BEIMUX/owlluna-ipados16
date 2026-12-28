@@ -2,7 +2,7 @@
 """在 macOS CI Runner 的 iPad 模拟器上运行 OwlVisualAuditTests 并导出全部真实渲染 PNG 截图。"""
 
 import json
-import os
+import time
 from pathlib import Path
 import shutil
 import subprocess
@@ -44,27 +44,57 @@ def pick_ipad_simulator() -> dict | None:
     return preferred[0] if preferred else candidates[0]
 
 
-def collect_screenshots(udid: str) -> list[Path]:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
-    copied: list[Path] = []
-    if not sim_data.exists():
-        return copied
-    for shot_dir in sim_data.rglob("owl_visual_shots"):
-        if not shot_dir.is_dir():
+REQUIRED = {
+    "01_home_library", "02_main_settings", "03_editor_landscape",
+    "04_favorites_strip_bottom", "05_editor_portrait", "06_tools_grid_popover",
+    "07_pen_five_tab_style", "08_layers_popover", "09_symbols_two_col_popover",
+    "10_share_export_popover", "11_edit_menu_popover", "12_system_import_picker_open",
+}
+ALLOWED = REQUIRED | {"07b_pen_five_tab_layer"}
+SUMMARY = "visual_audit_summary.json"
+
+
+def collect_screenshots(sim_data: Path, started: float, output: Path) -> bool:
+    # Use just one runner container. Do not combine partial results across tests.
+    summaries = [p for p in sim_data.glob("Containers/Data/Application/*/tmp/owl_visual_shots/" + SUMMARY)
+                 if p.is_file() and p.stat().st_mtime >= started]
+    if not summaries:
+        print("VISUAL_AUDIT_MISSING=no fresh summary", flush=True)
+        return False
+    report = max(summaries, key=lambda p: p.stat().st_mtime)
+    try:
+        records = json.loads(report.read_text())
+    except (ValueError, OSError) as exc:
+        print(f"VISUAL_AUDIT_INVALID={exc}", flush=True)
+        return False
+    if not isinstance(records, list):
+        return False
+    output.mkdir(parents=True, exist_ok=True)
+    seen, clipped = set(), set()
+    for row in records:
+        step = row.get("step") if isinstance(row, dict) else None
+        if not isinstance(step, str) or step not in ALLOWED or step in seen or row.get("file") != step + ".png":
+            return False
+        item = report.with_name(row["file"])
+        if not item.is_file() or item.stat().st_mtime < started:
             continue
-        for item in sorted(shot_dir.iterdir()):
-            if item.suffix.lower() in {".png", ".json"}:
-                dest = OUT_DIR / item.name
-                shutil.copy2(item, dest)
-                copied.append(dest)
-    return copied
+        with item.open("rb") as png:
+            if png.read(8) != b"\x89PNG\r\n\x1a\n":
+                continue
+        shutil.copy2(item, output / item.name)
+        seen.add(step)
+        if row.get("headerClipped") is not False:
+            clipped.add(step)
+    shutil.copy2(report, output / SUMMARY)
+    missing = REQUIRED - seen
+    print(f"VISUAL_AUDIT_IMAGES={len(seen & REQUIRED)}/12 missing={sorted(missing)} clipped={sorted(clipped)}", flush=True)
+    return not missing and not clipped
 
 
 def main() -> int:
     dev = pick_ipad_simulator()
     if dev is None:
-        return 0
+        return 1
 
     udid = dev["udid"]
     name = dev["name"]
@@ -81,6 +111,8 @@ def main() -> int:
         "-destination", f"platform=iOS Simulator,id={udid}",
         "-parallel-testing-enabled", "NO",
         "-only-testing:OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery",
+        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testEditMenuCanOpenAndScroll",
+        "-only-testing:OwlLunaUITests/OwlEditorTouchSmokeTests/testImportPickerFromMoreAndInsertCanReopenAfterCancel",
         "-jobs", "4",
         "CODE_SIGNING_ALLOWED=NO",
         "CODE_SIGNING_REQUIRED=NO",
@@ -93,19 +125,19 @@ def main() -> int:
         "IPHONEOS_DEPLOYMENT_TARGET=16.6",
     ]
 
+    started = time.time()
     try:
         proc = subprocess.run(cmd, cwd=ROOT, timeout=900)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
         print("VISUAL_AUDIT=TIMEOUT (900s reached, collecting partial screenshots)", flush=True)
         rc = 124
-    files = collect_screenshots(udid)
-    pngs = [f.name for f in files if f.suffix.lower() == ".png"]
-    print(f"VISUAL_AUDIT_IMAGES={len(pngs)} -> {pngs}", flush=True)
-    if rc == 0 and pngs:
-        print("VISUAL_AUDIT=PASS", flush=True)
-    else:
-        print(f"VISUAL_AUDIT=WARN (exit={rc}, images={len(pngs)})", flush=True)
+    sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
+    complete = collect_screenshots(sim_data, started, OUT_DIR)
+    if rc or not complete:
+        print(f"VISUAL_AUDIT=INCOMPLETE (exit={rc})", flush=True)
+        return rc or 1
+    print("VISUAL_AUDIT=PASS", flush=True)
     return 0
 
 

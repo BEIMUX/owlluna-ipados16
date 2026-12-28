@@ -57,7 +57,7 @@ enum OwlPressureProfile {
         guard base.isFinite, base > 0 else { return 1 }
         guard force.isFinite, limit.isFinite, limit > 1 else { return base }
         let p = normalised(force: force, limit: limit)
-        return CGFloat(diameter(minimum: minimumWidth,
+        return CGFloat(diameter(minimum: min(minimumWidth, Double(base)),
                                 maximum: Double(base),
                                 gamma: gamma,
                                 pressure: Double(p)))
@@ -71,7 +71,7 @@ enum OwlPressureProfile {
                       minimumWidth: Double = 0.1, gamma: Double = 1) -> CGFloat {
         guard base.isFinite, base > 0 else { return 1 }
         let p = min(max(speed.isFinite ? speed / 1400 : 0, 0), 1)
-        return CGFloat(diameter(minimum: minimumWidth,
+        return CGFloat(diameter(minimum: min(minimumWidth, Double(base)),
                                 maximum: Double(base),
                                 gamma: gamma,
                                 pressure: Double(p)))
