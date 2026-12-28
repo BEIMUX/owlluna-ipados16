@@ -39,14 +39,14 @@
 | 1. 当前源码基准与最新交接分支 | `codex/ipad16-build55` @ `e0c5fc61fdc4`，[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)。继续开发前从 `codex/owlluna-handoff` 读取最新交接。 |
 | 2. 上一阶段已完成项 | R2 统一选区，菜单分拆，弹窗通过关闭回调衔接，补足笔与橡皮回归，更新中文截图和交互测试。详见[验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
-| 4. 下一阶段唯一目标 | 先复核 R2 的测试证据与用户真机反馈。接手前核对录屏拆解及原规划。尚未找到 R3–R5 的分项映射。 |
+| 4. 下一阶段唯一目标 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。先验证工具总表、可配置工具栏、更多和插入四处，再验证实际插页、保存与重开。见 [Codex 接力建议](Docs/ZoomNotesParity/Build55之后的接力安排.md)。 |
 | 5. 中途断点说明 | [Actions 52266719832](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52266719832) 已发布设备包。模拟器菜单通过，导入和截图待后续集成验证。重点复核 REG-01、IMP-01/02、VID-01，保留 30 项用户问题，未获真机确认不得关闭。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
 
 1. 在有权限的 GitHub 账号下查看固定交接入口和工作分支。先查 `git status`、`git log` 与远端分支。若当前已有未提交文件，先保留并对照差异。不要用 `main`、Build 19 或旧 ZIP 覆盖已推进的源码。
-2. 核对最新工作分支（当前最新源码为 `codex/ipad16-build50`，后续按排期依次建 `codex/ipad16-build51` → `build53`）与 `codex/owlluna-handoff` 的提交关系；查看 GitHub Actions 运行状态及对应 `ipa-build-XX` 分支是否已生成。
+2. 从 `codex/owlluna-handoff` 读取最新卡片和日志，核实与最近已出包源码的提交关系。以首页已核实的版本为准，核对 GitHub Actions 和 `ipa-build-XX`，避免重复出包。
 3. 先续写本文操作日志，再接续未完成步骤。每项操作记下时间、目标、文件或命令、结果、下一项，失败与重试也记录。每个可恢复节点提交并推送分支，核对远端提交号。写日志不写入密钥、个人笔记、临时下载地址或账号会话。
 4. 接续开发**必须先读下方三大章节**（适配原则与工作流程、30 项实机总账、最新排期），严格按状态表销账，绝不偏离用户最新要求。
 
@@ -131,6 +131,10 @@
 | R1 · Build 54 | 清理弹窗和点击冲突，整合笔、工具、符号、图层、页面与导出，保留首页并纳入侧栏分类 | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/c32cc4873801b35ffc7320ba7835294b89ffa06a)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54) 均已上传并复核。模拟器超时，待真机验收 |
 | R2 · Build 55 | [单一选区、编辑菜单稳定性、笔与橡皮复核、Apple Silicon 模拟器截图](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/e0c5fc61fdc46ab350a655e3b149e2ef45fdddc2)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa) 已上传并核验，真机待验 |
 | R3–R5 | 用户说明 Antigravity 据录屏调整过计划。[录屏拆解、23 张原图与计划核查](Docs/ZoomNotesParity/录屏对照与计划核查.md)收录 P0–P2 建议 | 尚未找到项目分阶段对应原文。#13 仍追踪，文件导入专项为接续建议 |
+
+### 后续接力建议
+
+[Build 55 之后的接力安排](Docs/ZoomNotesParity/Build55之后的接力安排.md)将 30 项反馈、16 条专项和约束、67 项规格与 18 个录屏片段分配到后续工作。下一步按 [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)处理笔记内文件导入，再单独复核视频交互与截图。此顺序由 Codex 依据现有反馈提出，取得 Antigravity 修订版后对照更新。
 
 ### 原反馈的首次排期（保留追踪）
 
@@ -683,3 +687,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 15:53 | [Codex] PR #1 指向 main，未合并、无讨论。核对全部 23 张图的总览，放大 07、18、19，并对照 ToolExtra、EditorView、OwlLayerLogic、OwlLassoOptions。 | 补核调色盘、工作台、页面与停靠实现，建立固定链接和核验清单。区分原录屏行为、规格建议、实际代码与接手建议。 |
 | 2026-12-28 15:54 | [Codex] 核实图 07 导入 PDF 与导入图片是独立工具，图 16 为剪贴板取色，图 18 为缺失目标层提示，图 19 为选区选项及操作停靠。现有代码与这些画面存在差异。 | 建立 18 段索引和 23 张原图的永久链接，把核对结论写入交接首页、参考库和协作指南。只推送文档至交接分支。 |
 | 2026-12-28 15:55 | [Codex] 18 段录屏时间索引与 23 个 JPG 链接逐项匹配，反馈台账 30+16 完整。已更新协作指南、资料库、交接卡和 #13 索引。 | 仅推交接分支文档，保留 PR #1 原始状态。后续按图 07 查工具入口，待取得改版排期原文再确认阶段对应。 |
+| 2026-12-28 16:21 | [Codex] 用户询问接手安排。远端交接仍为 e5e5104，最新设备源码 e0c5fc6，录屏资料 29cc129。 | 核对历史反馈、录屏索引、现有入口与测试证据，制定可交接的后续工作顺序，注明哪些属于接手建议。 |
+| 2026-12-28 16:22 | [Codex] 发现中断恢复说明仍指向 Build 50。复核 Build 55 的命令目录、工具总表过滤、图片跳转相册、通用导入和现有模拟器用例。 | 修正恢复指针，提供接手建议及 Build 56 验收卡。校验反馈、专项、规格与录屏段号覆盖，避免把建议覆盖为原规划。 |
+| 2026-12-28 16:23 | [Codex] 已拟定接力安排和 Build 56 验收卡，区分入口缺失、点击无响应和选后未写入。保留视频独立验收，首页和笔刷按用户要求保护。 | 同步首页、最新排期与协作指南，核对各表覆盖和新链接。只做交接规划，不触发编译。 |
+| 2026-12-28 16:23 | [Codex] 按编号逐一对照，30 项反馈、16 条专项及约束、67 项规格、18 段录屏均有对应项，未发现漏项或重复分配。链接目标存在，check_feedback.py 和差异格式检查通过。 | 推送规划与恢复入口至交接分支。最新设备包仍为 55，56 为待开发验收卡。 |

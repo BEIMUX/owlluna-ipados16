@@ -2,7 +2,7 @@
 
 > 2026-12-28 补录。接手时一并查阅 [20:24 实机录屏拆解与 23 张图](Docs/ZoomNotesParity/录屏对照与计划核查.md)。区分实机行为、开发建议与用户确认的排期。
 
-> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)，后续三阶段细目待补。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
+> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)，后续三阶段原始细目待补。当前接手见 [工作顺序与验收依据](Docs/ZoomNotesParity/Build55之后的接力安排.md)、[Build 56 导入验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
 
 
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
@@ -158,6 +158,7 @@
 2. Docs/ZoomNotesParity/README-资料与去伪存真规范.md（严禁采用 153 页手册里的 14 张“项目设计图”及违背真图的自创约定，以 ZoomNotes 9.5.0 官方手册 232 张真图、153 页手册参考截图与用户要求为准）
 3. OwlLuna-MultiAgent-Guide-ZH.md
 4. OwlLuna-Codex-Handoff-ZH.md（先看首页「当前接力棒交接卡」与文末最新 UTC 日志）
+5. Docs/ZoomNotesParity/录屏对照与计划核查.md、Docs/ZoomNotesParity/Build55之后的接力安排.md 和 Feedback.md
 读完后先用中文向我汇报当前所处棒次与本棒目标；有拿不准的 ZoomNotes 细节先问我，确认后严格按 5 步接力 SOP 执行（日常小步提交不带 [ipa]，整棒完成后才用 [ipa] 前缀提交触发一次编译，收工更新交接卡）。
 ```
 
