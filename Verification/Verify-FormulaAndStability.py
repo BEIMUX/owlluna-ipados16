@@ -126,13 +126,17 @@ def check_source_invariants() -> None:
     strip = (ROOT / "OwlLuna/Editor/TypeStrip.swift").read_text()
     assert "ns.replacingCharacters(in: run.range, with: formula)" in strip
 
-    edit_menu = (ROOT / "OwlLuna/Editor/OwlEditMenu.swift").read_text()
+    edit_menu = "\n".join((ROOT / f"OwlLuna/Editor/{name}.swift").read_text()
+                          for name in ("OwlEditMenu", "OwlEditPageActions", "OwlEditMenuPanel", "OwlEditorWiringHost"))
+    panel = (ROOT / "OwlLuna/Editor/OwlEditMenuPanel.swift").read_text()
+    assert "asyncAfter" not in panel and panel.count(".sheet(item:") == 1
+    assert "flow.follow(with: .share(image))" in panel and "flow.follow(with: .clips)" in panel
     for needle in [
         "guard !document.isReadOnly, !document.isSetAside,",
         "选中的文字框包含已锁定或受保护图层项，未合并",
-        "DispatchQueue.main.asyncAfter(deadline: .now() + 0.35)",
-        "recognitionImage = nil",
-        "showingGapPanel = false",
+        ".fullScreenCover(item: $flow.grab, onDismiss: dismissed)",
+        "flow.didDismiss(active: !session.document.isSetAside",
+        "loading?.cancel()",
         "guard !session.document.isSetAside else { return }",
     ]:
         assert needle in edit_menu, f"Missing Build 47 stability invariant in OwlEditMenu.swift: {needle}"

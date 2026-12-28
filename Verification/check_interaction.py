@@ -14,7 +14,8 @@ def read(name):
 def between(text, start, end):
     return text.split(start, 1)[1].split(end, 1)[0]
 
-edit = read("Editor/OwlEditMenu")
+edit = "\n".join(read("Editor/" + name) for name in ("OwlEditMenu", "OwlEditPageActions", "OwlEditMenuPanel",
+    "OwlEditSubPanel", "OwlImageEditPanel", "OwlEditorWiringHost"))
 stack = read("Canvas/PageStack")
 tray = read("Editor/ToolTray")
 preset = read("Models/ToolPreset")

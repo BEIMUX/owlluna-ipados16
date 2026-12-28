@@ -21,6 +21,7 @@ run_suite() {
     swiftc "${sources[@]}" -o "$scratch/$suite"
     (cd "$scratch" && "./$suite")
 }
+run_suite OwlMenuFlow OwlLuna/Editor/OwlMenuFlow.swift
 run_suite OwlEditorSelection OwlLuna/Editor/OwlEditorSelection.swift
 run_suite OwlChromeMetrics OwlLuna/Design/OwlChromeMetrics.swift
 mkdir "$scratch/taps"
