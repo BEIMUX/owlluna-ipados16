@@ -15,7 +15,7 @@
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 已推送的完整源码阶段 | **Build 54（净室重铸阶段 R1）**，分支 `codex/ipad16-build54`（IPA 对应源码提交 `c32cc4873801b35ffc7320ba7835294b89ffa06a`）。已完成：① 解除 `PanelChrome` 完成按钮 `TrayHoldGate` 吞点击拦截、修复 `OwlPresenter` 分屏阻塞与残留气泡主动清场及编辑器选择器入队前主动收起浮层；② 顶栏分享导出与页面管理升级为锚定紧凑 Popover；③ 按 9.5.0 真图重铸 5 列方块网格「工具总表」`ToolsCard`、五合一紧凑「画笔」`PenOptions`（样式/自定义/图层/尺规/收藏）、无冗余空白四段式「图层」`OwlLayersPanel`、双列白底大方卡「符号库」；④ 补齐 44 条中文翻译并落地 `check_chinese_ui.py` 零英文漏译门禁（并包含侧栏「最近打开/未分类」分类 HOME-02）。通过 GitHub Actions run `52079472741`（Xcode 26.3）真编译与本机二次验真。 |
-| 当前工作 | **净室重铸阶段 R1（Build 54）已完成编包验真并交付真机测试**；Codex 已从 `8db332e` 接手 **阶段 R2**（书写笔感/橡皮内核复核 + 套索跨笔迹/对象单一选区状态机重构 + 编辑菜单拆解减重防闪退 + 切换 Apple Silicon `macos-15` 快速回传模拟器真图）。 |
+| 当前工作 | **R2 · Build 55 已推送**。[源码](https://github.com/BEIMUX/owlluna-ipados16/commit/41970006ed0904760f9b78a3d9db6d785204c7c9)与 [Actions 52263972561](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52263972561)。已统一套索与对象选区，拆分编辑菜单，修正细笔换笔及橡皮压力范围，更新模拟器审计。等待运行结果，勿重复触发。 |
 | 已交付的最近安装包 | **[Build 54 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-54/OwlLuna-Build54-iPadOS16.6-c32cc4873801-unsigned.ipa)**（[分支页](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)，源码 `c32cc4873801`，大小 `28,530,943` 字节，SHA-256 `4c179149465e5ad21958f0bad60c067fbba236a3544bfa28a6a4f827796ce2bc`；待真机实测）。历史版本：[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
 | 最后用户反馈 | **2026-12-26 用户要求重新审视项目计划并批准「净室重铸五阶段规划（R1–R5）」**，要求严格对照全部原始需求，根治此前多版推进效果不佳的架构与交互症结。 |
@@ -30,11 +30,11 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build54` @ `c32cc4873801`（已发布 `ipa-build-54`，SHA-256 `4c179149465e5ad21958f0bad60c067fbba236a3544bfa28a6a4f827796ce2bc`）；最新交接分支：`codex/owlluna-handoff`（下一阶段 R2 Build 55 从此切出） |
+| 1. 当前源码基准与最新交接分支 | 最近已验真出包源码：`codex/ipad16-build54` @ `c32cc4873801`（已发布 `ipa-build-54`，SHA-256 `4c179149465e5ad21958f0bad60c067fbba236a3544bfa28a6a4f827796ce2bc`）；最新交接分支：`codex/owlluna-handoff`（R2 集成源码 `41970006ed09` 已同步 `codex/ipad16-build55`） |
 | 2. 上一阶段已完成项 | **净室重铸阶段 R1（Build 54）已闭环出包**：[Antigravity] 完成弹窗宿主去死锁与 `PanelChrome` 完成按钮解绑吞点击门控、分享导出与页面管理锚定紧凑 Popover、5 列方块网格 `ToolsCard`（支持原地切换笔栏自定义）、五合一 `PenOptions`（样式/自定义/图层/尺规/收藏）、紧凑四段式 `OwlLayersPanel`、双列白底大方卡符号库、1622 条词条 0 英文漏译门禁 `check_chinese_ui.py` 与模拟器自动截屏套件 `OwlVisualAuditTests`（含侧栏分类 HOME-02）。通过 Actions run `52079472741` 与本机二次验真。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | **净室重铸阶段 R2（Build 55）**：① 收敛画布 `PageStack` 与 `EditorSession` 的套索/对象单一选区状态机（消除跨入口选区不一致）；② 拆解减重 3782 行 `OwlEditMenu.swift`，根治编辑菜单闪退与长时使用失灵；③ 复核原版笔感/极细线零跳变与压感圆圈橡皮；④ 将 `.github/workflows/build.yml` 默认 Runner 切至 Apple Silicon `macos-15` 快速回传 12 张模拟器真图。 |
-| 5. 中途断点说明 | R2 已接入单一选区并通过状态测试。已拆分编辑菜单并改用真实关闭回调。细笔保存落笔设置，橡皮已修宽度越界。48,006 组宽度计算通过。Build 55 本地集成通过，推送 `codex/ipad16-build55` 申请设备编译。模拟器实图与真机均待验。Build 54 已出包待用户真机实测。[R2 选区与菜单验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
+| 5. 中途断点说明 | R2 已接入单一选区并通过状态测试。已拆分编辑菜单并改用真实关闭回调。细笔保存落笔设置，橡皮已修宽度越界。48,006 组宽度计算通过。Build 55 本地集成通过，已于 09:14 UTC 触发 [Actions 52263972561](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52263972561)，请先核查该运行。模拟器实图与真机均待验。Build 54 已出包待用户真机实测。[R2 选区与菜单验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -641,3 +641,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 09:12 | [Codex] Swift 6.2.3 全工程语法、中文 1622 词条、反馈 30+16、Build 55 版本及三组截图脚本测试通过。 | 在隔离目录运行 run_all_j、打包回归和完整 Verify-Portable，避免改写仓库内原有报告。更新交接并推送第三个源码恢复点。 |
 | 2026-12-28 09:13 | [Codex] 修掉新增测试末尾空行，git diff --check 通过。隔离目录打包负例测试、J 工程组通过，完整可移植测试正在运行。复查编辑菜单跨文件引用、关联视频卡与图层锁保护。 | 保存笔迹和界面测试恢复点到交接分支，验证标准 macos-15 工作流更新权限。 |
 | 2026-12-28 09:14 | [Codex] 第三个恢复点 da08b21 已推送，远端一致。全量 Verify-Portable、J 工程组与打包回归通过，覆盖菜单、选区、宽度、压力、剪贴、视频手势、文件模型。 | 核对公开仓库与目标分支后将 Build 55 集成提交同时快进交接与构建分支。仅触发这一阶段的免费标准 macOS 构建。 |
+| 2026-12-28 09:14 | [Codex] Build 55 源码 41970006ed09 两分支已核同。GitHub Actions 运行 52263972561 已入队。 | 检查设备编译和 IPA 发布结果。独立复核架构、版本、大小、SHA-256、分支来源。模拟器测试另行记录。 |
+| 2026-12-28 09:15 | [Codex] 核对接力 SOP，旧段落仍写默认 Intel。检查反馈索引与 Build 55 专项关联。 | 同步现行 runner 和截图验收方法，记录 55 本地证据与待真机操作，保留历史发行环境和各项原编号。 |
+| 2026-12-28 09:16 | [Codex] 更新协作指南、R2 验收卡、REG-01。check_feedback.py 仍为 30 项原始反馈与 16 条约束，git diff --check 通过。 | 运行 52263972561 正在等待 GitHub 分配机器。核对调度标签和状态，不重复派发。 |
+| 2026-12-28 09:20 | [Codex] GitHub 公开接口确认 labels 为 macos-15，runner_name 暂空，Actions 状态页正常。核对仓库测试样本与排期。 | 记录排队期间的恢复链接，交接分支先保存验收卡与反馈索引，不再申请构建。 |
