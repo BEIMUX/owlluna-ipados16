@@ -34,8 +34,9 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 35
+    # The arm64 pool could not acquire a runner for 55. Keep later stages on Apple Silicon.
+    runs-on: ${{ inputs.runner || (github.ref_name == 'codex/ipad16-build55' && 'macos-15-intel') || 'macos-15' }}
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode

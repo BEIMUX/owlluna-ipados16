@@ -127,10 +127,10 @@ def main() -> int:
 
     started = time.time()
     try:
-        proc = subprocess.run(cmd, cwd=ROOT, timeout=900)
+        proc = subprocess.run(cmd, cwd=ROOT, timeout=1800)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
-        print("VISUAL_AUDIT=TIMEOUT (900s reached, collecting partial screenshots)", flush=True)
+        print("VISUAL_AUDIT=TIMEOUT (1800s reached, collecting partial screenshots)", flush=True)
         rc = 124
     sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     complete = collect_screenshots(sim_data, started, OUT_DIR)
