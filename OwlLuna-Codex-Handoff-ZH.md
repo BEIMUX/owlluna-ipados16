@@ -34,7 +34,7 @@
 | 2. 上一阶段已完成项 | **净室重铸阶段 R1（Build 54）已闭环出包**：[Antigravity] 完成弹窗宿主去死锁与 `PanelChrome` 完成按钮解绑吞点击门控、分享导出与页面管理锚定紧凑 Popover、5 列方块网格 `ToolsCard`（支持原地切换笔栏自定义）、五合一 `PenOptions`（样式/自定义/图层/尺规/收藏）、紧凑四段式 `OwlLayersPanel`、双列白底大方卡符号库、1622 条词条 0 英文漏译门禁 `check_chinese_ui.py` 与模拟器自动截屏套件 `OwlVisualAuditTests`（含侧栏分类 HOME-02）。通过 Actions run `52079472741` 与本机二次验真。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | **净室重铸阶段 R2（Build 55）**：① 收敛画布 `PageStack` 与 `EditorSession` 的套索/对象单一选区状态机（消除跨入口选区不一致）；② 拆解减重 3782 行 `OwlEditMenu.swift`，根治编辑菜单闪退与长时使用失灵；③ 复核原版笔感/极细线零跳变与压感圆圈橡皮；④ 将 `.github/workflows/build.yml` 默认 Runner 切至 Apple Silicon `macos-15` 快速回传 12 张模拟器真图。 |
-| 5. 中途断点说明 | R2 已接入单一选区并通过状态测试。已拆分编辑菜单并改用真实关闭回调。细笔保存落笔设置，橡皮已修宽度越界。48,006 组宽度计算通过。正在核验 Build 55 集成版本，尚未启动设备编译，模拟器实图与用户真机体验均待验。Build 54 已出包待用户真机实测。[R2 选区与菜单验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
+| 5. 中途断点说明 | R2 已接入单一选区并通过状态测试。已拆分编辑菜单并改用真实关闭回调。细笔保存落笔设置，橡皮已修宽度越界。48,006 组宽度计算通过。Build 55 本地集成通过，推送 `codex/ipad16-build55` 申请设备编译。模拟器实图与真机均待验。Build 54 已出包待用户真机实测。[R2 选区与菜单验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -123,7 +123,7 @@
 | 当前阶段 | 已核实的安排 | 状态 |
 |---|---|---|
 | R1 · Build 54 | 清理弹窗和点击冲突，整合笔、工具、符号、图层、页面与导出，保留首页并纳入侧栏分类 | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/c32cc4873801b35ffc7320ba7835294b89ffa06a)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54) 均已上传并复核。模拟器超时，待真机验收 |
-| R2 · Build 55 | [单一选区、编辑菜单稳定性、笔与橡皮复核、Apple Silicon 模拟器截图](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | Codex 接手开发 |
+| R2 · Build 55 | [单一选区、编辑菜单稳定性、笔与橡皮复核、Apple Silicon 模拟器截图](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | Codex 已完成集成检查，等待 GitHub Actions 编译与截图 |
 | R3–R5 | 原交接仅记录五阶段总称，未检出各阶段范围、顺序或验收项 | 待补原规划，不能以历史阶段推定 |
 
 ### 原反馈的首次排期（保留追踪）
@@ -640,3 +640,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 09:12 | [Codex] 更新 OwlVisualAuditTests，去除不可点控件的盲点和错误工具页兜底。长按打开笔页，符号库经插入菜单打开，导入须同时命中浏览位置与取消按钮。 | 使用临时文件组合核验过期、缺图、裁顶和双目录混图，运行 Swift 解析与预检。 |
 | 2026-12-28 09:12 | [Codex] Swift 6.2.3 全工程语法、中文 1622 词条、反馈 30+16、Build 55 版本及三组截图脚本测试通过。 | 在隔离目录运行 run_all_j、打包回归和完整 Verify-Portable，避免改写仓库内原有报告。更新交接并推送第三个源码恢复点。 |
 | 2026-12-28 09:13 | [Codex] 修掉新增测试末尾空行，git diff --check 通过。隔离目录打包负例测试、J 工程组通过，完整可移植测试正在运行。复查编辑菜单跨文件引用、关联视频卡与图层锁保护。 | 保存笔迹和界面测试恢复点到交接分支，验证标准 macos-15 工作流更新权限。 |
+| 2026-12-28 09:14 | [Codex] 第三个恢复点 da08b21 已推送，远端一致。全量 Verify-Portable、J 工程组与打包回归通过，覆盖菜单、选区、宽度、压力、剪贴、视频手势、文件模型。 | 核对公开仓库与目标分支后将 Build 55 集成提交同时快进交接与构建分支。仅触发这一阶段的免费标准 macOS 构建。 |
