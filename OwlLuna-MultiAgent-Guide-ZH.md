@@ -1,6 +1,6 @@
 # OwlLuna × ZoomNotes 全量对标 · 多 Agent「单主线接力」指导文档
 
-> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 从 `8db332e` 接续，后续三阶段细目待补。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
+> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)，后续三阶段细目待补。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
 
 
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
