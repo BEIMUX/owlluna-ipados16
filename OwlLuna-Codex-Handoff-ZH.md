@@ -40,7 +40,7 @@
 | 2. 上一阶段已完成项 | R2 统一选区，菜单分拆，弹窗通过关闭回调衔接，补足笔与橡皮回归，更新中文截图和交互测试。详见[验收卡](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md)。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | [Build 56 笔记内文件导入](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。先验证工具总表、可配置工具栏、更多和插入四处，再验证实际插页、保存与重开。见 [Codex 接力建议](Docs/ZoomNotesParity/Build55之后的接力安排.md)。 |
-| 5. 中途断点说明 | 56 本地验证完成，源码 bb4875b15766 已推送。[Actions 52346926194](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52346926194) 因无可用机器取消，未启动编译。转标准 Intel，按文末最新运行检查，禁止重复打包。55 的导入测试逾时，不能据此判为通过。 |
+| 5. 中途断点说明 | 56 本地验证完成，公开标准 Intel 已接单。[Actions 52349704903](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52349704903) 对应源码 4152691f2719，继续跟踪设备发布和模拟器。首个 Apple Silicon 任务排队到期，实际编译零次。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -711,3 +711,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 17:27 | [Codex] 交接运行链接 d1c9038 已推送。17:27 检查 Actions 状态仍 queued，无开始时间。 | 保持原任务排队，若平台明确取消且实际构建为零，再核对原因和免费备选。 |
 | 2026-12-28 17:39 | [Codex] 17:39 GitHub 将 52346926194 标为 cancelled，job 无步骤无开始时间。 | 检查 GitHub 取消注解与远端 SHA，确认无编译或发布后才考虑免费标准 Intel。 |
 | 2026-12-28 17:39 | [Codex] GitHub 公开注解确认 macOS arm64 容量不足、hosted runner 多次未接单。实际设备编译 0 次，交接 d1c9038、设备源码 bb4875b、无 56 IPA。 | 只将 56 定向至公开标准 macos-15-intel。保留公开仓库、分支、触发与构建次数限制。 |
+| 2026-12-28 17:40 | [Codex] 两分支均为 4152691f2719。标准 Intel 运行 52349704903，job 161913912274 已接单。 | 跟踪首次实际编译，发布后核对 IPA 分支、版本、架构、哈希与直链，再独立追踪模拟器。 |
