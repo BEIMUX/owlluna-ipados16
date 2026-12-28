@@ -93,11 +93,6 @@ protocol EditorCanvasControlling: AnyObject {
     func setEyedropper(_ armed: Bool)
 }
 
-struct ItemSelection: Equatable {
-    let pageID: UUID
-    let itemID: UUID
-}
-
 enum PageFit { case width, page }
 
 /// Focus hides the chrome and leaves the tool tray; presenting hides both and turns the Pencil into a laser pointer;
@@ -136,8 +131,16 @@ final class EditorSession: ObservableObject {
     /// While a box is typed in, only a change of its style can be undone or redone from the bar.
     @Published var undoesStyle = false
     @Published var redoesStyle = false
-    /// The picture, sticker, text box or link being arranged. The canvas owns it; it's mirrored here for the chrome.
-    @Published var selection: ItemSelection?
+    @Published private(set) var editorSelection = OwlEditorSelection()
+
+    func commitSelection(_ next: OwlEditorSelection) {
+        if editorSelection != next { editorSelection = next }
+    }
+
+    var selection: ItemSelection? {
+        get { editorSelection.focus }
+        set { commitSelection(editorSelection.focusing(newValue)) }
+    }
     @Published var isEditingText = false
     @Published private(set) var isPlacingText = false
     /// Empty new boxes are only a draft; saving with Done puts a single undoable item on the page.
@@ -190,18 +193,15 @@ final class EditorSession: ObservableObject {
     @Published private(set) var eyedropperArmed = false
     private var eyedropperApply: ((UInt32) -> Void)?
     @Published private(set) var mode = EditorMode.writing
-    /// How many strokes the lasso has caught, with the tray's lasso in hand or while selecting ink.
-    @Published var inkSelectionCount = 0
-    @Published var lassoObjectCount = 0
-    // The same count can refer to completely different objects on the next loop.
-    var owlInkPageIDs = Set<UUID>()
-    var owlSelectionPages: Set<UUID> { owlInkPageIDs.union(owlLassoObjects.keys) }
-    @Published var owlLassoObjects: [UUID: Set<UUID>] = [:]
-    var owlHasLasso: Bool { !owlLassoObjects.isEmpty || inkSelectionCount > 0 }
-    /// Objects picked together by the Edit Menu (select all / type filter / a group), on one page.
-    /// The canvas still shows its single selection; these are the Edit Menu's working set.
-    @Published var owlMultiPageID: UUID?
-    @Published var owlMultiIDs: Set<UUID> = []
+    // These read-only projections cannot diverge between the canvas, menu and keyboard.
+    var inkSelectionCount: Int { editorSelection.strokeCount }
+    var lassoObjectCount: Int { editorSelection.objectCount }
+    var owlInkPageIDs: Set<UUID> { Set(editorSelection.strokes.keys) }
+    var owlSelectionPages: Set<UUID> { editorSelection.pages }
+    var owlLassoObjects: [UUID: Set<UUID>] { editorSelection.objects }
+    var owlHasLasso: Bool { editorSelection.hasLasso }
+    var owlMultiPageID: UUID? { owlMultiIDs.isEmpty ? nil : editorSelection.focus?.pageID }
+    var owlMultiIDs: Set<UUID> { editorSelection.multiIDs }
     /// A panel the Edit Menu or the favourites bar asked the chrome to open, anchored.
     @Published var owlPanelRequest: OwlPanelRequest?
     /// Type filtering (ZoomNotes Select tool options): only these kinds can be picked by
@@ -1317,36 +1317,12 @@ final class EditorSession: ObservableObject {
     }
 
     func deleteSelection() {
-        // A multi pick (or a group) deletes together; locked objects stay.
-        if !owlMultiIDs.isEmpty, owlMultiPageID != nil {
-            owlDeleteTargets()
-            return
-        }
-        guard let selection else { return }
-        if let item = selectedItem, item.owlLocked {
-            owlEditNotice = String(localized: "对象已锁定，先解锁再删除")
-            return
-        }
-        // Deleting one member of a group deletes the group (ZoomNotes).
-        if let item = selectedItem, let group = item.owlGroupID,
-           let page = document.pages.first(where: { $0.id == selection.pageID }) {
-            let members = page.items.filter { $0.owlGroupID == group && !$0.owlLocked }
-            if members.count > 1 {
-                owlMultiPageID = selection.pageID
-                owlMultiIDs = Set(members.map(\.id))
-                owlDeleteTargets()
-                return
-            }
-        }
-        canvas?.select(nil)
-        document.updateItems(onPage: selection.pageID, actionName: String(localized: "Delete")) { items in
-            let removed = OwlVideoItemPairs(items).expanded([selection.itemID])
-            items.removeAll { removed.contains($0.id) }
-        }
+        guard selection != nil || owlHasLasso else { return }
+        owlDeleteTargets()
     }
 
     func duplicateSelection() {
-        if !owlMultiIDs.isEmpty, owlMultiPageID != nil {
+        if owlHasLasso || !owlMultiIDs.isEmpty || selectedItem?.owlGroupID != nil {
             owlDuplicateTargets()
             return
         }

@@ -230,22 +230,20 @@ extension EditorSession {
     }
 
     /// Keep the multi pick (and the canvas selection) pointing at what is left.
-    func owlReselect(pageID: UUID, ids: Set<UUID>) {
-        if ids.count > 1 {
-            owlMultiPageID = pageID
-            owlMultiIDs = ids
-        } else {
-            owlMultiPageID = nil
-            owlMultiIDs = []
-        }
-        if let first = ids.first {
-            canvas?.select(ItemSelection(pageID: pageID, itemID: first))
-        }
+    func owlReselect(pageID: UUID, ids: Set<UUID>, preferred: UUID? = nil) {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return }
+        let live = page.items.filter { ids.contains($0.id) }.map(\.id)
+        let anchor = preferred.flatMap { live.contains($0) ? $0 : nil } ?? live.first
+        let next = OwlEditorSelection.items(on: pageID, ids: Set(live), preferred: anchor)
+        // Finish transforms and release held ink before publishing the replacement.
+        if owlHasLasso { canvas?.clearInkSelection() }
+        commitSelection(next)
+        canvas?.select(next.focus)
     }
 
     func owlClearMulti() {
-        owlMultiPageID = nil
-        owlMultiIDs = []
+        guard !owlMultiIDs.isEmpty, let focus = selection else { return }
+        commitSelection(.items(on: focus.pageID, ids: [focus.itemID], preferred: focus.itemID))
     }
 
     // MARK: Selection itself

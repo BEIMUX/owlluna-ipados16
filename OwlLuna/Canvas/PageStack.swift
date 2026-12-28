@@ -102,9 +102,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var replayPages: [UUID: ReplayInk.Page] = [:]
     /// The overlay for selecting ink across pages, while that is on, and what has been caught.
     private var inkLasso: InkLassoOverlay?
-    private var inkSelection: InkSelection = [:]
-    private var objectSelection: LassoObjectSelection = [:]
-    private var hasLassoSelection: Bool { !inkSelection.isEmpty || !objectSelection.isEmpty }
+    private var inkSelection: InkSelection { session.editorSelection.strokes }
+    private var objectSelection: LassoObjectSelection { session.editorSelection.objects }
+    private var hasLassoSelection: Bool { session.editorSelection.hasLasso }
     private var liftedObjectIDs: LassoObjectSelection = [:]
     /// The caught ink's pages as the document held them when the ink was caught or last changed from here.
     private var caughtPages: [UUID: PKDrawing] = [:]
@@ -1822,9 +1822,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         for page in pages {
             let members = page.items.filter { $0.owlGroupID == groupID }
             guard members.count > 1 else { continue }
-            select(nil)
-            session.owlMultiPageID = page.id
-            session.owlMultiIDs = Set(members.map(\.id))
             setInkSelection([:], objects: [page.id: Set(members.map(\.id))])
             session.owlNotice(String(localized: "已进入组内，共 \(members.count) 个对象"))
             return
@@ -2132,10 +2129,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func select(_ selection: ItemSelection?) {
         if selection != nil, hasLassoSelection { clearInkSelection() }
-        if !session.owlMultiIDs.isEmpty,
-           selection?.pageID != session.owlMultiPageID || selection.map({ !session.owlMultiIDs.contains($0.itemID) }) != false {
-            session.owlClearMulti()
-        }
         if textView != nil, selection != typing { endTextEditing() }
         if cropView != nil, selection != session.selection { endCrop(keeping: true) }
         if session.selection != selection { session.selection = selection }
@@ -3797,22 +3790,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                                  objects: LassoObjectSelection? = nil) {
         dropInkTrial()
         heldLoop = nil
-        inkSelection = selection.filter { !$0.value.isEmpty }
-        if let objects { objectSelection = objects.filter { !$0.value.isEmpty } }
+        let next = session.editorSelection.loop(strokes: selection, objects: objects)
+        let removedFocus = next.hasLasso && session.selection != nil
+        if removedFocus {
+            if textView != nil { endTextEditing() }
+            if cropView != nil { endCrop(keeping: true) }
+        }
+        session.commitSelection(next)
+        if removedFocus { showSelection() }
         inkTurn = inkSelection.isEmpty || abs(turn) < 1e-6 ? 0 : turn
         inkLasso?.hasHandles = !document.isReadOnly && objectSelection.isEmpty
         inkLasso?.showSelection(lassoBox())
         showHeldShape()
-        let items = objectSelection.values.reduce(0) { $0 + $1.count }
-        if hasLassoSelection {
-            if !session.owlMultiIDs.isEmpty { session.owlClearMulti() }
-            if session.selection != nil { select(nil) }
-        }
-        session.owlInkPageIDs = Set(inkSelection.keys)
-        if session.owlLassoObjects != objectSelection { session.owlLassoObjects = objectSelection }
-        if session.lassoObjectCount != items { session.lassoObjectCount = items }
-        let count = inkSelection.values.reduce(0) { $0 + $1.count }
-        if session.inkSelectionCount != count { session.inkSelectionCount = count }
         noteCaughtInk(sameLook: sameLook && session.inkLook != nil && !inkSelection.isEmpty)
         pinInk()
     }

@@ -1,5 +1,8 @@
 # OwlLuna × ZoomNotes 全量对标 · 多 Agent「单主线接力」指导文档
 
+> 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 从 `8db332e` 接续，后续三阶段细目待补。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
+
+
 **用户已确认新顺序。保留 OwlLuna 现有首页、书架布局、原有卡片与入口。首页仅新增类似 ZoomNotes 的侧栏分类，设置功能按 ZoomNotes 对标。** 不重排首页，不删除或隐藏日历、打卡、闪卡或日记。修复现有导入入口不改变首页外观。
 
 [文件导入验收与反馈索引](Docs/ZoomNotesParity/Feedback.md)。请从 #13 和 IMP-01 开始核对文件导入。[第 0 阶段盘点](Docs/ZoomNotesParity/INV-OwlLuna弹窗与设置盘点.md)已提交，Build 48 执行修复。

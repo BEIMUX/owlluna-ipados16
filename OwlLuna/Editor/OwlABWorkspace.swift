@@ -91,28 +91,17 @@ enum OwlTabStates {
         guard let state = saved(notebook: session.document.id) else { return }
         restoreTools(state, session: session)
         let pages = session.document.pages
-        if let pageID = state.selectionPageID, let itemID = state.selectionItemID,
-           let page = pages.first(where: { $0.id == pageID }),
-           let item = page.items.first(where: { $0.id == itemID }),
-           !OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue,
-                                      in: OwlLayers.layers(forPage: page, notebook: session.document.id)) {
-            session.canvas?.select(ItemSelection(pageID: pageID, itemID: itemID))
-            if session.selection == nil {
-                session.selection = ItemSelection(pageID: pageID, itemID: itemID)
-            }
+        let pageID = state.multiPageID ?? state.selectionPageID
+        guard let pageID, let page = pages.first(where: { $0.id == pageID }) else { return }
+        let layers = OwlLayers.layers(forPage: page, notebook: session.document.id)
+        let live = Set(page.items.filter {
+            !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+        }.map(\.id))
+        var kept = Set(state.multiItemIDs).intersection(live)
+        if kept.isEmpty, state.selectionPageID == pageID, let id = state.selectionItemID, live.contains(id) {
+            kept.insert(id)
         }
-        if let multiPageID = state.multiPageID,
-           let page = pages.first(where: { $0.id == multiPageID }) {
-            let layers = OwlLayers.layers(forPage: page, notebook: session.document.id)
-            let live = Set(page.items.filter {
-                !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
-            }.map(\.id))
-            let kept = Set(state.multiItemIDs).intersection(live)
-            if !kept.isEmpty {
-                session.owlMultiPageID = multiPageID
-                session.owlMultiIDs = kept
-            }
-        }
+        session.owlReselect(pageID: pageID, ids: kept, preferred: state.selectionItemID)
     }
 
     static func forget(notebook: UUID) {

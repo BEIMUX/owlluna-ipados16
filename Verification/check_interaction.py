@@ -33,7 +33,10 @@ for cmd in commands:
         assert "case ." + target + ":" in preset
 assert "case .layerShortcut: ToolExtra.layers.symbol" in preset
 assert "if owlHasLasso" in between(edit, "func owlTargets()", "if let pageID = owlMultiPageID")
-assert "session.owlLassoObjects = objectSelection" in stack
+assert "session.editorSelection.strokes" in stack and "session.editorSelection.objects" in stack
+assert "session.commitSelection(next)" in stack and "session.editorSelection.loop(" in stack
+assert "@Published private(set) var editorSelection" in read("Editor/EditorSession")
+assert "session.owlLassoObjects = objectSelection" not in stack
 caught = between(stack, "private func caughtInk()", "private func pasteTarget(")
 assert "if pieces.count == 1 { return first.ink }" in caught
 assert "pieces.count == inkSelection.count" in caught
