@@ -34,8 +34,8 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    # The arm64 pool could not acquire a runner for 55. Keep later stages on Apple Silicon.
-    runs-on: ${{ inputs.runner || (github.ref_name == 'codex/ipad16-build55' && 'macos-15-intel') || 'macos-15' }}
+    # The arm64 pool could not acquire a runner for 55 or 56. Keep later stages on Apple Silicon.
+    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56') && 'macos-15-intel') || 'macos-15' }}
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
