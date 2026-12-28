@@ -1,5 +1,7 @@
 # OwlLuna × ZoomNotes 全量对标 · 多 Agent「单主线接力」指导文档
 
+> 2026-12-28 补录。接手时一并查阅 [20:24 实机录屏拆解与 23 张图](Docs/ZoomNotesParity/录屏对照与计划核查.md)。区分实机行为、开发建议与用户确认的排期。
+
 > 2026-12-28 同步。现行阶段以[最新排期](OwlLuna-Codex-Handoff-ZH.md#最新排期)为准。R1 已发布 Build 54，R2 已发布 [Build 55](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa)，后续三阶段细目待补。下方原 0–6 棒为历史映射，单主线交接和验证流程继续执行。
 
 
