@@ -5,9 +5,16 @@ import subprocess
 base = Path(__file__).resolve().parents[1] / 'OwlLuna'
 editor = (base / 'Editor/EditorView.swift').read_text()
 model = (base / 'Library/OwlDocumentImport.swift').read_text()
-assert editor.count('.fileImporter(') == 1
+picker = (base / 'Editor/OwlFilePresentation.swift').read_text()
+assert editor.count('.sheet(item: filePickerBinding)') == 1
+assert 'UIDocumentPickerViewController(forOpeningContentTypes: request.target.types' in picker
+assert 'case .pageFile(_, .pdf): return [.pdf]' in picker
+assert 'case .pageFile(_, .image): return [.image]' in picker
+assert 'filePresentation.take(id)' in editor
+assert 'case .importPDF: queuePageFile(filter: .pdf)' in editor
+assert 'case .importImage: queuePageFile(filter: .image)' in editor
 for text in ['insertPanels(on: moreButton)', 'editor.more.importFile', 'file: { queuePageFile() }',
-             'enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id))', '.owlPresenter($pickerQueue',
+             'enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id, filter))', '.owlPresenter($pickerQueue',
              'importFileOnPage(url, pageID: id', 'session.insertPageFile(url, kind: kind, pageID: id']:
     assert text in editor, text
 assert 'insert(pages, at: try position() + 1' in model

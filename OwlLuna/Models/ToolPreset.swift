@@ -794,6 +794,7 @@ extension Eraser {
 
 /// Something from the Add menu or the page's helpers that can be kept in the tray, beside the tools.
 enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
+    case importPDF, importImage
     case picture, text, sticker, link, tape, ruler, zoomWindow, typing, shapes
     case layers, penCollections, penColor, video
     case table, subpage, symbols
@@ -811,7 +812,9 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .picture: String(localized: "Picture")
+        case .picture: "相册"
+        case .importPDF: "导入 PDF"
+        case .importImage: "导入图片"
         case .text: String(localized: "Text Box")
         case .sticker: String(localized: "Sticker")
         case .link: String(localized: "Link")
@@ -842,6 +845,8 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .picture: "photo"
+        case .importPDF: "doc.richtext"
+        case .importImage: "photo.badge.plus"
         case .text: "character.textbox"
         case .sticker: "seal"
         case .link: "link"
@@ -1169,7 +1174,7 @@ final class Toolbox: ObservableObject {
         case .typing: typesHandwriting
         case .zoomWindow: zoomWindowOpen
         case .undo, .redo, .deleteSelection, .pages, .find, .focusMode, .exportNotebook, .documentProperties, .layerShortcut: false
-        case .picture, .text, .sticker, .link, .tape, .layers, .penCollections, .penColor, .video, .table, .subpage, .symbols: false
+        case .importPDF, .importImage, .picture, .text, .sticker, .link, .tape, .layers, .penCollections, .penColor, .video, .table, .subpage, .symbols: false
         }
     }
 

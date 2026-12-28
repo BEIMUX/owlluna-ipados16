@@ -156,16 +156,8 @@ fileprivate struct EditorContent: View {
     @State private var showingRecordingsSheet = false
     @State private var showingPages = false
     @State private var showingRecordings = false
-    private enum FileTarget: Equatable {
-        case libraryVideo, pageVideo(UUID), pageFile(UUID)
-
-        var types: [UTType] {
-            if case .pageFile = self { return [.pdf, .image, .movie, .video] + OwlDocumentImport.types }
-            return [.movie, .video]
-        }
-    }
     private enum EditorPicker {
-        case file(FileTarget)
+        case file(OwlFileTarget)
         case photos(page: UUID, asPage: Bool)
         case scan(UUID, CGPoint?)
         case camera(EditorSession.CameraTarget)
@@ -173,8 +165,8 @@ fileprivate struct EditorContent: View {
     }
     @State private var pickerQueue = OwlPresenter<EditorPicker>()
     @State private var photoTarget: UUID?
-    @State private var fileTarget: FileTarget = .libraryVideo
-    @State private var showingFilePicker = false
+    @State private var filePresentation = OwlFilePresentation()
+    private var showingFilePicker: Bool { filePresentation.request != nil }
     @State private var pdfImport: PDFImportRun?
     @State private var showingPhotoPicker = false
     @State fileprivate var photoItem: PhotosPickerItem?
@@ -890,7 +882,8 @@ fileprivate struct EditorContent: View {
 
     private func commandID(for extra: ToolExtra) -> OwlCommandID? {
         switch extra {
-        case .picture: .insertImage
+        case .picture, .importImage: .insertImage
+        case .importPDF: nil
         case .text: .text
         case .video: .video
         case .layers, .layerShortcut: .layers
@@ -913,6 +906,8 @@ fileprivate struct EditorContent: View {
             return
         }
         switch extra {
+        case .importPDF: queuePageFile(filter: .pdf)
+        case .importImage: queuePageFile(filter: .image)
         case .picture:
             queuePhotos(asPage: false)
         case .text: session.addText()
@@ -1657,12 +1652,39 @@ fileprivate struct EditorContent: View {
         .accessibilityIdentifier("editor.videos.panel")
     }
 
-    private func owlVideoSheets<V: View>(_ base: V) -> some View {
+    private var filePickerBinding: Binding<OwlFilePresentation.Request?> {
+        let id = filePresentation.request?.id
+        return Binding(get: { filePresentation.request }, set: { value in
+            if value == nil, let id { filePresentation.cancel(id) }
+        })
+    }
+
+    private func finishFilePicker(_ id: UUID, _ url: URL?) {
+        guard let target = filePresentation.take(id), let url else { return }
+        receiveFile(url, for: target)
+    }
+
+    private func filePickerHost<V: View>(_ base: V) -> some View {
         base
-            // Keep one presenter alive when the add panel or its compact sheet goes away.
-            .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: fileTarget.types) { result in
-                receiveFile(result, for: fileTarget)
+            .sheet(item: filePickerBinding) { request in
+                OwlEditorDocumentPicker(request: request, appeared: { filePresentation.appeared($0) },
+                                        finish: finishFilePicker)
             }
+            .task(id: filePresentation.pendingID) {
+                guard let id = filePresentation.pendingID else { return }
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                if filePresentation.expire(id) { errorMessage = "文件浏览器未能打开，请重试。" }
+            }
+            .legacyOnChange(of: isCovered || document.isSetAside) { _, unavailable in
+                if unavailable {
+                    if let id = filePresentation.request?.id { filePresentation.cancel(id) }
+                    pickerQueue.cancel()
+                }
+            }
+    }
+
+    private func owlVideoSheets<V: View>(_ base: V) -> some View {
+        filePickerHost(base)
             .owlPresenter($pickerQueue, blocked: pickerBlocked, timeout: { _ in
                 errorMessage = "选择器暂时无法打开，请关闭其他弹窗后重试。"
             }, present: presentPicker)
@@ -3511,14 +3533,14 @@ fileprivate struct EditorContent: View {
 
     // MARK: Import
 
-    private func queuePageFile(videoOnly: Bool = false) {
+    private func queuePageFile(videoOnly: Bool = false, filter: OwlFileFilter = .all) {
         showingMediaInsert = false
         showingCameraDenied = false
         guard !document.isReadOnly, let page = session.shownPage else {
             errorMessage = "请先打开可编辑的笔记页。"
             return
         }
-        enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id))
+        enqueueFile(videoOnly ? .pageVideo(page.id) : .pageFile(page.id, filter))
     }
 
     private var pickerBusy: Bool {
@@ -3544,10 +3566,13 @@ fileprivate struct EditorContent: View {
         session.owlPanelRequest = nil
     }
 
-    private func enqueueFile(_ target: FileTarget) {
+    private func enqueueFile(_ target: OwlFileTarget) {
         closeFloatingPanelsBeforeSystemPicker()
-        // Commit allowedContentTypes before presenting the system importer.
-        if pickerQueue.enqueue(.file(target), busy: pickerBusy) { fileTarget = target }
+        if pdfImport?.isFinished == false {
+            errorMessage = "请等当前导入完成后再选择文件。"
+            return
+        }
+        pickerQueue.enqueue(.file(target), busy: pickerBusy)
     }
 
     private func queuePhotos(asPage: Bool) {
@@ -3596,14 +3621,14 @@ fileprivate struct EditorContent: View {
             scanning = true
         case .file(let target):
             switch target {
-            case .pageFile(let id), .pageVideo(let id):
+            case .pageFile(let id, _), .pageVideo(let id):
                 guard document.index(of: id) != nil else {
                     errorMessage = "原页面已移除，已取消导入。"
                     return
                 }
             case .libraryVideo: break
             }
-            showingFilePicker = true
+            filePresentation.open(target)
         case .photos(let id, let asPage):
             guard document.index(of: id) != nil else {
                 errorMessage = "原页面已移除，已取消插图。"
@@ -3615,9 +3640,8 @@ fileprivate struct EditorContent: View {
         }
     }
 
-    private func receiveFile(_ result: Result<URL, Error>, for target: FileTarget) {
+    private func receiveFile(_ url: URL, for target: OwlFileTarget) {
         do {
-            let url = try result.get()
             guard !document.isReadOnly, !document.isSetAside, !isCovered else {
                 throw OwlDocumentError("笔记已切换或不可编辑，已取消导入。")
             }
@@ -3625,9 +3649,14 @@ fileprivate struct EditorContent: View {
             case .libraryVideo:
                 document.perform { await owlVideos.importFile(url, document: document) }
             case .pageVideo(let id):
+                guard document.index(of: id) != nil else { throw OwlDocumentError("原页面已移除，已取消导入。") }
                 document.perform { await owlVideos.importFileOnPage(url, pageID: id, session: session) }
-            case .pageFile(let id):
+            case .pageFile(let id, let filter):
+                guard document.index(of: id) != nil else { throw OwlDocumentError("原页面已移除，已取消导入。") }
                 let kind = OwlPageFile.classify(url)
+                guard filter == .all || (filter == .pdf && kind == .pdf) || (filter == .image && kind == .image) else {
+                    throw OwlDocumentError("所选文件与导入类型不符，请重新选择。")
+                }
                 if kind == .video {
                     document.perform { await owlVideos.importFileOnPage(url, pageID: id, session: session) }
                     return

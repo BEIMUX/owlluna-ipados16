@@ -46,6 +46,10 @@ private struct ZNToolsGridPanel: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
 
     private func trigger(_ extra: ToolExtra) {
+        if let panelClose, extra == .importPDF || extra == .importImage || extra == .picture {
+            panelClose(then: { use(extra) })
+            return
+        }
         use(extra)
         if let panelClose {
             panelClose()
