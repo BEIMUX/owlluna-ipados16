@@ -192,7 +192,7 @@ final class OwlSystemAlertPresenter {
     private func complete(_ view: Marker?, at index: Int) {
         guard !finishing, let view, active === view, let request = view.request else { return }
         finishing = true
-        let perform = request.actions.indices.contains(index) ? request.actions[index].perform : {}
+        let actions = request.actions
         view.request = nil
         // UIKit 自动关闭。先保留当前被编辑对象，动作完成后再清理源绑定。
         func settled() {
@@ -200,7 +200,7 @@ final class OwlSystemAlertPresenter {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { settled() }
                 return
             }
-            perform()
+            if actions.indices.contains(index) { actions[index].perform() }
             if request.flag.wrappedValue { request.flag.wrappedValue = false }
             finished()
         }

@@ -71,6 +71,20 @@ let zoomed = ToolPreset(inkType: .pen, width: 2, uiColor: Color(alpha: 1))
 precondition(zoomed.tool(zoom: 4)?.width == 0.5)
 precondition(zoomed.tool(zoom: 0)?.width == 2)
 """
+# 在 Linux 上也检查主线程回调类型，以及系统兜底按钮没有业务动作的分支。
+start = notice.index("    private func complete(")
+model += """
+struct Part { let perform: @MainActor () -> Void }
+final class Flag { var wrappedValue = true }
+struct Request { let actions: [Part]; let flag: Flag }
+final class Marker { var request: Request? }
+struct Alert { var presentingViewController: Int?; var isBeingDismissed: Bool }
+@MainActor final class Presenter {
+    var active: Marker?
+    var alert: Alert?
+    var finishing = false
+    func finished() {}
+""" + notice[start:notice.index("\n}", start)] + "\n}\n"
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / "main.swift"
     src.write_text(model)
