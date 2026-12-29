@@ -14,7 +14,7 @@
 
 **[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)** · [SHA-256](https://github.com/BEIMUX/owlluna-ipados16/blob/ipa-build-58/SHA256.txt)
 
-GitHub 直链已回读。28,640,806 字节，哈希、主程序和小组件的 58 版本、系统下限、架构及 Word 资源已核对。模拟器检查中。
+GitHub 直链已回读。28,640,806 字节，哈希、主程序和小组件的 58 版本、系统下限、架构及 Word 资源已核对。[Build 58 模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cfc12529d621de10695d455c771f63150e50ac9c/ci-report-52596434691.md)显示，PDF 与图片落盘、Word 导入并复读原件及末段、截图时间标间距、标题目录与编辑菜单通过。已点“更多 → 导入 Word”，但 8 秒内未找到取消按钮，不能确认选择器是否打开。图集 4/12。
 
 Core Graphics 页码从 1 起，原先从 0 取页，单页可能被判空，多页转换后因页数不符而取消。现在只在调用 Core Graphics 时加 1，笔记记录和 PDFKit 仍以 0 起算。既有笔记未改写。Word 筛选按设备已注册的类型和扩展名查找。PDF、Word、标题与截图各用独立测试笔记。
 
