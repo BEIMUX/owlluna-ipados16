@@ -2,7 +2,7 @@
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build58)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build59)
 
 ## 首先看这里
 **Build 59 验证笔记内系统文件浏览器**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build59`，接续 5f8777a。
@@ -19,8 +19,8 @@
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，修正后为 [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)，分支 `codex/ipad16-build58`。 |
-| 当前工作 | Build 58 修正 Word 和 PDF 共用取页路径。设备包已回读核验。[Build 58 模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cfc12529d621de10695d455c771f63150e50ac9c/ci-report-52596434691.md)显示，PDF 与图片落盘、Word 导入并复读原件及末段、截图时间标间距、标题目录与编辑菜单通过。已点“更多 → 导入 Word”，但 8 秒内未找到取消按钮，不能确认选择器是否打开。图集 4/12。[反馈与测试](Docs/ZoomNotesParity/Feedback.md#build-57) |
+| 已推送的完整源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，修正后为 [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)，系统选择器由 [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62) 接续，分支 `codex/ipad16-build59`。 |
+| 当前工作 | [Actions 52606245237](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52606245237) 验证系统文件选择器。Build 58 修正 Word 和 PDF 共用取页路径。设备包已回读核验。[Build 58 模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cfc12529d621de10695d455c771f63150e50ac9c/ci-report-52596434691.md)显示，PDF 与图片落盘、Word 导入并复读原件及末段、截图时间标间距、标题目录与编辑菜单通过。已点“更多 → 导入 Word”，但 8 秒内未找到取消按钮，不能确认选择器是否打开。图集 4/12。[反馈与测试](Docs/ZoomNotesParity/Feedback.md#build-57) |
 | 已交付的最近安装包 | **[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)**，28,640,806 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-58) `a65713fc8a2b`。SHA-256 `a6a8e9ccc374f771082293a499acb6c036e60dcfbc4e63dc9220893ce81f9bd9`。 |
 | 历史，不用于迁移 | **[Build 57 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-57/OwlLuna-Build57-iPadOS16.6-90bb3faad627-unsigned.ipa)**，28,640,764 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-57) `84a060c836dc`。SHA-256 `bdf4eca228d133818a2513ab0733bdb860f866689c9c1a635c52ba48d0128d71`。 |
 | 历史安装包 | **[Build 56 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)**，28,566,355 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-56) `593dafd129e8`。SHA-256 `80b124baf15deea142fda54f8d037c550fb623fd26f9d5e16b81a483b1b83af5`。历史版本：[Build 55](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55)、[Build 54](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)、[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
@@ -45,7 +45,7 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)。后续从最新交接分支继续。 |
+| 1. 当前源码基准与最新交接分支 | [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62)。后续从最新交接分支继续。 |
 | 2. 上一阶段已完成项 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。文件选择器独立请求、原页 ID、命令分类与失败复位。保留 R2 的选区与编辑菜单。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | Build 57 以用户最新反馈 W57-1 至 4 为准。Word 导入、B 站时间标贴图下沿、播放历史及分集标题目录。以下旧版上方标记要求已由新反馈替代。 |
@@ -140,6 +140,7 @@
 | R1 · Build 54 | 清理弹窗和点击冲突，整合笔、工具、符号、图层、页面与导出，保留首页并纳入侧栏分类 | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/c32cc4873801b35ffc7320ba7835294b89ffa06a)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54) 均已上传并复核。模拟器超时，待真机验收 |
 | R2 · Build 55 | [单一选区、编辑菜单稳定性、笔与橡皮复核、Apple Silicon 模拟器截图](Docs/ZoomNotesParity/cards/R2-选区与编辑稳定性.md) | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/e0c5fc61fdc46ab350a655e3b149e2ef45fdddc2)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-55/OwlLuna-Build55-iPadOS16.6-e0c5fc61fdc4-unsigned.ipa) 已上传并核验，真机待验 |
 | Build 56 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md) | [源码](https://github.com/BEIMUX/owlluna-ipados16/commit/4152691f27193f5adfb5a566dc269c8123827851)、[IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa) 已核验，真机待验 |
+| Build 59 | [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62) · [Actions 52606245237](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52606245237) | 系统选择器、取消重开与原页绑定验证中 |
 | Build 58 | [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4) · [Actions 52596434691](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52596434691) | Word 及 PDF 落盘、截图与标题、编辑菜单通过。文件浏览器界面用例未通过。 |
 | Build 57 | [最新四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57) | IPA 已核验，模拟器失败，暂勿迁移。由 58 接续验证 |
 | R3–R5 | 用户说明 Antigravity 据录屏调整过计划。[录屏拆解、23 张原图与计划核查](Docs/ZoomNotesParity/录屏对照与计划核查.md)收录 P0–P2 建议 | 尚未找到项目分阶段对应原文。#13 仍追踪，文件导入专项为接续建议 |
@@ -778,3 +779,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-29 20:20 | [Codex] 已加入应用内 Word 选择器的模拟器画面采集，验证要求浏览器内容和可点击关闭按钮同时存在，再实际取消重开。截图不计作自动通过。 | 执行 59 的版本、Swift、9 个测试、完整可移植回归与分支检查。 |
 | 2026-12-29 20:21 | [Codex] 远端 5f8777a 已核验，Build 59 未存在。Swift 解析、版本号和 9 个调度与打包自测通过。 | 同步系统选择器验收范围与现版风险，下一次公开构建只对已合并的编辑器全部文件入口提交。 |
 | 2026-12-29 20:22 | [Codex] 59 全部可移植检查通过。文件选择器路由、取消与重试、旧请求隔离、Word 正文、分页、视频和标题回归均过。 | 原子推送 59 与交接，核实该次设备包、选择器点击路径和模拟器诊断图。 |
+| 2026-12-29 20:23 | [Codex] 远端交接与工作分支均为 e48563b。Actions 52606245237，作业 162784592462。 | 同步首页、验收卡；仅跟踪本次作业。 |
