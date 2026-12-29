@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import UIKit
 import PDFKit
 import UniformTypeIdentifiers
@@ -118,6 +119,53 @@ final class OwlFileImportTests: XCTestCase {
         defer { ExportFolder.discard([output]) }
         let exported = try XCTUnwrap(PDFDocument(url: output))
         XCTAssertEqual(exported.pageCount, 4)
+    }
+
+    /// 独立于导航栏与辅助功能查询，核实系统控制器确实进入所属窗口。
+    /// 程序化取消和重复委托回调单独测试，用户点击取消另由界面测试覆盖。
+    @MainActor
+    func testWordPickerWindowAndReopen() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: AnyView(Color.white))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        var state = OwlFilePresentation()
+        var appeared: [UUID] = []
+        var cancelled: [UUID] = []
+        for _ in 0..<2 {
+            let target = OwlFileTarget.pageFile(UUID(), .word)
+            state.open(target)
+            let request = try XCTUnwrap(state.request)
+            host.rootView = AnyView(OwlEditorDocumentPicker(request: request, appeared: { id in
+                appeared.append(id)
+                state.appeared(id)
+            }, finish: { id, url in
+                XCTAssertNil(url)
+                XCTAssertEqual(state.take(id), target)
+                cancelled.append(id)
+            }).id(request.id).frame(width: 0, height: 0))
+            for _ in 0..<200 {
+                if appeared.last == request.id { break }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
+            XCTAssertTrue(picker.viewIfLoaded?.window === window)
+            XCTAssertNil(state.pendingID)
+            XCTAssertEqual(appeared.last, request.id)
+            let delegate = try XCTUnwrap(picker.delegate)
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                picker.dismiss(animated: false) { done.resume() }
+            }
+            delegate.documentPickerWasCancelled?(picker)
+            delegate.documentPickerWasCancelled?(picker)
+            XCTAssertNil(host.presentedViewController)
+            XCTAssertNil(state.request)
+            XCTAssertEqual(cancelled, appeared)
+        }
+        XCTAssertEqual(Set(cancelled).count, 2)
     }
 
     @MainActor

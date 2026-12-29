@@ -1,5 +1,7 @@
 """Tests for partial, stale and mixed screenshot runs."""
 import json
+import io
+from contextlib import redirect_stdout
 import os
 from pathlib import Path
 import runpy
@@ -52,6 +54,21 @@ class GalleryTests(unittest.TestCase):
     def test_header_clipped(self):
         self.gallery("clipped", audit["ALLOWED"], clip=True)
         self.assertFalse(self.collect())
+
+    def test_editor_phases_are_fresh_and_exclude_content(self):
+        temp = self.root / "Containers/Data/Application/one/tmp"
+        temp.mkdir(parents=True)
+        stale = temp / "owl-editor-1.txt"
+        stale.write_text("1 pickerPresented\n")
+        os.utime(stale, (1, 1))
+        (temp / "owl-editor-2.txt").write_text(
+            "10 documentOpening\n11 canvasLoaded\n12 private.docx\n13 pickerRequested\n")
+        report = io.StringIO()
+        with redirect_stdout(report):
+            audit["report_editor_phases"](self.root, self.start, "picker")
+        self.assertEqual(report.getvalue().splitlines(), [
+            "EDITOR_PHASE=picker documentOpening +0.00s", "EDITOR_PHASE=picker canvasLoaded +1.00s",
+            "EDITOR_PHASE=picker pickerRequested +3.00s"])
 
 
 class AuditSchedulingTests(unittest.TestCase):

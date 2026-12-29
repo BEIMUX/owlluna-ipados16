@@ -105,6 +105,7 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
         }
 
         func start(_ anchor: UIView) {
+            BenchProbes.phase("pickerRequested")
             task = Task { @MainActor [weak self, weak anchor] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
@@ -122,6 +123,7 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
                         #if DEBUG
                         print("IMPORT_PICKER_STATE=system-window-visible")
                         #endif
+                        BenchProbes.phase("pickerPresented")
                         self.parent.appeared(request.id)
                     }
                     picker.presentationController?.delegate = self
@@ -149,6 +151,7 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
         private func complete(_ picker: UIDocumentPickerViewController, url: URL?) {
             guard active === picker else { return }
             active = nil
+            BenchProbes.phase("pickerDismissed")
             parent.finish(parent.request.id, url)
         }
 

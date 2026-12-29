@@ -1,5 +1,27 @@
 import XCTest
 
+/// 画布首次建好之前不向正在切换页面的进程请求完整辅助功能树。
+/// 收到信号后仍须逐一验证并点按真实控件。信号本身不作为通过依据。
+@MainActor
+func owlOpenAuditEditor(_ open: () -> Void) {
+    let signal = CFNotificationCenterGetDarwinNotifyCenter()
+    let expectation = XCTestExpectation(description: "编辑器画布已显示")
+    let observer = Unmanaged.passUnretained(expectation).toOpaque()
+    let name = "org.owlluna.audit.canvasAppeared" as CFString
+    CFNotificationCenterAddObserver(signal, observer, { _, context, _, _, _ in
+        guard let context else { return }
+        Unmanaged<XCTestExpectation>.fromOpaque(context).takeUnretainedValue().fulfill()
+    }, name, nil, .deliverImmediately)
+    defer {
+        CFNotificationCenterRemoveEveryObserver(signal, observer)
+        withExtendedLifetime(expectation) {}
+    }
+    open()
+    let start = ProcessInfo.processInfo.systemUptime
+    let ready = XCTWaiter.wait(for: [expectation], timeout: 90) == .completed
+    print("EDITOR_ENTRY=appeared:\(ready) elapsed:\(ProcessInfo.processInfo.systemUptime - start)")
+}
+
 final class OwlEditorTouchSmokeTests: XCTestCase {
     // All UI runs use a fresh, seeded test library. Record the exposed
     // controls on failure to distinguish overflow from a missing identifier.
@@ -18,7 +40,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     func testEditMenuCanOpenAndScroll() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-storageRoot", "EditMenuRegression", "-resetStorage", "-seedLibrary", "4",
+        app.launchArguments = ["-storageRoot", "EditMenuRegression", "-resetStorage", "-seedLibrary", "4", "-owlAuditEditor",
                                "-skipLaunchAnimation", "-freshToolPresets", "-owlToolTrayEdge", "top"]
         app.launch()
         func control(_ id: String) -> XCUIElement {
@@ -30,7 +52,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
             XCTAssertTrue(button.isHittable, id)
             button.tap()
         }
-        tapControl("notebook.Studio Notes 2")
+        owlOpenAuditEditor { tapControl("notebook.Studio Notes 2") }
         for turn in 0..<3 {
             tapControl("editor.more")
             tapControl("editor.more.editMenu")
@@ -67,6 +89,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
             "-skipLaunchAnimation", "-freshToolPresets", "-showPenCollectionShortcutForTest",
             "-owlToolTrayEdge", "top"
         ]
+        if root == "ImportPickerRegression" { app.launchArguments.append("-owlAuditEditor") }
         app.launch()
 
         return app
@@ -122,7 +145,8 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     @MainActor
     func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
         let app = launchEditor("ImportPickerRegression")
-        tap("notebook.Studio Notes 2", in: app)
+        owlOpenAuditEditor { tap("notebook.Studio Notes 2", in: app) }
+        assertPresent(element("editor.more", in: app), in: app, id: "editor.more")
         for entry in ["word", "more", "insert", "more", "importWord", "importPDF", "importImage"] {
             print("IMPORT_PICKER_ATTEMPT=\(entry)")
             if entry == "insert" {

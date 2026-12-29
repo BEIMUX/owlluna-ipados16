@@ -93,8 +93,14 @@ jobs:
           filename="$(basename "$ipa")"
           branch="ipa-build-${build}"
           work="$RUNNER_TEMP/ipa-publish"
-          rm -rf "$work"
-          mkdir -p "$work"
+          # 同一版本修正后保留原包及直链，远端有并发更新时拒绝覆盖。
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            git clone --single-branch --branch "$branch" "$remote" "$work"
+          else
+            git init -b "$branch" "$work"
+            git -C "$work" remote add origin "$remote"
+          fi
           cp "$ipa" "$work/$filename"
           printf '%s  %s\n' "$sha256" "$filename" > "$work/SHA256.txt"
           (cd "$work" && shasum -a 256 -c SHA256.txt)
@@ -110,13 +116,11 @@ jobs:
           - 直接下载链接：https://github.com/${GITHUB_REPOSITORY}/raw/refs/heads/${branch}/${filename}
           EOF
           cd "$work"
-          git init -b "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$filename" SHA256.txt README.md
           git commit -m "Distribute verified unsigned OwlLuna Build ${build} for iPadOS 16.6 from ${GITHUB_SHA:0:12}"
-          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin "HEAD:refs/heads/${branch}"
+          git push origin "HEAD:refs/heads/${branch}"
       - name: Upload staged IPA and metadata
         if: success()
         uses: actions/upload-artifact@v4
@@ -186,7 +190,9 @@ jobs:
               echo '```'
             fi
             if [ -f "$SRC_ROOT/visual-audit.log" ]; then
-              grep -E "^Test Case .* (started|passed|failed)" "$SRC_ROOT/visual-audit.log" | tail -15 || true
+              grep -E "^Test Case .* (started|passed|failed)" "$SRC_ROOT/visual-audit.log" | tail -50 || true
+              grep -E '^EDITOR_(ENTRY|PHASE)=' "$SRC_ROOT/visual-audit.log" | tail -64 || true
+              grep '^EDITOR_SAMPLE=' "$SRC_ROOT/visual-audit.log" | tail -121 || true
               grep -E 'IMPORT_PICKER_(VISIBLE|ATTEMPT|STATE)=' "$SRC_ROOT/visual-audit.log" | tail -16 || true
               grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -30 || true
               grep -E 'error: -\[OwlLuna(Tests|UITests)\.' "$SRC_ROOT/visual-audit.log" | cut -c1-450 | head -20 || true

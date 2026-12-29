@@ -143,6 +143,7 @@ final class OwlVisualAuditTests: XCTestCase {
             "-AppleLanguages", "(zh-Hans)",
             "-AppleLocale", "zh_CN",
             "-storageRoot", "VisualAuditGallery",
+            "-owlAuditEditor",
             "-resetStorage",
             "-seedLibrary", "4",
             "-skipLaunchAnimation",
@@ -167,7 +168,9 @@ final class OwlVisualAuditTests: XCTestCase {
         }
 
         // 3. 进入编辑器（横屏）
-        XCTAssertTrue(tapIfHittable("notebook.Studio Notes 2", in: app, timeout: 10), "应当能打开示例笔记进入编辑器")
+        owlOpenAuditEditor {
+            XCTAssertTrue(tapIfHittable("notebook.Studio Notes 2", in: app, timeout: 10), "应当能打开示例笔记进入编辑器")
+        }
         // Capture the simulator display without querying the accessibility tree.
         // This diagnostic never counts as a verified editor screenshot.
         try? XCUIScreen.main.screenshot().pngRepresentation.write(

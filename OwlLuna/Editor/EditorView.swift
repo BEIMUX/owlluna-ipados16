@@ -356,7 +356,9 @@ fileprivate struct EditorContent: View {
 
     var body: some View {
         // The layout is a 20 KB value and every modifier below would copy it onto the stack, more than an iPad's main thread has.
-        owlVideoSheets(studySheets(sheets(AnyView(layout))))
+        let editor = AnyView(sheets(AnyView(layout)))
+        let study = AnyView(studySheets(editor))
+        return AnyView(owlVideoSheets(study))
             .onAppear {
                 // Each tab returns with its own tool, layer and
                 // selection (A01), not the previous tab's.
@@ -426,7 +428,7 @@ fileprivate struct EditorContent: View {
                     }
                     HStack(spacing: 0) {
                         if side == .leading { AnyView(sidePanels) }
-                        pageStack
+                        AnyView(pageStack)
                             .overlay {
                                 if OwlUserReadOnly.isOn(document.id) {
                                     OwlReadOnlyPencilBlocker {
@@ -568,7 +570,7 @@ fileprivate struct EditorContent: View {
         Device.isPhone && sizeClass == .regular && pane == .single && session.mode == .writing && !showsPresenterPanel && !showsTranscriptPanel
     }
 
-    private var pageStack: some View {
+    private var writingSurface: some View {
         PageStack(session: session)
             .overlay {
                 if let stamp = session.owlSymbolStamp {
@@ -663,6 +665,10 @@ fileprivate struct EditorContent: View {
                     .accessibilityIdentifier("editor.shape.disclosure")
                 }
             }
+    }
+
+    private var writingControls: some View {
+        AnyView(writingSurface)
             .overlay(alignment: .top) {
               if hasTopContextBar {
                 OwlDockableBar(storageKey: "owlContextualTopBar", defaultEdge: .top,
@@ -781,6 +787,10 @@ fileprivate struct EditorContent: View {
                     .padding(.bottom, (offersTrays && trayEdge == "bottom" ? ToolTray.height : 0) + Space.x3)
                 }
             }
+    }
+
+    private var pageStack: some View {
+        AnyView(writingControls)
             .overlay(alignment: .top) { owlPanelAnchor }
             .overlay(alignment: .top) { layersPanelAnchor }
             .overlay(alignment: .bottom) { owlFavoritesOverlay }
@@ -1100,7 +1110,8 @@ fileprivate struct EditorContent: View {
     }
 
     private func sheets<Content: View>(_ content: Content) -> some View {
-        sheetsObservers(sheetsTail(sheetsHead(content)))
+        let primary = AnyView(sheetsHead(content))
+        return sheetsObservers(AnyView(sheetsTail(primary)))
     }
 
     private func sheetsTail<Content: View>(_ content: Content) -> some View {
@@ -1708,7 +1719,7 @@ fileprivate struct EditorContent: View {
     }
 
     private func owlVideoSheets<V: View>(_ base: V) -> some View {
-        filePickerHost(base)
+        AnyView(filePickerHost(base))
             .owlPresenter($pickerQueue, blocked: pickerBlocked, timeout: { _ in
                 errorMessage = "选择器暂时无法打开，请关闭其他弹窗后重试。"
             }, present: presentPicker)

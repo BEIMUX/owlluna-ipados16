@@ -46,6 +46,26 @@ final class BenchProbes: NSObject {
 
     /// A step of a cold launch's startup was passed; only the first time counts.
     static func phase(_ name: String) {
+        #if targetEnvironment(simulator)
+        if LaunchOptions.arguments.contains("-owlAuditEditor"),
+           ["documentOpening", "documentOpened", "sessionMade", "canvasLoaded", "canvasAppeared",
+            "pickerRequested", "pickerPresented", "pickerDismissed"].contains(name) {
+            // 只记录阶段名和相对时间，避免把笔记内容、文件名或路径写入报告。
+            let line = "\(ProcessInfo.processInfo.systemUptime) \(name)\n"
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("owl-editor-\(ProcessInfo.processInfo.processIdentifier).txt")
+            if let handle = try? FileHandle(forWritingTo: path) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+            } else {
+                try? Data(line.utf8).write(to: path)
+            }
+            if name == "canvasAppeared" {
+                let ready = CFNotificationName(rawValue: "org.owlluna.audit.canvasAppeared" as CFString)
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), ready, nil, nil, true)
+            }
+        }
+        #endif
         guard isOn, shared.record?.kind == "cold" else { return }
         shared.mark(name)
     }

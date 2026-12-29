@@ -15,7 +15,7 @@
 | P0-4 收起 | 监听当前窗口外按，画布触摸收起未固定卡和展开栏。 | 四侧空白、卡内、遮挡和移窗模型通过，首笔、拖移和固定待真机 |
 | P0-5 冻屏 | 原生串行 UIAlertController，输入、确认、取消及密码重试走同一队列。 | 模拟器五轮双弹窗、输入变化和程序收起通过。实际菜单与键盘未验 |
 
-**复核 3330e29**　[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b46758d540ac693e898d0fd4a46d2a0898bccde0/ci-report-52620628588.md)和[日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588/job/162833938663)显示原生单元测试 5/5，文件、截图时间标、分集标题及 Word 读写 4/4。选择器、图集、菜单三次均在首次查询 editor.more 时超时，未点击导入，核心图 2/12。59 在点 Word 后记录意外退出，原因未明。当前交接分支补了加载期间工具切换、放大窗笔宽与对象长按菜单收起，尚未编入已发布的 IPA。
+**复核 3330e29**　[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b46758d540ac693e898d0fd4a46d2a0898bccde0/ci-report-52620628588.md)和[日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588/job/162833938663)显示原生单元测试 5/5，文件、截图时间标、分集标题及 Word 读写 4/4。选择器、图集、菜单三次均在首次查询 editor.more 时超时，未点击导入，核心图 2/12。59 在点 Word 后记录意外退出，原因未明。当前交接分支补了加载期间工具切换、放大窗笔宽与对象长按菜单收起，原包不含以上修正，修正版待核对。
 
 Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-report-52606245237.md)中四项存储和编辑菜单通过。Word 选择器用例失败，截图为系统主屏，图集仅 2/12，未查明退出原因。继续保留 W57 四项和 #13 真机验收。Z1 关闭压感使用系统等宽笔尖，限 iPadOS 17 及以上；16.6 保留原生笔压。后续先按本版证据修正，再进 Z2。
 
@@ -38,7 +38,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 历史源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，修正后为 [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)，系统选择器由 [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62) 接续，分支 `codex/ipad16-build59`。 |
-| 当前工作 | [Build 60 源码 3330e29](https://github.com/BEIMUX/owlluna-ipados16/commit/3330e29) · [Actions 52620628588](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588)。设备包已回读，正在复核进入编辑器超时。 |
+| 当前工作 | [Build 60 源码 3330e29](https://github.com/BEIMUX/owlluna-ipados16/commit/3330e29) · [Actions 52620628588](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588)。设备包已回读，正在为修正版复验画布首次显示与同窗口系统选择器。 |
 | 已交付的最近安装包 | **[Build 60 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa)**，29,011,737 字节。[发布提交](https://github.com/BEIMUX/owlluna-ipados16/commit/0771883f260bd631f9a6cdae14cb0470d4dc1f90) 。SHA-256 `0c667d32a791ed71b8d7b46984d10b502c2bb42917a05ea176086611598bf5d1`。回读直链与发布分支逐字节一致，主程序与小组件的二进制、版本、设备类型和系统下限均通过。先备份，用笔记副本自签测试。 |
 | 上一版 | **[Build 59 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-59/OwlLuna-Build59-iPadOS16.6-e48563bea2c5-unsigned.ipa)**，28,642,609 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-59) `722ebf688fc6`。SHA-256 `4c686b5b3de3c5219b26e52eb116e11f632e41c6a939d820ff0ff086274b0e8a`。 |
 | 历史安装包 | **[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)**，28,640,806 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-58) `a65713fc8a2b`。SHA-256 `a6a8e9ccc374f771082293a499acb6c036e60dcfbc4e63dc9220893ce81f9bd9`。 |
@@ -833,3 +833,6 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-29 23:07 | [Codex] 用户要求先复核再继续。远端源码 3330e29、交接 4993c85、IPA 0771883、Z1 9af4245 与本地一致，唯一未提交内容为前一行。重新取得 GitHub 详细日志，五项原生测试和四项存储通过，三次界面测试均卡在进入笔记后等待 editor.more，尚未点击 Word。 | 重新运行完整便携测试与验包，对照 59 日志与编辑器初始渲染，排查是否存在新增阻塞。 |
 | 2026-12-29 23:09 | [Codex] 完整 Verify-Portable.sh、git diff --check 和 0771883 内签名状态以外的二进制架构、版本、哈希复验通过。59 日志有点击 Word 后应用异常终止记录，60 三次均未到该步骤。复核发现放大窗笔宽未刷新、切换工具可能启用尚未加载的画布、长按对象菜单缺少收起。 | 优先补画布加载条件、放大窗独立倍率与同一会话的长按菜单收起，并加回归。 |
 | 2026-12-29 23:10 | [Codex] 已补三处，Verify-Build60.py、Swift 全仓语法解析和差异检查通过。更新首页、接力卡和 Feedback.md。 | 保存复核阶段至交接分支。接下来拆分首次加载的视图，检查选择器的窗口与回调，补真实编辑器测试证据。 |
+| 2026-12-29 23:11 | [Codex] 8e4e732 已推交接。检查首次渲染，页面、面板与媒体观察器堆叠在同一 SwiftUI 类型上，未显示的输入框也建立 UIKit 锚点。尚无主线程栈可证明超时原因。 | 将页面、弹窗和观察器在稳定的类型边界拆开，隐藏时不创建系统框锚点。模拟器记录打开文档、画布就绪、原生文件选择器出现与超时取样。 |
+| 2026-12-29 23:14 | [Codex] 完成分段视图、条件锚点、独立系统 Word 选择器测试和模拟器阶段记录。新流程快进追加包并保留原始直链。YAML 解析、脚本语法、版本、反馈、Swift 解析、导入、11 个 Python 测试和隔离 J 快速套件均通过。 | 增设仅在模拟器加载长期未完成时的主线程采样。等整套便携回归结束再合并启动一次修正包核验。 |
+| 2026-12-29 23:15 | [Codex] 修正后完整 Verify-Portable.sh、11 项脚本和工作流语法均通过。保留 60 版本、原包及原有预算。编辑器尚未显示且阶段停滞 35 秒时尝试一次主线程采样，仅限指定模拟器当前测试的 OwlLuna。 | 将三处修正、启动优化、系统选择器独立测试与诊断合并为一次 Build 60 修正包，先核对设备包再报告实际模拟器结果。 |

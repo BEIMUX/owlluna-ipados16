@@ -333,6 +333,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        BenchProbes.phase("canvasLoaded")
         view.backgroundColor = .desk
         night = PaperNight.isOn(traitCollection)
         scrollView.frame = view.bounds
@@ -457,6 +458,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         applyLayerState()
         session.noteViewSettled()
         BenchProbes.shownSomething()
+        BenchProbes.phase("canvasAppeared")
         opening = nil
         keepsAnchor = true
         toolTrayDidChange()

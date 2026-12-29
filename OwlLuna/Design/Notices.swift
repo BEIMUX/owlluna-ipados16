@@ -42,8 +42,15 @@ extension View {
     @MainActor
     func notice(_ title: String, isPresented: Binding<Bool>, message: String? = nil,
                 @OwlAlertBuilder content: () -> [OwlAlertPart]) -> some View {
-        background(OwlAlertAnchor(title: title, flag: isPresented, message: message,
-                                  parts: isPresented.wrappedValue ? content() : []))
+        // 未弹出的行不需要 UIKit 视图。只增减背景锚点，保持宿主的身份和焦点。
+        background {
+            if isPresented.wrappedValue {
+                OwlAlertAnchor(title: title, flag: isPresented, message: message, parts: content())
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
     @MainActor
     func notice(_ title: String, message: Binding<String?>) -> some View {
