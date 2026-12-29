@@ -1454,53 +1454,67 @@ struct OwlNotebookVideoList: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if !panel.complete {
-                    Text("部分页面或时间点无法辨认，仅列出可读取的记录。已暂停删除。")
-                        .font(.caption).foregroundStyle(.secondary)
+    private var sourceSection: some View {
+        let sources = sortedSources
+        var visits: [UUID: OwlWatchHistory.Visit] = [:]
+        var latest: UUID?
+        var newest = Date.distantPast
+        for source in sources {
+            guard let visit = OwlWatchHistory.read(source.id).last else { continue }
+            visits[source.id] = visit
+            if visit.date > newest {
+                newest = visit.date
+                latest = source.id
+            }
+        }
+        return Section("本笔记的视频") {
+            if library.sources.isEmpty {
+                Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 视频或播放列表、普通网页课程链接即可。")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(sources) { source in
+                sourceRow(source, visit: visits[source.id], latest: latest == source.id)
+                    .deleteDisabled(!canEdit || !panel.canRemoveSource(source))
+            }
+            .onDelete { offsets in
+                guard canEdit, offsets.count == 1, let offset = offsets.first,
+                      sources.indices.contains(offset), panel.canRemoveSource(sources[offset]) else { return }
+                deleteTarget = sources[offset]
+            }
+        }
+    }
+
+    private var videoRows: some View {
+        List {
+            if !panel.complete {
+                Text("部分页面或时间点无法辨认，仅列出可读取的记录。已暂停删除。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if canEdit {
+                Section {
+                    Button(action: onLink) { Label("添加链接（B 站 / YouTube / 网页课程）", systemImage: "plus.circle") }
+                    Button(action: onImport) { Label("从文件导入视频", systemImage: "folder") }
                 }
-                if canEdit {
-                    Section {
-                        Button(action: onLink) { Label("添加链接（B 站 / YouTube / 网页课程）", systemImage: "plus.circle") }
-                        Button(action: onImport) { Label("从文件导入视频", systemImage: "folder") }
-                    }
-                }
-                Section("本笔记的视频") {
-                    if library.sources.isEmpty {
-                        Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 视频或播放列表、普通网页课程链接即可。")
-                            .foregroundStyle(.secondary)
-                    }
-                    let visits = library.sources.reduce(into: [UUID: OwlWatchHistory.Visit]()) { result, source in
-                        result[source.id] = OwlWatchHistory.read(source.id).last
-                    }
-                    let latest = visits.max { $0.value.date < $1.value.date }?.key
-                    ForEach(sortedSources) { source in
-                        sourceRow(source, visit: visits[source.id], latest: latest == source.id)
-                            .deleteDisabled(!canEdit || !panel.canRemoveSource(source))
+            }
+            sourceSection
+            if !panel.rows.isEmpty {
+                Section("时间点") {
+                    ForEach(panel.rows) { row in
+                        timeRow(row)
+                            .deleteDisabled(!canEdit || !panel.complete || row.protected)
                     }
                     .onDelete { offsets in
-                        let sources = sortedSources
-                        guard canEdit, offsets.count == 1, let offset = offsets.first,
-                              sources.indices.contains(offset), panel.canRemoveSource(sources[offset]) else { return }
-                        deleteTarget = sources[offset]
-                    }
-                }
-                if !panel.rows.isEmpty {
-                    Section("时间点") {
-                        ForEach(panel.rows) { row in
-                            timeRow(row)
-                                .deleteDisabled(!canEdit || !panel.complete || row.protected)
-                        }
-                        .onDelete { offsets in
-                            guard canEdit, panel.complete, offsets.count == 1, let offset = offsets.first,
-                                  panel.rows.indices.contains(offset), !panel.rows[offset].protected else { return }
-                            removeTarget = panel.rows[offset]
-                        }
+                        guard canEdit, panel.complete, offsets.count == 1, let offset = offsets.first,
+                              panel.rows.indices.contains(offset), !panel.rows[offset].protected else { return }
+                        removeTarget = panel.rows[offset]
                     }
                 }
             }
+        }
+    }
+
+    private var videoList: some View {
+        videoRows
             .navigationTitle("视频")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(anchored ? .hidden : .automatic, for: .navigationBar)
@@ -1521,6 +1535,11 @@ struct OwlNotebookVideoList: View {
                         .transition(.opacity)
                 }
             }
+    }
+
+    var body: some View {
+        NavigationStack {
+            videoList
             .alert("重命名视频", isPresented: Binding(
                 get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
                 TextField("名称", text: $renameText)
@@ -1702,61 +1721,66 @@ struct OwlVideoEpisodeList: View {
         return []
     }
 
+    private func episodeRow(_ row: OwlEpisodeInfo, visit: OwlWatchHistory.Visit?) -> some View {
+        Button { select(row.page) } label: {
+            HStack(spacing: 10) {
+                Text("\(row.page)").monospacedDigit()
+                    .frame(minWidth: 34, alignment: .trailing)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.title.isEmpty ? "第 \(row.page) 集" : row.title)
+                        .lineLimit(2)
+                        .fontWeight(video.episode == row.page ? .semibold : .regular)
+                    if let visit {
+                        Text(visit.finished ? "已看完" : "已播 " + OwlVideoFloatingPlayer.clock(visit.seconds))
+                            .font(.caption).foregroundStyle(Color.accentColor)
+                    } else {
+                        Text("未播放").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if let duration = row.duration, duration > 0 {
+                    Text(OwlVideoFloatingPlayer.clock(Double(duration)))
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                if video.episode == row.page {
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(video.episode == row.page
+                           ? Color.accentColor.opacity(0.14) : nil)
+    }
+
     var body: some View {
-        NavigationStack {
+        let history: OwlWatchHistory = video.sourceID.map { OwlWatchHistory.read($0) } ?? OwlWatchHistory()
+        let episodes = rows
+        return NavigationStack {
             List {
                 if video.loadingEpisodes {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("正在获取分集列表…").foregroundStyle(.secondary)
                     }
-                } else if let error = video.metadataError, rows.isEmpty {
+                } else if let error = video.metadataError, episodes.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(error).font(.callout).foregroundStyle(.secondary)
                         Button("重新获取分集列表", action: onRetry)
                     }
-                } else if rows.isEmpty {
+                } else if episodes.isEmpty {
                     Text("还没有分集列表。可以先输入集数打开，列表会在联网后自动补齐。")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                let history = video.sourceID.map { OwlWatchHistory.read($0) } ?? OwlWatchHistory()
-                if let last = history.last, let part = last.episode, rows.contains(where: { $0.page == part }) {
+                if let last = history.last, let part = last.episode, episodes.contains(where: { $0.page == part }) {
                     Button { select(part) } label: {
                         Label("上次播放 · 第 \(part) 集 · " + (last.finished ? "已看完" : OwlVideoFloatingPlayer.clock(last.seconds)),
                               systemImage: "play.circle.fill")
                     }
                 }
-                ForEach(rows) { row in
-                    Button { select(row.page) } label: {
-                        HStack(spacing: 10) {
-                            Text("\(row.page)").monospacedDigit()
-                                .frame(minWidth: 34, alignment: .trailing)
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.title.isEmpty ? "第 \(row.page) 集" : row.title)
-                                    .lineLimit(2)
-                                    .fontWeight(video.episode == row.page ? .semibold : .regular)
-                                if let visit = history.visits[row.page] {
-                                    Text(visit.finished ? "已看完" : "已播 " + OwlVideoFloatingPlayer.clock(visit.seconds))
-                                        .font(.caption).foregroundStyle(Color.accentColor)
-                                } else {
-                                    Text("未播放").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if let duration = row.duration, duration > 0 {
-                                Text(OwlVideoFloatingPlayer.clock(Double(duration)))
-                                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                            if video.episode == row.page {
-                                Image(systemName: "checkmark").fontWeight(.semibold)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(video.episode == row.page
-                                       ? Color.accentColor.opacity(0.14) : nil)
+                ForEach(episodes) { row in
+                    episodeRow(row, visit: history.visits[row.page])
                 }
                 Section("打开指定分集") {
                     TextField("集数，例如 7", text: $number).keyboardType(.numberPad)
