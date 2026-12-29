@@ -10,14 +10,16 @@
 | 阻塞项 | 本版实现 | 验证状态 |
 |---|---|---|
 | P0-1 锁层 | 过滤当前层及回退，主面板和迷你窗统一切层。点选、多选、套索和编辑读取本页图层。 | 四页事务、隐藏层与全锁测试通过 |
-| P0-2 橡皮 | 旧版一次迁移，双击默认常驻，命中才按回笔设置切换。分离可擦与可写，归一化擦除路径。 | 压感模型与路径契约通过，原生交叠擦除待模拟器 |
+| P0-2 橡皮 | 旧版一次迁移，双击默认常驻，命中才按回笔设置切换。分离可擦与可写，归一化擦除路径。 | 原生交叠擦除、升级及常驻与临时切换测试通过。触笔待真机 |
 | P0-3 丢字 | 原生有色笔直接写入。低于纹理笔下限时普通笔回退原生细笔，荧光笔保持类型。去除抬笔平滑和矩阵替换。 | 工具参数、颜色、倍率测试通过，实际 0.25 磅和抬笔视觉差待真机 |
 | P0-4 收起 | 监听当前窗口外按，画布触摸收起未固定卡和展开栏。 | 四侧空白、卡内、遮挡和移窗模型通过，首笔、拖移和固定待真机 |
-| P0-5 冻屏 | 原生串行 UIAlertController，输入、确认、取消及密码重试走同一队列。 | 退场、重复动作和兜底按钮模型通过，五轮系统框测试已排入模拟器 |
+| P0-5 冻屏 | 原生串行 UIAlertController，输入、确认、取消及密码重试走同一队列。 | 模拟器五轮双弹窗、输入变化和程序收起通过。实际菜单与键盘未验 |
+
+**复核 3330e29**　[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b46758d540ac693e898d0fd4a46d2a0898bccde0/ci-report-52620628588.md)和[日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588/job/162833938663)显示原生单元测试 5/5，文件、截图时间标、分集标题及 Word 读写 4/4。选择器、图集、菜单三次均在首次查询 editor.more 时超时，未点击导入，核心图 2/12。59 在点 Word 后记录意外退出，原因未明。当前交接分支补了加载期间工具切换、放大窗笔宽与对象长按菜单收起，尚未编入已发布的 IPA。
 
 Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-report-52606245237.md)中四项存储和编辑菜单通过。Word 选择器用例失败，截图为系统主屏，图集仅 2/12，未查明退出原因。继续保留 W57 四项和 #13 真机验收。Z1 关闭压感使用系统等宽笔尖，限 iPadOS 17 及以上；16.6 保留原生笔压。后续先按本版证据修正，再进 Z2。
 
-**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa) 已发布，已二次验包，模拟器待回报**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
+**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa) 已发布，已二次验包，模拟器界面验收未通过**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
 
 **Build 59 已发布，待真机确认**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build59`，接续 5f8777a。
 
@@ -36,7 +38,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 历史源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，修正后为 [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)，系统选择器由 [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62) 接续，分支 `codex/ipad16-build59`。 |
-| 当前工作 | [Build 60 源码 3330e29](https://github.com/BEIMUX/owlluna-ipados16/commit/3330e29) · [Actions 52620628588](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588)。设备包已回读，等待独立模拟器报告。 |
+| 当前工作 | [Build 60 源码 3330e29](https://github.com/BEIMUX/owlluna-ipados16/commit/3330e29) · [Actions 52620628588](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52620628588)。设备包已回读，正在复核进入编辑器超时。 |
 | 已交付的最近安装包 | **[Build 60 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa)**，29,011,737 字节。[发布提交](https://github.com/BEIMUX/owlluna-ipados16/commit/0771883f260bd631f9a6cdae14cb0470d4dc1f90) 。SHA-256 `0c667d32a791ed71b8d7b46984d10b502c2bb42917a05ea176086611598bf5d1`。回读直链与发布分支逐字节一致，主程序与小组件的二进制、版本、设备类型和系统下限均通过。先备份，用笔记副本自签测试。 |
 | 上一版 | **[Build 59 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-59/OwlLuna-Build59-iPadOS16.6-e48563bea2c5-unsigned.ipa)**，28,642,609 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-59) `722ebf688fc6`。SHA-256 `4c686b5b3de3c5219b26e52eb116e11f632e41c6a939d820ff0ff086274b0e8a`。 |
 | 历史安装包 | **[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)**，28,640,806 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-58) `a65713fc8a2b`。SHA-256 `a6a8e9ccc374f771082293a499acb6c036e60dcfbc4e63dc9220893ce81f9bd9`。 |
@@ -59,7 +61,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
 
-**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa) 已发布，已二次验包，模拟器待回报**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
+**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-3330e29e35d2-unsigned.ipa) 已发布，已二次验包，模拟器界面验收未通过**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
 
 见[五项台账](Docs/ZoomNotesParity/Feedback.md#build-60)。下列为历史记录。
 
@@ -827,3 +829,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-29 21:48 | [Codex] 3330e29 完整 Verify-Portable.sh 复跑通过，含 30 条工具与 1622 条中文检查。追加提取窗口外触摸与系统框回调原方法的模型测试，单独执行通过。 | 推送仅测试和文档到交接分支，继续监看设备构建与产物。 |
 | 2026-12-29 22:03 | [Codex] 交接快照 4261b70 已推送，图层四页事务又单独复验通过。GitHub 设备编译、校验和发布已成功，ipa-build-60 指向源码 3330e29，模拟器运行中。 | 从实际 GitHub 直链取回二进制，核对哈希、归档、版本、主程序与小组件及系统平台。 |
 | 2026-12-29 22:03 | [Codex] 直链 HTTP 200，29,011,737 字节。与 0771883f260b 分支原件逐字节一致，sha256sum 和 verify_release_ipa.py 通过，主程序与小组件均为 ARM64、16.6、60。已发送 GitHub 直链。 | 更新交接和反馈。等待同一任务模拟器编译、P0、存储、选择器、图集及菜单各自的结果，不触发其他构建。 |
+| 2026-12-29 23:01 | [Codex] 交接 4993c85 已推。模拟器报告 p0=0、storage=0、picker=124、gallery=65、menu=124，核心图 2/12。 | 核对 GitHub 完整作业日志、界面诊断图及超时查询，不将构建成功记成界面通过。 |
+| 2026-12-29 23:07 | [Codex] 用户要求先复核再继续。远端源码 3330e29、交接 4993c85、IPA 0771883、Z1 9af4245 与本地一致，唯一未提交内容为前一行。重新取得 GitHub 详细日志，五项原生测试和四项存储通过，三次界面测试均卡在进入笔记后等待 editor.more，尚未点击 Word。 | 重新运行完整便携测试与验包，对照 59 日志与编辑器初始渲染，排查是否存在新增阻塞。 |
+| 2026-12-29 23:09 | [Codex] 完整 Verify-Portable.sh、git diff --check 和 0771883 内签名状态以外的二进制架构、版本、哈希复验通过。59 日志有点击 Word 后应用异常终止记录，60 三次均未到该步骤。复核发现放大窗笔宽未刷新、切换工具可能启用尚未加载的画布、长按对象菜单缺少收起。 | 优先补画布加载条件、放大窗独立倍率与同一会话的长按菜单收起，并加回归。 |
+| 2026-12-29 23:10 | [Codex] 已补三处，Verify-Build60.py、Swift 全仓语法解析和差异检查通过。更新首页、接力卡和 Feedback.md。 | 保存复核阶段至交接分支。接下来拆分首次加载的视图，检查选择器的窗口与回调，补真实编辑器测试证据。 |

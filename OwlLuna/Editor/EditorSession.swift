@@ -214,6 +214,7 @@ final class EditorSession: ObservableObject {
     var owlMultiIDs: Set<UUID> { editorSelection.multiIDs }
     /// A panel the Edit Menu or the favourites bar asked the chrome to open, anchored.
     @Published var owlPanelRequest: OwlPanelRequest?
+    @Published var owlLongPressMenu: OwlLongPressKind?
     /// Type filtering (ZoomNotes Select tool options): only these kinds can be picked by
     /// select-all / filter; empty means every kind. Locked objects join in only when asked.
     @Published var owlTypeFilter: Set<String> =

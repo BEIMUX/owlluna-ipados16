@@ -40,7 +40,10 @@ struct OwlControllerBox: UIViewControllerRepresentable {
 /// note actions even while the edit menu is closed.
 struct OwlEditorWiringHost: View {
     @ObservedObject var session: EditorSession
-    @State private var longPressKind: OwlLongPressKind?
+    private var longPressKind: OwlLongPressKind? {
+        get { session.owlLongPressMenu }
+        nonmutating set { session.owlLongPressMenu = newValue }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -58,6 +61,7 @@ struct OwlEditorWiringHost: View {
                 .frame(maxWidth: 460)
                 .background(Color.board, in: RoundedRectangle.plate)
                 .overlay { RoundedRectangle.plate.strokeBorder(Color.hairline) }
+                .background { OwlOutsideTouch { self.longPressKind = nil } }
                 .padding(Space.x3)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }

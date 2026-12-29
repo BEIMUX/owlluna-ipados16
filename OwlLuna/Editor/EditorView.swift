@@ -3993,6 +3993,7 @@ extension EditorContent {
             if session?.dish != nil { session?.dish = nil }
             if session?.shapeDisclosure != nil { session?.shapeDisclosure = nil }
             if session?.inkMenu != nil { session?.inkMenu = nil }
+            if session?.owlLongPressMenu != nil { session?.owlLongPressMenu = nil }
         }
         session.isActivePane = { [weak window] in window?.isActive(id) ?? true }
         // F: recording start pauses the video; long-press blank sets

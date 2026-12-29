@@ -812,7 +812,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             showFind(in: slot)
         }
         showSelection()
-        for canvas in allCanvases { syncTool(canvas) }
+        for canvas in canvases.values where !canvas.isInUse { syncTool(canvas) }
         inkLasso?.scale = bakedScale
         textOverlay?.scale = bakedScale
         layoutZoomTarget()
@@ -1414,7 +1414,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A new or reused canvas takes the tool in hand.
     private func syncTool(_ canvas: PageCanvasView) {
-        canvas.take(toolbox.canvasTool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
+        let scale = canvas === zoomCanvas ? canvas.zoomScale : bakedScale
+        canvas.take(toolbox.canvasTool(zoom: scale),
                     ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
         setDrawingEnabled(paperEditable && canvas.isLoaded, canvas)
     }
@@ -1484,7 +1485,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func setDrawingEnabled(_ enabled: Bool, _ canvas: PageCanvasView) {
-        let enabled = enabled && (toolbox.choice == .eraser ? canErase(on: canvas) : acceptsInk(canvas))
+        let enabled = enabled && canvas.isLoaded && (toolbox.choice == .eraser ? canErase(on: canvas) : acceptsInk(canvas))
         for canvas in canvas.both { canvas.drawingGestureRecognizer.isEnabled = enabled }
         configurePressureEraser(canvas, enabled: enabled)
     }
@@ -5352,7 +5353,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let self, let canvas else { return }
             zoomStrokeBegan(at: point, on: canvas)
         }
-        syncTool(canvas)
         canvas.accessibilityIdentifier = "zoom.canvas"
         panel.host(canvas)
         zoomCanvas = canvas
@@ -5454,7 +5454,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard area.width > 0, window.rect.width > 0 else { return }
         let scale = area.width / window.rect.width
         let size = CGSize(width: page.size.width * scale, height: page.size.height * scale)
+        let needsTool = canvas.pageID == nil || canvas.zoomScale != scale
         canvas.place(frame: area, content: size, offset: CGPoint(x: window.rect.minX * scale, y: window.rect.minY * scale), scale: scale)
+        if needsTool && !canvas.isInUse { syncTool(canvas) }
         canvas.paperIsDark = page.isDark(night: night)
         canvas.overrideUserInterfaceStyle = page.inkAppearance(night: night)
         canvas.accessibilityLabel = String(localized: "Zoom window, page \(index + 1)")
@@ -6340,7 +6342,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         updateLayerPermission()
         for canvas in allCanvases + pool {
             syncTool(canvas)
-            setDrawingEnabled(paperEditable, canvas)
         }
         updateShapeOverlay()
         updateInkLasso()

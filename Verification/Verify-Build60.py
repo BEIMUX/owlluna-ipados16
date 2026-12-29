@@ -24,6 +24,12 @@ for name, source in files.items():
     assert "notice: true" not in source
 assert "OwlOutsideTouch" in files["EditorView"] and "if !pinned" in files["PanelPresenter"]
 assert "session.onTouchDown =" in files["EditorView"] and "favorites.wrappedValue = false" in files["EditorView"]
+assert "OwlOutsideTouch" in files["OwlEditorWiringHost"] and "session?.owlLongPressMenu = nil" in files["EditorView"]
+assert "let enabled = enabled && canvas.isLoaded &&" in stack
+assert "canvas === zoomCanvas ? canvas.zoomScale : bakedScale" in stack
+zoom_window = stack[stack.index("private func showZoomWindow()"):stack.index("private func showZoomPaper(")]
+assert zoom_window.index("canvas.place(") < zoom_window.index("syncTool(canvas)")
+assert "needsTool && !canvas.isInUse" in zoom_window
 notice = files["Notices"]
 for token in ["OwlSystemAlertPresenter", "UIAlertController(title:", "preferredStyle: .alert", "alert.addTextField", "transitionCoordinator", "candidate === top", "top.viewIfLoaded?.window === window"]:
     assert token in notice
