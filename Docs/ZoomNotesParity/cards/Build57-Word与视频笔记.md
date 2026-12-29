@@ -2,6 +2,10 @@
 
 [四项反馈](../Feedback.md#build-57) · [源码 90bb3faad627](https://github.com/BEIMUX/owlluna-ipados16/commit/90bb3faad62767eec6f3d41c24efbdf009656b35) · [本次构建与模拟器检查](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686)
 
+[GitHub 下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-57/OwlLuna-Build57-iPadOS16.6-90bb3faad627-unsigned.ipa) · [校验文件](https://github.com/BEIMUX/owlluna-ipados16/blob/ipa-build-57/SHA256.txt)
+
+设备包已核实。直链下载 28,640,764 字节，SHA-256 与发布文件一致。主程序和小组件均为 ARM64、最低系统 16.6、版本 57，包内离线排版文件与源码一致。模拟器检查进行中。
+
 以下项目均保留真机验收。先备份，再用笔记副本核验，测试文件不上传公开仓库。
 
 ## W57-1　Word 迁移

@@ -62,7 +62,7 @@
 
 [验收卡与使用说明](cards/Build57-Word与视频笔记.md)
 
-2026-12-29 用户实测及新增要求，四项源码已集成，均待真机确认，按以下顺序验收。
+2026-12-29 用户实测及新增要求，四项已随 [Build 57 设备包](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-57/OwlLuna-Build57-iPadOS16.6-90bb3faad627-unsigned.ipa) 发布，已核对直链和完整性，均待真机确认，按以下顺序验收。
 
 | 编号 | 操作与通过标准 |
 |---|---|
