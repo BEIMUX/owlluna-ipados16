@@ -1553,7 +1553,9 @@ enum PDFImport {
         var skipped: [Int] = []
         for index in indices {
             try Task.checkCancellation()
-            guard let page = document.page(at: index) else {
+            // CGPDFDocument numbers pages from 1. Selection, PDFKit, and the
+            // stored background keep the original zero-based source index.
+            guard let page = document.page(at: index + 1) else {
                 skipped.append(index + 1)
                 continue
             }

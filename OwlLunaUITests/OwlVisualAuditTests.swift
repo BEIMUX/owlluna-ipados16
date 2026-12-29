@@ -22,7 +22,11 @@ final class OwlVisualAuditTests: XCTestCase {
 
     @MainActor
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: id).firstMatch
+        if id == "editor.more" {
+            let button = app.navigationBars.buttons[id].firstMatch
+            if button.waitForExistence(timeout: 12) { return button }
+        }
+        return app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
     @MainActor
@@ -164,6 +168,10 @@ final class OwlVisualAuditTests: XCTestCase {
 
         // 3. 进入编辑器（横屏）
         XCTAssertTrue(tapIfHittable("notebook.Studio Notes 2", in: app, timeout: 10), "应当能打开示例笔记进入编辑器")
+        // Capture the simulator display without querying the accessibility tree.
+        // This diagnostic never counts as a verified editor screenshot.
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(
+            to: dir.appendingPathComponent("diagnostic_editor_entry.png"), options: .atomic)
         let more = element("editor.more", in: app)
         _ = more.waitForExistence(timeout: 10)
         let topBarMaxY = more.exists ? more.frame.maxY : 44

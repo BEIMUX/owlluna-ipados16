@@ -4,7 +4,13 @@
 
 [GitHub 下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-57/OwlLuna-Build57-iPadOS16.6-90bb3faad627-unsigned.ipa) · [校验文件](https://github.com/BEIMUX/owlluna-ipados16/blob/ipa-build-57/SHA256.txt)
 
-设备包已核实。直链下载 28,640,764 字节，SHA-256 与发布文件一致。主程序和小组件均为 ARM64、最低系统 16.6、版本 57，包内离线排版文件与源码一致。模拟器检查进行中。
+设备包已核实。直链下载 28,640,764 字节，SHA-256 与发布文件一致。主程序和小组件均为 ARM64、最低系统 16.6、版本 57，包内离线排版文件与源码一致。
+
+**不要用 Build 57 迁移笔记。** [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/aa31e763fa378618e84993ead7d22d2460d1d3d1/ci-report-52581686686.md)与[原始日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686/job/162699948564)显示，两页 PDF 插入数量不符，存储用例在 Word 步骤前中断。三项界面用例在查询“更多”时超时，未实际点击导入，图集 2/12。
+
+## Build 58 纠正
+
+Core Graphics 页码从 1 起，原先从 0 取页，单页可能被判空，多页转换后因页数不符而取消。现在只在调用 Core Graphics 时加 1，笔记记录和 PDFKit 仍以 0 起算。既有笔记未改写。Word 筛选按设备已注册的类型和扩展名查找。PDF、Word、标题与截图各用独立测试笔记。
 
 以下项目均保留真机验收。先备份，再用笔记副本核验，测试文件不上传公开仓库。
 

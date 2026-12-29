@@ -72,6 +72,9 @@ def collect_screenshots(sim_data: Path, started: float, output: Path) -> bool:
     if not isinstance(records, list):
         return False
     output.mkdir(parents=True, exist_ok=True)
+    diagnostic = report.with_name("diagnostic_editor_entry.png")
+    if diagnostic.is_file() and diagnostic.stat().st_mtime >= started:
+        shutil.copy2(diagnostic, output / diagnostic.name)
     seen, clipped = set(), set()
     for row in records:
         step = row.get("step") if isinstance(row, dict) else None

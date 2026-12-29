@@ -22,7 +22,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                                "-skipLaunchAnimation", "-freshToolPresets", "-owlToolTrayEdge", "top"]
         app.launch()
         func control(_ id: String) -> XCUIElement {
-            app.descendants(matching: .any).matching(identifier: id).firstMatch
+            element(id, in: app)
         }
         func tapControl(_ id: String) {
             let button = control(id)
@@ -74,7 +74,11 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
 
     @MainActor
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        if identifier == "editor.more" {
+            let button = app.navigationBars.buttons[identifier].firstMatch
+            if button.waitForExistence(timeout: 12) { return button }
+        }
+        return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
     @MainActor
@@ -119,7 +123,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
         let app = launchEditor("ImportPickerRegression")
         tap("notebook.Studio Notes 2", in: app)
-        for entry in ["more", "insert", "more", "importWord", "importPDF", "importImage"] {
+        for entry in ["word", "more", "insert", "more", "importWord", "importPDF", "importImage"] {
             print("IMPORT_PICKER_ATTEMPT=\(entry)")
             if entry == "insert" {
                 let add = element("editor.add", in: app)
@@ -130,9 +134,9 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                     tap("editor.more.add", in: app)
                 }
                 tap("editor.insert.file", in: app)
-            } else if entry == "more" {
+            } else if entry == "word" || entry == "more" {
                 tap("editor.more", in: app)
-                tap("editor.more.importFile", in: app)
+                tap(entry == "word" ? "editor.more.word" : "editor.more.importFile", in: app)
             } else {
                 tap("editor.tools.card", in: app)
                 let grid = element("editor.tools.card.list", in: app)

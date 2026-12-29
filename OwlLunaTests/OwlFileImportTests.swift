@@ -1,19 +1,16 @@
 import XCTest
 import UIKit
 import PDFKit
+import UniformTypeIdentifiers
 @testable import OwlLuna
 
 final class OwlFileImportTests: XCTestCase {
     @MainActor
-    func testFileRoundTripAndRecovery() async throws {
-        XCTAssertEqual(OwlCatalogueCommandID.importPDF.toolExtra, ToolExtra.importPDF)
-        XCTAssertEqual(OwlCatalogueCommandID.importImage.toolExtra, ToolExtra.importImage)
-        XCTAssertEqual(OwlCatalogueCommandID.picture.toolExtra, ToolExtra.picture)
-
+    private func newSession() async throws -> (URL, EditorSession) {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appending(path: UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: folder) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let package = NotebookPackage(root: StorageRoot(url: folder), id: UUID())
         let size = CGSize(width: 500, height: 600)
         let a = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
@@ -23,20 +20,35 @@ final class OwlFileImportTests: XCTestCase {
         try await package.create(manifest)
         let document = NotebookDocument(package: package, load: ManifestLoad(manifest: manifest))
         let session = EditorSession(document: document, initialPageID: b.id)
-        let undo = document.undoManager
-        undo.groupsByEvent = false
-        @MainActor func insert(_ url: URL, into page: UUID) async throws {
-            undo.beginUndoGrouping()
-            defer { undo.endUndoGrouping() }
-            try await session.insertPageFile(url, kind: .classify(url), pageID: page,
-                                             password: { _ in nil }, progress: { _ in })
-        }
+        document.undoManager.groupsByEvent = false
+        return (folder, session)
+    }
+
+    @MainActor
+    private func insert(_ url: URL, into page: UUID, using session: EditorSession) async throws {
+        let undo = session.document.undoManager
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
+        try await session.insertPageFile(url, kind: .classify(url), pageID: page,
+                                         password: { _ in nil }, progress: { _ in })
+    }
+
+    @MainActor
+    func testFileRoundTripAndRecovery() async throws {
+        XCTAssertEqual(OwlCatalogueCommandID.importPDF.toolExtra, ToolExtra.importPDF)
+        XCTAssertEqual(OwlCatalogueCommandID.importImage.toolExtra, ToolExtra.importImage)
+        XCTAssertEqual(OwlCatalogueCommandID.picture.toolExtra, ToolExtra.picture)
+        let (folder, session) = try await newSession()
+        let document = session.document, fm = FileManager.default
+        let a = document.pages[0], b = document.pages[1], size = a.sheetSize
+        let package = document.package, undo = document.undoManager
 
         let pdf = folder.appending(path: "lecture.PDF")
         let bounds = CGRect(origin: .zero, size: size)
         let source = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
             for number in 1...2 {
-                context.beginPage()
+                context.beginPage(withBounds: CGRect(x: 0, y: 0, width: number == 1 ? 500 : 360, height: 600),
+                                  pageInfo: [:])
                 ("Lesson \(number)" as NSString).draw(at: CGPoint(x: 30, y: 30),
                                                       withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
             }
@@ -48,20 +60,24 @@ final class OwlFileImportTests: XCTestCase {
         }
         let before = try assets()
         do {
-            try await insert(pdf, into: a.id)
+            try await insert(pdf, into: a.id, using: session)
             XCTFail("Corrupt PDF was accepted")
         } catch ImportError.invalidPDF {}
         XCTAssertEqual(try assets(), before)
         XCTAssertEqual(document.pages.map(\.id), [a.id, b.id])
         try source.write(to: pdf)
+        let reversed = try PDFImport.pages(at: pdf, file: "lecture.pdf", selectedPages: [1, 0])
+        XCTAssertEqual(reversed.map { $0.sheetSize.width }, [360, 500])
+        let first = try PDFImport.pages(at: pdf, file: "lecture.pdf", selectedPages: [0])
+        XCTAssertEqual(first.count, 1)
         do {
-            try await insert(pdf, into: UUID())
+            try await insert(pdf, into: UUID(), using: session)
             XCTFail("Missing page redirected to a different page")
         } catch is OwlDocumentError {}
         XCTAssertEqual(try assets(), before)
-        try await insert(pdf, into: a.id)
+        try await insert(pdf, into: a.id, using: session)
         let order = document.pages.map(\.id)
-        guard order.count == 4 else { return XCTFail("Expected A, PDF 1, PDF 2, B") }
+        guard order.count == 4 else { return XCTFail("Expected A, PDF 1, PDF 2, B. Got \(order.count) pages") }
         XCTAssertEqual(order.first, a.id)
         XCTAssertEqual(order.last, b.id)
         undo.undo()
@@ -74,7 +90,7 @@ final class OwlFileImportTests: XCTestCase {
             UIColor.blue.setFill()
             context.fill(bounds)
         }.write(to: image)
-        try await insert(image, into: a.id)
+        try await insert(image, into: a.id, using: session)
         let picture = try XCTUnwrap(document.pages.first?.items.first?.assetFile)
         XCTAssertTrue(document.pages[3].items.isEmpty)
         undo.undo()
@@ -102,25 +118,47 @@ final class OwlFileImportTests: XCTestCase {
         defer { ExportFolder.discard([output]) }
         let exported = try XCTUnwrap(PDFDocument(url: output))
         XCTAssertEqual(exported.pageCount, 4)
+    }
 
+    @MainActor
+    func testWordRoundTrip() async throws {
+        let (_, session) = try await newSession()
+        let document = session.document, package = document.package
+        let a = document.pages[0], b = document.pages[1]
+        let types = OwlDocumentImport.wordTypes
+        for ext in ["doc", "docx"] {
+            XCTAssertTrue(types.contains { $0.preferredFilenameExtension == ext })
+        }
         XCTAssertEqual(OwlCatalogueCommandID.importWord.toolExtra, ToolExtra.importWord)
         let bundle = Bundle(for: Self.self)
         let word = try XCTUnwrap(bundle.url(forResource: "lecture", withExtension: "docx")
             ?? bundle.url(forResource: "lecture", withExtension: "docx", subdirectory: "DocumentFixtures"))
-        try await insert(word, into: a.id)
+        try await insert(word, into: a.id, using: session)
         let didSave = await document.flush()
         XCTAssertTrue(didSave)
         let result = try await package.readManifest()
         let inserted = result.manifest.pages
-        XCTAssertGreaterThan(inserted.count, order.count)
+        guard inserted.count > 2 else { return XCTFail("Word 没有插入页面") }
         XCTAssertEqual(inserted[0].id, a.id)
         XCTAssertEqual(inserted.last?.id, b.id)
         let sourceFile = try XCTUnwrap(inserted[1].extra["owlSourceDocument"]?.stringValue)
         XCTAssertEqual(try Data(contentsOf: package.assetURL(sourceFile)), try Data(contentsOf: word))
         guard case .pdf(let asset, _) = inserted[1].background else { return XCTFail("Missing Word pages") }
-        let content = try XCTUnwrap(PDFDocument(url: package.assetURL(asset))?.string)
+        let pdf = try XCTUnwrap(PDFDocument(url: package.assetURL(asset)))
+        XCTAssertEqual(inserted.count, pdf.pageCount + 2)
+        for (index, page) in inserted.dropFirst().dropLast().enumerated() {
+            guard case .pdf(let name, let storedIndex) = page.background else { return XCTFail("缺少正文页") }
+            XCTAssertEqual(name, asset)
+            XCTAssertEqual(storedIndex, index)
+        }
+        let content = try XCTUnwrap(pdf.string)
         XCTAssertTrue(content.contains("test 109"))
+    }
 
+    @MainActor
+    func testVideoHeadingRoundTrip() async throws {
+        let (_, session) = try await newSession()
+        let document = session.document, undo = document.undoManager
         undo.beginUndoGrouping()
         let added = session.insertVideoHeading("第三讲 · 实验", on: document.pages[0], drop: CGPoint(x: 18, y: 80))
         undo.endUndoGrouping()
@@ -131,17 +169,31 @@ final class OwlFileImportTests: XCTestCase {
         undo.undo()
         XCTAssertTrue(OwlHeadingIndex.headings(in: document.pages[0].items).isEmpty)
         undo.redo()
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        let disk = try await document.package.readManifest()
+        XCTAssertEqual(OwlHeadingIndex.headings(in: disk.manifest.pages[0].items).first, heading)
+    }
+
+    @MainActor
+    func testShotTimeLabelRoundTrip() async throws {
+        let (_, session) = try await newSession()
+        let document = session.document, undo = document.undoManager
+        let a = document.pages[0]
         let shotLink = PageLink.owlVideo(UUID(), label: "P02 01:13.000")
-        let imageForShot = try XCTUnwrap(UIImage(contentsOfFile: image.path(percentEncoded: false)))
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 180)
+        let imageForShot = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            UIColor.blue.setFill()
+            context.fill(bounds)
+        }
         undo.beginUndoGrouping()
         let placed = try await session.addVideoMark(picture: imageForShot, link: shotLink, pageID: a.id)
         undo.endUndoGrouping()
         XCTAssertTrue(placed)
-        let headingSaved = await document.flush()
-        XCTAssertTrue(headingSaved)
-        let disk = try await package.readManifest()
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        let disk = try await document.package.readManifest()
         let stored = disk.manifest.pages[0].items
-        XCTAssertEqual(OwlHeadingIndex.headings(in: stored).first, heading)
         let chip = try XCTUnwrap(stored.first { $0.link == shotLink })
         let shot = try XCTUnwrap(stored.first { $0.id == chip.owlVideoShotID })
         XCTAssertEqual(chip.center.y - chip.size.height / 2 - shot.center.y - shot.size.height / 2, 2, accuracy: 0.01)

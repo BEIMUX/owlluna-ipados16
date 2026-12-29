@@ -40,7 +40,7 @@ enum UTType {
     func conforms(to other: Self) -> Bool { self == other }
 }
 #endif
-''' + model[model.index('enum OwlDocumentImport {'):model.index('    static var types:')] + '}\n'
+''' + model[model.index('enum OwlDocumentImport {'):model.index('    static let types:')] + '}\n'
         + model[model.index('enum OwlPageFile {'):model.index('extension EditorSession {')] + '''
 func route(_ ext: String) -> OwlPageFile { .classify(URL(fileURLWithPath: "/tmp/课件." + ext)) }
 for ext in ["md","MARKDOWN","CSV","tsv","pptx","xlsx","docx","DOC","xls","ppt"] { precondition(route(ext) == .office) }
@@ -54,4 +54,48 @@ precondition(OwlPageFile.classify(URL(string: "https://example.com/a.pdf")!) == 
     subprocess.run(["swiftc", str(base / "Design/OwlPresenter.swift"),
                     str(base.parent / "Verification/OwlPresenterTests.swift"), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
+    # Exercise the actual import loop with Core Graphics' 1-based contract.
+    # Distinct fake page widths expose off-by-one errors even in a subset.
+    store = (base / "Library/LibraryStore.swift").read_text()
+    start = store.index("    static func pages(at url: URL, file: String, selectedPages:")
+    loop = store[start:store.index("\n    }", start) + 6]
+    path.write_text('''import Foundation
+typealias CFURL = URL
+struct CGPDFDocument {
+    let numberOfPages: Int
+    init?(_ url: URL) { numberOfPages = Int(url.lastPathComponent)! }
+    func page(at number: Int) -> Int? { (1...numberOfPages).contains(number) ? number : nil }
+}
+enum ImportError: Error { case invalidPDF, locked, empty }
+enum Background { case pdf(file: String, index: Int) }
+enum Color { case white }
+enum Value { case array([Value]), number(Double) }
+struct NotebookPage {
+    let background: Background, paperColor: Color, size: Int
+    var extra: [String:Value] = [:]
+}
+enum PageRenderer { static func displaySize(of page: Int) -> Int { page * 100 } }
+enum PDFImport {
+    typealias Progress = (Double) -> Void
+    static func isLocked(_ doc: CGPDFDocument) -> Bool { false }
+    static func addLinks(to: inout [NotebookPage], from: URL, file: String, progress: Progress?) {}
+    static func addOutline(to: inout [NotebookPage], from: URL, file: String) {}
+''' + loop + '''
+}
+func verify(_ count: Int, _ selected: [Int]?, _ expected: [Int]) throws {
+    let pages = try PDFImport.pages(at: URL(fileURLWithPath: String(count)), file: "test.pdf", selectedPages: selected)
+    precondition(pages.count == expected.count)
+    for (page, i) in zip(pages, expected) {
+        if case let .pdf(_, index) = page.background {
+            precondition(index == i && page.size == (i+1)*100 && page.extra.isEmpty)
+        }
+    }
+}
+try verify(1, nil, [0])
+try verify(2, nil, [0,1])
+try verify(6, [5,0,3,0], [5,0,3])
+do { try verify(3, [3], []); fatalError() } catch ImportError.invalidPDF {}
+''')
+    subprocess.run(["swift", str(path)], check=True)
+    print("PASS: 1-based page adapter, single, multiple, reordered and invalid selections (test double)")
 print("PASS: file routes, static editor wiring and presenter state. UIKit requires iPad.")

@@ -21,20 +21,25 @@ enum OwlDocumentImport {
         url.isFileURL && ["docx", "doc"].contains(url.pathExtension.lowercased())
     }
 
-    static var types: [UTType] {
-        Array(Set(formats.compactMap { UTType(filenameExtension: $0) } + wordTypes + [.commaSeparatedText, .tabSeparatedText]))
-    }
+    static let types: [UTType] = {
+        let known = formats.sorted().compactMap { UTType(filenameExtension: $0) }
+        var seen = Set<String>()
+        return (known + wordTypes + [.commaSeparatedText, .tabSeparatedText])
+            .filter { seen.insert($0.identifier).inserted }
+    }()
 
-    static var wordTypes: [UTType] {
-        // Include both declared Word UTIs and the device's extension mappings.
-        var types = [UTType(importedAs: "org.openxmlformats.wordprocessingml.document"),
-                     UTType(importedAs: "com.microsoft.word.doc")]
+    static let wordTypes: [UTType] = {
+        // Look up system types once. importedAs: is for types the application
+        // declares in UTImportedTypeDeclarations, not these system identifiers.
+        var types = ["org.openxmlformats.wordprocessingml.document", "com.microsoft.word.doc"]
+            .compactMap { UTType($0) }
         for ext in ["docx", "doc"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
             for type in UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: .data)
                 where !types.contains(type) { types.append(type) }
         }
         return types
-    }
+    }()
 
     struct Rendered {
         let pdf: Data
