@@ -10,6 +10,8 @@
 
 ## Build 58 纠正
 
+[Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4) · [Actions 52596434691](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52596434691)
+
 Core Graphics 页码从 1 起，原先从 0 取页，单页可能被判空，多页转换后因页数不符而取消。现在只在调用 Core Graphics 时加 1，笔记记录和 PDFKit 仍以 0 起算。既有笔记未改写。Word 筛选按设备已注册的类型和扩展名查找。PDF、Word、标题与截图各用独立测试笔记。
 
 以下项目均保留真机验收。先备份，再用笔记副本核验，测试文件不上传公开仓库。
