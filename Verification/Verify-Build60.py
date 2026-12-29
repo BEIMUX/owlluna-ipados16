@@ -83,11 +83,82 @@ struct Alert { var presentingViewController: Int?; var isBeingDismissed: Bool }
     var active: Marker?
     var alert: Alert?
     var finishing = false
-    func finished() {}
+    var completions = 0
+    func finished() { completions += 1; finishing = false; active = nil }
 """ + notice[start:notice.index("\n}", start)] + "\n}\n"
+# 用原始触摸过滤函数检查四侧空白、卡内、遮挡与退出时的处理。
+panel = files["PanelPresenter"]
+beg = panel.index("        func gestureRecognizer(", panel.index("struct OwlOutsideTouch"))
+end = panel.index("\n    }", beg)
+model += """
+class UIResponder { var next: UIResponder? }
+final class UIViewController: UIResponder {
+    var presentedViewController: UIViewController?
+    var isBeingDismissed = false
+}
+struct UIGestureRecognizer {}
+struct UITouch {
+    let point: CGPoint
+    func location(in view: Observer) -> CGPoint { point }
+}
+final class Observer: UIResponder {
+    var window: Int? = 1
+    let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+    var dismiss: (() -> Void)?
+""" + panel[beg:end] + """
+}
+Task { @MainActor in
+    let host = UIViewController()
+    let card = Observer()
+    card.next = host
+    var count = 0
+    card.dismiss = { count += 1 }
+    func touch(_ x: CGFloat, _ y: CGFloat) {
+        let input = UITouch(point: CGPoint(x: x, y: y))
+        precondition(!card.gestureRecognizer(UIGestureRecognizer(), shouldReceive: input))
+    }
+    touch(40, 60)
+    host.presentedViewController = UIViewController()
+    touch(-1, 50)
+    host.presentedViewController = nil
+    host.isBeingDismissed = true
+    touch(101, 50)
+    host.isBeingDismissed = false
+    touch(50, -1)
+    card.window = nil
+    touch(50, 101)
+    try! await Task.sleep(nanoseconds: 30_000_000)
+    precondition(count == 0)
+    card.window = 1
+    touch(-1, 50); touch(101, 50); touch(50, -1); touch(50, 101)
+    try! await Task.sleep(nanoseconds: 30_000_000)
+    precondition(count == 4)
+    for index in [0, -1] {
+        let marker = Marker()
+        let flag = Flag()
+        var calls = 0
+        marker.request = Request(actions: [Part { precondition(flag.wrappedValue); calls += 1 }], flag: flag)
+        let presenter = Presenter()
+        presenter.active = marker
+        presenter.alert = Alert(presentingViewController: 1, isBeingDismissed: true)
+        presenter.complete(marker, at: index)
+        presenter.complete(marker, at: index)
+        try! await Task.sleep(nanoseconds: 80_000_000)
+        precondition(calls == 0 && flag.wrappedValue && presenter.completions == 0)
+        presenter.alert = nil
+        for _ in 0..<100 where presenter.completions == 0 {
+            try! await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(calls == (index == 0 ? 1 : 0) && !flag.wrappedValue && presenter.completions == 1)
+    }
+    exit(0)
+}
+dispatchMain()
+"""
+model = model.replace("private func complete(", "func complete(")
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / "main.swift"
     src.write_text(model)
     subprocess.run(["swiftc", str(src), "-o", tmp + "/tools"], check=True)
-    subprocess.run([tmp + "/tools"], check=True)
-print("PASS: Build 60 五项源码契约，45 组原生工具参数（模型）")
+    subprocess.run([tmp + "/tools"], check=True, timeout=10)
+print("PASS: Build 60 五项源码契约，45 组原生工具参数、卡片外触摸、弹窗退场与去重（模型）")
