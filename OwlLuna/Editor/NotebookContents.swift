@@ -40,9 +40,7 @@ struct NotebookContents: View {
                             Button {
                                 OwlHeadingIndex.pushBack(row.heading.id)
                                 headingTick += 1
-                                open(row.page)
-                                session.canvas?.select(ItemSelection(
-                                    pageID: document.pages[row.page].id, itemID: row.heading.itemID))
+                                openHeading(row)
                             } label: {
                                 HStack(alignment: .lastTextBaseline, spacing: Space.x2) {
                                     Text(row.heading.title)
@@ -66,7 +64,7 @@ struct NotebookContents: View {
                             Button {
                                 if let id = OwlHeadingIndex.popBack(),
                                    let row = headingRows.first(where: { $0.heading.id == id }) {
-                                    open(row.page)
+                                    openHeading(row)
                                 }
                                 headingTick += 1
                             } label: {
@@ -128,6 +126,14 @@ struct NotebookContents: View {
         _ = headingTick
         return document.pages.enumerated().flatMap { index, page in
             OwlHeadingIndex.headings(in: page.items).map { (page: index, heading: $0) }
+        }
+    }
+
+    private func openHeading(_ row: (page: Int, heading: OwlHeading)) {
+        let page = document.pages[row.page]
+        open(row.page)
+        if let target = page.items.first(where: { $0.id == row.heading.itemID }) {
+            session.showVideoNote(on: page, at: target.center)
         }
     }
 

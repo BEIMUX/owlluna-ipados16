@@ -87,13 +87,18 @@ enum OwlDocumentImport {
         }
         let root = kind == "docx" ? "word/" : kind == "pptx" ? "ppt/" : "xl/"
         var parts: [String: String] = [:], total = 0
-        for name in entries where name.hasPrefix(root) {
+        // Read the main story first, so oversized pictures can be represented
+        // by placeholders without dropping the rest of a Word notebook.
+        let ordered = kind == "docx" ? entries.sorted() : entries
+        for name in ordered where name.hasPrefix(root) {
+            try Task.checkCancellation()
             let file = folder.appending(path: name), ext = file.pathExtension.lowercased()
             if kind == "docx", !["word/document.xml", "word/_rels/document.xml.rels"].contains(name),
                !name.hasPrefix("word/media/") { continue }
             let media = ["png","jpg","jpeg","gif","webp"].contains(ext)
             guard name.hasSuffix(".xml") || name.hasSuffix(".rels") || (media && name.hasPrefix(root + "media/") && kind != "xlsx") else { continue }
             let data = try Data(contentsOf: file)
+            if kind == "docx", media, data.count > 10_000_000 || total + data.count > 24_000_000 { continue }
             total += data.count
             guard total <= 24_000_000, data.count <= 10_000_000 else {
                 throw OwlDocumentError("图片或正文超过本机排版上限，请拆分文档或改用 PDF")

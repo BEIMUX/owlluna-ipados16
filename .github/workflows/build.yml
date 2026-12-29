@@ -34,8 +34,8 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    # The arm64 pool could not acquire a runner for 55 or 56. Keep later stages on Apple Silicon.
-    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56') && 'macos-15-intel') || 'macos-15' }}
+    # Standard Intel for 55–57 because both preceding arm64 queues expired.
+    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57') && 'macos-15-intel') || 'macos-15' }}
     # Allow a cold simulator build and independent test windows after IPA publication.
     timeout-minutes: 110
     steps:

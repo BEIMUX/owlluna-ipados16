@@ -371,7 +371,7 @@ fileprivate struct EditorContent: View {
                     traySnap.reset()
                     collectionSnap.reset()
                 }
-                if phase == .active { dragCancelled = false }
+                if phase == .active { dragCancelled = false } else { owlVideos.checkpoint(force: true) }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
@@ -1202,7 +1202,7 @@ fileprivate struct EditorContent: View {
                                      NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange),
                                      NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange))) { _ in session.refreshUndoState() }
         .onDisappear {
-            owlVideos.playback.close()
+            owlVideos.closePlayer()
             session.recorder.shutdown()
             disconnectSession()
         }
@@ -1573,6 +1573,7 @@ fileprivate struct EditorContent: View {
             },
             onMark: { owlVideos.queueMark(session, capture: false) },
             onCapture: { owlVideos.queueMark(session, capture: true) },
+            onHeading: { owlVideos.insertHeading(session) },
             onDismiss: { owlVideos.closePlayer() },
             storageKey: document.id.uuidString,
             onManualMark: { owlVideos.requestManualTime(session) },

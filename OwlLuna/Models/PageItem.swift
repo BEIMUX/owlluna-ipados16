@@ -397,6 +397,11 @@ struct PageItem: Sendable, Hashable, Identifiable {
     func contains(_ point: CGPoint, slop: CGFloat = 0) -> Bool {
         let dx = point.x - center.x, dy = point.y - center.y
         let x = dx * cos(-rotation) - dy * sin(-rotation), y = dx * sin(-rotation) + dy * cos(-rotation)
+        if slop > 0, owlVideoShotID != nil, size.height <= 15 {
+            // Grow the tap target down into the inter-note gap, not up over the image.
+            return abs(x) <= size.width / 2 + slop && y >= -size.height / 2 - min(slop, 2)
+                && y <= size.height / 2 + 27
+        }
         return abs(x) <= size.width / 2 + slop && abs(y) <= size.height / 2 + slop
     }
 

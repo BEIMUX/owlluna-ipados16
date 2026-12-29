@@ -77,7 +77,23 @@ final class OwlNotebookVideo: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var fetchedYouTubeTitleFor: String?
 
+    private var watchedClock: OwlVideoClockID?
+    private var lastSavedPosition = 0.0
+
     init() {
+        // Combine delivers before the property changes. Read the settled
+        // player on the main actor, never carry a sample into another load.
+        playback.$position.combineLatest(playback.$playing)
+            .dropFirst()
+            .sink { [weak self] _, _ in
+                guard let self else { return }
+                let token = self.playback.noteClock.load
+                Task { @MainActor [weak self] in
+                    guard let self, self.playback.noteClock.load == token else { return }
+                    self.checkpoint(force: !self.playback.playing)
+                }
+            }
+            .store(in: &cancellables)
         // YouTube playlists advance on their own; keep our episode in sync.
         playback.$episode
             .sink { [weak self] value in
@@ -140,6 +156,11 @@ final class OwlNotebookVideo: ObservableObject {
     func open(_ source: OwlVideoSource, document: NotebookDocument,
               episode requested: Int? = nil, time: Double? = nil, fetchMetadata: Bool = true,
               startAtLinkOffset: Bool = false, actualYouTubeVideoID: String? = nil) {
+        if sourceID == source.id, requested == nil || requested == episode,
+           time == nil, !startAtLinkOffset, actualYouTubeVideoID == nil, playback.isOpen, playback.error == nil {
+            if !playback.playing && playback.ready { playback.togglePlay() }
+            return
+        }
         let lastLesson: OwlYouTubeResume?
         if case .youtube(_, .some, _) = source.location, requested == nil, time == nil,
            actualYouTubeVideoID == nil, !startAtLinkOffset {
@@ -147,7 +168,14 @@ final class OwlNotebookVideo: ObservableObject {
         } else {
             lastLesson = nil
         }
-        let selected = requested ?? lastLesson?.episode ?? source.initialEpisode
+        let plainOpen = requested == nil && time == nil && !startAtLinkOffset && actualYouTubeVideoID == nil
+        let previous = plainOpen ? OwlWatchHistory.read(source.id).last : nil
+        let lastPart = (previous?.episode).flatMap { part -> Int? in
+            guard source.isBilibili, (1...10_000).contains(part),
+                  source.episodeTotal.map({ part <= $0 }) ?? true else { return nil }
+            return part
+        }
+        let selected = requested ?? lastLesson?.episode ?? lastPart ?? source.initialEpisode
         let target: OwlPlaybackTarget
         switch source.location {
         case .direct(let url) where source.isWebCard == true:
@@ -183,8 +211,9 @@ final class OwlNotebookVideo: ObservableObject {
         // Leaving a source/episode keeps its pause point + rate (F05).
         if sourceID != source.id || episode != target.episode ||
             (source.isYouTube && actualYouTubeVideoID != nil && actualYouTubeVideoID != playback.markVideoID) {
-            saveResumePoint()
+            checkpoint(force: true)
         }
+        watchedClock = nil
         sourceID = source.id
         currentSource = source
         episode = target.episode
@@ -211,7 +240,8 @@ final class OwlNotebookVideo: ObservableObject {
     func closePlayer() {
         fullscreen = false
         // 关闭浮窗回到封面，保留暂停点和倍率，再点封面/列表续播 (F05).
-        saveResumePoint()
+        checkpoint(force: true)
+        watchedClock = nil
         playback.close()
         sourceID = nil
         currentSource = nil
@@ -227,6 +257,31 @@ final class OwlNotebookVideo: ObservableObject {
 
     private static func lessonKey(_ sourceID: UUID) -> String {
         "owlVideo.lastLesson.\(sourceID.uuidString)"
+    }
+
+    func checkpoint(force: Bool) {
+        let clock = playback.noteClock
+        guard let sourceID, let source = currentSource, playback.isOpen, playback.ready,
+              playback.error == nil, !playback.isSeeking, !playback.isScrubbing, playback.seekFailure == nil,
+              clock.episode == episode, playback.position.isFinite, playback.position >= 0 else { return }
+        if let ids = source.youtubeIDs {
+            guard let id = clock.videoID, ids.playlistID != nil || id == ids.videoID else { return }
+        }
+        let same = watchedClock?.load == clock.load && watchedClock?.episode == episode &&
+            watchedClock?.videoID == clock.videoID && watchedClock?.navigation == clock.navigation
+        guard same || (playback.playing && playback.position > 0) else { return }
+        let seconds = playback.immediateTime() ?? playback.position
+        guard seconds.isFinite, seconds >= 0 else { return }
+        let finishing = playback.duration.map { $0 > 0 && seconds >= $0 - 0.5 } ?? false
+        guard force || !same || finishing || abs(seconds - lastSavedPosition) >= 10 else { return }
+        if same && seconds == lastSavedPosition { return }
+        if seconds > 0, OwlWatchHistory.record(sourceID, episode: episode, videoID: clock.videoID,
+                                               seconds: seconds, duration: playback.duration) {
+            watchedClock = clock
+            lastSavedPosition = seconds
+            if !same || finishing { objectWillChange.send() }
+        }
+        saveResumePoint()
     }
 
     private func saveResumePoint() {
@@ -511,6 +566,10 @@ final class OwlNotebookVideo: ObservableObject {
         let wasCurrent = sourceID == source.id
         let wasEpisode = episode
         if wasCurrent { closePlayer() } // saves a resume point; removed next
+        for part in OwlWatchHistory.read(source.id).visits.keys {
+            UserDefaults.standard.removeObject(forKey: Self.resumeKey(sourceID: source.id, episode: part))
+        }
+        OwlWatchHistory.clear(source.id)
         OwlPlaylistProgress.clear(source.id)
         UserDefaults.standard.removeObject(forKey: Self.lessonKey(source.id))
         UserDefaults.standard.removeObject(
@@ -832,6 +891,20 @@ final class OwlNotebookVideo: ObservableObject {
         return UIGraphicsImageRenderer(size: CGSize(width: 1280, height: 720)).image { context in
             UIColor(white: 0.12, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 0, width: 1280, height: 720))
+        }
+    }
+
+    func insertHeading(_ session: EditorSession) {
+        guard playback.isOpen, let source = currentSource,
+              let page = session.shownPage, !session.document.isReadOnly, !session.document.isSetAside else {
+            issue = "请先打开可编辑的笔记页。"
+            return
+        }
+        let title = OwlWatchHistory.heading(source: source, episode: episode, playerTitle: playback.title)
+        let drop = nextDropPoint.flatMap { $0.pageID == page.id ? $0.point : nil }
+        if session.insertVideoHeading(title, on: page, drop: drop) {
+            if drop != nil { nextDropPoint = nil }
+            session.owlNotice("已加入标题目录：" + String(title.prefix(32)))
         }
     }
 
@@ -1399,8 +1472,12 @@ struct OwlNotebookVideoList: View {
                         Text("还没有视频。点上面的「添加链接」，粘贴 B 站、YouTube 视频或播放列表、普通网页课程链接即可。")
                             .foregroundStyle(.secondary)
                     }
+                    let visits = library.sources.reduce(into: [UUID: OwlWatchHistory.Visit]()) { result, source in
+                        result[source.id] = OwlWatchHistory.read(source.id).last
+                    }
+                    let latest = visits.max { $0.value.date < $1.value.date }?.key
                     ForEach(sortedSources) { source in
-                        sourceRow(source)
+                        sourceRow(source, visit: visits[source.id], latest: latest == source.id)
                             .deleteDisabled(!canEdit || !panel.canRemoveSource(source))
                     }
                     .onDelete { offsets in
@@ -1504,7 +1581,7 @@ struct OwlNotebookVideoList: View {
         }
     }
 
-    private func sourceRow(_ source: OwlVideoSource) -> some View {
+    private func sourceRow(_ source: OwlVideoSource, visit: OwlWatchHistory.Visit?, latest: Bool) -> some View {
         HStack(spacing: 10) {
             Button { onOpen(source) } label: {
                 HStack(spacing: 10) {
@@ -1512,6 +1589,14 @@ struct OwlNotebookVideoList: View {
                         .font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.displayTitle).lineLimit(2)
+                        if let visit {
+                            let part = visit.episode.map { " · 第 \($0) 集" } ?? ""
+                            let status = visit.finished ? "已看完" : "已播 " + OwlVideoFloatingPlayer.clock(visit.seconds)
+                            Text((latest ? "上次播放 · " : "") + status + part)
+                                .font(.caption).foregroundStyle(latest ? Color.accentColor : Color.secondary)
+                        } else {
+                            Text("未播放").font(.caption).foregroundStyle(.secondary)
+                        }
                         Text(source.panelSubtitle)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1634,15 +1719,30 @@ struct OwlVideoEpisodeList: View {
                     Text("还没有分集列表。可以先输入集数打开，列表会在联网后自动补齐。")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                let history = video.sourceID.map { OwlWatchHistory.read($0) } ?? OwlWatchHistory()
+                if let last = history.last, let part = last.episode, rows.contains(where: { $0.page == part }) {
+                    Button { select(part) } label: {
+                        Label("上次播放 · 第 \(part) 集 · " + (last.finished ? "已看完" : OwlVideoFloatingPlayer.clock(last.seconds)),
+                              systemImage: "play.circle.fill")
+                    }
+                }
                 ForEach(rows) { row in
                     Button { select(row.page) } label: {
                         HStack(spacing: 10) {
                             Text("\(row.page)").monospacedDigit()
                                 .frame(minWidth: 34, alignment: .trailing)
                                 .foregroundStyle(.secondary)
-                            Text(row.title.isEmpty ? "第 \(row.page) 集" : row.title)
-                                .lineLimit(2)
-                                .fontWeight(video.episode == row.page ? .semibold : .regular)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.title.isEmpty ? "第 \(row.page) 集" : row.title)
+                                    .lineLimit(2)
+                                    .fontWeight(video.episode == row.page ? .semibold : .regular)
+                                if let visit = history.visits[row.page] {
+                                    Text(visit.finished ? "已看完" : "已播 " + OwlVideoFloatingPlayer.clock(visit.seconds))
+                                        .font(.caption).foregroundStyle(Color.accentColor)
+                                } else {
+                                    Text("未播放").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                             Spacer()
                             if let duration = row.duration, duration > 0 {
                                 Text(OwlVideoFloatingPlayer.clock(Double(duration)))

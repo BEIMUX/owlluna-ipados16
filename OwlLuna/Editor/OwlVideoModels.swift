@@ -1201,3 +1201,66 @@ enum OwlWebSeek {
         return abs(measured - target) <= 0.5
     }
 }
+
+/// Local history is separate from seek offsets. A completed lesson has no
+/// resume offset, but remains visible as watched after closing the notebook.
+struct OwlWatchHistory: Codable, Equatable {
+    struct Visit: Codable, Equatable {
+        let episode: Int?
+        let videoID: String?
+        let seconds: Double
+        let finished: Bool
+        let date: Date
+    }
+
+    private(set) var visits: [Int: Visit] = [:]
+    private(set) var last: Visit?
+
+    static func key(_ source: UUID) -> String { "owlVideo.history.\(source.uuidString)" }
+
+    static func read(_ source: UUID, in store: UserDefaults = .standard) -> Self {
+        guard let bytes = store.data(forKey: key(source)),
+              let value = try? JSONDecoder().decode(Self.self, from: bytes) else { return Self() }
+        return value
+    }
+
+    static func clear(_ source: UUID, in store: UserDefaults = .standard) {
+        store.removeObject(forKey: key(source))
+    }
+
+    @discardableResult
+    static func record(_ source: UUID, episode: Int?, videoID: String?, seconds: Double,
+                       duration: Double?, in store: UserDefaults = .standard) -> Bool {
+        guard seconds.isFinite, seconds > 0, seconds <= 315_360_000,
+              episode.map({ (1...10_000).contains($0) }) ?? true,
+              videoID.map(OwlVideoSource.validYouTubeID) ?? true else { return false }
+        var value = read(source, in: store)
+        let finished = duration.map { $0.isFinite && $0 > 0 && seconds >= $0 - 0.5 } ?? false
+        let visit = Visit(episode: episode, videoID: videoID, seconds: seconds, finished: finished, date: Date())
+        // The same YouTube video may move to another position in the playlist.
+        if let videoID, let episode,
+           let old = value.visits.first(where: { $0.value.videoID == videoID })?.key, old != episode {
+            value.visits.removeValue(forKey: old)
+        }
+        value.visits[episode ?? 0] = visit
+        value.last = visit
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        store.set(data, forKey: key(source))
+        return true
+    }
+
+    static func heading(source: OwlVideoSource, episode: Int?, playerTitle: String?) -> String {
+        func clean(_ value: String?) -> String {
+            (value ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        }
+        let title = clean(source.displayTitle)
+        let player = clean(playerTitle)
+        if let episode {
+            let part = clean(source.episodeTitle(episode))
+            if !part.isEmpty { return part }
+            if source.isYouTube && !player.isEmpty && player != title { return player }
+            if source.episodeTotal != 1 { return title.isEmpty ? "第 \(episode) 集" : "\(title) · 第 \(episode) 集" }
+        }
+        return title.isEmpty ? (player.isEmpty ? "视频笔记" : player) : title
+    }
+}

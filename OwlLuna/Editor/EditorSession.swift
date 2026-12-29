@@ -506,7 +506,7 @@ final class EditorSession: ObservableObject {
     }
 
     /// Opens what a link points at. For a page of this notebook it remembers where it was followed from.
-    func follow(_ link: PageLink, from origin: UUID) {
+    func follow(_ link: PageLink, from origin: UUID, directoryItem: UUID? = nil) {
         switch link.destination {
         case .page(let target):
             guard let index = document.index(of: target) else {
@@ -514,7 +514,13 @@ final class EditorSession: ObservableObject {
                 return
             }
             canvas?.select(nil)
-            show(index)
+            if let directoryItem, mode != .presenting,
+               let heading = document.pages[index].items.first(where: { $0.id == directoryItem && $0.text != nil }),
+               canvas?.place() != nil {
+                showVideoNote(on: document.pages[index], at: heading.center)
+            } else {
+                show(index)
+            }
             linkReturn = document.index(of: origin) == index ? nil : origin
         case .web(let url):
             canvas?.select(nil)
@@ -657,6 +663,53 @@ final class EditorSession: ObservableObject {
             return false
         }
         item.raw["layer"] = .string(layer.id.uuidString)
+        return true
+    }
+
+    @discardableResult
+    func insertVideoHeading(_ title: String, on page: NotebookPage, drop: CGPoint?) -> Bool {
+        guard !document.isReadOnly, !document.isSetAside, let index = document.index(of: page.id),
+              !title.isEmpty else { return false }
+        let sheet = CGRect(origin: .zero, size: page.sheetSize)
+        let visible = canvas?.visibleRect(ofPage: index) ?? sheet
+        let inside = visible.intersection(sheet)
+        let area = page.isBoard ? visible : (inside.isEmpty ? sheet : inside)
+        var box = TextBox(string: String(title.prefix(240)))
+        box.fontSize = 22
+        box.isBold = true
+        let width = min(area.width, min(520, max(120, area.width - 48)))
+        guard width > 0 else { return false }
+        let height = box.height(width: width)
+        let bounds = page.isBoard ? (canvas?.workspaceRect(ofPage: index) ?? area) : sheet
+        var x = drop?.x ?? area.minX + min(24, (area.width - width) / 2)
+        x = max(bounds.minX, min(x, bounds.maxX - width))
+        var y = drop?.y ?? area.minY + 20
+        if drop == nil {
+            // Keep nearby writing and earlier titles in place. Prefer the
+            // first free vertical band in the reader's current viewport.
+            var occupied = page.items.map {
+                CGRect(x: $0.center.x - $0.size.width / 2, y: $0.center.y - $0.size.height / 2,
+                       width: $0.size.width, height: $0.size.height)
+            }
+            if let ink = document.loadedInk(page.id) { occupied += ink.strokes.map(\.renderBounds) }
+            for rect in occupied.sorted(by: { $0.minY < $1.minY }) {
+                if CGRect(x: x, y: y, width: width, height: height).intersects(rect.insetBy(dx: -4, dy: -6)) {
+                    y = rect.maxY + 8
+                }
+            }
+            guard y + height <= bounds.maxY else {
+                owlNotice("下方空间不足，请长按空白处设置落点或新增一页")
+                return false
+            }
+        }
+        y = max(bounds.minY, min(y, bounds.maxY - height))
+        var item = PageItem(content: .text(box), center: CGPoint(x: x + width / 2, y: y + height / 2),
+                            size: CGSize(width: width, height: height))
+        guard tagCurrentLayer(&item, onPage: page.id) else { return false }
+        item.owlRich = OwlRichText(paragraphs: [.init(line: 0, heading: 1)])
+        let inserted = item
+        document.updateItems(onPage: page.id, actionName: "插入小节标题") { $0.append(inserted) }
+        canvas?.revealInsertedPhoto(onPage: page.id, frame: CGRect(x: x, y: y, width: width, height: height))
         return true
     }
 

@@ -44,6 +44,30 @@ struct OwlVideoModelsTests {
         let base = URL(fileURLWithPath: "/tmp/media", isDirectory: true)
 
         tryClockChanges()
+        do {
+            let name = "test.owlluna.history.\(UUID().uuidString)"
+            let local = UserDefaults(suiteName: name)!
+            defer { local.removePersistentDomain(forName: name) }
+            let a = UUID(), b = UUID()
+            var course = OwlVideoSource(id: a, title: "课程", location: .bilibili(videoID: "BV1", initialEpisode: 1))
+            course.episodes = [.init(page: 1, title: "第一讲", duration: 300), .init(page: 2, title: " 第二讲\n中文 ", duration: 60)]
+            precondition(OwlWatchHistory.heading(source: course, episode: 2, playerTitle: "课程") == "第二讲 中文")
+            precondition(OwlWatchHistory.read(a, in: local).last == nil)
+            func record(_ part: Int, _ time: Double, _ video: String? = nil) -> Bool {
+                OwlWatchHistory.record(a, episode: part, videoID: video, seconds: time, duration: 60, in: local)
+            }
+            precondition(!record(1, .nan) && !record(1, 0) && !record(-1, 2))
+            precondition(record(2, 60) && record(1, 22))
+            let restored = OwlWatchHistory.read(a, in: UserDefaults(suiteName: name)!)
+            precondition(restored.last?.episode == 1 && restored.last?.seconds == 22)
+            precondition(restored.visits[2]?.finished == true && restored.visits[3] == nil)
+            precondition(OwlWatchHistory.read(b, in: local).last == nil)
+            precondition(record(3, 23, "AAAAAAAAAAA") && record(4, 27, "AAAAAAAAAAA"))
+            precondition(OwlWatchHistory.read(a, in: local).visits[3] == nil)
+            OwlWatchHistory.clear(a, in: local)
+            precondition(OwlWatchHistory.read(a, in: local).visits.isEmpty)
+            print("PASS playback history and heading")
+        }
         let lesson = OwlYouTubeResume(videoID: "xHLFdWDxDhA", episode: 7, seconds: 123.45, rate: 1.5)
         let storedLesson = try JSONEncoder().encode(lesson)
         precondition(OwlYouTubeResume.read(storedLesson) == lesson)

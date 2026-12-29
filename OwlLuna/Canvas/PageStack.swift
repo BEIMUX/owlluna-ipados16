@@ -2120,7 +2120,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             select(selection)
             session.tableEditRequest = selection.itemID
         } else if let link = item(selection)?.tapLink {
-            session.follow(link, from: selection.pageID)
+            session.follow(link, from: selection.pageID, directoryItem: item(selection)?.raw["owlDirectoryHeading"]?.uuidValue)
         } else if item(selection)?.tape != nil {
             if replay == nil, !isSelectingInk { session.toggleTape(selection.itemID) }
         } else if !isLocked, !document.isReadOnly {
@@ -2407,7 +2407,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         if let hit, allowLinkTap, hit != session.selection, let link = item(hit)?.tapLink {
             session.owlLinkReturnStack.push(hit.pageID)
-            return session.follow(link, from: hit.pageID)
+            return session.follow(link, from: hit.pageID, directoryItem: item(hit)?.raw["owlDirectoryHeading"]?.uuidValue)
         }
         if fingersDraw && !isPresenting { return }
         if let hit, let target = item(hit)?.subpageID {
@@ -2459,7 +2459,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             return
         }
         if let link = found.tapLink {
-            return session.follow(link, from: hit.pageID)
+            return session.follow(link, from: hit.pageID, directoryItem: item(hit)?.raw["owlDirectoryHeading"]?.uuidValue)
         }
         guard !document.isReadOnly, found.tape == nil else { return }
         session.beginTextOver(found, onPage: hit.pageID)

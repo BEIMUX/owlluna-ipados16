@@ -3185,6 +3185,7 @@ struct OwlVideoFloatingPlayer: View {
     var onShowList: () -> Void
     var onMark: () -> Void
     var onCapture: () -> Void
+    var onHeading: () -> Void
     /// Long-press 记时间点: 手工输入时间点 (F08).
     var onManualMark: () -> Void = {}
     var onDismiss: () -> Void
@@ -3259,6 +3260,7 @@ struct OwlVideoFloatingPlayer: View {
          onPrev: @escaping () -> Void, onNext: @escaping () -> Void,
          onShowEpisodes: @escaping () -> Void, onShowList: @escaping () -> Void,
          onMark: @escaping () -> Void, onCapture: @escaping () -> Void,
+         onHeading: @escaping () -> Void,
          onDismiss: @escaping () -> Void, storageKey: String,
          onManualMark: @escaping () -> Void = {},
          fullscreen: Binding<Bool>,
@@ -3279,6 +3281,7 @@ struct OwlVideoFloatingPlayer: View {
         self.onShowList = onShowList
         self.onMark = onMark
         self.onCapture = onCapture
+        self.onHeading = onHeading
         self.onManualMark = onManualMark
         self.onDismiss = onDismiss
         self.showingEpisodes = showingEpisodes
@@ -3447,7 +3450,7 @@ struct OwlVideoFloatingPlayer: View {
         // does not replace and remount an already-playing official video.
         // #2: allow smaller Bilibili/YouTube floating windows without blocking playback.
         let minimum: CGFloat = playback.usesUncoveredPlayer ? 120 : 1
-        var room = max(0, container.height - 40 - minimum)
+        var room = max(0, container.height - 44 - minimum)
         let statusVisible = hasStatus && room >= 31
         if statusVisible { room -= 31 }
         // #7: never show the bottom progress bar before tapping into control mode;
@@ -3457,7 +3460,7 @@ struct OwlVideoFloatingPlayer: View {
             && room >= 32
         if progressVisible { room -= 32 }
         let headerVisible = (controlsVisible || playback.error != nil) && room >= 38
-        let chromeHeight: CGFloat = 40 + (headerVisible ? 38 : 0) + (progressVisible ? 32 : 0) + (statusVisible ? 31 : 0)
+        let chromeHeight: CGFloat = 44 + (headerVisible ? 38 : 0) + (progressVisible ? 32 : 0) + (statusVisible ? 31 : 0)
         let availableHeight = max(0, container.height - chromeHeight)
         if fullscreen {
             return PanelLayout(width: container.width, videoHeight: availableHeight, origin: .zero, chromeHeight: chromeHeight,
@@ -4275,6 +4278,12 @@ struct OwlVideoFloatingPlayer: View {
                 compact("camera", "截图到笔记页", width: iconWidth,
                         action: onCapture).disabled(playback.isSeeking || playback.isScrubbing)
             }
+            Button(action: onHeading) {
+                Image(systemName: "textformat.size").font(.system(size: 15, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+                .accessibilityLabel("插入当前小节标题到笔记目录")
+                .accessibilityIdentifier("video.insertHeading")
             // Bottom row, right side: 点按记时间点, 长按手工输入 (F08).
             // In YouTube direct mode there is no clock at all, so the
             // tap itself is the manual entry.
@@ -4293,7 +4302,7 @@ struct OwlVideoFloatingPlayer: View {
             }
         }
         .padding(.horizontal, narrow ? 2 : 6)
-        .frame(height: 40)
+        .frame(height: 44)
     }
 
     private func externalPlayerLink(_ url: URL, title: String, width: CGFloat) -> some View {

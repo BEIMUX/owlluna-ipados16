@@ -120,5 +120,31 @@ final class OwlFileImportTests: XCTestCase {
         guard case .pdf(let asset, _) = inserted[1].background else { return XCTFail("Missing Word pages") }
         let content = try XCTUnwrap(PDFDocument(url: package.assetURL(asset))?.string)
         XCTAssertTrue(content.contains("test 109"))
+
+        undo.beginUndoGrouping()
+        let added = session.insertVideoHeading("第三讲 · 实验", on: document.pages[0], drop: CGPoint(x: 18, y: 80))
+        undo.endUndoGrouping()
+        XCTAssertTrue(added)
+        let heading = try XCTUnwrap(OwlHeadingIndex.headings(in: document.pages[0].items).first)
+        XCTAssertEqual(heading.title, "第三讲 · 实验")
+        XCTAssertEqual(session.owlDirectoryEntries(sources: ["heading"]).first?.headingItem, heading.itemID)
+        undo.undo()
+        XCTAssertTrue(OwlHeadingIndex.headings(in: document.pages[0].items).isEmpty)
+        undo.redo()
+        let shotLink = PageLink.owlVideo(UUID(), label: "P02 01:13.000")
+        let imageForShot = try XCTUnwrap(UIImage(contentsOfFile: image.path(percentEncoded: false)))
+        undo.beginUndoGrouping()
+        let placed = try await session.addVideoMark(picture: imageForShot, link: shotLink, pageID: a.id)
+        undo.endUndoGrouping()
+        XCTAssertTrue(placed)
+        let headingSaved = await document.flush()
+        XCTAssertTrue(headingSaved)
+        let disk = try await package.readManifest()
+        let stored = disk.manifest.pages[0].items
+        XCTAssertEqual(OwlHeadingIndex.headings(in: stored).first, heading)
+        let chip = try XCTUnwrap(stored.first { $0.link == shotLink })
+        let shot = try XCTUnwrap(stored.first { $0.id == chip.owlVideoShotID })
+        XCTAssertEqual(chip.center.y - chip.size.height / 2 - shot.center.y - shot.size.height / 2, 2, accuracy: 0.01)
+        XCTAssertEqual(chip.size.height, PageLinkArt.compactSize(for: shotLink.label).height)
     }
 }

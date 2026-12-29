@@ -34,4 +34,6 @@ required = {f"IMP-{i:02}" for i in range(1, 9)} | {
     "EXP-01", "HOME-01", "HOME-02", "SET-01", "VID-01", "REG-01", "REG-02", "REG-03"}
 if required.difference(ids) or len(ids) != len(set(ids)):
     raise SystemExit(f"专项编号重复或缺失 {required.difference(ids)}")
+assert sorted(re.findall(r"^\| (W57-\d+) \|", ledger, re.M)) == [f"W57-{n}" for n in range(1,5)]
+print("Build 57 四项新增反馈均已登记。")
 print(f"原始反馈 {len(found)} 项，专项及约束 {len(ids)} 条。仅核对台账。")

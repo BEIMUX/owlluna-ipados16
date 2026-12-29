@@ -767,7 +767,8 @@ extension PageItem {
 }
 
 struct OwlDirEntry: Identifiable {
-    var id: String { "\(pageID.uuidString)-\(title)" }
+    var headingItem: UUID? = nil
+    var id: String { headingItem?.uuidString ?? "\(pageID.uuidString)-\(title)" }
     var title: String
     var pageID: UUID
     var pageNumber: Int
@@ -794,7 +795,7 @@ extension EditorSession {
                     guard !OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers) else { continue }
                     if let text = item.text?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                        !text.isEmpty {
-                        entries.append(OwlDirEntry(title: String(text.prefix(40)),
+                        entries.append(OwlDirEntry(headingItem: item.id, title: String(text.prefix(40)),
                                                    pageID: page.id, pageNumber: index + 1,
                                                    level: 1, source: "文字标题"))
                     }
@@ -839,6 +840,7 @@ extension EditorSession {
                                 y: centre.y + CGFloat(index) * 42),
                 size: CGSize(width: 340, height: 34))
             link.owlDirGroup = "auto"
+            if let target = entry.headingItem { link.raw["owlDirectoryHeading"] = .string(target.uuidString) }
             link.raw["layer"] = .string(active.id.uuidString)
             rows.append(link)
         }
