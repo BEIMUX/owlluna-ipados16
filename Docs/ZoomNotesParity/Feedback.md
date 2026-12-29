@@ -60,7 +60,9 @@
 
 ## Build 57
 
-**更新**　优先使用 [Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)，先备份，使用副本测试。[Build 58 模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cfc12529d621de10695d455c771f63150e50ac9c/ci-report-52596434691.md)显示，PDF 与图片落盘、Word 导入并复读原件及末段、截图时间标间距、标题目录与编辑菜单通过。已点“更多 → 导入 Word”，但 8 秒内未找到取消按钮，不能确认选择器是否打开。图集 4/12。
+**更新**　[Build 59 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-59/OwlLuna-Build59-iPadOS16.6-e48563bea2c5-unsigned.ipa) 已重新接入系统选择器，真机使用副本验证。
+
+**上一版**　[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)，先备份，使用副本测试。[Build 58 模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cfc12529d621de10695d455c771f63150e50ac9c/ci-report-52596434691.md)显示，PDF 与图片落盘、Word 导入并复读原件及末段、截图时间标间距、标题目录与编辑菜单通过。已点“更多 → 导入 Word”，但 8 秒内未找到取消按钮，不能确认选择器是否打开。图集 4/12。
 
 **不要用 Build 57 迁移笔记。** [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/aa31e763fa378618e84993ead7d22d2460d1d3d1/ci-report-52581686686.md)与[原始日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686/job/162699948564)显示，两页 PDF 插入数量不符，存储用例在 Word 步骤前中断。三项界面用例在查询“更多”时超时，未实际点击导入，图集 2/12。 Build 58 接续 W57-1 至 W57-4。
 
