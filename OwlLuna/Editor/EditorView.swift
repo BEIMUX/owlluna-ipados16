@@ -140,6 +140,7 @@ fileprivate struct EditorContent: View {
     @State private var showingOwlVideos = false
     @State private var videosOpenedByToolbar = false
     @State private var showingLayers = false
+    @State private var showingPencilQuick = false
     @State private var showingToolSettings = false
     @State private var showingViewBookmarks = false
     @State private var focusEventID: UUID?
@@ -475,6 +476,33 @@ fileprivate struct EditorContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .environment(\.panelTopInset, dockedChromeBottom)
                 .overlay(alignment: .topLeading) { floatingTrays(in: paneGeometry) }
+                .overlay(alignment: .topLeading) {
+                    if session.znLayersMiniPinned && !owlVideos.fullscreen {
+                        ZNPinnedLayersOverlay(session: session) {
+                            showingLayers = true
+                        }
+                        .padding(.leading, 8)
+                        .padding(.top, 8 + collectionTopExtra)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if !inStrip && !owlVideos.fullscreen && !isCompact {
+                        ZNLeftEdgePagesBar(
+                            session: session,
+                            onOpenPageNavigator: { showingPages = true },
+                            onGoToPageNumber: { goToText = ""; goToPage = true },
+                            onOpenPagePaperSettings: {
+                                if let current = session.shownPage {
+                                    paperMode = .change(pageID: current.id)
+                                }
+                            },
+                            onOpenProperties: { showingProperties = true }
+                        )
+                        .padding(.leading, 6)
+                        .padding(.bottom, max(12, session.zoomPanelLift + (session.toolTrayAtFoot ? 54 : 12)))
+                    }
+                }
                 .overlay(alignment: .topLeading) { textControlsOverlay }
                 // A shape chooser may extend past a floating tray, but
                 // nothing drawn in the page pane can cover the native bar.
@@ -1994,13 +2022,24 @@ fileprivate struct EditorContent: View {
         }
         if headerPlan.history {
             ToolbarItem(placement: .navigationBarLeading) {
-                BarGroup {
-                    undoButtons
-                    if headerPlan.regularLeading {
-                        deleteSelectedButton
-                        toolSettingsButton
-                        ToolsCard(session: session, use: use)
-                        if !compactHeader { AnyView(addMenu) }
+                HStack(spacing: 6) {
+                    BarGroup {
+                        undoButtons
+                        if headerPlan.regularLeading {
+                            deleteSelectedButton
+                            toolSettingsButton
+                            ToolsCard(session: session, use: use)
+                            if !compactHeader { AnyView(addMenu) }
+                        }
+                    }
+                    if headerPlan.regularLeading && !compactHeader && !session.isEditingText {
+                        ZNTopBarQuickToolsStrip(
+                            session: session,
+                            availablePaneWidth: paneWidth,
+                            use: use,
+                            onZoomOneToOne: { session.canvas?.fit(.page) },
+                            onOpenBookmarks: { showingViewBookmarks = true }
+                        )
                     }
                 }
                 .environment(\.panelTopInset, dockedChromeBottom)
@@ -2032,6 +2071,7 @@ fileprivate struct EditorContent: View {
                 if !compactHeader { pageNumberButton }
                 if headerPlan.regularLeading { pagesButton }
                 layersButton
+                if !compactHeader { pencilQuickButton }
                 if !compactHeader { recordButton }
                 if extendedHeader {
                     recordingsButton
@@ -2236,13 +2276,31 @@ fileprivate struct EditorContent: View {
 
     private var layersButton: some View {
         Button { showingLayers = true } label: {
-            Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol)
+            if inStrip {
+                Label(ToolExtra.layers.title, systemImage: ToolExtra.layers.symbol)
+            } else {
+                ZNTopBarLayerLabel(session: session)
+            }
         }
+        .buttonStyle(.plain)
         .focused($chromeFocus, equals: .layers)
         .modifier(PanelPresenter(isPresented: $showingLayers) {
             OwlLayersPanel(session: session)
         })
+        .accessibilityLabel(Text(ToolExtra.layers.title))
         .accessibilityIdentifier("editor.layers")
+    }
+
+    private var pencilQuickButton: some View {
+        Button { showingPencilQuick.toggle() } label: {
+            Label("触控笔设置", systemImage: "applepencil.gen2")
+        }
+        .modifier(PanelPresenter(isPresented: $showingPencilQuick) {
+            ZNPencilQuickPanel(session: session) {
+                showingPencilQuick = false
+            }
+        })
+        .accessibilityIdentifier("editor.pencilQuick")
     }
 
     @ViewBuilder
@@ -3537,6 +3595,7 @@ fileprivate struct EditorContent: View {
         showingOwlVideos = false
         showingOwlEpisodes = false
         showingLayers = false
+        showingPencilQuick = false
         showingSymbols = false
         showingToolSettings = false
         showingRecordings = false

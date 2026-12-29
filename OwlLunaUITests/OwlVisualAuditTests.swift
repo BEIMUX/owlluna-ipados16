@@ -152,29 +152,46 @@ final class OwlVisualAuditTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
-        // 6. 工具总表 / 自定义工具 5 列方块网格弹窗
+        // 6. 工具总表 11 大类方块网格弹窗 + 全量指令库子页（对标录屏图 06–09）
         if tapIfHittable("editor.tools.card", in: app, timeout: 3) || tapIfHittable("editor.toolSettings", in: app, timeout: 3) {
-            capture("06_tools_grid_popover", note: "工具总表与自定义工具 5 列紧凑方块网格弹窗（对标 spec_p10 图1）", in: app, topFloorY: topBarMaxY, records: &records)
+            capture("06_tools_grid_popover", note: "11大类全量工具网格+三栈独立撤销+左上工作台+右下全量指令库（对标真图 06/07）", in: app, topFloorY: topBarMaxY, records: &records)
+            if tapIfHittable("zn.panel.footer.trailing", in: app, timeout: 2) {
+                capture("06b_pick_function_tree", note: "全量可搜索折叠功能指令树（对标真图 08/09）", in: app, topFloorY: topBarMaxY, records: &records)
+            }
             closeActivePanel(in: app)
         }
 
-        // 7. 画笔五合一弹窗（样式 / 图层等分段）
-        if tapIfHittable("editor.tools.1", in: app, timeout: 3) {
-            _ = tapIfHittable("editor.tools.1", in: app, timeout: 2)
+        // 7. 画笔渐进披露五合一弹窗（真纸纹试划条 / 样式 / 图层 / 左上选项子页，对标真图 10、20）
+        if tapIfHittable("editor.tools.inlinePreview", in: app, timeout: 2) || tapIfHittable("editor.tools.1", in: app, timeout: 3) {
+            if !element("editor.tools.pen.options", in: app).exists {
+                _ = tapIfHittable("editor.tools.1", in: app, timeout: 2)
+            }
             if element("editor.tools.pen.options", in: app).waitForExistence(timeout: 3) {
-                capture("07_pen_five_tab_style", note: "画笔五合一紧凑弹窗-样式页（对标 spec_p10 图2）", in: app, topFloorY: topBarMaxY, records: &records)
+                capture("07_pen_five_tab_style", note: "画笔渐进披露弹窗-真纸纹实时试划条+样式页+统一底栏（对标真图 10）", in: app, topFloorY: topBarMaxY, records: &records)
                 if tapIfHittable("editor.pen.tab.layer", in: app, timeout: 1.5) {
                     capture("07b_pen_five_tab_layer", note: "画笔五合一紧凑弹窗-指定写入图层页（#15）", in: app, topFloorY: topBarMaxY, records: &records)
+                }
+                if tapIfHittable("editor.pen.advanced.toggle", in: app, timeout: 1.5) {
+                    capture("07c_pen_advanced_options", note: "画笔左上角选项子页（自动转换/荧光笔沉底/搜索+?即时说明，对标真图 20）", in: app, topFloorY: topBarMaxY, records: &records)
                 }
                 closeActivePanel(in: app)
             }
         }
 
-        // 8. 右侧紧凑图层面板
+        // 8. 右侧紧凑图层面板 + 钉住坍缩左上角迷你图层常驻窗（对标真图 14）+ 触控笔快捷设置弹窗（对标真图 15）
         if tapIfHittable("editor.layers", in: app, timeout: 3) {
-            capture("08_layers_popover", note: "右侧紧凑图层弹窗（对标 spec_p38：无顶部大块空白、透明度滑条、Pin）", in: app, topFloorY: topBarMaxY, records: &records)
+            capture("08_layers_popover", note: "右侧紧凑图层弹窗（含钉住迷你窗按钮）", in: app, topFloorY: topBarMaxY, records: &records)
+            if tapIfHittable("panel.pin", in: app, timeout: 2) {
+                capture("08b_pinned_mini_layers", note: "点击钉住后坍缩至画布左上角的 ~184pt 迷你图层常驻窗（对标真图 14）", in: app, records: &records)
+            } else {
+                closeActivePanel(in: app)
+            }
+        }
+        if tapIfHittable("editor.pencilQuick", in: app, timeout: 3) {
+            capture("08c_pencil_quick_panel", note: "顶栏触控笔快捷设置弹窗（单指四档映射+悬停预览+左上迷你图层同屏，对标真图 14/15）", in: app, topFloorY: topBarMaxY, records: &records)
             closeActivePanel(in: app)
         }
+        _ = tapIfHittable("editor.layers.mini.unpin", in: app, timeout: 1.5)
 
         // 9. 双列白底大方卡符号库弹窗
         if tapIfHittable("editor.tools.extra.symbols", in: app, timeout: 2) {

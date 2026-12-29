@@ -12,7 +12,7 @@ private struct PanelPinKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    fileprivate var panelPin: Binding<Bool>? {
+    var panelPin: Binding<Bool>? {
         get { self[PanelPinKey.self] }
         set { self[PanelPinKey.self] = newValue }
     }
@@ -829,6 +829,7 @@ struct PanelChrome<Title: View, Content: View>: View {
     var fill = Color.surface
     /// A large panel has a way out on its band as well as round it.
     var done: (() -> Void)?
+    var showsDefaultPinFooter = true
     @ViewBuilder var title: Title
     @ViewBuilder var content: Content
     @Environment(\.panelPin) private var pin
@@ -863,7 +864,7 @@ struct PanelChrome<Title: View, Content: View>: View {
             .layoutPriority(2)
             .background { Rectangle().fill(Color.primaryCloth).clothWeave(in: Rectangle()) }
             content
-            if let pin, done != nil {
+            if showsDefaultPinFooter, let pin, done != nil {
                 Divider()
                 HStack(spacing: 0) {
                     Button { pin.wrappedValue.toggle() } label: {

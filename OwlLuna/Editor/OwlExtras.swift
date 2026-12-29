@@ -1210,9 +1210,18 @@ struct OwlLayersPanel: View {
     @State private var loadedPageID: UUID?
     @State private var gate = TrayHoldGate()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.panelClose) private var panelClose
+
+    private func closeLayersPanel() {
+        if let panelClose {
+            panelClose()
+        } else {
+            dismiss()
+        }
+    }
 
     var body: some View {
-        PanelChrome(fill: Color.board, done: { dismiss() }) {
+        PanelChrome(fill: Color.board, done: closeLayersPanel, showsDefaultPinFooter: false) {
             HStack(spacing: Space.x2) {
                 Text(masterMode ? "母版图层" : "图层")
                 Spacer(minLength: 4)
@@ -1410,6 +1419,41 @@ struct OwlLayersPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.bottom, 6)
                 }
+
+                Divider()
+                HStack(spacing: 0) {
+                    Button {
+                        withAnimation(Motion.quick) {
+                            session.znLayersMiniPinned = true
+                        }
+                        closeLayersPanel()
+                    } label: {
+                        Label("钉住迷你窗（左上常驻）", systemImage: "pin.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: OwlChromeMetrics.hit)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("panel.pin")
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 4) {
+                        Text("拖动")
+                            .font(.caption2)
+                            .foregroundStyle(Color.textSecondary)
+                        Image(systemName: "line.3.horizontal")
+                            .font(.caption2)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 64, minHeight: OwlChromeMetrics.hit)
+                    .contentShape(Rectangle())
+                    .modifier(PanelDragSurface())
+                }
+                .background(Color.well.opacity(0.45))
             }
             .frame(width: 328)
         }
@@ -1863,7 +1907,7 @@ struct OwlLayersPanel: View {
     }
 
     private func choose(_ layer: OwlLayer) {
-        guard !layer.locked, layer.visible else { copyStatus = "请先显示并解锁图层"; return }
+        guard !layer.locked else { copyStatus = "请先解锁图层才能设为当前书写层"; return }
         if layer.isMaster { confirmingMaster = layer } else { activate(layer) }
     }
 

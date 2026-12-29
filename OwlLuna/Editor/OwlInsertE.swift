@@ -700,13 +700,26 @@ extension EditorSession {
 
     func owlLinkBack() {
         let existing = Set(document.pages.map(\.id))
-        guard let pageID = owlLinkReturnStack.popValid(existing: existing),
+        let currentID = shownPage?.id
+        guard let pageID = owlLinkReturnStack.popValid(existing: existing, current: currentID),
               let index = document.index(of: pageID) else {
-            owlEditNotice = "返回栈已空"
+            owlEditNotice = "链接返回栈已空"
             return
         }
         go(to: index)
-        owlEditNotice = "已返回（还剩 \(owlLinkReturnStack.depth) 层）"
+        owlEditNotice = "已退回上一链接页（还剩 \(owlLinkReturnStack.depth) 层）"
+    }
+
+    func owlLinkForward() {
+        let existing = Set(document.pages.map(\.id))
+        let currentID = shownPage?.id
+        guard let pageID = owlLinkReturnStack.popForwardValid(existing: existing, current: currentID),
+              let index = document.index(of: pageID) else {
+            owlEditNotice = "没有可前进的链接跳转记录"
+            return
+        }
+        go(to: index)
+        owlEditNotice = "已前进至下一链接页"
     }
 
     /// Links on this page whose target page is gone.
