@@ -8,6 +8,7 @@ import SwiftUI
 /// `catchInk` reads on every catch, so they govern the lasso itself and
 /// not just select-all.
 struct OwlLassoOptions: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var allTools = true
     @ObservedObject var session: EditorSession
     @AppStorage(OwlLassoRule.key) private var rule: OwlLassoRule = .touching
     @AppStorage(OwlLassoShape.key) private var shape: OwlLassoShape = .free
@@ -85,6 +86,7 @@ struct OwlLassoOptions: View {
                 Text("隐藏层永远选不中；锁定层即使打开上面两项也受保护。")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
 
+                if allTools {
                 Text("选区变换").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                 Toggle("缩放时线宽跟随", isOn: $lineWidthFollows)
                     .foregroundStyle(Color.ink).font(.subheadline)
@@ -108,11 +110,13 @@ struct OwlLassoOptions: View {
                 Toggle("笔触链接（笔尖落在链接上打开）", isOn: $strokeLink)
                     .foregroundStyle(Color.ink).font(.subheadline)
                     .accessibilityIdentifier("editor.tools.selection.strokeLink")
+                }
             }
             .padding(Space.x4)
         }
         .frame(width: 360)
         .frame(maxHeight: 560)
+        ZNPanelFooter(onSwitch: { allTools.toggle() })
     }
 
     /// A kind toggle reads as "allowed": the shared filter is empty for

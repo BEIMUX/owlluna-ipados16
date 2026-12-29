@@ -35,7 +35,7 @@ jobs:
       group: build-${{ github.ref }}
       cancel-in-progress: false
     # Standard Intel for 55–59 because both preceding arm64 queues expired.
-    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57' || github.ref_name == 'codex/ipad16-build58' || github.ref_name == 'codex/ipad16-build59') && 'macos-15-intel') || 'macos-15' }}
+    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57' || github.ref_name == 'codex/ipad16-build58' || github.ref_name == 'codex/ipad16-build59' || github.ref_name == 'codex/ipad16-build60') && 'macos-15-intel') || 'macos-15' }}
     # Allow a cold simulator build and independent test windows after IPA publication.
     timeout-minutes: 110
     steps:
@@ -187,7 +187,7 @@ jobs:
             fi
             if [ -f "$SRC_ROOT/visual-audit.log" ]; then
               grep -E "^Test Case .* (started|passed|failed)" "$SRC_ROOT/visual-audit.log" | tail -15 || true
-              grep -E 'IMPORT_PICKER_(VISIBLE|ATTEMPT)=' "$SRC_ROOT/visual-audit.log" | tail -16 || true
+              grep -E 'IMPORT_PICKER_(VISIBLE|ATTEMPT|STATE)=' "$SRC_ROOT/visual-audit.log" | tail -16 || true
               grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -30 || true
               grep -E 'error: -\[OwlLuna(Tests|UITests)\.' "$SRC_ROOT/visual-audit.log" | cut -c1-450 | head -20 || true
             fi

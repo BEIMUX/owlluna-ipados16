@@ -94,6 +94,17 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var typingTimer: Task<Void, Never>?
     private var lastTyped: InkTyping.Last?
     private let laser = LaserTrailView()
+    private let hoverDot = UIView()
+    private lazy var fingerTool = UIPanGestureRecognizer(target: self, action: #selector(runFingerTool))
+    private var fingerTrace: [CGPoint] = []
+    private let fingerPreview = CAShapeLayer()
+    private var fingerMode: ZNFingerActionMode? {
+        guard !isPresenting, replay == nil, !isFinding, !session.isPlacingText, textView == nil,
+              !isSelectingInk, toolbox.choice != .lasso, toolbox.shape == nil, !Device.isPhone,
+              UserDefaults.standard.bool(forKey: ZNPencilQuickKeys.singleFingerEnabled, default: true) else { return nil }
+        return UserDefaults.standard.string(forKey: ZNPencilQuickKeys.singleFingerAction)
+            .flatMap(ZNFingerActionMode.init(rawValue:)) ?? .pan
+    }
     private lazy var laserGesture = UILongPressGestureRecognizer(target: self, action: #selector(pointLaser))
     private(set) var isPresenting = false
     /// The recording being replayed with its ink, and how far it has got.
@@ -349,6 +360,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         laserGesture.delegate = self
         laserGesture.isEnabled = false
         view.addGestureRecognizer(laserGesture)
+        fingerTool.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        fingerTool.maximumNumberOfTouches = 1
+        fingerTool.delegate = self
+        scrollView.addGestureRecognizer(fingerTool)
+        hoverDot.isHidden = true
+        hoverDot.isUserInteractionEnabled = false
+        view.addSubview(hoverDot)
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(showPenHover))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        scrollView.addGestureRecognizer(hover)
         view.addInteraction(UIDropInteraction(delegate: self))
         let pencil = UIPencilInteraction()
         pencil.delegate = self
@@ -369,7 +390,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             view.addGestureRecognizer(recognizer)
         }
         itemTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        itemDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        itemDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         itemHold.minimumPressDuration = 0.45
         for recognizer in [itemTap, itemDoubleTap, itemHold, strokeHold, tapeTap] {
             recognizer.cancelsTouchesInView = false
@@ -1827,6 +1848,35 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func shape(of drawn: PKStroke?, on canvas: PageCanvasView, rest: TimeInterval?) -> (stroke: PKStroke, shape: SnappedShape)? {
         guard ShapeSnap.isEnabled, canvas.tool is PKInkingTool, !canvas.rulerIsOut, let drawn,
               let snapped = ShapeSnap.snapped(drawn) else { return nil }
+        let defaults = UserDefaults.standard
+        if case let .line(a, b) = snapped.shape, ShapeRecognizer.distance(a, b) > 18 {
+            if defaults.bool(forKey: ZNDisclosureKeys.penAutoConnectShapes),
+               let pageID = canvas.pageID, let i = document.index(of: pageID) {
+                let page = document.pages[i]
+                let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+                let shapes = page.items.filter { $0.shape != nil &&
+                    !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers) }
+                func nearest(_ point: CGPoint) -> (UUID, CGPoint)? {
+                    var best: (UUID, CGPoint)?
+                    var limit: CGFloat = 18 / max(canvas.zoomScale, 0.1)
+                    for item in shapes {
+                        let box = LassoObjects.box(of: item)
+                        for spot in [CGPoint(x: 0.5, y: 0), CGPoint(x: 1, y: 0.5), CGPoint(x: 0.5, y: 1), CGPoint(x: 0, y: 0.5)] {
+                            let candidate = box.point(spot)
+                            let d = ShapeRecognizer.distance(point, candidate)
+                            if d < limit { limit = d; best = (item.id, candidate) }
+                        }
+                    }
+                    return best
+                }
+                if let first = nearest(a), let last = nearest(b), first.0 != last.0 {
+                    let shape = SnappedShape.line(first.1, last.1)
+                    if let stroke = ShapeGeometry.reshaped(snapped.stroke, as: shape) { return (stroke, shape) }
+                }
+            }
+            if defaults.bool(forKey: ZNDisclosureKeys.penAutoStraightLine) { return snapped }
+        }
+        if case .arrow = snapped.shape, defaults.bool(forKey: ZNDisclosureKeys.penAutoArrowLine) { return snapped }
         let landed = snapped
         if (rest ?? 0) >= ShapeSnap.holdDuration { return landed }
         switch landed.shape {
@@ -1915,6 +1965,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Writing anywhere puts a selected picture down.
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         BenchProbes.touchDown()
+        hoverDot.isHidden = true
         (canvasView as? PageCanvasView)?.owner.erasedDuringRub = false
         let canvas = (canvasView as? PageCanvasView)?.owner
         for canvas in canvas?.both ?? [] { canvas.tileChecks = 0 }
@@ -2754,6 +2805,22 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Only a touch on a box of the checklist being typed in is a tick; every other touch is the text view's.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === fingerTool {
+            guard let mode = fingerMode, mode != .pan, mode == .pointer || paperEditable else { return false }
+            return !scrollView.isZooming && touch.majorRadius < 28 && !strokeHold.pencilIsNear()
+        }
+        if touch.type == .pencil {
+            let defaults = UserDefaults.standard
+            if [lassoPan, lassoDrag, lassoTap, inkGrip].contains(where: { $0 === gestureRecognizer }),
+               !defaults.bool(forKey: ZNPencilQuickKeys.useInSelect, default: true) { return false }
+            if gestureRecognizer === shapePan && !defaults.bool(forKey: ZNPencilQuickKeys.useInShape, default: true) { return false }
+            if session.isPlacingText && !defaults.bool(forKey: ZNPencilQuickKeys.useInText, default: true) { return false }
+            if gestureRecognizer === itemDoubleTap {
+                guard let hit = item(at: touch.location(in: scrollView)), let found = item(hit) else { return false }
+                if found.table != nil { return defaults.bool(forKey: ZNPencilQuickKeys.useInTable, default: true) }
+                return found.text != nil && defaults.bool(forKey: ZNPencilQuickKeys.useInText, default: true)
+            }
+        }
         if gestureRecognizer === lassoPan || gestureRecognizer === lassoDrag { return lassoTakes(touch, for: gestureRecognizer) }
         if gestureRecognizer === inkGrip || gestureRecognizer === lassoTap {
             // A touch on a handle is the handle's alone, and a tap there does nothing.
@@ -3503,6 +3570,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// The tool tray came or went: the pages make room for it, and "System Setting" is read again.
     func toolTrayDidChange() {
+        for canvas in allCanvases where !canvas.isInUse { syncTool(canvas) }
         setDrawingPolicy(drawingPolicy)
         updateShapeOverlay()
         updateInkLasso()
@@ -3550,7 +3618,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// "System Setting" follows the system's Only Draw with Apple Pencil switch while the tools are out, and leaves
     /// drawing to the Pencil while they are put away. PencilKit only does this for its own tool picker.
     private var effectivePolicy: PKCanvasViewDrawingPolicy {
-        switch drawingPolicy {
+        if fingerMode != nil { return .pencilOnly }
+        return switch drawingPolicy {
         case .anyInput, .pencilOnly: drawingPolicy
         default: session.showsToolTray && !UIPencilInteraction.prefersPencilOnlyDrawing ? .anyInput : .pencilOnly
         }
@@ -3566,10 +3635,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         default: false
         }
         self.fingersDraw = fingersDraw
-        scrollView.panGestureRecognizer.minimumNumberOfTouches = fingersDraw ? 2 : 1
+        let ownsFinger = fingerMode.map { $0 != .pan && ($0 == .pointer || paperEditable) } ?? false
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = fingersDraw || ownsFinger ? 2 : 1
         heldScroll.minimumNumberOfTouches = fingersDraw ? 2 : 1
         // A shape is drawn by whatever draws.
-        shapePan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)] + (effectivePolicy == .anyInput ? Self.scrollTouchTypes : [])
+        let shapePencil = UserDefaults.standard.bool(forKey: ZNPencilQuickKeys.useInShape, default: true)
+        shapePan.allowedTouchTypes = shapePencil ? [NSNumber(value: UITouch.TouchType.pencil.rawValue)] + (effectivePolicy == .anyInput ? Self.scrollTouchTypes : []) : Self.scrollTouchTypes
         let pencil = NSNumber(value: UITouch.TouchType.pencil.rawValue)
         laserGesture.allowedTouchTypes = fingersPoint ? Self.scrollTouchTypes + [pencil] : [pencil]
     }
@@ -6078,6 +6149,101 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         laser.color = color.uiColor
     }
 
+    @objc private func showPenHover(_ gesture: UIHoverGestureRecognizer) {
+        let defaults = UserDefaults.standard
+        guard [.began, .changed].contains(gesture.state),
+              defaults.bool(forKey: ZNPencilQuickKeys.hoverShown, default: true),
+              !isPresenting, !scrollView.isZooming else { hoverDot.isHidden = true; return }
+        let size = min(18, max(2, CGFloat(defaults.object(forKey: ZNPencilQuickKeys.hoverSize) as? Double ?? 6)))
+        let rgb = defaults.object(forKey: ZNPencilQuickKeys.hoverColorHex) as? Int ?? 0x1B2230
+        hoverDot.bounds.size = CGSize(width: size, height: size)
+        hoverDot.layer.cornerRadius = size / 2
+        hoverDot.backgroundColor = UIColor(hex: UInt32(truncatingIfNeeded: rgb))
+        hoverDot.center = gesture.location(in: view)
+        hoverDot.isHidden = false
+    }
+
+    @objc private func runFingerTool(_ gesture: UIPanGestureRecognizer) {
+        guard let mode = fingerMode, mode != .pan, bakedScale > 0 else {
+            clearFingerTool()
+            return
+        }
+        let point = gesture.location(in: contentView)
+        if mode == .pointer {
+            let spot = gesture.location(in: laser)
+            switch gesture.state {
+            case .began: laser.begin(at: spot)
+            case .changed: laser.move(to: spot)
+            default: laser.end()
+            }
+            return
+        }
+        guard paperEditable, !scrollView.isZooming, gesture.numberOfTouches <= 1 else {
+            clearFingerTool()
+            return
+        }
+        switch gesture.state {
+        case .began:
+            session.onTouchDown?()
+            let offset = gesture.translation(in: contentView)
+            fingerTrace = [CGPoint(x: point.x - offset.x, y: point.y - offset.y), point]
+            fingerPreview.fillColor = nil
+            fingerPreview.lineCap = .round
+            fingerPreview.lineJoin = .round
+            fingerPreview.lineWidth = mode == .eraser ? CGFloat(toolbox.eraser.pressureWidth) * bakedScale : 2
+            fingerPreview.strokeColor = UIColor.systemBlue.withAlphaComponent(mode == .eraser ? 0.2 : 0.85).cgColor
+            contentView.layer.addSublayer(fingerPreview)
+        case .changed:
+            fingerTrace.append(point)
+        case .ended:
+            defer { clearFingerTool() }
+            guard !fingerTrace.isEmpty else { return }
+            fingerTrace.append(point)
+            let outline = fingerTrace.map { CGPoint(x: $0.x / bakedScale, y: $0.y / bakedScale) }
+            if mode == .select {
+                toolbox.take(.lasso)
+                updateInkLasso()
+                catchInk(inside: outline, rule: OwlLassoRule.current)
+            } else if mode == .eraser {
+                eraseFingerTrace(outline)
+            }
+            return
+        default:
+            clearFingerTool()
+            return
+        }
+        let path = CGMutablePath()
+        path.addLines(between: fingerTrace)
+        fingerPreview.path = path
+    }
+
+    private func clearFingerTool() {
+        fingerTrace.removeAll(keepingCapacity: true)
+        fingerPreview.removeFromSuperlayer()
+        laser.end()
+    }
+
+    private func eraseFingerTrace(_ points: [CGPoint]) {
+        var updates: [UUID: PKDrawing] = [:]
+        let radius = CGFloat(toolbox.eraser.pressureWidth) / 2
+        let swept = ShapeRecognizer.bounds(of: points).insetBy(dx: -radius, dy: -radius)
+        for (id, canvas) in canvases {
+            guard canErase(on: canvas), let frame = stackFrames[id],
+                  workspaceFrames[id]?.intersects(swept) == true,
+                  let index = document.index(of: id), let drawing = document.loadedInk(id) else { continue }
+            let page = document.pages[index]
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let map = OwlLayers.inkLayerMap(of: page)
+            let current = toolbox.eraser.onlyCurrentLayer ? OwlLayers.currentID(notebook: document.id, layers: layers, page: page) : nil
+            let course = points.map { PressureEraser.Contact(point: CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY), radius: radius) }
+            updates[id] = PressureEraser.erasing(course, from: drawing, highlightsOnly: toolbox.eraser.highlighterOnly,
+                wholeStrokes: toolbox.eraser.kind == .strokes, eligibleStroke: {
+                    OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey($0)], in: layers, restrictedTo: current)
+                })
+        }
+        if !updates.isEmpty { document.updateInk(updates, actionName: "手指擦除") }
+    }
+
     @objc private func pointLaser(_ gesture: UILongPressGestureRecognizer) {
         let point = gesture.location(in: laser)
         switch gesture.state {
@@ -6170,6 +6336,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Every canvas takes the tool in hand, the ones waiting to be reused as well.
     @objc private func toolChanged() {
+        setDrawingPolicy(drawingPolicy)
         updateLayerPermission()
         for canvas in allCanvases + pool {
             syncTool(canvas)

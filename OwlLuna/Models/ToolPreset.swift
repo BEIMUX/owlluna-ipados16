@@ -334,8 +334,13 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// 极细档直接用原生细笔。旧预设中完全透明的颜色保留色相并恢复可见。
     func tool(zoom: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
-        let requested = Self.drawingWidth(width, for: inkType)
-        let native: PKInkingTool.InkType = requested < inkType.validWidthRange.lowerBound && inkType != .marker ? .pen : inkType
+        let scale = UserDefaults.standard.bool(forKey: "znPenScaleWithZoom") && zoom.isFinite && zoom > 0 ? zoom : 1
+        let requested = min(Self.drawingWidth(width, for: inkType) / scale, CGFloat(Self.greatestWidth))
+        var native: PKInkingTool.InkType = requested < inkType.validWidthRange.lowerBound && inkType != .marker ? .pen : inkType
+        if #available(iOS 17.0, *), inkType != .marker,
+           UserDefaults.standard.object(forKey: "znPenCapturePressure") as? Bool == false {
+            native = .monoline
+        }
         let visible = uiColor.cgColor.alpha > 0 ? uiColor : uiColor.withAlphaComponent(1)
         return PKInkingTool(native, color: visible, width: requested)
     }

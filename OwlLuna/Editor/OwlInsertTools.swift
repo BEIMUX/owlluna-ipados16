@@ -844,6 +844,7 @@ struct OwlTablePanel: View {
 /// preview, move-to-set, reorder, rename and delete. The selected object
 /// can be saved into a chosen set from the top.
 struct OwlSymbolPanel: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var allTools = true
     @ObservedObject var session: EditorSession
     var close: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -884,12 +885,12 @@ struct OwlSymbolPanel: View {
 
     var body: some View {
         let hasActivePick = session.selection != nil || !session.owlMultiIDs.isEmpty || session.owlHasLasso
-        PanelChrome(fill: Color.board, done: finish) {
+        PanelChrome(fill: Color.board, done: finish, progressiveTools: true) {
             Text("符号库")
         } content: {
             VStack(spacing: 0) {
                 segmentRow
-                if tab == 0 { headerRow }
+                if tab == 0 && allTools { headerRow }
                 HairlineRule()
                 if tab == 1 {
                     OwlClipLibraryView(session: session)

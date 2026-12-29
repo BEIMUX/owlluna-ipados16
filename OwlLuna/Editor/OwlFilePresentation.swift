@@ -119,6 +119,9 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
                     host.present(picker, animated: true) { [weak self, weak picker] in
                         guard let self, let picker, self.active === picker,
                               picker.viewIfLoaded?.window != nil else { return }
+                        #if DEBUG
+                        print("IMPORT_PICKER_STATE=system-window-visible")
+                        #endif
                         self.parent.appeared(request.id)
                     }
                     picker.presentationController?.delegate = self

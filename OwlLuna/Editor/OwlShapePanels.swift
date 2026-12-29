@@ -43,6 +43,7 @@ struct OwlGEColourRow: View {
 /// Opened from the arrange bar over the page ("形状"), anchored under the
 /// top rows like the other Edit Menu panels.
 struct OwlShapePanel: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var allTools = true
     @ObservedObject var session: EditorSession
     var close: (() -> Void)? = nil
     @State private var booleanTarget: UUID?
@@ -55,7 +56,7 @@ struct OwlShapePanel: View {
     }
 
     var body: some View {
-        PanelChrome(fill: Color.board, done: { close?() }) {
+        PanelChrome(fill: Color.board, done: { close?() }, progressiveTools: true) {
             Text("形状\(spec.map { " · \($0.kind.title)" } ?? "")")
         } content: {
             ScrollView {
@@ -81,9 +82,11 @@ struct OwlShapePanel: View {
                                 Text("\(Int(spec.cornerRadius))").monospacedDigit().foregroundStyle(Color.textSecondary)
                             }
                         }
-                        patternSection(spec)
-                        windowSection(spec)
-                        booleanSection
+                        if allTools {
+                            patternSection(spec)
+                            windowSection(spec)
+                            booleanSection
+                        }
                         Text("拖动形状移动，四角缩放，旋转柄转动；连接在它上面的线会贴着边跟随。区域倒色与逐点自定义形状在编辑菜单「形状」分类。")
                             .font(.footnote).foregroundStyle(Color.textSecondary)
                     } else {

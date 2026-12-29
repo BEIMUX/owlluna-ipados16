@@ -407,9 +407,12 @@ private struct OwlStampSurface: UIViewRepresentable {
         let press = UILongPressGestureRecognizer(target: view, action: #selector(Surface.moveStamp(_:)))
         press.minimumPressDuration = thumbnail ? 0.34 : 0
         press.numberOfTouchesRequired = 1
+        let stylus = UserDefaults.standard.bool(forKey: ZNPencilQuickKeys.useInSymbol, default: true)
+        if !stylus { press.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)] }
         view.addGestureRecognizer(press)
         if thumbnail {
             let tap = UITapGestureRecognizer(target: view, action: #selector(Surface.pick))
+            if !stylus { tap.allowedTouchTypes = press.allowedTouchTypes }
             tap.require(toFail: press)
             view.addGestureRecognizer(tap)
         }

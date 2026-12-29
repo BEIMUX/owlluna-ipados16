@@ -12,6 +12,7 @@ protocol EditorCanvasControlling: AnyObject {
     func reclaimKeys()
     func setDrawingPolicy(_ policy: PKCanvasViewDrawingPolicy)
     func fitAllContent()
+    func setZoom(_ newZoom: CGFloat)
     func fit(_ fit: PageFit)
     func setPresenting(_ presenting: Bool)
     func present(page index: Int)
@@ -266,6 +267,8 @@ final class EditorSession: ObservableObject {
     @Published var laserColor = LaserColor.red {
         didSet { canvas?.setLaserColor(laserColor) }
     }
+    /// 对照录屏图 14：点击图层面板「钉住迷你窗」后，在画布左上角常驻显示的 ~184pt 迷你图层悬浮窗开关。
+    @Published var znLayersMiniPinned = false
     @Published var drawingInput: DrawingInput {
         didSet {
             UserDefaults.standard.set(drawingInput.rawValue, forKey: SettingsKey.drawingInput)

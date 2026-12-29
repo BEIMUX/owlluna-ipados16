@@ -46,6 +46,9 @@ struct ToolTray: View {
     /// customise panel, so the bar re-lays itself out at once (A03/A04).
     @State private var layoutTick = 0
     @AppStorage(OwlTrayStyle.storageKey) private var trayStyleRaw = OwlTrayStyle.single.rawValue
+    @AppStorage("znToolTrayCollapsed") private var znTrayCollapsed = false
+    @AppStorage("znTrayInlinePalette") private var znTrayInlinePalette = true
+    @Environment(\.colorScheme) private var scheme
     private var trayStyle: OwlTrayStyle { OwlTrayStyle(rawValue: trayStyleRaw) ?? .single }
 
     /// The arrow edge a card from this tray prefers: out of the docked
@@ -210,67 +213,232 @@ struct ToolTray: View {
     /// with faded ends and chevrons saying so.
     @ViewBuilder
     private var tray: some View {
-        let pens = toolbox.shelf.usable
-        let extras = shownTrayExtras
-        let penSlots = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
-        let content = penSlots * Self.slot + Self.rule * 2
-            + CGFloat(2 + extras.count + 1) * Self.button + Self.inset * 2
-        let available = room > 0 ? room : content
-        let width = min(content, available)
-        let scrolls = content > width + 0.5
         let top = dockEdge == "top"
-        // The shape strip stands under the tray wherever standing over it
-        // would put it in the docked rows: top-docked, or floated up
-        // against them. At the foot it stands over the tray as before.
-        let stripBelow = top || (dockedFloor > 0 && !trayFrame.isEmpty
-            && trayFrame.minY - Space.x2 - Self.height < dockedFloor)
-        ScrollView(.horizontal) {
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    fixedPieces(pens: pens)
-                    rule
-                    if trayStyle == .fan {
-                        fanExtras(extras)
-                    } else {
-                        ForEach(extras) { extraButton($0) }
+        if znTrayCollapsed {
+            collapsedTrayCapsule(top: top)
+        } else {
+            let pens = toolbox.shelf.usable
+            let extras = shownTrayExtras
+            let penSlots = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
+            let hasInlinePalette = znTrayInlinePalette && toolbox.pen?.inkType != nil
+            let inlineExtraWidth: CGFloat = hasInlinePalette ? (Self.rule + 412) : 0
+            let collapseButtonWidth: CGFloat = 28
+            let content = collapseButtonWidth + penSlots * Self.slot + Self.rule * 2
+                + CGFloat(2 + extras.count + 1) * Self.button + inlineExtraWidth + Self.inset * 2
+            let available = room > 0 ? room : content
+            let width = min(content, available)
+            let scrolls = content > width + 0.5
+            // The shape strip stands under the tray wherever standing over it
+            // would put it in the docked rows: top-docked, or floated up
+            // against them. At the foot it stands over the tray as before.
+            let stripBelow = top || (dockedFloor > 0 && !trayFrame.isEmpty
+                && trayFrame.minY - Space.x2 - Self.height < dockedFloor)
+            ScrollView(.horizontal) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Button {
+                            withAnimation(Motion.quick) { znTrayCollapsed = true }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.textSecondary)
+                                .frame(width: collapseButtonWidth, height: Self.button)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("折叠主工具栏"))
+                        .accessibilityIdentifier("editor.tools.collapse")
+
+                        fixedPieces(pens: pens)
+                        if let activePen = toolbox.pen, let activeInk = activePen.inkType, znTrayInlinePalette {
+                            rule
+                            znInlinePalette(pen: activePen, ink: activeInk)
+                        }
+                        rule
+                        if trayStyle == .fan {
+                            fanExtras(extras)
+                        } else {
+                            ForEach(extras) { extraButton($0) }
+                        }
+                        customiseButton
                     }
-                    customiseButton
-                }
-                .padding(.horizontal, Self.inset)
-                .frame(height: Self.button)
-                if trayStyle == .double {
-                    Divider().overlay(Color.hairline)
-                    secondRow
+                    .padding(.horizontal, Self.inset)
+                    .frame(height: Self.button)
+                    if trayStyle == .double {
+                        Divider().overlay(Color.hairline)
+                        secondRow
+                    }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollIndicators(.hidden)
+            .legacyScrollChange(for: Edge.Set.self) { geometry in
+                let x = geometry.contentOffset.x, end = geometry.contentSize.width - geometry.containerSize.width
+                return (x > 1 ? Edge.Set.leading : []).union(x < end - 1 ? .trailing : [])
+            } action: { _, edges in hidden = edges }
+            .frame(width: width, height: trayStyle == .double ? Self.height * 2 : Self.height)
+            .mask { edgeFade(scrolls) }
+            .overlay(alignment: .leading) { if scrolls, hidden.contains(.leading) { scrollHint("chevron.left") } }
+            .overlay(alignment: .trailing) {
+                if scrolls, hidden.isEmpty || hidden.contains(.trailing) { scrollHint("chevron.right") }
+            }
+            .background { if top { Color.board } else { Color.clear } }
+            .modifier(DockedTraySurface(top: top))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("Tools"))
+            .accessibilityIdentifier("editor.tools.tray")
+            .accessibilityActions { dockingActions }
+            .overlay(alignment: stripBelow ? .bottom : .top) {
+                if toolbox.shape != nil {
+                    ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room), gate: gate, dockGesture: dockGesture)
+                        .alignmentGuide(.top) { $0[.bottom] + Space.x2 }
+                        .alignmentGuide(.bottom) { $0[.top] - Space.x2 }
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: toolbox.shape == nil)
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .scrollIndicators(.hidden)
-        .legacyScrollChange(for: Edge.Set.self) { geometry in
-            let x = geometry.contentOffset.x, end = geometry.contentSize.width - geometry.containerSize.width
-            return (x > 1 ? Edge.Set.leading : []).union(x < end - 1 ? .trailing : [])
-        } action: { _, edges in hidden = edges }
-        .frame(width: width, height: trayStyle == .double ? Self.height * 2 : Self.height)
-        .mask { edgeFade(scrolls) }
-        .overlay(alignment: .leading) { if scrolls, hidden.contains(.leading) { scrollHint("chevron.left") } }
-        .overlay(alignment: .trailing) {
-            if scrolls, hidden.isEmpty || hidden.contains(.trailing) { scrollHint("chevron.right") }
+    }
+
+    private func collapsedTrayCapsule(top: Bool) -> some View {
+        let light = InkStyle.inkIsLight(session)
+        let activePen = toolbox.pen
+        let toolTitle: String = {
+            switch toolbox.choice {
+            case .pen: return activePen.map { "\($0.kindName) · \($0.widthName)" } ?? "画笔"
+            case .eraser: return "橡皮"
+            case .lasso: return "套索"
+            }
+        }()
+        return Button {
+            withAnimation(Motion.quick) { znTrayCollapsed = false }
+        } label: {
+            HStack(spacing: 6) {
+                if let pen = activePen {
+                    Circle()
+                        .fill(InkStyle.shown(pen.tint, light: light))
+                        .frame(width: 12, height: 12)
+                        .overlay { Circle().strokeBorder(Color.hairline, lineWidth: 0.8) }
+                } else {
+                    Image(systemName: toolbox.choice == .eraser ? "eraser" : "lasso")
+                        .font(.caption.weight(.semibold))
+                }
+                Text(toolTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.ink)
+                Image(systemName: "chevron.right.2")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: Self.height)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .background { if top { Color.board } else { Color.clear } }
         .modifier(DockedTraySurface(top: top))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Tools"))
+        .accessibilityLabel(Text("展开主工具栏（当前 \(toolTitle)）"))
         .accessibilityIdentifier("editor.tools.tray")
-        .accessibilityActions { dockingActions }
-        .overlay(alignment: stripBelow ? .bottom : .top) {
-            if toolbox.shape != nil {
-                ShapeStrip(session: session, toolbox: toolbox, button: Self.shapeButton(room: room), gate: gate, dockGesture: dockGesture)
-                    .alignmentGuide(.top) { $0[.bottom] + Space.x2 }
-                    .alignmentGuide(.bottom) { $0[.top] - Space.x2 }
-                    .transition(.opacity)
+    }
+
+    /// 对照录屏真图 10 与 14：主栏中部实时纸纹笔触预览块 + 线宽徽标 + 8 快捷色块 + 7 档预设粗细圆点。
+    @ViewBuilder
+    private func znInlinePalette(pen: ToolPreset, ink: PKInkingTool.InkType) -> some View {
+        let onDark = session.inkIsLight
+        let turned = session.paperIsNight
+        let night = scheme == .dark && !onDark
+        let solid = ToolSwatch.ink(pen, onDark: onDark, solid: true, turned: turned)
+        let paper = ToolSwatch.paper(onDark: onDark, night: night)
+        let light = onDark || turned
+        let swatches = Array(ToolPreset.palette(for: ink).prefix(8))
+        let presetWidths: [Double] = [0.25, 0.5, 1.0, 2.0, 3.5, 6.0, 10.0]
+
+        HStack(spacing: 6) {
+            // 1. 真纸纹实时笔触预览块 + 当前线宽直达按钮
+            Button {
+                editing = pen.id
+            } label: {
+                HStack(spacing: 4) {
+                    ZNLiveStrokePreviewStrip(
+                        kind: ink,
+                        width: pen.width,
+                        inkColor: solid,
+                        paperColor: paper,
+                        opacity: pen.opacity,
+                        compact: true
+                    )
+                    .frame(width: 62)
+
+                    Text(pen.widthName)
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, 5)
+                        .frame(height: 24)
+                        .background(Color.well, in: RoundedRectangle(cornerRadius: 5))
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("当前笔触预览，线宽 \(pen.widthName)"))
+            .accessibilityIdentifier("editor.tools.inlinePreview")
+
+            // 2. 8 枚快捷色块
+            HStack(spacing: 3) {
+                ForEach(swatches, id: \.self) { tint in
+                    let isSelected = tint == pen.tint
+                    Button {
+                        toolbox.changePen(pen.id) { $0.setTint(tint) }
+                    } label: {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(InkStyle.shown(tint, light: light))
+                            .frame(width: 17, height: 17)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .strokeBorder(
+                                        isSelected ? Color.accentColor : Color.ink.opacity(0.28),
+                                        lineWidth: isSelected ? 2 : 0.8
+                                    )
+                            }
+                            .padding(2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(ToolPreset.colorName(tint, light: light)))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("editor.tools.quickColours")
+
+            // 3. 7 档预设粗细圆点（一键秒切线宽）
+            HStack(spacing: 2) {
+                ForEach(Array(presetWidths.enumerated()), id: \.offset) { idx, targetW in
+                    let active = abs(pen.width - targetW) < 0.14
+                    let dotDiameter = CGFloat(2.5 + Double(idx) * 1.55)
+                    Button {
+                        let valid = ToolPreset.widths(of: ink)
+                        let clamped = min(max(targetW, valid.lowerBound), valid.upperBound)
+                        toolbox.changePen(pen.id) { $0.width = clamped }
+                    } label: {
+                        ZStack {
+                            if active {
+                                Circle()
+                                    .strokeBorder(Color.accentColor, lineWidth: 1.3)
+                                    .frame(width: 19, height: 19)
+                            }
+                            Circle()
+                                .fill(active ? Color.accentColor : Color.ink.opacity(0.65))
+                                .frame(width: dotDiameter, height: dotDiameter)
+                        }
+                        .frame(width: 20, height: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("线宽 \(String(format: "%.2g", targetW))"))
+                    .accessibilityIdentifier("editor.tools.widthDot.\(idx)")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("editor.tools.quickWidths")
         }
-        .animation(Motion.adaptive(Motion.standard, reduceMotion: reduceMotion), value: toolbox.shape == nil)
     }
 
     /// The pens fade out at an end they run on past.

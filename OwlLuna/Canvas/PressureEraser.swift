@@ -73,7 +73,7 @@ enum PressureEraser {
     /// nil admits everything the other rules admit. The whole-stroke
     /// PencilKit eraser has no such gate and is unaffected.
     static func erasing(_ contacts: [Contact], from drawing: PKDrawing, highlightsOnly: Bool,
-                        eligibleStroke: ((PKStroke) -> Bool)? = nil) -> PKDrawing? {
+                        wholeStrokes: Bool = false, eligibleStroke: ((PKStroke) -> Bool)? = nil) -> PKDrawing? {
         guard !contacts.isEmpty, !drawing.strokes.isEmpty else { return nil }
         let sweepBounds = contacts.reduce(CGRect.null) { $0.union($1.bounds) }
         let strokes = drawing.strokes
@@ -99,6 +99,7 @@ enum PressureEraser {
             let sweep = candidate.normalized(using: .winding)
             guard strokeContour(stroke).normalized(using: .winding).intersects(sweep) else { return stroke }
 
+            if wholeStrokes { changed = true; return nil }
             let transform = stroke.transform
             let determinant = transform.a * transform.d - transform.b * transform.c
             guard determinant.isFinite, abs(determinant) > 1e-9 else { return stroke }

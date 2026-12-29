@@ -424,6 +424,7 @@ struct OwlTextTopDone: View {
 /// 更多格式 (D05/D06): 删除线/标题级别/缩进/行距/绕排/公式/取消，
 /// anchored under the strip's 更多 key. Mixed values read 多种.
 struct OwlTextMoreFormats: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var allTools = true
     @ObservedObject var session: EditorSession
     let box: TextBox
     var snapshot: (box: TextBox, rich: OwlRichText?)?
@@ -436,7 +437,7 @@ struct OwlTextMoreFormats: View {
     private var fullRange: NSRange { NSRange(location: 0, length: (box.string as NSString).length) }
 
     var body: some View {
-        PanelChrome(fill: Color.board, done: { dismiss() }) {
+        PanelChrome(fill: Color.board, done: { dismiss() }, progressiveTools: true) {
             Text("文字格式")
         } content: {
         VStack(alignment: .leading, spacing: Space.x2) {
@@ -457,6 +458,7 @@ struct OwlTextMoreFormats: View {
                 .accessibilityIdentifier("editor.type.formula")
             }
             headingRow
+            if allTools {
             HStack(spacing: Space.x2) {
                 stepper("缩进", value: indent, range: 0...6) { _, v in setParagraph { $0.indent = v } }
                 stepper("行距", value: Int((lineSpacing * 10).rounded()), range: 8...30) { _, lineSpacingValue in
@@ -471,6 +473,7 @@ struct OwlTextMoreFormats: View {
                 }))
                 .font(.subheadline).foregroundStyle(Color.ink)
                 .accessibilityIdentifier("editor.type.wrap")
+            }
             if let notice {
                 Text(notice).font(.footnote).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

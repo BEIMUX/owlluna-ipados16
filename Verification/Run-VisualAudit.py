@@ -52,7 +52,7 @@ REQUIRED = {
     "07_pen_five_tab_style", "08_layers_popover", "09_symbols_two_col_popover",
     "10_share_export_popover", "11_edit_menu_popover", "12_system_import_picker_open",
 }
-ALLOWED = REQUIRED | {"07b_pen_five_tab_layer"}
+ALLOWED = REQUIRED | {"07b_pen_five_tab_layer", "06b_pick_function_tree", "07c_pen_advanced_options", "08b_pinned_mini_layers", "08c_pencil_quick_panel"}
 SUMMARY = "visual_audit_summary.json"
 
 

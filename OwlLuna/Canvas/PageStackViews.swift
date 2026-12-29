@@ -379,7 +379,8 @@ final class PageCanvasView: PKCanvasView {
     /// ground goes on showing them. With highlights kept even the wash shows them, and all the ink is put under.
     func take(_ tool: PKTool, ruler: Bool, highlighterOnly: Bool) {
         let erases = tool is PKEraserTool
-        let lay: InkLay = lassoesItself && tool is PKLassoTool ? .over : erases && !highlighterOnly ? (evens ? .under : .doubled) : .apart
+        let behind = UserDefaults.standard.bool(forKey: ZNDisclosureKeys.highlighterToBack, default: true)
+        let lay: InkLay = !behind && tool is PKInkingTool ? .over : lassoesItself && tool is PKLassoTool ? .over : erases && !highlighterOnly ? (evens ? .under : .doubled) : .apart
         drawsUnder = ground != nil && lay != .over && lay != .doubled && (erases || (tool as? PKInkingTool)?.inkType == .marker)
         for canvas in both { canvas.tool = tool }
         isRulerActive = ruler && !drawsUnder

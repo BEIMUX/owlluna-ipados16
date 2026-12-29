@@ -43,7 +43,7 @@ struct Color {
 }
 struct PKInkingTool {
     enum InkType {
-        case pen, pencil, marker
+        case pen, pencil, marker, monoline
         var validWidthRange: ClosedRange<CGFloat> { (self == .pen ? 0.1 : 2)...80 }
     }
     let ink: InkType, color: Color, width: CGFloat
@@ -53,6 +53,8 @@ struct ToolPreset {
     let inkType: PKInkingTool.InkType?, width: Double, uiColor: Color
 """ + factory + """
 }
+UserDefaults.standard.set(false, forKey: "znPenScaleWithZoom")
+UserDefaults.standard.set(true, forKey: "znPenCapturePressure")
 for kind: PKInkingTool.InkType in [.pen,.pencil,.marker] {
     for alpha: CGFloat in [0,0.2,1] {
         for width: Double in [0,0.25,1,5,20] {
@@ -64,6 +66,10 @@ for kind: PKInkingTool.InkType in [.pen,.pencil,.marker] {
         }
     }
 }
+UserDefaults.standard.set(true, forKey: "znPenScaleWithZoom")
+let zoomed = ToolPreset(inkType: .pen, width: 2, uiColor: Color(alpha: 1))
+precondition(zoomed.tool(zoom: 4)?.width == 0.5)
+precondition(zoomed.tool(zoom: 0)?.width == 2)
 """
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / "main.swift"

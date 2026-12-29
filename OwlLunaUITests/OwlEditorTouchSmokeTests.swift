@@ -154,6 +154,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                                         "iCloud Drive", "iCloud 云盘", "Locations", "位置", "Recently Deleted", "最近删除"] as NSArray
             )).firstMatch
             let visible = browser.waitForExistence(timeout: 20)
+            print("IMPORT_PICKER_STATE=\(entry) app=\(app.state.rawValue) browser=\(visible)")
             if entry == "word" || !visible {
                 let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("picker_\(entry).png")
                 try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url, options: .atomic)

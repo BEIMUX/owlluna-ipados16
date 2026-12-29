@@ -41,7 +41,7 @@ struct OwlEditSubPanel: View {
     }
 
     var body: some View {
-        PanelChrome(fill: Color.board, done: close) {
+        PanelChrome(fill: Color.board, done: close, progressiveTools: request == .options || request == .typeFilter) {
             Text(title)
         } content: {
             ScrollView {

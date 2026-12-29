@@ -1,7 +1,7 @@
 import SwiftUI
 import PencilKit
 
-/// ZoomNotes 9.5.0 p.46 五合一紧凑画笔弹窗（样式 | 自定义 | 图层 | 尺规 | 收藏）。
+/// 对照录屏真图 10 与 20 的五合一渐进披露画笔弹窗（左上「选项」子页 + 真纸纹试划 + 切换/基本·一切/锁定底栏）。
 struct OwlPenOptionsCard: View {
     let id: UUID
     @ObservedObject var toolbox: Toolbox
@@ -11,19 +11,70 @@ struct OwlPenOptionsCard: View {
     let finish: () -> Void
     let remove: () -> Void
 
+    @State private var showingAdvanced = false
+    @State private var tabCycleTick = 0
+
     var body: some View {
-        PanelChrome(fill: Color.board, done: finish) {
-            Text("画笔")
+        PanelChrome(fill: Color.board, done: finish, showsDefaultPinFooter: false) {
+            HStack(spacing: Space.x2) {
+                Button {
+                    withAnimation(Motion.quick) { showingAdvanced.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showingAdvanced ? "chevron.left" : "slider.horizontal.2.square")
+                            .font(.caption.weight(.semibold))
+                        Text(showingAdvanced ? "画笔" : "选项")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.onPrimaryCloth.opacity(0.16), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("editor.pen.advanced.toggle")
+
+                Text(showingAdvanced ? "画笔选项" : "画笔")
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
         } content: {
-            PenOptions(id: id, toolbox: toolbox, onDark: onDark, turned: turned, session: session, closePanel: finish, remove: remove)
+            VStack(spacing: 0) {
+                if showingAdvanced {
+                    ZNPenAdvancedOptionsView()
+                        .frame(width: 356)
+                } else {
+                    PenOptions(
+                        id: id,
+                        toolbox: toolbox,
+                        onDark: onDark,
+                        turned: turned,
+                        session: session,
+                        closePanel: finish,
+                        tabCycleTick: tabCycleTick,
+                        remove: remove
+                    )
+                }
+                ZNPanelFooter(
+                    switchTitle: showingAdvanced ? "样式" : "切换",
+                    onSwitch: {
+                        withAnimation(Motion.quick) {
+                            if showingAdvanced {
+                                showingAdvanced = false
+                            } else {
+                                tabCycleTick &+= 1
+                            }
+                        }
+                    }
+                )
+            }
         }
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
+        .onDisappear { session?.canvas?.toolTrayDidChange() }
         .accessibilityIdentifier("editor.tools.pen.options")
     }
 }
 
-/// 画笔五合一紧凑面板：样式（原版 PenRoll + 色板 + 线宽/不透明度）、自定义（自由混色 + 三击手势）、图层（指定写入图层 #15）、尺规、收藏。
+/// 画笔五合一紧凑面板：样式（真纸纹试划 + 原版 PenRoll + 色板 + 已存笔组快选 + 线宽/按变焦/不透明度）、自定义、图层、尺规、收藏。
 struct PenOptions: View {
     enum Tab: String, CaseIterable, Identifiable {
         case style, custom, layer, rulers, saved
@@ -56,14 +107,21 @@ struct PenOptions: View {
     var session: EditorSession? = nil
     /// Closes the panel around these options, so the page can be tapped for the eyedropper.
     var closePanel: (() -> Void)? = nil
+    var tabCycleTick: Int = 0
     let remove: () -> Void
     @AppStorage(SettingsKey.evenHighlights) private var evenHighlights = false
+    @AppStorage(ZNDisclosureKeys.allMode) private var showAllDisclosure = true
+    @AppStorage(ZNDisclosureKeys.penScaleWithZoom) private var scaleWithZoom = false
     @State private var tab: Tab = .style
     @State private var customColour = false
     @State private var savedNotice: String?
     @ObservedObject private var collections = PenCollections.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
+
+    private var shownTabs: [Tab] {
+        showAllDisclosure ? Tab.allCases : [.style, .layer, .saved]
+    }
 
     var body: some View {
         if let pen = toolbox.preset(id), let ink = pen.inkType {
@@ -75,18 +133,31 @@ struct PenOptions: View {
                         .padding(Space.x3)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(idealHeight: 420, maxHeight: 500)
+                .frame(idealHeight: 430, maxHeight: 500)
                 place(pen)
                     .padding(.horizontal, Space.x3)
                     .padding(.bottom, Space.x2)
             }
             .frame(width: 356)
+            .legacyOnChange(of: tabCycleTick) { _, _ in
+                let list = shownTabs
+                if let idx = list.firstIndex(of: tab) {
+                    tab = list[(idx + 1) % list.count]
+                } else {
+                    tab = .style
+                }
+            }
+            .legacyOnChange(of: showAllDisclosure) { _, isAll in
+                if !isAll && !shownTabs.contains(tab) {
+                    tab = .style
+                }
+            }
         }
     }
 
     private var tabStrip: some View {
         HStack(spacing: 4) {
-            ForEach(Tab.allCases) { item in
+            ForEach(shownTabs) { item in
                 let selected = tab == item
                 Button {
                     withAnimation(Motion.quick) { tab = item }
@@ -135,6 +206,15 @@ struct PenOptions: View {
         switch tab {
         case .style:
             VStack(alignment: .leading, spacing: Space.x2) {
+                // 对照录屏图 10：顶部真纸纹实时试划条（支持手指/Apple Pencil 滑动试写）
+                ZNLiveStrokePreviewStrip(
+                    kind: ink,
+                    width: pen.width,
+                    inkColor: solid,
+                    paperColor: paper,
+                    opacity: pen.opacity
+                )
+
                 header {
                     InkLabel(kind: ink, breadth: pen.widthTravel, ink: colour, paper: paper, night: night)
                     VStack(alignment: .leading, spacing: 0) {
@@ -156,6 +236,11 @@ struct PenOptions: View {
 
                 colourGrid(pen, ink)
 
+                // 对照录屏图 10：样式页内嵌已存笔组快选条（支持 →N 一键轮换笔组）
+                if showAllDisclosure, !collections.collections.isEmpty {
+                    inlineSavedGroupStrip(pen)
+                }
+
                 WidthBar(travel: Binding(get: { pen.widthTravel }, set: { travel in
                     toolbox.changePen(id) { $0.width = ToolPreset.width(at: travel, of: ink) }
                 }), ink: solid, paper: paper, night: night, value: width, identifier: "editor.tools.pen.width",
@@ -170,6 +255,16 @@ struct PenOptions: View {
                         .font(.caption).foregroundStyle(Color.textSecondary)
                 }
 
+                if showAllDisclosure {
+                    ZNHelpRow(help: "开启后屏幕上的笔宽保持不变。放大页面书写，回到原比例时笔迹更细。") {
+                        Toggle("按照变焦自动缩放线宽", isOn: $scaleWithZoom)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.ink)
+                            .toggleStyle(.owlLuna)
+                            .accessibilityIdentifier("editor.tools.pen.scaleWithZoom")
+                    }
+                }
+
                 WidthBar(measure: .opacity, travel: Binding(get: { (pen.opacity - faintest) / (1 - faintest) }, set: { travel in
                     toolbox.changePen(id) { $0.opacity = ((faintest + (1 - faintest) * travel) * 100).rounded() / 100 }
                 }), ink: solid, paper: paper, night: night, turned: turned, value: pen.opacityName,
@@ -177,7 +272,7 @@ struct PenOptions: View {
                              toolbox.changePen(id) { $0.opacity = percent / 100 }
                          }))
 
-                if let session { assignedLayerRow(pen, session: session) }
+                if showAllDisclosure, let session { assignedLayerRow(pen, session: session) }
                 if let session, session.inkLook != nil { selectedInkStyle(pen, session: session) }
             }
 
@@ -599,8 +694,257 @@ struct PenOptions: View {
         .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
     }
 
+    /// 对照录屏真图 10：样式页内嵌已存笔组快选条，末端带 `→ N` 免弹窗轮换下一笔组。
+    @ViewBuilder
+    private func inlineSavedGroupStrip(_ pen: ToolPreset) -> some View {
+        let groups = collections.collections
+        let activeIdx = groups.firstIndex(where: { $0.id == collections.openID }) ?? 0
+        if groups.indices.contains(activeIdx) {
+            let group = groups[activeIdx]
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("已存笔组 · \(group.name)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if groups.count > 1 {
+                        let nextIdx = (activeIdx + 1) % groups.count
+                        Button {
+                            withAnimation(Motion.quick) {
+                                collections.select(groups[nextIdx].id)
+                            }
+                        } label: {
+                            HStack(spacing: 2) {
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("\(nextIdx + 1)")
+                                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            }
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.well, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("轮换下一笔组"))
+                        .accessibilityIdentifier("editor.pen.inlineGroup.next")
+                    }
+                }
+
+                if group.pens.isEmpty {
+                    Text("此笔组暂无预设，可在「收藏」页一键存入。")
+                        .font(.caption2)
+                        .foregroundStyle(Color.textSecondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(group.pens) { preset in
+                                Button {
+                                    toolbox.changePen(id) {
+                                        $0.ink = preset.ink
+                                        $0.color = preset.color
+                                        $0.width = preset.width
+                                        $0.opacity = preset.opacity
+                                        $0.setTint(preset.tint)
+                                    }
+                                } label: {
+                                    VStack(spacing: 2) {
+                                        Circle()
+                                            .fill(InkStyle.shown(preset.tint, light: light))
+                                            .frame(width: 18, height: 18)
+                                            .overlay { Circle().strokeBorder(Color.hairline, lineWidth: 1) }
+                                        Text(preset.widthName)
+                                            .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                            .foregroundStyle(Color.textSecondary)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 4)
+                                    .background(Color.paper, in: RoundedRectangle(cornerRadius: 7))
+                                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.hairline, lineWidth: 0.8) }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(8)
+            .background(Color.well.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
     private var light: Bool { onDark || turned }
 
+}
+
+/// 对照录屏真图 20（`20_pen_autoconvert_options.jpg`）的钢笔高阶选项子页（100% 自然中文 + 搜索过滤 + 折叠分组 + `?` 即时说明）。
+struct ZNPenAdvancedOptionsView: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var showAll = true
+    @AppStorage(SettingsKey.snapsShapes) private var detectShapes = true
+    @AppStorage(ZNDisclosureKeys.penAutoConnectShapes) private var autoConnectShapes = false
+    @AppStorage(ZNDisclosureKeys.penAutoStraightLine) private var autoStraightLine = false
+    @AppStorage(ZNDisclosureKeys.penAutoArrowLine) private var autoArrowLine = false
+    @AppStorage(ZNDisclosureKeys.penCapturePressure) private var capturePressure = true
+    @AppStorage(ZNDisclosureKeys.highlighterToBack) private var highlighterToBack = true
+    @AppStorage(SettingsKey.circleSelects) private var circleSelects = false
+    @AppStorage(SettingsKey.scribbleErases) private var scribbleErases = false
+    @AppStorage(OwlStrokeLink.key) private var recogniseLinks = false
+
+    @State private var query = ""
+    @State private var expandAutoConvert = true
+    @State private var expandSelection = false
+    @State private var expandLinks = false
+    @State private var expandGestures = false
+
+    private func matches(_ keywords: String...) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return keywords.contains { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.footnote)
+                    .foregroundStyle(Color.textSecondary)
+                TextField("搜索画笔选项…", text: $query)
+                    .font(.subheadline)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Color.textSecondary)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, Space.x3)
+            .padding(.vertical, Space.x2)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x2) {
+                    sectionHeader("自动转换", expanded: $expandAutoConvert)
+                    if expandAutoConvert || !query.isEmpty {
+                        if matches("形状检测", "图形", "折线") {
+                            ZNHelpRow(help: "落笔停顿后自动将手绘圆、矩形、多边形与折线规整为标准几何图形。") {
+                                Toggle("形状检测", isOn: $detectShapes)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if showAll && matches("自动连接形状", "连线", "流程图") {
+                            ZNHelpRow(help: "在两个规整图形之间画线时，端点自动磁吸贴合到图形边缘连接点。") {
+                                Toggle("自动连接形状", isOn: $autoConnectShapes)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if matches("自动拉直直线", "直线") {
+                            ZNHelpRow(help: "快速划出近似直线并短暂停顿时自动拉直为精准线段。") {
+                                Toggle("自动拉直直线", isOn: $autoStraightLine)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if showAll && matches("自动识别箭头线", "箭头") {
+                            ZNHelpRow(help: "在线段末端顺手画出箭头折角时，自动转换为带标准箭头的指示线。") {
+                                Toggle("自动识别箭头线", isOn: $autoArrowLine)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if #available(iOS 17.0, *), matches("捕获笔压变化", "压感", "粗细") {
+                            ZNHelpRow(help: "关闭后，普通笔使用系统等宽笔尖。荧光笔保持原样。") {
+                                Toggle("捕获笔压变化", isOn: $capturePressure)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if matches("荧光笔沉底", "高亮", "遮挡") {
+                            ZNHelpRow(help: "荧光笔涂抹自动渲染在黑色字迹与文档底字下层，彻底告别荧光笔发灰遮盖文字。") {
+                                Toggle("荧光笔沉底（不遮挡字迹）", isOn: $highlighterToBack)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                                    .accessibilityIdentifier("editor.pen.option.highlightToBack")
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    sectionHeader("选区联动", expanded: $expandSelection)
+                    if expandSelection || !query.isEmpty {
+                        if matches("画圈自动选择", "套索", "选择") {
+                            ZNHelpRow(help: "书写过程中直接圈住已有笔迹并停顿，即可临时转为选区移动或改色。") {
+                                Toggle("画圈停顿转为选区", isOn: $circleSelects)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                        if matches("涂抹自动擦除", "刮擦", "橡皮") {
+                            ZNHelpRow(help: "在写错的字词上来回快速涂抹即可直接擦除该笔迹，无需切到橡皮工具。") {
+                                Toggle("涂抹笔迹自动擦除", isOn: $scribbleErases)
+                                    .font(.subheadline)
+                                    .toggleStyle(.owlLuna)
+                            }
+                        }
+                    }
+
+                    if showAll {
+                        Divider()
+                        sectionHeader("链接识别", expanded: $expandLinks)
+                        if expandLinks || !query.isEmpty {
+                            if matches("链接", "网址", "页码") {
+                                ZNHelpRow(help: "笔画终点落在已设置的链接上时，打开对应目标。") {
+                                    Toggle("落笔到链接上时打开", isOn: $recogniseLinks)
+                                        .font(.subheadline)
+                                        .toggleStyle(.owlLuna)
+                                }
+                            }
+                        }
+
+                        Divider()
+                        sectionHeader("快捷手势", expanded: $expandGestures)
+                        if expandGestures || !query.isEmpty {
+                            if matches("三击", "手势", "快捷菜单") {
+                                OwlTripleTapSettings()
+                            }
+                        }
+                    }
+                }
+                .padding(Space.x3)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(idealHeight: 410, maxHeight: 480)
+        }
+        .accessibilityIdentifier("editor.pen.advanced.panel")
+    }
+
+    private func sectionHeader(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(Motion.quick) { expanded.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: expanded.wrappedValue ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.textSecondary)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.ink)
+                Spacer()
+            }
+            .frame(minHeight: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 /// A colour mixed on two strips: its hue on one, and on the other how far it is let down to white or deepened to black.

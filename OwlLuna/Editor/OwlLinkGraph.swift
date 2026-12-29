@@ -6,19 +6,41 @@ import Foundation
 /// cleanly instead of stranding older valid return points.
 struct OwlSessionLinkStack: Equatable, Sendable {
     private(set) var pages: [UUID] = []
+    private(set) var forwardPages: [UUID] = []
 
     var depth: Int { pages.count }
     var isEmpty: Bool { pages.isEmpty }
+    var canForward: Bool { !forwardPages.isEmpty }
 
     mutating func push(_ pageID: UUID) {
+        forwardPages.removeAll()
         if pages.last == pageID { return }
         pages.append(pageID)
         if pages.count > 64 { pages.removeFirst(pages.count - 64) }
     }
 
-    mutating func popValid(existing: Set<UUID>) -> UUID? {
+    mutating func popValid(existing: Set<UUID>, current: UUID? = nil) -> UUID? {
         while let candidate = pages.popLast() {
-            if existing.contains(candidate) { return candidate }
+            if existing.contains(candidate) {
+                if let current, forwardPages.last != current {
+                    forwardPages.append(current)
+                    if forwardPages.count > 64 { forwardPages.removeFirst(forwardPages.count - 64) }
+                }
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    mutating func popForwardValid(existing: Set<UUID>, current: UUID? = nil) -> UUID? {
+        while let candidate = forwardPages.popLast() {
+            if existing.contains(candidate) {
+                if let current, pages.last != current {
+                    pages.append(current)
+                    if pages.count > 64 { pages.removeFirst(pages.count - 64) }
+                }
+                return candidate
+            }
         }
         return nil
     }
