@@ -17,7 +17,7 @@
 |---|---|
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
-| 已推送的完整源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，分支 `codex/ipad16-build57`，提交 `123dd893094c`。 |
+| 已推送的完整源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，分支 `codex/ipad16-build57`，提交 `90bb3faad627`。 |
 | 当前工作 | Build 57 首次设备编译在视频列表超时，现已拆分，等待修正版验证。[反馈与测试](Docs/ZoomNotesParity/Feedback.md#build-57) |
 | 已交付的最近安装包 | **[Build 56 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-56/OwlLuna-Build56-iPadOS16.6-4152691f2719-unsigned.ipa)**，28,566,355 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-56) `593dafd129e8`。SHA-256 `80b124baf15deea142fda54f8d037c550fb623fd26f9d5e16b81a483b1b83af5`。历史版本：[Build 55](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-55)、[Build 54](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-54)、[Build 52 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-52/OwlLuna-Build52-iPadOS16.6-fc2e1d6924fc-unsigned.ipa)、[Build 51 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-51/OwlLuna-Build51-iPadOS16.6-0cc79398a8f7-unsigned.ipa)、[Build 50 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-50/OwlLuna-Build50-iPadOS16.6-43c4b060904b-unsigned.ipa)、[Build 49 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-49/OwlLuna-Build49-iPadOS16.6-1113cafeaecd-unsigned.ipa)、[Build 48 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-48/OwlLuna-Build48-iPadOS16.6-7fb162320c9f-unsigned.ipa)。 |
 | 构建 | **每个大阶段只编译一次，不补编旧版。** 日常推送不启动 macOS。后续开发从最新交接分支创建。公开仓库免费 GitHub Actions 仅在集成完成且对应构建分支的最后提交标题以 `[ipa] ` 开头时自动打包。免费 Codemagic 仅备用，不开付费。 |
@@ -41,11 +41,11 @@
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | [Build 57 源码 123dd89](https://github.com/BEIMUX/owlluna-ipados16/commit/123dd893094c96fa1347580274e23c8d8f809335)。后续从最新交接分支继续。 |
+| 1. 当前源码基准与最新交接分支 | [Build 57 源码 90bb3fa](https://github.com/BEIMUX/owlluna-ipados16/commit/90bb3faad62767eec6f3d41c24efbdf009656b35)。后续从最新交接分支继续。 |
 | 2. 上一阶段已完成项 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。文件选择器独立请求、原页 ID、命令分类与失败复位。保留 R2 的选区与编辑菜单。 |
 | 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
 | 4. 下一阶段唯一目标 | Build 57 以用户最新反馈 W57-1 至 4 为准。Word 导入、B 站时间标贴图下沿、播放历史及分集标题目录。以下旧版上方标记要求已由新反馈替代。 |
-| 5. 中途断点说明 | [Build 57 验收卡](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md) · [Actions 52579642971](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52579642971)。首次编译未出包，修正后重新验证。 |
+| 5. 中途断点说明 | [Build 57 验收卡](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md) · [Actions 52581686686](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686)。跟踪拆分列表后的设备编译与模拟器。 |
 | 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
 
 ## 如果此刻中断
@@ -746,3 +746,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-29 18:02 | [Codex] 6aa1c60 已推送。Actions 52579642971 失败，Xcode 26.3 在 OwlVideoIntegration.swift 第 1457 行对列表 body 类型检查超时，未发布 IPA。 | 分离视频列表与历史数据，拆解分集行，核查新增 SwiftUI 表达式。修正后只为本阶段产物重提。 |
 | 2026-12-29 18:04 | [Codex] 视频列表分为历史数据与来源分区、时间点列表、工具栏和警告框，分集行独立，历史改为带具体类型的单次遍历。 | 复查删除使用同一排序快照；执行 Swift 全量解析、视频面板、中文界面、反馈索引及差异检查。 |
 | 2026-12-29 18:05 | [Codex] 全量 Swift 解析、视频面板回归、1622 条中文词条、四项反馈登记及 git diff --check 通过。 | 提交拆分后的列表到交接和构建分支，仅触发修正后的 Build 57。 |
+| 2026-12-29 18:05 | [Codex] 90bb3fa 已原子推送到交接及构建分支；GitHub Actions 52581686686 作业 162699948564 已启动。 | 同步首页和验收卡，复跑本地可移植回归，核对视频与导入实际路径，跟踪设备编译与模拟器。 |
+| 2026-12-29 18:05 | [Codex] 作业通过资源提取，设备包正在编译。核对播放器实际时钟、集号及 Word 文件筛选、正文回退分支。 | 用本地 LibreOffice 将公开测试讲义导出成旧 DOC，直接运行产品 Swift 正文读取器核对中文、表格文字和尾段，临时产物仅在 /tmp。 |
+| 2026-12-29 18:06 | [Codex] LibreOffice 导出 24064 字节 DOC，Swift 成功提取第一课、数学及 test 109。首次数量脚本漏补 0，编号 000 被按 0 查找，计数无效。 | 改为三位编号完整行，逐一核对 110 段的内容、顺序和数量，另测短篇、长篇导出。 |
+| 2026-12-29 18:07 | [Codex] 三份 LibreOffice 导出的 DOC 经产品读取器逐行核对，讲义 110 段及中英混排 1 与 1500 段均一致。修正版全套 Verify-Portable.sh 退出 0，含播放、截屏布局、导入和标题等回归。 | 记录样本范围并推送交接，不触发新构建。监看同一设备构建与发布步骤。 |
