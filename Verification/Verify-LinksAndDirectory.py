@@ -40,6 +40,17 @@ struct LinkGraphTests {
         precondition(s1.popValid(existing: alive) == nil && s1.isEmpty)
         precondition(s2.popValid(existing: alive) == p3)
 
+        // Z1. Forward only retraces a successful back step. A fresh jump clears it.
+        s1.push(p1)
+        s1.push(p2)
+        precondition(s1.popValid(existing: alive, current: p3) == p2)
+        precondition(s1.popValid(existing: alive, current: p2) == p1)
+        precondition(s1.popForwardValid(existing: [p1, p3], current: p1) == p3)
+        precondition(!s1.canForward && s1.depth == 1)
+        precondition(s1.popValid(existing: alive, current: p3) == p1)
+        s1.push(p1)
+        precondition(!s1.canForward && !s2.canForward)
+
         // 2. Relation graph: page links + subdocument edges + penetration windows + backlinks + cycles + caps
         let a = UUID(), b = UUID(), sub = UUID(), win = UUID(), backSrc = UUID()
         let pages: [OwlRelationGraph.PageSummary] = [
