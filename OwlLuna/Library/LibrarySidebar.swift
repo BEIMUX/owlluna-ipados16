@@ -131,11 +131,10 @@ struct LibrarySidebar: View {
                 .keyboardShortcut(",", modifiers: .command)
                 .accessibilityIdentifier("sidebar.settings")
         })
-        .notice("New Folder", isPresented: $creatingFolder, message: creatingInside.map { Text("Inside \($0.name)") }) {
-            TextField("Name", text: $folderName)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
+        .notice("新建文件夹", isPresented: $creatingFolder, message: creatingInside.map { ("上级文件夹为「\($0.name)」") }) {
+            OwlField("名称", text: $folderName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("创建") {
                 let cloth = creatingInside?.cloth ?? ClothColor.allCases[folders.count % ClothColor.allCases.count]
                 if let folder = store.createFolder(name: folderName, cloth: cloth, parent: creatingInside) {
                     if let creatingInside, collapsed.contains(creatingInside.id) { toggle(creatingInside) }
@@ -143,25 +142,23 @@ struct LibrarySidebar: View {
                 }
             }
         }
-        .notice("Rename Folder", isPresented: Binding(isPresent: $editingFolder)) {
-            TextField("Name", text: $folderName)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let editingFolder { store.renameFolder(editingFolder, to: folderName) } }
+        .notice("重命名文件夹", isPresented: Binding(isPresent: $editingFolder)) {
+            OwlField("名称", text: $folderName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { if let editingFolder { store.renameFolder(editingFolder, to: folderName) } }
         }
-        .notice("Rename Tag", isPresented: Binding(isPresent: $renamingTag),
-                message: Text("Every notebook and page carrying it takes the new name.")) {
-            TextField("Name", text: $tagName)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
+        .notice("重命名标签", isPresented: Binding(isPresent: $renamingTag),
+                message: (String(localized: "Every notebook and page carrying it takes the new name."))) {
+            OwlField("名称", text: $tagName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") {
                 if let old = renamingTag, let name = store.renameTag(old, to: tagName), scope == .tag(old) { scope = .tag(name) }
             }
         }
-        .notice(Text(removingTag.map { String(localized: "Remove “\($0)” from every notebook and page?") } ?? ""),
-                isPresented: Binding(isPresent: $removingTag), message: Text("This can't be undone.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Remove Tag", role: .destructive) {
+        .notice((removingTag.map { String(localized: "Remove “\($0)” from every notebook and page?") } ?? ""),
+                isPresented: Binding(isPresent: $removingTag), message: (String(localized: "This can't be undone."))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("移除标签", role: .destructive) {
                 guard let tag = removingTag else { return }
                 if scope == .tag(tag) { scope = .all }
                 store.renameTag(tag, to: nil)

@@ -103,19 +103,17 @@ struct NotebookContents: View {
             .onAppear { if let here { proxy.scrollTo(here, anchor: .center) } }
         }
         .accessibilityIdentifier("navigator.contents")
-        .notice("Add to Outline", isPresented: $adding,
-                message: Text("Pointing at page \(session.currentPage + 1).")) {
-            TextField("Title", text: $draftTitle)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Add", action: addCurrentPage)
+        .notice("添加到大纲", isPresented: $adding,
+                message: (String(localized: "Pointing at page \(session.currentPage + 1)."))) {
+            OwlField("标题", text: $draftTitle)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("添加", action: addCurrentPage)
                 .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .notice("Rename Outline Entry", isPresented: Binding(isPresent: $renaming)) {
-            TextField("Title", text: $draftTitle)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save", action: saveRename)
+        .notice("重命名大纲条目", isPresented: Binding(isPresent: $renaming)) {
+            OwlField("标题", text: $draftTitle)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存", action: saveRename)
                 .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
@@ -354,11 +352,10 @@ struct SubpageTree: View {
             }
         }
         .accessibilityIdentifier("navigator.subpages")
-        .notice("Rename Sub-page", isPresented: Binding(isPresent: $renaming)) {
-            TextField("Name", text: $draftTitle)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save", action: saveRename)
+        .notice("重命名子页面", isPresented: Binding(isPresent: $renaming)) {
+            OwlField("名称", text: $draftTitle)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存", action: saveRename)
         }
     }
 

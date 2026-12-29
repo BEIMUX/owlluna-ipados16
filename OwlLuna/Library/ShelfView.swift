@@ -320,26 +320,25 @@ struct ShelfView: View {
 
     private func notices<Content: View>(_ content: Content, _ visible: [NotebookRecord]) -> some View {
         content
-        .notice("Rename Notebook", isPresented: Binding(isPresent: $renaming)) {
-            TextField("Title", text: $renameText)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let renaming { store.rename(renaming, to: renameText) } }
+        .notice("重命名笔记本", isPresented: Binding(isPresent: $renaming)) {
+            OwlField("标题", text: $renameText)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { if let renaming { store.rename(renaming, to: renameText) } }
         }
-        .notice("Delete all notebooks in Recently Deleted?", isPresented: $confirmingEmptyTrash, message: Text(emptyTrashMessage(visible))) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete All", role: .destructive) { store.deletePermanently(visible) }
+        .notice(String(localized: "Delete all notebooks in Recently Deleted?"), isPresented: $confirmingEmptyTrash, message: (emptyTrashMessage(visible))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("全部删除", role: .destructive) { store.deletePermanently(visible) }
         }
-        .notice("Something went wrong", isPresented: Binding(get: { errorMessage != nil || store.lastError != nil || flashcards.lastError != nil },
+        .notice("出错了", isPresented: Binding(get: { errorMessage != nil || store.lastError != nil || flashcards.lastError != nil },
                                                              set: { if !$0 { errorMessage = nil; store.clearError(); flashcards.clearError() } }),
-                message: Text(errorMessage ?? store.lastError ?? flashcards.lastError ?? "")) {
-            Button("OK", role: .cancel) {}
+                message: (errorMessage ?? store.lastError ?? flashcards.lastError ?? "")) {
+            OwlAction("好", role: .cancel) {}
         }
-        .notice(Text(permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
+        .notice((permanentDeleteTitle), isPresented: Binding(get: { !changes.pendingPermanentDelete.isEmpty },
                                                                  set: { if !$0 { changes.pendingPermanentDelete = [] } }),
-                message: Text(permanentDeleteMessage)) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Permanently", role: .destructive) { confirmPermanentDelete() }
+                message: (permanentDeleteMessage)) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("永久删除", role: .destructive) { confirmPermanentDelete() }
         }
         .overlay(alignment: .bottom) { slip }
         .safeAreaInset(edge: .bottom, spacing: 0) { if isSelecting, footInStrip { selectionFoot(visible) } }
@@ -1602,18 +1601,17 @@ struct ShelfView: View {
         .legacyOnChange(of: canConfirmDocuments, initial: true) { _, ready in
             if ready { importQueue.enqueue(.confirmOffice) }
         }
-        .alert("导入为笔记", isPresented: $confirmingDocuments) {
-            Button("导入") {
+        .notice("导入为笔记", isPresented: $confirmingDocuments) {
+            OwlAction("导入") {
                 let files = queuedDocuments
                 queuedDocuments.removeAll()
                 importPDFs(.success(files), confirmedOffice: true)
             }
-            Button("取消", role: .cancel) {
+            OwlAction("取消", role: .cancel) {
                 for file in queuedDocuments { IncomingPDFs.discard(file) }
                 queuedDocuments.removeAll()
             }
-        } message: {
-            Text("共 \(queuedDocuments.count) 个文件。新版 Office、Markdown 和表格会生成静态批注页。旧版 Word 以正文重排，图表请对照原件。旧版 PPT、XLS 仅附原件和一页笔记。原件副本会随整本笔记同步和共享。")
+            OwlMessage("共 \(queuedDocuments.count) 个文件。新版 Office、Markdown 和表格会生成静态批注页。旧版 Word 以正文重排，图表请对照原件。旧版 PPT、XLS 仅附原件和一页笔记。原件副本会随整本笔记同步和共享。")
         }
     }
 

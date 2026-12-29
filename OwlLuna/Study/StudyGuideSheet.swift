@@ -96,9 +96,9 @@ struct StudyGuideSheet: View {
             stop(.summary)
             stop(.quiz)
         }
-        .notice("Something went wrong", isPresented: Binding(get: { library.lastError != nil }, set: { if !$0 { library.clearError() } }),
-                message: Text(library.lastError ?? "")) {
-            Button("OK", role: .cancel) {}
+        .notice("出错了", isPresented: Binding(get: { library.lastError != nil }, set: { if !$0 { library.clearError() } }),
+                message: (library.lastError ?? "")) {
+            OwlAction("好", role: .cancel) {}
         }
     }
 

@@ -209,7 +209,7 @@ final class OwlWorkspaces: ObservableObject {
 
     /// Gesture settings: Pencil/finger tap actions and the drawing gestures.
     private static let gestureActions: [(key: String, fallback: GestureAction)] = [
-        (SettingsKey.pencilDoubleTap, .temporaryEraser),
+        (SettingsKey.pencilDoubleTap, .eraser),
         (SettingsKey.pencilSqueeze, .system),
         (SettingsKey.fingerDoubleTap, .fitPage),
         (SettingsKey.twoFingerTap, .undo),
@@ -428,14 +428,13 @@ struct OwlWorkspacesView: View {
                 .boardBackground()
             }
         }
-        .confirmationDialog("删除工作区「\(deleting?.name ?? "")」？它的工具、手势和栏布局设置会一起删掉，笔记内容不受影响。",
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
+        .notice("删除工作区「\(deleting?.name ?? "")」？它的工具、手势和栏布局设置会一起删掉，笔记内容不受影响。",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            OwlAction("删除", role: .destructive) {
                 if let deleting { workspaces.delete(deleting.id) }
                 deleting = nil
             }
-            Button("取消", role: .cancel) { deleting = nil }
+            OwlAction("取消", role: .cancel) { deleting = nil }
         }
     }
 
@@ -551,12 +550,12 @@ private struct OwlWorkspaceDetailView: View {
         .navigationTitle(profile?.name ?? "工作区")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { name = profile?.name ?? "" }
-        .confirmationDialog("删除此工作区？它的设置会一起删掉，笔记内容不受影响。",
-                            isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
+        .notice("删除此工作区？它的设置会一起删掉，笔记内容不受影响。",
+                            isPresented: $confirmingDelete) {
+            OwlAction("删除", role: .destructive) {
                 if workspaces.delete(profileID) { dismiss() }
             }
-            Button("取消", role: .cancel) {}
+            OwlAction("取消", role: .cancel) {}
         }
     }
 }

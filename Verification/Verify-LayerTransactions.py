@@ -90,7 +90,7 @@ final class Document {
         precondition(doc.writableLayer(on: ids[1])?.id == notes.id && doc.writableLayer(on: ids[0])?.id == notes.id)
         local[1].locked = true
         doc.editLayerDefinitions(local, localPage: ids[1])
-        precondition(doc.writableLayer(on: ids[1]) == nil && doc.writableLayer(on: ids[0])?.id == notes.id)
+        precondition(doc.writableLayer(on: ids[1])?.id == base.id && doc.writableLayer(on: ids[0])?.id == notes.id)
         local[1].locked = false
         local[1].visible = true
         local[1].opacity = 0.25

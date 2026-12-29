@@ -40,6 +40,7 @@ python3 Verification/Verify-GapAndPageOps.py
 python3 Verification/Verify-FormulaAndStability.py
 run_suite OwlSelectionGeometry OwlLuna/Editor/OwlSelectionGeometry.swift
 python3 -B Verification/Verify-StrokeWidths.py
+python3 -B Verification/Verify-Build60.py
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 # Compile the production geometry without the UIKit views or NotebookPage adapter.
 mkdir -p "$scratch/zoom"

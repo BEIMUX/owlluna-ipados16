@@ -23,9 +23,10 @@ struct PageItem: Equatable {
     var hidden = false
     var locked = false
 }
+struct NotebookPage { var locked = false }
 enum OwlLayers {
-    static func isHidden(_ item: PageItem, notebook: UUID? = nil) -> Bool { item.hidden }
-    static func isLocked(_ item: PageItem, notebook: UUID? = nil) -> Bool { item.locked }
+    static func isHidden(_ item: PageItem, notebook: UUID, page: NotebookPage) -> Bool { item.hidden }
+    static func isLocked(_ item: PageItem, notebook: UUID, page: NotebookPage) -> Bool { page.locked || item.locked }
 }
 struct InkBox {
     var center: CGPoint
@@ -65,9 +66,10 @@ enum InkLasso {
         hidden.hidden = true
         var locked = photo
         locked.locked = true
-        precondition(LassoObjects.isSelectable(photo) && LassoObjects.isSelectable(audio) && LassoObjects.isSelectable(text))
-        precondition(!LassoObjects.isSelectable(hidden))
-        precondition(!LassoObjects.isSelectable(locked))
+        precondition(!LassoObjects.isSelectable(photo, notebook: UUID(), page: NotebookPage(locked: true)))
+        precondition(LassoObjects.isSelectable(photo, notebook: UUID(), page: NotebookPage()) && LassoObjects.isSelectable(audio, notebook: UUID(), page: NotebookPage()) && LassoObjects.isSelectable(text, notebook: UUID(), page: NotebookPage()))
+        precondition(!LassoObjects.isSelectable(hidden, notebook: UUID(), page: NotebookPage()))
+        precondition(!LassoObjects.isSelectable(locked, notebook: UUID(), page: NotebookPage()))
         let small = CGRect(x: 37, y: 27, width: 6, height: 6)
         let big = CGRect(x: 15, y: 9, width: 53, height: 45)
         func polygon(_ rect: CGRect) -> [CGPoint] {

@@ -71,6 +71,10 @@ enum OwlLayerLogic {
     }
 
     /// Hidden or locked: the content must not be selected, erased, moved or restyled.
+    static func canErase(in layers: [OwlLayer], restrictedTo current: UUID?) -> Bool {
+        layers.contains { !$0.isMaster && !$0.locked && $0.visible && (current == nil || $0.id == current) }
+    }
+
     static func mayErase(tagged: String?, in layers: [OwlLayer], restrictedTo current: UUID?) -> Bool {
         guard let layer = resolve(tagged: tagged, in: layers), layer.visible, !layer.locked else { return false }
         return current == nil || current == layer.id
@@ -225,9 +229,9 @@ extension OwlLayerLogic {
     }
 
     static func current(in definitions: [OwlLayer], preference: UUID?, editing masterID: UUID?) -> UUID? {
-        if let preference, let layer = definitions.first(where: { $0.id == preference }),
+        if let preference, let layer = definitions.first(where: { $0.id == preference && !$0.locked }),
            !layer.isMaster || masterID == preference { return preference }
-        return definitions.first(where: { !$0.isMaster })?.id ?? definitions.first?.id
+        return definitions.first(where: { !$0.isMaster && !$0.locked })?.id
     }
 
     static func affectedByRemoval(layer: OwlLayer, localPage: UUID?, pageID: UUID, independent: Bool) -> Bool {

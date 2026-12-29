@@ -631,6 +631,7 @@ fileprivate struct EditorContent: View {
                     .floatingBar()
                     .padding(.top, 56 + collectionTopExtra)
                     .padding(.trailing, Space.x4)
+                    .background { OwlOutsideTouch { session.shapeDisclosure = nil } }
                     .accessibilityIdentifier("editor.shape.disclosure")
                 }
             }
@@ -757,14 +758,13 @@ fileprivate struct EditorContent: View {
             .overlay(alignment: .bottom) { owlFavoritesOverlay }
             .overlay(alignment: .top) { owlNoticeOverlay }
             .overlay(alignment: .bottom) { recordingFloatBar }
-            .confirmationDialog("播放此处", isPresented: $showingAnchorChoices,
-                                titleVisibility: .visible) {
-                ForEach(Array(anchorChoices.enumerated()), id: \.offset) { _, anchor in
-                    Button(owlVideos.anchorLabel(anchor, document: document)) {
+            .notice("播放此处", isPresented: $showingAnchorChoices) {
+                for anchor in anchorChoices {
+                    OwlAction(owlVideos.anchorLabel(anchor, document: document)) {
                         _ = owlVideos.playAnchor(anchor, document: document)
                     }
                 }
-                Button("取消", role: .cancel) {}
+                OwlAction("取消", role: .cancel) {}
             }
             .legacyOnChange(of: session.owlPanelRequest) { old, request in
                 // A fresh request anchors to the button just touched; a
@@ -1112,57 +1112,52 @@ fileprivate struct EditorContent: View {
         // menu), and the custom overFullScreen host could come up under that
         // panel's dismissal and swallow every tap, freezing the page until
         // relaunch. A system alert always owns its buttons.
-        .alert("插入子页面", isPresented: $namingSubpage) {
-            TextField("子页面名称（可空）", text: $subpageName)
-            Button("取消", role: .cancel) {}
-            Button("插入") { session.addSubpage(title: subpageName) }
-        } message: {
-            Text("子页面会以预览卡放在当前页，双击预览进入；子页面里还能再放子页面。")
+        .notice("插入子页面", isPresented: $namingSubpage) {
+            OwlField("子页面名称（可空）", text: $subpageName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("插入") { session.addSubpage(title: subpageName) }
+            OwlMessage("子页面会以预览卡放在当前页，双击预览进入；子页面里还能再放子页面。")
         }
-        .alert("子页面改名", isPresented: $renamingSubpage) {
-            TextField("名称", text: $subpageName)
-            Button("取消", role: .cancel) {}
-            Button("保存") { session.renameSelectedSubpage(subpageName) }
+        .notice("子页面改名", isPresented: $renamingSubpage) {
+            OwlField("名称", text: $subpageName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { session.renameSelectedSubpage(subpageName) }
         }
-        .notice("Rename Link", isPresented: $renamingLink, message: Text("Leave it empty to name the link after what it opens.")) {
-            TextField("Name", text: $linkLabel)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { session.setLinkLabel(linkLabel) }
+        .notice("重命名链接", isPresented: $renamingLink, message: ("留空将使用链接目标的名称。")) {
+            OwlField("名称", text: $linkLabel)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { session.setLinkLabel(linkLabel) }
         }
-        .notice("Delete page \(session.owlPageNumber)?", isPresented: $confirmingDelete, message: Text("You can undo this.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Page", role: .destructive) {
+        .notice("删除第 \(session.owlPageNumber) 页？", isPresented: $confirmingDelete, message: ("可以撤销。")) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("删除此页", role: .destructive) {
                 if let page = session.shownPage { session.owlDeletePages([page.id]) }
             }
         }
-        .notice("Go to Page", isPresented: $goToPage, message: Text("1 to \(session.owlPageCount)")) {
-            TextField("Page", text: $goToText).keyboardType(.numberPad)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Go") { if let number = Int(goToText) { session.owlGoToNumber(number) } }
+        .notice("跳转到指定页", isPresented: $goToPage, message: ("请输入 1 到 \(session.owlPageCount) 之间的页码")) {
+            OwlField("页码", text: $goToText).keyboardType(.numberPad)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("跳转") { if let number = Int(goToText) { session.owlGoToNumber(number) } }
         }
-        .notice("Name Bookmark", isPresented: Binding(isPresent: $namingBookmark)) {
-            TextField("Name", text: $bookmarkName)
+        .notice("书签名称", isPresented: Binding(isPresent: $namingBookmark)) {
+            OwlField("名称", text: $bookmarkName)
                 .accessibilityIdentifier("editor.bookmark.name")
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") {
                 if let namingBookmark, document.index(of: namingBookmark) != nil, !document.isReadOnly {
                     document.setBookmark(bookmarkName.trimmingCharacters(in: .whitespacesAndNewlines), forPage: namingBookmark)
                 }
             }
         }
-        .notice("Rename Notebook", isPresented: $renaming) {
-            TextField("Title", text: $titleText)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { document.rename(titleText) }
+        .notice("重命名笔记本", isPresented: $renaming) {
+            OwlField("标题", text: $titleText)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { document.rename(titleText) }
         }
-        .notice("Something went wrong", isPresented: Binding(get: { errorMessage != nil || session.recorder.errorMessage != nil || flashcards.lastError != nil },
+        .notice("出错了", isPresented: Binding(get: { errorMessage != nil || session.recorder.errorMessage != nil || flashcards.lastError != nil },
                                                              set: { if !$0 { errorMessage = nil; session.recorder.errorMessage = nil; flashcards.clearError() } }),
-                message: Text(errorMessage ?? session.recorder.errorMessage ?? flashcards.lastError ?? "")) {
-            Button("OK", role: .cancel) {}
+                message: (errorMessage ?? session.recorder.errorMessage ?? flashcards.lastError ?? "")) {
+            OwlAction("好", role: .cancel) {}
         }
         .legacyOnChange(of: isPresentingModal) { _, presenting in session.canvas?.setModalShowing(presenting) }
         .legacyOnChange(of: session.recorder.isRecording) { _, recording in
@@ -1691,47 +1686,42 @@ fileprivate struct EditorContent: View {
             }, present: presentPicker)
             .owlClampedAlert("添加视频链接", isPresented: $addingOwlVideoLink,
                              message: "粘贴 B 站视频页、b23.tv 短链接、av 号链接或 YouTube 链接，分集会自动识别。") {
-                TextField("B 站 / YouTube 链接（b23.tv 短链接也可以）", text: $owlVideoLinkText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled().keyboardType(.URL)
-                Button("取消", role: .cancel) { addingOwlVideoLink = false }
-                Button("打开") {
+                OwlField("B 站 / YouTube 链接（b23.tv 短链接也可以）", text: $owlVideoLinkText).keyboardType(.URL)
+                OwlAction("取消", role: .cancel) { addingOwlVideoLink = false }
+                OwlAction("打开") {
                     addingOwlVideoLink = false
                     let text = owlVideoLinkText
                     document.perform { await owlVideos.addLink(text, document: document) }
                 }
             }
-            .alert("手工输入时间点", isPresented: $owlVideos.manualTimePrompt) {
-                TextField("例如 03:21.800", text: $owlManualTimeText)
+            .notice("手工输入时间点", isPresented: $owlVideos.manualTimePrompt) {
+                OwlField("例如 03:21.800", text: $owlManualTimeText)
                     .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
                 if owlVideos.currentSource?.youtubeIDs?.playlistID != nil {
-                    TextField("单集链接（选填）", text: $owlManualLessonURL)
+                    OwlField("单集链接（选填）", text: $owlManualLessonURL)
                         .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                 }
-                Button("取消", role: .cancel) {
+                OwlAction("取消", role: .cancel) {
                     owlManualTimeText = ""
                     owlManualLessonURL = ""
                     owlVideos.cancelManualTime()
                 }
-                Button("记录时间点") {
+                OwlAction("记录时间点") {
                     let text = owlManualTimeText, lesson = owlManualLessonURL
                     owlManualTimeText = ""
                     owlManualLessonURL = ""
                     owlVideos.recordManualTime(text, lessonURL: lesson, session: session)
                 }
-            } message: {
                 if owlVideos.currentSource?.youtubeIDs?.playlistID != nil {
-                    Text("输入画面上的时间，例如 03:21.800。在原站观看时可粘贴当前单集链接。记录会优先使用这个视频，时间以手工输入为准。")
+                    OwlMessage("输入画面上的时间，例如 03:21.800。在原站观看时可粘贴当前单集链接。记录会优先使用这个视频，时间以手工输入为准。")
                 } else {
-                    Text("读不到播放器时间时，按画面里显示的时间输入，例如 03:21.800。记录会保留毫秒。")
+                    OwlMessage("读不到播放器时间时，按画面里显示的时间输入，例如 03:21.800。记录会保留毫秒。")
                 }
             }
-            .alert("视频", isPresented: Binding(get: { owlVideos.issue != nil }, set: { if !$0 { owlVideos.issue = nil } })) {
-                Button("好", role: .cancel) {}
-            } message: { Text(owlVideos.issue ?? "") }
+            .notice("视频", isPresented: Binding(get: { owlVideos.issue != nil }, set: { if !$0 { owlVideos.issue = nil } })) {
+                OwlAction("好", role: .cancel) {}
+                OwlMessage(owlVideos.issue ?? "")
+            }
     }
 
     private var videoEpisodesPanel: some View {
@@ -1930,6 +1920,7 @@ fileprivate struct EditorContent: View {
                     OwlFavoritesBar(session: session, vertical: vertical, room: room,
                                     edit: { session.owlPanelRequest = .favoritesEdit },
                                     collapse: { showingFavoritesBar = false })
+                        .background { OwlOutsideTouch { showingFavoritesBar = false } }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
@@ -3935,7 +3926,14 @@ extension EditorContent {
             owlVideos?.playback.inlineAnchorRect = session.owlLocalVideoAnchorRect
             owlVideos?.openLocalVideo(item, document: session.document)
         }
-        session.onTouchDown = { [weak window] in window?.touched(id) }
+        let favorites = $showingFavoritesBar
+        session.onTouchDown = { [weak window, weak session] in
+            window?.touched(id)
+            if favorites.wrappedValue { favorites.wrappedValue = false }
+            if session?.dish != nil { session?.dish = nil }
+            if session?.shapeDisclosure != nil { session?.shapeDisclosure = nil }
+            if session?.inkMenu != nil { session?.inkMenu = nil }
+        }
         session.isActivePane = { [weak window] in window?.isActive(id) ?? true }
         // F: recording start pauses the video; long-press blank sets
         // the next drop point; anchor taps play from that time.

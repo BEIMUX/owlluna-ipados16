@@ -70,11 +70,12 @@ class AuditSchedulingTests(unittest.TestCase):
         return rc, calls
 
     def test_one_compile_with_independent_deadlines(self):
-        rc, calls = self.simulate([0, 0, 0, 0, 0])
+        rc, calls = self.simulate([0, 0, 0, 0, 0, 0])
         self.assertEqual(rc, 0)
-        self.assertEqual([item[0] for item in calls], ["build-for-testing"] + ["test-without-building"] * 4)
-        self.assertIn("OwlFileImportTests", calls[1][1][0])
-        self.assertIn("testImportPicker", calls[2][1][0])
+        self.assertEqual([item[0] for item in calls], ["build-for-testing"] + ["test-without-building"] * 5)
+        self.assertIn("OwlEraserTests", calls[1][1][0])
+        self.assertIn("OwlFileImportTests", calls[2][1][0])
+        self.assertIn("testImportPicker", calls[3][1][0])
         self.assertTrue(all(seconds > 0 for _, _, seconds in calls))
 
     def test_no_retry_after_build_failure(self):
@@ -83,9 +84,14 @@ class AuditSchedulingTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_timeout_keeps_independent_evidence(self):
-        rc, calls = self.simulate([0, 0, 124, 0, 0])
+        rc, calls = self.simulate([0, 0, 0, 124, 0, 0])
         self.assertEqual(rc, 124)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)
+
+    def test_p0_failure_keeps_other_results_and_cannot_pass(self):
+        rc, calls = self.simulate([0, 65, 0, 0, 0, 0])
+        self.assertEqual(rc, 65)
+        self.assertEqual(len(calls), 6)
 
 
 if __name__ == "__main__":

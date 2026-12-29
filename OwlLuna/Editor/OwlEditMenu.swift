@@ -167,13 +167,19 @@ extension EditorSession {
         if let pageID = owlMultiPageID, !owlMultiIDs.isEmpty,
            let page = document.pages.first(where: { $0.id == pageID }) {
             let items = page.items.filter { owlMultiIDs.contains($0.id) }
-            guard items.count == owlMultiIDs.count else { return nil }
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            guard items.count == owlMultiIDs.count, items.allSatisfy({
+                !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }) else { return nil }
             return (pageID, items)
         }
         guard owlMultiIDs.isEmpty, let selection, let page = document.pages.first(where: { $0.id == selection.pageID }),
               let item = page.items.first(where: { $0.id == selection.itemID }) else { return nil }
+        let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        guard !OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue, in: layers) else { return nil }
         if let group = item.owlGroupID {
             let members = page.items.filter { $0.owlGroupID == group }
+            guard members.allSatisfy({ !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers) }) else { return nil }
             if members.count > 1 { return (selection.pageID, members) }
         }
         return (selection.pageID, [item])

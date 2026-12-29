@@ -1,8 +1,101 @@
 import XCTest
 import PencilKit
+import SwiftUI
 @testable import OwlLuna
 
 final class OwlEraserTests: XCTestCase {
+    @MainActor
+    func testOverlappingPressureMasksAndPaperOrigin() throws {
+        let points = (0...50).map { i in
+            PKStrokePoint(location: CGPoint(x: i * 2, y: 20), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 5, height: 5), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        let source = PKDrawing(strokes: [stroke])
+        let contacts = [12, 20, 28, 20, 12, 20].map {
+            PressureEraser.Contact(point: CGPoint(x: 50, y: $0), radius: 6)
+        }
+        XCTAssertNil(PressureEraser.erasing(contacts, from: source, highlightsOnly: false, eligibleStroke: { _ in false }))
+        XCTAssertNil(PressureEraser.erasing(contacts, from: source, highlightsOnly: true))
+        let result = try XCTUnwrap(PressureEraser.erasing(contacts, from: source, highlightsOnly: false))
+        XCTAssertNotNil(result.strokes.first?.mask)
+        let canvas = PageCanvasView(frame: CGRect(x: 0, y: 0, width: 512, height: 512))
+        canvas.setPaperOrigin(CGPoint(x: 24.125, y: 98.75))
+        canvas.ink = source
+        let reread = try PKDrawing(data: canvas.ink.dataRepresentation())
+        XCTAssertEqual(reread.strokes.count, 1)
+        XCTAssertEqual(reread.bounds.minX, source.bounds.minX, accuracy: 0.01)
+        XCTAssertGreaterThan(try XCTUnwrap(reread.strokes.first).ink.color.cgColor.alpha, 0)
+    }
+
+    @MainActor
+    func testSerialAlertLifecycle() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        let state = AlertFixture()
+        let host = UIHostingController(rootView: AlertView(state: state))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<5 {
+            state.first = true
+            state.second = true
+            for index in 0..<2 {
+                for _ in 0..<80 {
+                    if let top = host.presentedViewController as? UIAlertController,
+                       !top.isBeingDismissed, !top.isBeingPresented,
+                       (top.title == "重命名" ? state.first : state.second) { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                let top = try XCTUnwrap(host.presentedViewController as? UIAlertController)
+                XCTAssertNil(top.presentedViewController)
+                if top.title == "重命名" {
+                    XCTAssertTrue(state.first)
+                    let field = try XCTUnwrap(top.textFields?.first)
+                    field.text = "新名称"
+                    field.sendActions(for: .editingChanged)
+                    XCTAssertEqual(state.name, "新名称")
+                    state.first = false
+                } else {
+                    XCTAssertTrue(state.second)
+                    XCTAssertEqual(top.actions.first?.style, .destructive)
+                    state.second = false
+                }
+                if index == 1 { XCTAssertFalse(state.first || state.second) }
+                try await Task.sleep(nanoseconds: 400_000_000)
+            }
+        }
+    }
+
+    @MainActor
+    func testNativeInkAndUpgrade() throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        store.set(GestureAction.temporaryEraser.rawValue, forKey: SettingsKey.pencilDoubleTap)
+        let box = Toolbox(defaults: store)
+        XCTAssertEqual(store.string(forKey: SettingsKey.pencilDoubleTap), GestureAction.eraser.rawValue)
+        box.takePen()
+        box.gestureEraser()
+        box.finishEraserRub()
+        XCTAssertEqual(box.choice, .eraser)
+        XCTAssertFalse(box.isTemporaryEraser)
+        var settings = box.eraser
+        settings.returnToPen = true
+        box.setEraser(settings)
+        XCTAssertTrue(Toolbox(defaults: store).eraser.returnToPen)
+        for kind in ToolPreset.kinds {
+            for width in [0.0, 0.25, 1, 4, 10] {
+                let pen = ToolPreset(ink: kind, color: 0x30508000, width: width)
+                let tool = try XCTUnwrap(pen.canvasTool)
+                XCTAssertGreaterThan(tool.color.cgColor.alpha, 0)
+                XCTAssertEqual(tool.width, pen.tool(zoom: 3)?.width)
+            }
+        }
+    }
+
     @MainActor
     func testTemporaryRubAndManualChoice() async throws {
         let box = Toolbox(defaults: nil)
@@ -58,5 +151,24 @@ final class OwlEraserTests: XCTestCase {
         XCTAssertTrue(box.toggleTemporaryEraser())
         box.take(.eraser)
         XCTAssertEqual(Toolbox(defaults: defaults).choice, .eraser)
+    }
+}
+
+private final class AlertFixture: ObservableObject {
+    @Published var name = ""
+    @Published var first = false
+    @Published var second = false
+}
+
+private struct AlertView: View {
+    @ObservedObject var state: AlertFixture
+    var body: some View {
+        Color.white.notice("重命名", isPresented: $state.first) {
+            OwlField("名称", text: $state.name)
+            OwlAction("保存") {}
+        }.notice("删除此页", isPresented: $state.second) {
+            OwlAction("删除", role: .destructive) {}
+            OwlAction("取消", role: .cancel) {}
+        }
     }
 }

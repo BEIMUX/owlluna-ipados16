@@ -64,7 +64,7 @@ enum PressureEraser {
             }
             previous = sample
         }
-        return path
+        return path.normalized(using: .winding)
     }
 
     /// `eligibleStroke` is the 仅当前层 gate (C06): when the eraser is
@@ -96,7 +96,8 @@ enum PressureEraser {
             guard !candidate.isEmpty else { return stroke }
             // The swept nib or its mask decides the visual hit. This avoids
             // touching unrelated ink merely because its bounding box overlaps.
-            guard strokeContour(stroke).intersects(candidate) else { return stroke }
+            let sweep = candidate.normalized(using: .winding)
+            guard strokeContour(stroke).normalized(using: .winding).intersects(sweep) else { return stroke }
 
             let transform = stroke.transform
             let determinant = transform.a * transform.d - transform.b * transform.c
@@ -108,7 +109,7 @@ enum PressureEraser {
             } else {
                 originalMask = CGPath(rect: box.insetBy(dx: -0.5, dy: -0.5).applying(back), transform: nil)
             }
-            guard let erase = candidate.copy(using: &back), originalMask.intersects(erase) else { return stroke }
+            guard let erase = sweep.copy(using: &back)?.normalized(using: .winding), originalMask.intersects(erase) else { return stroke }
             let left = originalMask.subtracting(erase)
             changed = true
             // Keep the source path, ink, transform, seed and all still-visible areas.

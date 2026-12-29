@@ -274,46 +274,43 @@ struct PenCollectionsPanel: View {
         .background(Color.board)
         .foregroundStyle(Color.ink)
         .legacyOnChange(of: store.openID) { _, _ in penID = nil; status = nil }
-        .alert("重命名集合", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            TextField("集合名称", text: $draft)
-            Button("取消", role: .cancel) { editing = nil }
-            Button("保存") {
+        .notice("重命名集合", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            OwlField("集合名称", text: $draft)
+            OwlAction("取消", role: .cancel) { editing = nil }
+            OwlAction("保存") {
                 if let editing, !store.rename(editing, to: draft) {
                     status = "已有叫「\(draft.trimmingCharacters(in: .whitespacesAndNewlines))」的集合，换个名字。"
                 }
                 editing = nil
             }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                        || store.nameTaken(draft, excluding: editing))
-        } message: {
             if store.nameTaken(draft, excluding: editing) {
-                Text("已有同名集合，保存会重名。")
+                OwlMessage("已有同名集合，保存会重名。")
             }
         }
-        .alert("这支笔已在集合里", isPresented: Binding(get: { duplicateAsk != nil },
+        .notice("这支笔已在集合里", isPresented: Binding(get: { duplicateAsk != nil },
                                                      set: { if !$0 { duplicateAsk = nil } })) {
-            Button("不用了", role: .cancel) { duplicateAsk = nil }
-            Button("另存一支") {
+            OwlAction("不用了", role: .cancel) { duplicateAsk = nil }
+            OwlAction("另存一支") {
                 if let ask = duplicateAsk, store.append(ask.pen, to: ask.collection.id) {
                     store.select(ask.collection.id)
                     status = "已另存一支到「\(ask.collection.name)」。"
                 }
                 duplicateAsk = nil
             }
-        } message: {
-            Text("已定位到集合里那支相同的笔。还要再存一支吗？")
+            OwlMessage("已定位到集合里那支相同的笔。还要再存一支吗？")
         }
-        .alert("删除集合？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("取消", role: .cancel) { deleting = nil }
-            Button("删除", role: .destructive) {
+        .notice("删除集合？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            OwlAction("取消", role: .cancel) { deleting = nil }
+            OwlAction("删除", role: .destructive) {
                 if let deleting, let removed = store.delete(deleting) {
                     deletedUndo = removed
                     status = "已删除「\(removed.collection.name)」（\(removed.collection.pens.count) 支笔）。"
                 }
                 deleting = nil
             }
-        } message: {
             if let deleting, let collection = store.collections.first(where: { $0.id == deleting }) {
-                Text("删除「\(collection.name)」的 \(collection.pens.count) 支笔，不会影响页面上已有的笔迹。删后可撤销。")
+                OwlMessage("删除「\(collection.name)」的 \(collection.pens.count) 支笔，不会影响页面上已有的笔迹。删后可撤销。")
             }
         }
     }
@@ -864,7 +861,7 @@ enum OwlLayers {
 
     static func currentLayer(notebook: UUID) -> OwlLayer? {
         let layers = layers(notebook: notebook)
-        return layers.first { $0.id == currentID(notebook: notebook, layers: layers) } ?? layers.first
+        return layers.first { $0.id == currentID(notebook: notebook, layers: layers) }
     }
 
     /// Whether writing may land on the current layer right now.
@@ -879,11 +876,25 @@ enum OwlLayers {
     }
 
     static func setCurrent(_ id: UUID, notebook: UUID, page: NotebookPage? = nil, editMaster: Bool = false) {
+        let list = page.map { definitions(for: $0, notebook: notebook) } ?? layers(notebook: notebook)
+        guard let layer = list.first(where: { $0.id == id }), !layer.locked,
+              !layer.isMaster || (editMaster && page.map { layer.showsOn(pageID: $0.id) } == true) else { return }
         cacheLock.lock()
         editingMasters[notebook] = editMaster ? id : nil
         cacheLock.unlock()
         UserDefaults.standard.set(id.uuidString, forKey: selectionKey(notebook, page))
         NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
+    }
+
+    static func moveOffLockedLayer(on page: NotebookPage, notebook: UUID) {
+        endMasterEdit(notebook: notebook)
+        let list = definitions(for: page, notebook: notebook)
+        if let next = OwlLayerLogic.current(in: list, preference: nil, editing: nil) {
+            setCurrent(next, notebook: notebook, page: page)
+        } else {
+            UserDefaults.standard.removeObject(forKey: selectionKey(notebook, page))
+            NotificationCenter.default.post(name: .owlLayersDidChange, object: notebook)
+        }
     }
 
     static func stateFingerprint(notebook: UUID, page: NotebookPage? = nil) -> String {
@@ -907,14 +918,16 @@ enum OwlLayers {
 
     /// What an object is subject to. With the notebook, untagged/orphan objects resolve to the
     /// base layer; without it only an explicit tag can hide/lock/fade the object.
-    static func isHidden(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+    static func isHidden(_ item: PageItem, notebook: UUID? = nil, page: NotebookPage? = nil) -> Bool {
         guard let notebook else { return registry("owlHiddenLayers").contains(layerID(of: item)) }
-        return OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+        let list = page.map { layers(forPage: $0, notebook: notebook) } ?? layers(notebook: notebook)
+        return OwlLayerLogic.isHidden(tagged: item.raw["layer"]?.stringValue, in: list)
     }
 
-    static func isLocked(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+    static func isLocked(_ item: PageItem, notebook: UUID? = nil, page: NotebookPage? = nil) -> Bool {
         guard let notebook else { return registry("owlLockedLayers").contains(layerID(of: item)) }
-        return OwlLayerLogic.isLocked(tagged: item.raw["layer"]?.stringValue, in: layers(notebook: notebook))
+        let list = page.map { layers(forPage: $0, notebook: notebook) } ?? layers(notebook: notebook)
+        return OwlLayerLogic.isLocked(tagged: item.raw["layer"]?.stringValue, in: list)
     }
 
     static func isProtected(_ item: PageItem, notebook: UUID) -> Bool {
@@ -1418,31 +1431,30 @@ struct OwlLayersPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: .owlLayersDidChange)) { note in
             if note.object as? UUID == session.document.id { reloadLayers() }
         }
-        .confirmationDialog("恢复共用图层？", isPresented: $confirmingJoin, titleVisibility: .visible) {
-            Button("恢复共用图层") { setIndependent(false) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("编号相同的图层将采用全本设置。本页独有的图层会加入共用列表，内容仍留在本页。")
+        .notice("恢复共用图层？", isPresented: $confirmingJoin) {
+            OwlAction("恢复共用图层") { setIndependent(false) }
+            OwlAction("取消", role: .cancel) {}
+            OwlMessage("编号相同的图层将采用全本设置。本页独有的图层会加入共用列表，内容仍留在本页。")
         }
-        .confirmationDialog("更改母版范围？", isPresented: Binding(
-            get: { convertingMaster != nil }, set: { if !$0 { convertingMaster = nil } }),
-            titleVisibility: .visible, presenting: convertingMaster) { layer in
-            Button(layer.isMaster ? "改为普通图层" : "设为母版") { toggleMaster(layer) }
-            Button("取消", role: .cancel) {}
-        } message: { layer in
-            let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
-            Text(layer.isMaster
-                 ? "将从 \(count) 页撤下「\(layer.name)」的共享显示，原件留在来源页。"
-                 : "「\(layer.name)」在共用层里的对象会显示在 \(count) 页。独立页的原有对象和笔迹仍留在各自页面。")
+        .notice("更改母版范围？", isPresented: Binding(
+            get: { convertingMaster != nil }, set: { if !$0 { convertingMaster = nil } })) {
+            if let layer = convertingMaster {
+                OwlAction(layer.isMaster ? "改为普通图层" : "设为母版") { toggleMaster(layer) }
+                OwlAction("取消", role: .cancel) {}
+                let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
+                OwlMessage(layer.isMaster
+                     ? "将从 \(count) 页撤下「\(layer.name)」的共享显示，原件留在来源页。"
+                     : "「\(layer.name)」在共用层里的对象会显示在 \(count) 页。独立页的原有对象和笔迹仍留在各自页面。")
+            }
         }
-        .confirmationDialog("编辑母版？", isPresented: Binding(
-            get: { confirmingMaster != nil }, set: { if !$0 { confirmingMaster = nil } }),
-            titleVisibility: .visible, presenting: confirmingMaster) { layer in
-            Button("进入母版编辑") { activate(layer) }
-            Button("取消", role: .cancel) {}
-        } message: { layer in
-            let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
-            Text("「\(layer.name)」影响 \(count) 页。请在对象来源页编辑，切换普通层退出。母版仅支持对象。")
+        .notice("编辑母版？", isPresented: Binding(
+            get: { confirmingMaster != nil }, set: { if !$0 { confirmingMaster = nil } })) {
+            if let layer = confirmingMaster {
+                OwlAction("进入母版编辑") { activate(layer) }
+                OwlAction("取消", role: .cancel) {}
+                let count = session.document.pages.filter { !$0.isBoard && layer.showsOn(pageID: $0.id) }.count
+                OwlMessage("「\(layer.name)」影响 \(count) 页。请在对象来源页编辑，切换普通层退出。母版仅支持对象。")
+            }
         }
         .onAppear {
             // The panel is reached from a popover and from a sheet; whichever
@@ -1459,10 +1471,10 @@ struct OwlLayersPanel: View {
             renaming = nil
             copyingLayer = nil
         }
-        .alert("图层名称", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名称", text: $draft)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("保存") {
+        .notice("图层名称", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            OwlField("名称", text: $draft)
+            OwlAction("取消", role: .cancel) { renaming = nil }
+            OwlAction("保存") {
                 if let renaming, let index = layers.firstIndex(where: { $0.id == renaming.id }) {
                     let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !name.isEmpty {
@@ -1484,17 +1496,15 @@ struct OwlLayersPanel: View {
                 .presentationBackground(Color.board)
                 .presentationCompactAdaptation(.popover)
         }
-        .confirmationDialog("删除图层「\(deletingLayer?.name ?? "")」？",
+        .notice("删除图层「\(deletingLayer?.name ?? "")」？",
                             isPresented: Binding(get: { deletingLayer != nil },
-                                                 set: { if !$0 { deletingLayer = nil } }),
-                            titleVisibility: .visible) {
+                                                 set: { if !$0 { deletingLayer = nil } })) {
             if let deletingLayer {
-                Button("保留内容，移到其他图层") { remove(deletingLayer, keepingContent: true) }
-                Button("连同内容一起删除", role: .destructive) { remove(deletingLayer, keepingContent: false) }
-                Button("取消", role: .cancel) { self.deletingLayer = nil }
+                OwlAction("保留内容，移到其他图层") { remove(deletingLayer, keepingContent: true) }
+                OwlAction("连同内容一起删除", role: .destructive) { remove(deletingLayer, keepingContent: false) }
+                OwlAction("取消", role: .cancel) { self.deletingLayer = nil }
             }
-        } message: {
-            Text(deletingLayer?.isMaster == true ? "将影响整本笔记的母版及其来源对象。保留内容会移到普通层，可撤销。"
+            OwlMessage(deletingLayer?.isMaster == true ? "将影响整本笔记的母版及其来源对象。保留内容会移到普通层，可撤销。"
                  : pageIndependent ? "只影响本页。保留内容会移到本页的普通层，可撤销。"
                  : "影响共用图层的所有页面，独立页面不变。保留内容会移到普通层，可撤销。")
         }
@@ -1710,7 +1720,7 @@ struct OwlLayersPanel: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(layer.locked ? "解锁图层 \(layer.name)" : "锁定图层 \(layer.name)"))
                 .accessibilityHint(Text(isCurrent && !layer.locked
-                    ? "锁定当前层后停止写入，需选可写图层"
+                    ? "锁定后自动切到首个未锁定的普通图层"
                     : "锁定后这一层的墨迹和对象不能选、不能改"))
                 Menu {
                     if session.selection != nil || session.inkSelectionCount > 0 || session.lassoObjectCount > 0 {
@@ -1843,8 +1853,13 @@ struct OwlLayersPanel: View {
 
     private func toggleLocked(_ layer: OwlLayer) {
         guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        let wasCurrent = currentID == layer.id
         layers[index].locked.toggle()
         persist()
+        if wasCurrent, !layer.locked, let page = session.shownPage {
+            OwlLayers.moveOffLockedLayer(on: page, notebook: session.document.id)
+            reloadLayers()
+        }
     }
 
     private func reloadLayers() {
@@ -1863,7 +1878,7 @@ struct OwlLayersPanel: View {
     }
 
     private func choose(_ layer: OwlLayer) {
-        guard !layer.locked, layer.visible else { copyStatus = "请先显示并解锁图层"; return }
+        guard !layer.locked else { copyStatus = "请先解锁图层"; return }
         if layer.isMaster { confirmingMaster = layer } else { activate(layer) }
     }
 

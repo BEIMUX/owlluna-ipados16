@@ -484,8 +484,6 @@ struct PanelPresenter<Panel: View>: ViewModifier {
     var beside = false
     /// A menu opened from a row of another closes that one with it.
     var chained = false
-    /// A notice stands in the middle of the screen. Its button's work is done before its binding is put back, as an alert's is.
-    var notice = false
     /// The part of the view the panel hangs from, in the view's own points; all of it when nil.
     var within: CGRect?
     /// The trigger button's window-space frame, for a panel whose presenter
@@ -537,10 +535,6 @@ struct PanelPresenter<Panel: View>: ViewModifier {
             lowering?.cancel()
             lowering = nil
             lowered = false
-        }
-        if notice {
-            if isPresented, !spot.isInWindow { Task { cover(isPresented) } } else { cover(isPresented) }
-            return
         }
         spot.watch(isPresented)
         guard isPresented else { return cover(false) }
@@ -599,12 +593,12 @@ struct PanelPresenter<Panel: View>: ViewModifier {
 
     @ViewBuilder
     private var stage: some View {
-        if notice { NoticeStage(topInset: topInset, panel: panel) } else { PanelStage(anchor: anchor, beside: beside || opensBeside, topInset: topInset, close: close, panel: panel) }
+        PanelStage(anchor: anchor, beside: beside || opensBeside, topInset: topInset, close: close, panel: panel)
     }
 
     private func close(then action: (() -> Void)?) {
         pending = action
-        if notice { cover(false) } else { isPresented = false }
+        isPresented = false
     }
 
     private func finish() {
@@ -619,11 +613,47 @@ struct PanelPresenter<Panel: View>: ViewModifier {
         // Under the card the control may never have heard the pointer leave.
         spot.pointerOn = false
         if chained, let outer { outer(then: action) } else { action?() }
-        if notice { isPresented = false }
     }
 }
 
-/// Only a pinned editor card forwards outside touches. Never probe another
+/// 只观察本窗口触点，不抢首笔、不拦截滚动。弹出下一层时不关闭下层卡片。
+struct OwlOutsideTouch: UIViewRepresentable {
+    let dismiss: () -> Void
+    func makeUIView(context: Context) -> Observer { Observer() }
+    func updateUIView(_ view: Observer, context: Context) { view.dismiss = dismiss }
+    static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
+
+    final class Observer: UIView, UIGestureRecognizerDelegate {
+        var dismiss: (() -> Void)?
+        private let watch = UITapGestureRecognizer()
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard let window else { return }
+            isUserInteractionEnabled = false
+            watch.delegate = self
+            watch.cancelsTouchesInView = false
+            watch.delaysTouchesBegan = false
+            watch.delaysTouchesEnded = false
+            window.addGestureRecognizer(watch)
+        }
+        func detach() { watch.view?.removeGestureRecognizer(watch) }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard window != nil, !bounds.isEmpty, !bounds.contains(touch.location(in: self)) else { return false }
+            var owner: UIResponder? = next
+            while let item = owner, !(item is UIViewController) { owner = item.next }
+            guard let host = owner as? UIViewController, host.presentedViewController == nil,
+                  !host.isBeingDismissed else { return false }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.dismiss?()
+            }
+            return false
+        }
+    }
+}
+
+/// Forward outside touches to the same window. Never probe another
 /// window or a covered controller. The hosting view itself stays modal.
 private struct PanelCanvasAccess: UIViewRepresentable {
     var card: CGRect
@@ -675,6 +705,9 @@ private struct PanelStage<Panel: View>: View {
                 panel()
                     .environment(\.panelDragGesture, dragGesture(room: room))
                     .environment(\.panelPin, topInset > 0 ? $pinned : nil)
+                    .background {
+                        if !pinned { OwlOutsideTouch { if !pinned { close(nil) } } }
+                    }
                     .offset(effectiveOffset(room: room))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                         // Only the resting frame is recorded; mid-drag
@@ -688,16 +721,7 @@ private struct PanelStage<Panel: View>: View {
             }
         }
         .background {
-            if pinned {
-                PanelCanvasAccess(card: cardFrame).ignoresSafeArea()
-            } else {
-                Button { close(nil) } label: { Color.clear.contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in close(nil) })
-                    .accessibilityLabel(Text("Close"))
-                    .ignoresSafeArea()
-            }
+            PanelCanvasAccess(card: cardFrame).ignoresSafeArea()
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { close(nil) }
@@ -734,30 +758,6 @@ private struct PanelStage<Panel: View>: View {
         var place = anchor.offsetBy(dx: -stage.minX, dy: -stage.minY)
         if direction == .rightToLeft { place.origin.x = stage.width - place.maxX }
         return place
-    }
-}
-
-/// Dims what is behind a notice and holds the notice in the middle of what the keyboard leaves,
-/// below the docked chrome: a tall notice centres in the middle area, not across the top rows.
-private struct NoticeStage<Panel: View>: View {
-    var topInset: CGFloat = 0
-    @ViewBuilder var panel: () -> Panel
-    @State private var shown = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            panel()
-                .padding(.horizontal, Space.x4)
-                .padding(.bottom, Space.x4)
-                .padding(.top, max(Space.x4,
-                                   DockedChrome.floor(topInset: topInset,
-                                                      stageMinY: proxy.frame(in: .global).minY)))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .opacity(shown ? 1 : 0)
-        .background { Color.black.opacity(shown ? 0.35 : 0).ignoresSafeArea() }
-        .accessibilityElement(children: .contain)
-        .onAppear { withAnimation(Motion.quick) { shown = true } }
     }
 }
 

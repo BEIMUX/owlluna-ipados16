@@ -94,10 +94,10 @@ struct TabStrip: View {
             ticked?.formIntersection(ids)
             if ids.count < 2 { ticked = nil; anchor = nil }
         }
-        .notice("Close All Tabs?", isPresented: $confirmingCloseAll,
-                message: Text("Every open notebook is saved and closed, and you go back to the library.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Close All", role: .destructive) { closeTicked() }
+        .notice(String(localized: "Close All Tabs?"), isPresented: $confirmingCloseAll,
+                message: (String(localized: "Every open notebook is saved and closed, and you go back to the library."))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("全部关闭", role: .destructive) { closeTicked() }
         }
         .task(id: records.count) {
             let present = Set(records.map(\.id))

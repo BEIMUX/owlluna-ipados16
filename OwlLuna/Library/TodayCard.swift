@@ -88,7 +88,7 @@ struct DeskCards: View {
             StartJournalCard(today: today, zoomID: "today-\(newJournalID.uuidString)", zoomNamespace: zoomNamespace, asRow: asRows,
                              action: startJournal) { promptHidden = true }
                 .keepsDayCurrent($today, scenePhase: scenePhase)
-                .notice("The journal couldn't be created", message: $failure)
+                .notice(String(localized: "The journal couldn't be created"), message: $failure)
         }
     }
 

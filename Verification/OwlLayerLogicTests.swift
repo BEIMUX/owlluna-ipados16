@@ -132,6 +132,15 @@ import Foundation
         }
         check(OwlLayerLogic.current(in: shared, preference: header.id, editing: nil) == base.id, "saved master never auto-armed")
         check(OwlLayerLogic.current(in: shared, preference: header.id, editing: header.id) == header.id, "explicit master selection")
+        let frozen = OwlLayer(name: "锁定", locked: true)
+        check(OwlLayerLogic.current(in: [header, frozen, independent, base], preference: frozen.id, editing: nil) == independent.id, "skip lock and master")
+        check(OwlLayerLogic.current(in: [header, frozen], preference: frozen.id, editing: nil) == nil, "all locked")
+        var frozenMaster = header
+        frozenMaster.locked = true
+        check(OwlLayerLogic.current(in: [frozenMaster, base], preference: header.id, editing: header.id) == base.id, "armed master lock")
+        check(OwlLayerLogic.canErase(in: [independent, base], restrictedTo: nil), "hidden current must not block other ink")
+        check(!OwlLayerLogic.canErase(in: [independent, base], restrictedTo: independent.id), "respect hidden current only")
+        check(!OwlLayerLogic.canErase(in: [header, frozen], restrictedTo: nil), "no erasable ink layer")
         let layerKey = OwlLayerLogic.appearance(shared)
         header.excludedPageIDs = [pageIDs[0]]
         check(layerKey != OwlLayerLogic.appearance([base, second, header]), "replacing an exclusion invalidates previews")

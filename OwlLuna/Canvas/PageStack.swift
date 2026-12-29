@@ -1370,8 +1370,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         canvas.pressureEraserFinished = { [weak self, weak canvas] course in
             guard let self else { return false }
-            defer { self.toolbox.finishEraserRub() }
-            guard let canvas, paperEditable, acceptsInk(canvas), canvas.isLoaded, toolbox.choice == .eraser,
+            guard let canvas, canErase(on: canvas), canvas.isLoaded, toolbox.choice == .eraser,
                   let id = canvas.pageID, let before = document.loadedInk(id),
                   let page = document.pages.first(where: { $0.id == id }) else { return false }
             // Work on the document's unfaded strokes. Exclude protected ink
@@ -1385,19 +1384,18 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                     OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey(stroke)],
                                            in: layers, restrictedTo: current)
                 }) else { return false }
-            return document.updateInk([id: erased], actionName: String(localized: "橡皮擦"))
+            guard document.updateInk([id: erased], actionName: String(localized: "橡皮擦")) else { return false }
+            toolbox.finishEraserRub()
+            return true
         }
         return canvas
     }
 
     /// A new or reused canvas takes the tool in hand.
     private func syncTool(_ canvas: PageCanvasView) {
-        // A fine pen writes on the canvas in clear ink at PencilKit's floor
-        // while its live line is shown at the set width (see FineInk).
-        canvas.setFinePen(toolbox.pen)
         canvas.take(toolbox.canvasTool(zoom: max(bakedScale, canvas === zoomCanvas ? canvas.zoomScale : 0)),
                     ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
-        configurePressureEraser(canvas, enabled: paperEditable && acceptsInk(canvas))
+        setDrawingEnabled(paperEditable && canvas.isLoaded, canvas)
     }
 
     private func configurePressureEraser(_ canvas: PageCanvasView, enabled: Bool) {
@@ -1465,7 +1463,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func setDrawingEnabled(_ enabled: Bool, _ canvas: PageCanvasView) {
-        let enabled = enabled && acceptsInk(canvas)
+        let enabled = enabled && (toolbox.choice == .eraser ? canErase(on: canvas) : acceptsInk(canvas))
         for canvas in canvas.both { canvas.drawingGestureRecognizer.isEnabled = enabled }
         configurePressureEraser(canvas, enabled: enabled)
     }
@@ -1479,7 +1477,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func recycleCanvas(_ id: UUID) {
         guard let canvas = canvases.removeValue(forKey: id) else { return }
-        canvas.clearFinePreviews()
         setDrawingEnabled(false, canvas)
         if canvas.both.contains(where: \.isFirstResponder) { anchor.becomeFirstResponder() }
         canvas.removeFromSuperview()
@@ -1532,8 +1529,6 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let rest = canvas === zoomCanvas ? nil : strokeHold.takeHold(for: canvasView.drawing.strokes.last)
         let drawn = addedStroke(on: canvas, since: before)
         if pencilGesture(on: canvas, pageID: id, before: before, rest: rest) {
-            // The stroke was taken away as a gesture; its fine preview goes too.
-            canvas.clearUnboundFinePreviews()
             // What a scribble left of handwriting that was waiting to be read still is.
             if !unreadWriting.isEmpty { readWritingAfterARest() }
             return
@@ -1542,21 +1537,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         // Writing that is to become type isn't straightened into shapes on the way, and is read as it was written.
         let typing = noteWriting(on: canvas, pageID: id, before: before)
         let snapped = typing || canvas === zoomCanvas ? nil : shape(of: drawn, on: canvas, rest: rest)
-        // Even handwriting to be read as type lands at the set width first:
-        // a fine pen's stroke is clear ink until it is held reshaped.
-        // PencilKit may deliver its clear stroke after the user has changed tools.
-        // The oldest unbound ribbon owns its colour, thickness and destination.
-        let previewPen = canvas.fineUnboundPreviews.first?.pen ?? canvas.fineActive?.pen
-        let startedFine = drawn?.ink.color.cgColor.alpha == 0 ? previewPen : nil
-        let landedPen = startedFine ?? toolbox.pen
-        finishLandedStroke(drawn, on: canvas, pen: landedPen, smooth: !typing && snapped == nil)
-        // C06: the eraser in hand may be set to the current layer only.
-        // #15: a pen with an assigned layer routes new strokes to that layer.
-        let erasing = startedFine == nil && toolbox.choice == .eraser
+        let landedPen = toolbox.pen
+        let erasing = canvasView.tool is PKEraserTool
         let assignedLayerID = erasing ? nil : landedPen?.assignedLayerID
         document.canvasDidChangeInk(id, to: canvas.ink,
                                     onlyCurrentLayer: erasing && toolbox.eraser.onlyCurrentLayer,
                                     assignedLayerID: assignedLayerID)
+        if erasing, let before, let after = document.loadedInk(id) {
+            if before != after { canvas.erasedDuringRub = true }
+            // 恢复系统橡皮划过但无权删除的笔迹。
+            if canvas.ink != layerShown(after, on: id) {
+                if canvas === zoomCanvas { showZoomInk(after, in: canvas) } else { show(after, in: canvas) }
+            }
+        }
         // #22: if a stroke just landed on a hidden unlocked layer, refresh
         // the display copy so the hidden stroke immediately follows its layer's visibility.
         if drawn != nil, let page = document.pages.first(where: { $0.id == id }) {
@@ -1566,6 +1559,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                !target.visible, let stored = document.loadedInk(id) {
                 if canvas === zoomCanvas { showZoomInk(stored, in: canvas) } else { show(stored, in: canvas) }
             }
+        }
+        if let drawn, canvasView.tool is PKInkingTool, !typing, snapped == nil,
+           let guide = OwlRulerGuide.current, guide.snap, guide.kind != .ruler,
+           let adjusted = rulerSnapped(drawn, guide: guide, on: canvas) {
+            replaceLastStroke(drawn, with: adjusted, on: canvas, pageID: id, actionName: "尺规吸附")
         }
         followStrokeLink(drawn, onPage: id)
         BenchProbes.strokeEnded(document.loadedInk(id)?.strokes.last, file: document.package.inkURL(id))
@@ -1585,38 +1583,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if !readingText { straighten() }
     }
 
-    // MARK: Line smoothness
-
-    /// Line Smoothness reuses one settled stroke, not an extra undo step or a new render per touch.
-    /// A pen set finer than PencilKit's native floor was recorded in clear ink
-    /// at that floor while its live line showed at the set width; on landing
-    /// the recorded stroke is similarity-transformed to the set width (see
-    /// `ToolPreset.fineLanded`), so the finest widths write, land and stay
-    /// continuous lines at exactly the width set, for every ink.
-    private func finishLandedStroke(_ drawn: PKStroke?, on canvas: PageCanvasView, pen: ToolPreset?, smooth: Bool) {
-        let level = LineSmoothness.current
-        guard let drawn, !document.isReadOnly else { return }
-        let fine = pen?.isFine == true && drawn.ink.color.cgColor.alpha == 0
-        guard canvas.tool is PKInkingTool || fine else { return }
-        let live = canvas.fineUnboundPreviews.first?.samples ?? canvas.fineActive?.samples ?? []
-        var finished: PKStroke? = fine ? pen?.fineLanded(drawn, live: live) : nil
-        if smooth, level != .standard, !canvas.rulerIsOut, !fine,
-           UserDefaults.standard.bool(forKey: "owlAllowLiftSmoothing") {
-            finished = LineSmoothing.reshaped(finished ?? drawn, level, zoom: canvas.zoomScale) ?? finished
-        }
-        // C08 尺规吸附： protractor ray / compass circle, when the guide is
-        // out and snapping is on. Guide geometry is in window points.
-        if let guide = OwlRulerGuide.current, guide.snap, guide.kind != .ruler {
-            finished = rulerSnapped(finished ?? drawn, guide: guide, on: canvas) ?? finished
-        }
-        if let finished {
-            canvas.hold(finished, for: drawn)
-            if fine {
-                canvas.keepFinePreview(for: drawn.path.creationDate)
-                if finished.ink.inkType == .marker { canvas.refreshEvenWash() }
-            }
-        }
-    }
+    // MARK: Explicit ruler snapping
 
     /// The stroke with each point pulled onto the guide where it came
     /// near, converted page -> window -> page. Nil when nothing moved.
@@ -1643,17 +1610,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         return result
     }
 
-    /// Once the page's canvases can be given a drawing, a moment after a landing or when the touches on them have lifted, they are given the strokes held reshaped, and one that lost a tile is drawn again.
     private func tidyAtRest(_ canvas: PageCanvasView) {
-        guard canvas.isHolding || canvas.both.contains(where: \.awaitsRedraw) else { return }
+        guard canvas.both.contains(where: \.awaitsRedraw) else { return }
         canvas.canvasRest.whenAtRest { [weak self, weak canvas] in
             guard let self, let canvas else { return }
             guard !canvas.isInUse else { return tidyAtRest(canvas) }
-            if canvas.isHolding {
-                // Not before PencilKit has drawn the stroke as it landed; then each canvas given a drawing has its next render looked over for a lost tile.
-                guard canvas.isReadyToShowHeld() else { return tidyAtRest(canvas) }
-                applyingDrawing { for shown in canvas.showHeld() { shown.tileChecks = max(shown.tileChecks, 1) } }
-            }
             for layer in canvas.both where layer.awaitsRedraw {
                 layer.awaitsRedraw = false
                 if layer.mayShowGoneInk || layer.hasBlankInkTile { applyingDrawing { layer.redrawTiles() } }
@@ -1866,9 +1827,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func shape(of drawn: PKStroke?, on canvas: PageCanvasView, rest: TimeInterval?) -> (stroke: PKStroke, shape: SnappedShape)? {
         guard ShapeSnap.isEnabled, canvas.tool is PKInkingTool, !canvas.rulerIsOut, let drawn,
               let snapped = ShapeSnap.snapped(drawn) else { return nil }
-        // A fine pen's shape lands at the set width in the pen's colour,
-        // like its handwriting; the drawn stroke it came from is clear ink.
-        let landed = (stroke: toolbox.pen?.fineLanded(snapped.stroke) ?? snapped.stroke, shape: snapped.shape)
+        let landed = snapped
         if (rest ?? 0) >= ShapeSnap.holdDuration { return landed }
         switch landed.shape {
         case .polygon, .ellipse:
@@ -1895,7 +1854,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             // The snapped highlight takes the text line's height, not the
             // pen's width, but a fine pen's drawn ink is clear: its colour
             // comes from the pen.
-            let ink = toolbox.pen.flatMap { pen in pen.isFine ? pen.inkType.map { PKInk($0, color: pen.uiColor) } : nil } ?? drawn.ink
+            let ink = drawn.ink
             replaceLastStroke(drawn, with: TextHighlight.stroke(over: line, ink: ink, replacing: drawn), on: canvas, pageID: pageID,
                               actionName: String(localized: "Snap Highlighter"), announcement: String(localized: "Highlight laid over the text"))
         }
@@ -1956,6 +1915,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Writing anywhere puts a selected picture down.
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         BenchProbes.touchDown()
+        (canvasView as? PageCanvasView)?.owner.erasedDuringRub = false
         let canvas = (canvasView as? PageCanvasView)?.owner
         for canvas in canvas?.both ?? [] { canvas.tileChecks = 0 }
         // Writing on puts the ⓘ disclosure away; the reading it offered stands.
@@ -1969,7 +1929,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The Pencil lifted. A temporary eraser (double-tap) has done its one rub, so the pen that was in hand
     /// before it comes back; an eraser picked in the tray stays.
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        guard canvasView.tool is PKEraserTool else { return }
+        guard canvasView.tool is PKEraserTool, let canvas = (canvasView as? PageCanvasView)?.owner,
+              canvas.erasedDuringRub else { return }
+        canvas.erasedDuringRub = false
         toolbox.finishEraserRub()
     }
 
@@ -2110,7 +2072,16 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     /// What VoiceOver's double tap does: a link opens its page, tape lifts, anything else is picked up.
+    private func layerAllowsSelection(_ selection: ItemSelection) -> Bool {
+        guard let index = document.index(of: selection.pageID) else { return false }
+        let page = document.pages[index]
+        guard let value = session.draftItem(selection.itemID) ?? page.items.first(where: { $0.id == selection.itemID }) else { return false }
+        return !OwlLayerLogic.isProtected(tagged: value.raw["layer"]?.stringValue,
+                                          in: OwlLayers.layers(forPage: page, notebook: document.id))
+    }
+
     private func activate(_ selection: ItemSelection) {
+        guard layerAllowsSelection(selection) else { return }
         if let video = item(selection), video.isLocalVideo {
             noteLocalVideoAnchor(selection)
             session.openOwlLocalVideo?(video)
@@ -2129,12 +2100,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func selectedItem() -> (slot: PageSlotView, item: PageItem)? {
-        guard let selection = session.selection, let slot = slots[selection.pageID],
+        guard let selection = session.selection, layerAllowsSelection(selection), let slot = slots[selection.pageID],
               let item = session.draftItem(selection.itemID) ?? slot.page.items.first(where: { $0.id == selection.itemID }) else { return nil }
         return (slot, item)
     }
 
     func select(_ selection: ItemSelection?) {
+        if let selection, !layerAllowsSelection(selection) { return }
         if selection != nil, hasLassoSelection { clearInkSelection() }
         if textView != nil, selection != typing { endTextEditing() }
         if cropView != nil, selection != session.selection { endCrop(keeping: true) }
@@ -2930,10 +2902,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         !document.isReadOnly && !isLocked && !session.isPlacingText && textView == nil
     }
 
+    private func canErase(on canvas: PageCanvasView) -> Bool {
+        guard paperEditable, let id = canvas.pageID, let i = document.index(of: id) else { return false }
+        let page = document.pages[i], layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let restriction = toolbox.eraser.onlyCurrentLayer
+            ? OwlLayers.currentID(notebook: document.id, layers: layers, page: page) : nil
+        return OwlLayerLogic.canErase(in: layers, restrictedTo: restriction)
+    }
+
     private func acceptsInk(_ canvas: PageCanvasView) -> Bool {
-        guard let id = canvas.pageID, let index = document.index(of: id),
-              let layer = OwlLayers.current(on: document.pages[index], notebook: document.id) else { return false }
-        return layer.visible && !layer.locked && !layer.isMaster
+        guard let id = canvas.pageID, let index = document.index(of: id) else { return false }
+        let page = document.pages[index], layers = OwlLayers.layers(forPage: page, notebook: document.id)
+        let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
+        return OwlLayerLogic.inkTarget(assignedLayerID: toolbox.pen?.assignedLayerID, currentID: current, in: layers) != nil
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
@@ -3458,10 +3439,15 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if slot.card != nil { slot.card?.shownKey = nil; drawCard(in: slot) }
         }
         refreshItems(all: true)
-        if let selection = session.selection, let item = item(selection), let i = document.index(of: selection.pageID),
-           OwlLayerLogic.isProtected(tagged: item.raw["layer"]?.stringValue,
-                                     in: OwlLayers.layers(forPage: document.pages[i], notebook: document.id)) {
-            select(nil)
+        if let selection = session.selection, let i = document.index(of: selection.pageID) {
+            let page = document.pages[i], ids = session.owlMultiIDs.union([selection.itemID])
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            if !layerAllowsSelection(selection) || page.items.contains(where: {
+                ids.contains($0.id) && OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers)
+            }) {
+                select(nil)
+                session.inkMenu = nil
+            }
         }
         if !inkSelection.isEmpty || !objectSelection.isEmpty {
             var keptInk: InkSelection = [:]
@@ -3650,7 +3636,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         case .changed:
             guard let (shape, frame, _) = draggedShape(kind, to: point, width: tool.width) else { return }
             let points = shape.controlPoints(startingNear: .zero).map { CGPoint(x: ($0.x + frame.minX) * bakedScale, y: ($0.y + frame.minY) * bakedScale) }
-            let shownWidth = toolbox.pen?.isFine == true ? ToolPreset.drawingWidth(toolbox.pen?.width ?? 0, for: tool.inkType) : ShapeSnap.drawnWidth(for: tool)
+            let shownWidth = ShapeSnap.drawnWidth(for: tool)
             // Closed shapes preview their fill; a line previews bare, and
             // its ends snap to a nearby object when let go (E01/E02).
             let fill = kind == .line || kind == .arrow ? nil : shapeColor(tool).withAlphaComponent(0.22)
@@ -3797,7 +3783,25 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                                  objects: LassoObjectSelection? = nil) {
         dropInkTrial()
         heldLoop = nil
-        let next = session.editorSelection.loop(strokes: selection, objects: objects)
+        // 重做、组合选区及延迟回调都必须重新检查页面当前的锁。
+        var safeInk: InkSelection = [:]
+        for (id, indices) in selection {
+            guard let i = document.index(of: id), let ink = document.loadedInk(id) else { continue }
+            let page = document.pages[i], map = OwlLayers.inkLayerMap(of: page)
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            let kept = indices.filter { ink.strokes.indices.contains($0) &&
+                !OwlLayerLogic.isProtected(tagged: map[OwlLayers.strokeKey(ink.strokes[$0])], in: layers) }
+            if !kept.isEmpty { safeInk[id] = kept }
+        }
+        var safeObjects: LassoObjectSelection = [:]
+        for (id, ids) in objects ?? objectSelection {
+            guard let i = document.index(of: id) else { continue }
+            let page = document.pages[i]
+            let kept = Set(page.items.filter { ids.contains($0.id) &&
+                LassoObjects.isSelectable($0, notebook: document.id, page: page) }.map(\.id))
+            if !kept.isEmpty { safeObjects[id] = kept }
+        }
+        let next = session.editorSelection.loop(strokes: safeInk, objects: safeObjects)
         let removedFocus = next.hasLasso && session.selection != nil
         if removedFocus {
             if textView != nil { endTextEditing() }
@@ -4242,7 +4246,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 (!currentLayerOnly || OwlLayerLogic.resolve(tagged: tag, in: layers)?.id == current)
             }
             func catchAllowed(_ item: PageItem) -> Bool {
-                item.content != .unknown && !item.isPDFLink && !item.isOverInk &&
+                LassoObjects.isSelectable(item, notebook: document.id, page: owner) &&
                 kindAllowed(item.owlKindKey) && (selectLocked || !item.owlLocked)
                     && layerAllowed(item.raw["layer"]?.stringValue)
             }
@@ -5259,13 +5263,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         panel.onAction = { [weak self] in self?.zoomAction($0) }
         panel.onDockEdgeChange = { [weak self] in self?.layoutZoomPanel() }
         panel.onPinch = { [weak self] scale in
-            guard let self, zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
+            guard let self, zoomCanvas?.isInUse != true else { return }
             zoomPinch = min(max(zoomPinch * scale, 0.4), 2.5)
             resizeZoomWindow()
             revealZoomTarget()
         }
         panel.onHeight = { [weak self] delta in
-            guard let self, zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
+            guard let self, zoomCanvas?.isInUse != true else { return }
             zoomPanelExtraHeight = min(max(zoomPanelExtraHeight + delta, -80), 240)
             layoutZoomPanel()
         }
@@ -5465,7 +5469,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     private func zoomAction(_ action: ZoomWindowPanel.Action) {
-        guard zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
+        guard zoomCanvas?.isInUse != true else { return }
         switch action {
         case .back: moveZoomWindow { $0.back() }
         case .forward: moveZoomWindow(orTurnPage: true) { $0.advance() }
@@ -5547,7 +5551,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     @objc private func zoomTargetPanned(_ gesture: UIPanGestureRecognizer) {
         guard var window = zoomWindow, bakedScale > 0,
-              zoomCanvas?.isInUse != true, zoomCanvas?.fineActive == nil else { return }
+              zoomCanvas?.isInUse != true else { return }
         switch gesture.state {
         case .began:
             zoomDragOrigin = window.rect.origin
@@ -6187,13 +6191,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         if #unavailable(iOS 17.5) {
-            perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: nil)
+            perform(.setting(SettingsKey.pencilDoubleTap, default: .eraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: nil)
         }
     }
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        perform(.setting(SettingsKey.pencilDoubleTap, default: .temporaryEraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: tap.hoverPose?.location)
+        perform(.setting(SettingsKey.pencilDoubleTap, default: .eraser), preferred: UIPencilInteraction.preferredTapAction, doubleTap: true, at: tap.hoverPose?.location)
     }
 
     @available(iOS 17.5, *)

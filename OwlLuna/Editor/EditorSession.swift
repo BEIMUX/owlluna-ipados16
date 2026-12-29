@@ -134,6 +134,15 @@ final class EditorSession: ObservableObject {
     @Published private(set) var editorSelection = OwlEditorSelection()
 
     func commitSelection(_ next: OwlEditorSelection) {
+        if let focus = next.focus, let i = document.index(of: focus.pageID) {
+            let page = document.pages[i], ids = next.multiIDs.union([focus.itemID])
+            let layers = OwlLayers.layers(forPage: page, notebook: document.id)
+            if page.items.contains(where: { ids.contains($0.id) &&
+                OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers) }) {
+                if editorSelection.focus != nil { editorSelection = OwlEditorSelection() }
+                return
+            }
+        }
         if editorSelection != next { editorSelection = next }
     }
 

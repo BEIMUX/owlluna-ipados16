@@ -50,14 +50,6 @@ struct InkDish: View {
         }
     }
 
-    private var backdrop: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture { close() }
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in close() })
-            .accessibilityHidden(true)
-    }
-
     private func positionedDish(in size: CGSize, top: CGFloat) -> some View {
         let foot: CGFloat = session.showsToolTray ? ToolTray.height + ToolTray.gap * 2 + session.zoomPanelLift : 0
         // `top` is how far the docked chrome reaches into this view: the
@@ -73,7 +65,6 @@ struct InkDish: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                backdrop
                 positionedDish(in: proxy.size,
                                top: max(0, dockedFloor - proxy.frame(in: .global).minY))
             }
@@ -114,6 +105,7 @@ struct InkDish: View {
         }
         .frame(width: Self.diameter, height: Self.diameter)
         .board(in: Circle())
+        .background { OwlOutsideTouch { close() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Tool Palette"))
         .accessibilityAddTraits(.isModal)

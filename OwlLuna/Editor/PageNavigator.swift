@@ -145,10 +145,8 @@ struct PageNavigator: View {
                 }
             }
             .notice(deleteTitle, isPresented: $confirmingDelete, message: deleteMessage) {
-                Button("Cancel", role: .cancel) {}
-                Button(role: .destructive, action: deletePicked) {
-                    (selection?.count ?? 0) == 1 ? Text("Delete Page") : Text("Delete Pages")
-                }
+                OwlAction("取消", role: .cancel) {}
+                OwlAction("删除", role: .destructive, action: deletePicked)
             }
             .sheet(isPresented: $pickingMoveTarget) {
                 BesidePicker(current: document.id, title: "搬到哪一本") { targetID in
@@ -164,8 +162,8 @@ struct PageNavigator: View {
             }
             .notice("页面操作", isPresented: Binding(get: { pageActionNotice != nil },
                                                     set: { if !$0 { pageActionNotice = nil } }),
-                    message: Text(pageActionNotice ?? "")) {
-                Button("好", role: .cancel) { pageActionNotice = nil }
+                    message: (pageActionNotice ?? "")) {
+                OwlAction("好", role: .cancel) { pageActionNotice = nil }
             }
             .owlPresenter($pendingExport, blocked: exportJob != nil || pickingMoveTarget, timeout: { job in
                 job.close()
@@ -420,16 +418,14 @@ struct PageNavigator: View {
         endSelection()
     }
 
-    private var deleteTitle: Text {
+    private var deleteTitle: String {
         let count = selection?.count ?? 0
-        if count == 1 { return Text("Delete this page?") }
-        return everyPageSelected ? Text("Delete all \(count) pages?") : Text("Delete \(count) pages?")
+        if count == 1 { return "删除此页？" }
+        return everyPageSelected ? "删除全部 \(count) 页？" : "删除所选 \(count) 页？"
     }
 
-    private var deleteMessage: Text {
-        everyPageSelected
-            ? Text("The pages go with their ink and objects, and the notebook keeps one blank page. You can undo this.")
-            : Text("The pages go with their ink and objects. You can undo this.")
+    private var deleteMessage: String {
+        everyPageSelected ? "页面上的笔迹和对象也会删除，笔记本会保留一张空白页。可以撤销。" : "页面上的笔迹和对象也会删除。可以撤销。"
     }
 
     /// Only the ticked pages leave, in notebook order; links to pages left behind keep their look

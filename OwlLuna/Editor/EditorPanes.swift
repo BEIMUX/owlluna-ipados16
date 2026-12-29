@@ -68,12 +68,12 @@ struct EditorPanes: View {
         }
         .notice("未保存", isPresented: Binding(get: { unsavedTab != nil },
                                               set: { if !$0 { unsavedTab = nil } }),
-                message: Text("「\(unsavedTab?.title ?? "")」还没保存上：\(unsavedTab?.reason ?? "")。标签还留着，可以重试保存，或另存一份副本再关。")) {
-            Button("留在原页", role: .cancel) { unsavedTab = nil }
-            Button("重试保存") {
+                message: ("「\(unsavedTab?.title ?? "")」还没保存上：\(unsavedTab?.reason ?? "")。标签还留着，可以重试保存，或另存一份副本再关。")) {
+            OwlAction("留在原页", role: .cancel) { unsavedTab = nil }
+            OwlAction("重试保存") {
                 if let tab = unsavedTab { unsavedTab = nil; closeTab(tab.id) }
             }
-            Button("另存副本后关闭") {
+            OwlAction("另存副本后关闭") {
                 if let tab = unsavedTab {
                     unsavedTab = nil
                     saveCopyAndClose(tab.id)

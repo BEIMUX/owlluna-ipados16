@@ -623,13 +623,13 @@ struct PaperDrawer: View {
             if let page = changing, !page.isBoard, page.template != nil {
                 Button("复制本页样式到其他模板页…") { confirmAllStyles = true }
                     .buttonStyle(.owlLuna(.secondary, compact: true))
-                    .confirmationDialog("将覆盖其他模板页的纸张、尺寸和线条等样式，保留笔迹和对象。PDF 和白板不受影响。",
-                                        isPresented: $confirmAllStyles, titleVisibility: .visible) {
-                        Button("应用到其他模板页") {
+                    .notice("将覆盖其他模板页的纸张、尺寸和线条等样式，保留笔迹和对象。PDF 和白板不受影响。",
+                                        isPresented: $confirmAllStyles) {
+                        OwlAction("应用到其他模板页") {
                             session.owlCopyPagePropertiesToAll()
                             styleNotice = session.owlEditNotice
                         }
-                        Button("取消", role: .cancel) {}
+                        OwlAction("取消", role: .cancel) {}
                     }
             }
         }
@@ -1001,13 +1001,12 @@ private struct OwnPaperSection: View {
                 Task { await add(item) }
             }
             .notice("纸张改名", isPresented: Binding(isPresent: $renaming)) {
-                TextField("名称", text: $newName)
-            } actions: {
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { if let renaming { rename(renaming, to: newName) } }
+                OwlField("名称", text: $newName)
+                OwlAction("取消", role: .cancel) {}
+                OwlAction("保存") { if let renaming { rename(renaming, to: newName) } }
             }
             .notice("出错了", message: $failure)
-            .pdfPasswordNotice(unlocking, message: Text("Type its password to use it as paper."))
+            .pdfPasswordNotice(unlocking, message: "请输入密码以将此文件用作纸张。")
     }
 
     @ViewBuilder

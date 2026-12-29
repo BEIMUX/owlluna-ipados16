@@ -992,10 +992,10 @@ struct OwlSymbolPanel: View {
             .frame(idealHeight: 540, maxHeight: 640)
         }
         .onAppear(perform: load)
-        .alert("创建符号集", isPresented: $creatingSet) {
-            TextField("符号集名称", text: $setNameDraft)
-            Button("取消", role: .cancel) {}
-            Button("创建") {
+        .notice("创建符号集", isPresented: $creatingSet) {
+            OwlField("符号集名称", text: $setNameDraft)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("创建") {
                 let name = setNameDraft.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return }
                 _ = OwlSymbolSets.create(name: name)
@@ -1003,11 +1003,11 @@ struct OwlSymbolPanel: View {
                 setNameDraft = ""
             }
         }
-        .alert("符号集改名", isPresented: Binding(get: { renamingSet != nil },
+        .notice("符号集改名", isPresented: Binding(get: { renamingSet != nil },
                                                   set: { if !$0 { renamingSet = nil } })) {
-            TextField("名称", text: $setNameDraft)
-            Button("取消", role: .cancel) { renamingSet = nil }
-            Button("保存") {
+            OwlField("名称", text: $setNameDraft)
+            OwlAction("取消", role: .cancel) { renamingSet = nil }
+            OwlAction("保存") {
                 if let renamingSet {
                     OwlSymbolSets.rename(renamingSet.id,
                                          to: setNameDraft.trimmingCharacters(in: .whitespaces))
@@ -1016,11 +1016,11 @@ struct OwlSymbolPanel: View {
                 renamingSet = nil
             }
         }
-        .alert("符号改名", isPresented: Binding(get: { renamingSymbol != nil },
+        .notice("符号改名", isPresented: Binding(get: { renamingSymbol != nil },
                                                 set: { if !$0 { renamingSymbol = nil } })) {
-            TextField("名称", text: $symbolNameDraft)
-            Button("取消", role: .cancel) { renamingSymbol = nil }
-            Button("保存") {
+            OwlField("名称", text: $symbolNameDraft)
+            OwlAction("取消", role: .cancel) { renamingSymbol = nil }
+            OwlAction("保存") {
                 if let renamingSymbol {
                     renameSymbol(renamingSymbol, to: symbolNameDraft)
                 }

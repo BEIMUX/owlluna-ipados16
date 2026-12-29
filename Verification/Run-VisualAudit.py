@@ -140,6 +140,7 @@ def main() -> int:
     if build:
         print(f"VISUAL_AUDIT=INCOMPLETE (compile={build})", flush=True)
         return build
+    p0 = phase("p0", 3, "OwlLunaTests/OwlEraserTests")
     storage = phase("storage", 4, "OwlLunaTests/OwlFileImportTests")
     editor = "OwlLunaUITests/OwlEditorTouchSmokeTests/"
     picker_start = time.time()
@@ -156,9 +157,9 @@ def main() -> int:
     gallery = phase("gallery", 10, "OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery")
     complete = collect_screenshots(sim_data, started, OUT_DIR)
     menu = phase("menu", 5, editor + "testEditMenuCanOpenAndScroll")
-    if storage or picker or gallery or menu or not complete:
-        print(f"VISUAL_AUDIT=INCOMPLETE (storage={storage}, picker={picker}, gallery={gallery}, menu={menu})", flush=True)
-        return storage or picker or gallery or menu or 1
+    if p0 or storage or picker or gallery or menu or not complete:
+        print(f"VISUAL_AUDIT=INCOMPLETE (p0={p0}, storage={storage}, picker={picker}, gallery={gallery}, menu={menu})", flush=True)
+        return p0 or storage or picker or gallery or menu or 1
     print("VISUAL_AUDIT=PASS", flush=True)
     return 0
 

@@ -170,11 +170,9 @@ struct PDFImportStatus: View {
                 .accessibilityIdentifier("pdfImport.progress")
             }
         }
-        .pdfPasswordNotice(run.password, message: Text("Type its password to import it."))
+        .pdfPasswordNotice(run.password, message: "请输入密码以导入此文件。")
         .notice(missedTitle, isPresented: Binding(get: { run.hasNews }, set: { if !$0 { onEnd() } }), message: missedMessage) {
-            if run.names.count > 1 { missedRows }
-        } actions: {
-            Button("OK", role: .cancel) {}
+            OwlAction("好", role: .cancel) {}
         }
         .task {
             try? await Task.sleep(for: .milliseconds(400))
@@ -183,51 +181,16 @@ struct PDFImportStatus: View {
         .legacyOnChange(of: run.isFinished, initial: true) { _, finished in if finished, !run.hasNews { onEnd() } }
     }
 
-    private var missedTitle: Text {
-        if run.names.count == 1, let missed = run.missed.first, missed.error is CancellationError {
-            return Text("已取消导入「\(missed.name)」")
-        }
-        if run.names.count == 1, let missed = run.missed.first { return Text("“\(missed.name)” wasn't imported") }
-        let came = run.names.count - run.missed.count
-        return run.noun == .files ? Text("\(came) of \(run.names.count) files imported") : Text("\(came) of \(run.names.count) PDFs imported")
-    }
-
-    private var missedMessage: Text {
+    private var missedTitle: String {
         if run.names.count == 1, let missed = run.missed.first {
-            return Text(missed.error is CancellationError ? missed.reason : missed.error.localizedDescription)
+            return missed.error is CancellationError ? "已取消导入「\(missed.name)」" : "未能导入「\(missed.name)」"
         }
-        return Text("These didn't come in:")
+        return "已导入 \(run.names.count - run.missed.count) 个，共 \(run.names.count) 个"
     }
 
-    private var missedRows: some View {
-        VStack(spacing: 0) {
-            ForEach(run.missed.prefix(Self.most)) { missed in
-                HStack(alignment: .firstTextBaseline, spacing: Space.x3) {
-                    Text(missed.name)
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    Spacer(minLength: Space.x2)
-                    Text(missed.reason)
-                        .foregroundStyle(Color.textSecondary)
-                        .multilineTextAlignment(.trailing)
-                }
-                .font(.subheadline)
-                .padding(.vertical, Space.x2)
-                .overlay(alignment: .top) { HairlineRule() }
-                .accessibilityElement(children: .combine)
-            }
-            if run.missed.count > Self.most {
-                (run.noun == .files ? Text("\(run.missed.count - Self.most) more files") : Text("\(run.missed.count - Self.most) more PDFs"))
-                    .font(.footnote)
-                    .foregroundStyle(Color.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, Space.x2)
-                    .overlay(alignment: .top) { HairlineRule() }
-            }
-        }
-        .noticeBare()
-        .accessibilityIdentifier("pdfImport.missed")
+    private var missedMessage: String {
+        let rows = run.missed.prefix(Self.most).map { "\($0.name)　\($0.reason)" }
+        return (rows + (run.missed.count > Self.most ? ["另有 \(run.missed.count - Self.most) 个未导入"] : [])).joined(separator: "\n")
     }
 }
 
@@ -262,28 +225,24 @@ final class PDFPasswordRequest: ObservableObject {
 
 extension View {
     /// Asks for a locked PDF's password in a notice: Skip, or Unlock. After a wrong one the field is ruled tomato and says so.
-    func pdfPasswordNotice(_ request: PDFPasswordRequest, message: Text) -> some View {
+    func pdfPasswordNotice(_ request: PDFPasswordRequest, message: String) -> some View {
         modifier(PDFPasswordNotice(request: request, message: message))
     }
 }
 
 private struct PDFPasswordNotice: ViewModifier {
     let request: PDFPasswordRequest
-    let message: Text
+    let message: String
     @State private var password = ""
 
     func body(content: Content) -> some View {
         content
-            .notice(Text("“\(request.asking?.name ?? "")” is locked"), isPresented: Binding(get: { request.asking != nil }, set: { _ in }),
-                    message: request.asking?.wrong == true ? Text("That password didn't work. Try again.").foregroundColor(Color.tomato) : message) {
-                SecureField("Password", text: $password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .noticeFieldWrong(request.asking?.wrong == true)
+            .notice(("「\(request.asking?.name ?? "")」需要密码"), isPresented: Binding(get: { request.asking != nil }, set: { _ in }),
+                    message: request.asking?.wrong == true ? "密码不正确，请重试。" : message) {
+                OwlField("密码", text: $password, secure: true)
                     .accessibilityIdentifier("pdfImport.password")
-            } actions: {
-                Button("Skip", role: .cancel) { answer(nil) }
-                Button("Unlock") { answer(password) }
+                OwlAction("跳过", role: .cancel) { answer(nil) }
+                OwlAction("解锁") { answer(password) }
             }
             .legacyOnChange(of: request.asking?.wrong) { _, wrong in
                 if wrong == true { LegacyAccessibility.Announcement(String(localized: "That password didn't work. Try again.")).post() }

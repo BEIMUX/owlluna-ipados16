@@ -1540,61 +1540,58 @@ struct OwlNotebookVideoList: View {
     var body: some View {
         NavigationStack {
             videoList
-            .alert("重命名视频", isPresented: Binding(
+            .notice("重命名视频", isPresented: Binding(
                 get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
-                TextField("名称", text: $renameText)
-                Button("取消", role: .cancel) { renameTarget = nil }
-                Button("保存") {
+                OwlField("名称", text: $renameText)
+                OwlAction("取消", role: .cancel) { renameTarget = nil }
+                OwlAction("保存") {
                     if let target = renameTarget { onRename(target, renameText) }
                     renameTarget = nil
                 }
             }
-            .alert("网页课程卡", isPresented: Binding(
+            .notice("网页课程卡", isPresented: Binding(
                 get: { webEditTarget != nil },
                 set: { if !$0 { webEditTarget = nil } })) {
-                TextField("标题", text: $webTitle)
-                TextField("备注（选填）", text: $webNote)
-                TextField("手工时间，如 03:21.800（选填）", text: $webManual)
-                Button("取消", role: .cancel) { webEditTarget = nil }
-                Button("保存") {
+                OwlField("标题", text: $webTitle)
+                OwlField("备注（选填）", text: $webNote)
+                OwlField("手工时间，如 03:21.800（选填）", text: $webManual)
+                OwlAction("取消", role: .cancel) { webEditTarget = nil }
+                OwlAction("保存") {
                     if let target = webEditTarget {
                         onUpdateWebCard?(target, webTitle, webNote, webManual)
                     }
                     webEditTarget = nil
                 }
-            } message: {
-                Text("普通网页没有可靠进度接口，时间按你填的保存；原站入口和笔记一直保留。")
+                OwlMessage("普通网页没有可靠进度接口，时间按你填的保存；原站入口和笔记一直保留。")
             }
-            .alert("移除这个时间点？", isPresented: Binding(
-                get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } }),
-                presenting: removeTarget) { row in
-                Button("取消", role: .cancel) {}
-                Button(row.chip == nil ? "解除关联" : "移除时间卡", role: .destructive) {
-                    failedRemoval = !onRemoveTime(row)
+            .notice("移除这个时间点？", isPresented: Binding(
+                get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } })) {
+                if let row = removeTarget {
+                    OwlAction("取消", role: .cancel) {}
+                    OwlAction(row.chip == nil ? "解除关联" : "移除时间卡", role: .destructive) {
+                        failedRemoval = !onRemoveTime(row)
+                    }
+                    OwlMessage(row.location + " · " + row.label + (row.chip == nil
+                        ? "。仅解除这一条时间关联，保留原对象和其他时间点。"
+                        : "。仅移除这张时间卡，保留截图、视频和其他副本。"))
                 }
-            } message: { row in
-                Text(row.location + " · " + row.label + (row.chip == nil
-                    ? "。仅解除这一条时间关联，保留原对象和其他时间点。"
-                    : "。仅移除这张时间卡，保留截图、视频和其他副本。"))
             }
-            .alert("未移除时间点", isPresented: $failedRemoval) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("对象已变化或受保护。请重新打开视频面板查看。")
+            .notice("未移除时间点", isPresented: $failedRemoval) {
+                OwlAction("好", role: .cancel) {}
+                OwlMessage("对象已变化或受保护。请重新打开视频面板查看。")
             }
-            .alert("删除这个视频？", isPresented: Binding(
+            .notice("删除这个视频？", isPresented: Binding(
                 get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
-                Button("取消", role: .cancel) { deleteTarget = nil }
-                Button("删除", role: .destructive) {
+                OwlAction("取消", role: .cancel) { deleteTarget = nil }
+                OwlAction("删除", role: .destructive) {
                     if let target = deleteTarget { onDeleteSource(target) }
                     deleteTarget = nil
                 }
                 .disabled(deleteTarget.map { !panel.canRemoveSource($0) } ?? true)
-            } message: {
                 if let source = deleteTarget, !panel.canRemoveSource(source) {
-                    Text("有时间点受保护或页面无法读取。请先检查关联对象和图层。")
+                    OwlMessage("有时间点受保护或页面无法读取。请先检查关联对象和图层。")
                 } else {
-                    Text("这个视频在所有页面上的时间卡和对象关联都将无法播放。仅移除一张卡，请在「时间点」中左滑。")
+                    OwlMessage("这个视频在所有页面上的时间卡和对象关联都将无法播放。仅移除一张卡，请在「时间点」中左滑。")
                 }
             }
         }

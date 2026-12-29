@@ -100,9 +100,9 @@ enum LassoObjects {
     /// are *catch* filters, applied in `catchInk` from the session — not
     /// here, so editing the filter afterwards cannot make an already
     /// caught selection unbound or invisible.
-    static func isSelectable(_ item: PageItem, notebook: UUID? = nil) -> Bool {
+    static func isSelectable(_ item: PageItem, notebook: UUID, page: NotebookPage) -> Bool {
         item.content != .unknown && !item.isPDFLink && !item.isOverInk
-            && !OwlLayers.isHidden(item, notebook: notebook) && !OwlLayers.isLocked(item, notebook: notebook)
+            && !OwlLayers.isHidden(item, notebook: notebook, page: page) && !OwlLayers.isLocked(item, notebook: notebook, page: page)
     }
 
     static func box(of item: PageItem) -> InkBox {

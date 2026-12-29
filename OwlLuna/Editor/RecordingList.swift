@@ -108,16 +108,15 @@ struct RecordingList: View {
             }
         }
         .notice("录音改名", isPresented: Binding(isPresent: $renaming),
-                message: Text("Leave it empty to name it after when it was recorded.")) {
-            TextField("名称", text: $name)
+                message: (String(localized: "Leave it empty to name it after when it was recorded."))) {
+            OwlField("名称", text: $name)
                 .accessibilityIdentifier("recording.rename.field")
-        } actions: {
-            Button("取消", role: .cancel) {}
-            Button("保存") { if let renaming { recorder.rename(renaming, to: name) } }
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { if let renaming { recorder.rename(renaming, to: name) } }
         }
-        .notice("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(isPresent: $deleting), message: Text(deleteMessage)) {
-            Button("取消", role: .cancel) {}
-            Button("删除录音", role: .destructive) { if let deleting { recorder.delete(deleting) } }
+        .notice("删除录音「\(deleting?.name ?? "")」？", isPresented: Binding(isPresent: $deleting), message: (deleteMessage)) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("删除录音", role: .destructive) { if let deleting { recorder.delete(deleting) } }
         }
         .fileImporter(isPresented: Binding(
             get: { reconnecting != nil },

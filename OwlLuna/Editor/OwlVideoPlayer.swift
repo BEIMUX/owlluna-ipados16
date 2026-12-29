@@ -3336,24 +3336,23 @@ struct OwlVideoFloatingPlayer: View {
             // F05: no left-edge minimised dock any more.
             if open { collapsed = false }
         }
-        .alert("目标时间超出视频时长", isPresented: Binding(
+        .notice("目标时间超出视频时长", isPresented: Binding(
             get: { playback.outOfRangeTarget != nil },
             set: { if !$0 { playback.outOfRangeTarget = nil } })) {
-            Button("修正到片尾") {
+            OwlAction("修正到片尾") {
                 if let duration = playback.duration {
                     playback.seek(to: max(0, duration - 0.5),
                                   confirmedOutOfRange: true)
                 }
                 playback.outOfRangeTarget = nil
             }
-            Button("保留原目标") {
+            OwlAction("保留原目标") {
                 if let target = playback.outOfRangeTarget {
                     playback.seek(to: target, confirmedOutOfRange: true)
                 }
             }
-            Button("取消", role: .cancel) { playback.outOfRangeTarget = nil }
-        } message: {
-            Text("要跳到的时间比现在这条视频的时长还长（可能是换了分集或时长变了）。原目标会保留在时间标签里，不会被悄悄改掉。")
+            OwlAction("取消", role: .cancel) { playback.outOfRangeTarget = nil }
+            OwlMessage("要跳到的时间比现在这条视频的时长还长（可能是换了分集或时长变了）。原目标会保留在时间标签里，不会被悄悄改掉。")
         }
         .fileImporter(isPresented: $importingCaptions,
                       allowedContentTypes: [.plainText, .text, .data]) { result in

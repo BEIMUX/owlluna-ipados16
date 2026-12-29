@@ -193,11 +193,10 @@ struct NotebookBookmarks: View {
                 }
             }
         }
-        .notice("Name Bookmark", isPresented: Binding(isPresent: $renaming)) {
-            TextField("Name", text: $name)
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let renaming { document.setBookmark(name, forPage: renaming) } }
+        .notice("书签名称", isPresented: Binding(isPresent: $renaming)) {
+            OwlField("名称", text: $name)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") { if let renaming { document.setBookmark(name, forPage: renaming) } }
         }
         .accessibilityIdentifier("navigator.bookmarks")
     }

@@ -23,14 +23,7 @@ enum OwlInkKind: Equatable {
 
 /// The eight pen kinds of the spec (C01), self-drawn so every one of them
 /// works on iPadOS 16.6, where PencilKit only offers pen/pencil/marker.
-/// A custom kind is stored in `ToolPreset.ink` as "owl.<rawValue>"; the
-/// canvas records the stroke in clear ink over a native base ink (so the
-/// highlighter still lies under the writing and even-colour wash still
-/// sees marker strokes), `FineInk` shows the live line, and
-/// `ToolPreset.fineLanded` reshapes each landed point's size and opacity
-/// for the kind — constant for drafting, direction-led for the chisel and
-/// the nib, grainy for the pencil, a translucent wash for watercolour.
-/// Legacy PencilKit kinds keep their native feel untouched.
+/// 每个预设直接使用对应的原生笔尖。
 enum OwlPenKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case drafting, felt, chisel, highlighter, gel, nib, pencil, watercolor
     var id: String { rawValue }
@@ -116,9 +109,6 @@ enum OwlPenKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// `force` is the Pencil's force (1 is an ordinary writing touch, 0 a
     /// finger), `direction` the way of travel in radians, `azimuth` and
     /// `altitude` the Pencil's own angles, `speed` page points a second.
-    /// The live ribbon (`FineInk`) and the landed stroke
-    /// (`ToolPreset.fineLanded`) both read this, so the line does not
-    /// change character when the pen lifts.
     func breadthFactor(force: CGFloat, direction: CGFloat?, azimuth: CGFloat,
                        altitude: CGFloat, speed: CGFloat) -> CGFloat {
         let pressure = force > 0 ? min(max(force, 0), 2.5) : 1
@@ -293,19 +283,6 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
                 blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: CGFloat(color & 0xFF) / 255)
     }
 
-    /// The narrowest width a pen can be set to, every ink alike. The small end
-    /// belongs to the user: no ink's floor is raised above this, however
-    /// textured it is. A set width under PencilKit's native lower bound is a
-    /// *fine* pen (see `isFine`): PencilKit itself only ever draws it at the
-    /// native bound, in clear ink, while `FineInk` shows the live line at the
-    /// set width and `fineLanded(_:)` stores the landed stroke as a similarity
-    /// transform of the native one. The set width itself is never silently
-    /// raised, and no landed point size is ever shrunk towards zero: a pen's
-    /// nib is drawn `2 * (size - 2)` broad, so shrinking sizes by the width
-    /// ratio drives the radius through zero and the line breaks into the dots
-    /// seen wherever pressure pushed a point back over the threshold.
-    /// 0 is the hairline (C02): the model stores 0, the screen draws at
-    /// least one physical pixel, and export lays it at `hairlineExport`.
     static let leastWidth = 0.0
     static let greatestWidth = 80.0
     static let hairlineExport = 0.15
@@ -340,85 +317,7 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
         max(drawingWidth(width, for: ink), ink.validWidthRange.lowerBound)
     }
 
-    /// How much narrower than PencilKit's native floor this pen is set:
-    /// `drawingWidth / liveWidth`, 1 at or above the floor.
-    static func landedScale(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
-        let live = liveWidth(width, for: ink)
-        guard live > 0 else { return 1 }
-        return min(1, drawingWidth(width, for: ink) / live)
-    }
-
-    var landedScale: CGFloat {
-        guard let inkType else { return 1 }
-        return Self.landedScale(width, for: inkType)
-    }
-
-    /// Whether the canvas takes this pen in clear ink and the fine-ink
-    /// layer shows the line: only when set finer than PencilKit's native floor.
-    /// At or above the native floor, PencilKit draws both live and landed directly.
-    var isFine: Bool { landedScale < 1 }
-
-    /// The tool as a writing canvas takes it. A fine pen writes in clear ink
-    /// at the native floor: PencilKit still records the whole stroke (path,
-    /// pressure, tilt, timing, ruler), it just shows nothing, because the
-    /// line the user sees is drawn at the set width by `FineInk` and the
-    /// landed stroke is stored by `fineLanded(_:)`. Everywhere else (shape
-    /// strip, previews) `tool` keeps the pen's own colour.
-    var canvasTool: PKInkingTool? {
-        guard let inkType else { return nil }
-        guard isFine else { return tool }
-        return PKInkingTool(inkType, color: .clear, width: Self.liveWidth(width, for: inkType))
-    }
-
-    /// The landed form of a stroke written with this fine pen: the very
-    /// stroke PencilKit recorded at its native floor, similarity-transformed
-    /// to the set width. Point locations are divided by the scale and the
-    /// stroke's transform gains that scale, so every rendered point lands
-    /// exactly where it was written while point sizes, spacing, texture
-    /// density, opacity and pressure swell all scale together — the spacing
-    /// to nib-size ratio that makes the native line continuous is preserved
-    /// at any set width, for every ink, instead of the nib alone shrinking
-    /// between unmoved points. The pen's colour, hidden live, is restored.
-    /// A pen at or above the floor returns the stroke untouched.
-    func fineLanded(_ stroke: PKStroke, live: [FineInkSample] = []) -> PKStroke {
-        _ = live
-        let scale = landedScale
-        guard scale > 0, scale < 1, let inkType, isFine else { return stroke }
-        let points = stroke.path.map { point -> PKStrokePoint in
-            let location = CGPoint(x: point.location.x / scale, y: point.location.y / scale)
-            #if OWL_SDK27
-            if #available(iOS 27.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
-                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
-                                     altitude: point.altitude, secondaryScale: point.secondaryScale,
-                                     threshold: point.threshold, lateralJitter: point.lateralJitter)
-            }
-            #endif
-            if #available(iOS 26.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
-                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
-                                     altitude: point.altitude, secondaryScale: point.secondaryScale,
-                                     threshold: point.threshold)
-            }
-            if #available(iOS 17.0, *) {
-                return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
-                                     opacity: point.opacity, force: point.force, azimuth: point.azimuth,
-                                     altitude: point.altitude, secondaryScale: point.secondaryScale)
-            }
-            return PKStrokePoint(location: location, timeOffset: point.timeOffset, size: point.size,
-                                 opacity: point.opacity, force: point.force, azimuth: point.azimuth,
-                                 altitude: point.altitude)
-        }
-        var mask = stroke.mask
-        if let original = stroke.mask, let copy = original.copy() as? UIBezierPath {
-            copy.apply(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
-            mask = copy
-        }
-        let transform = CGAffineTransform(scaleX: scale, y: scale).concatenating(stroke.transform)
-        return PKStroke(ink: PKInk(inkType, color: uiColor),
-                        path: PKStrokePath(controlPoints: points, creationDate: stroke.path.creationDate),
-                        transform: transform, mask: mask, randomSeed: stroke.randomSeed)
-    }
+    var canvasTool: PKInkingTool? { tool(zoom: 1) }
 
     /// This pen with its width kept inside the selectable range; only a save
     /// under `leastWidth` (or over the broadest) is brought to the bound.
@@ -432,13 +331,13 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
 
     var tool: PKInkingTool? { tool(zoom: 1) }
 
-    /// The tool in the pen's own colour at PencilKit's native floor or the
-    /// set width, whichever is broader. `zoom` no longer raises the floor:
-    /// what is set is what is shown and what lands, at every zoom. Writing
-    /// canvases take `canvasTool` instead.
+    /// 极细档直接用原生细笔。旧预设中完全透明的颜色保留色相并恢复可见。
     func tool(zoom: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
-        return PKInkingTool(inkType, color: uiColor, width: Self.liveWidth(width, for: inkType))
+        let requested = Self.drawingWidth(width, for: inkType)
+        let native: PKInkingTool.InkType = requested < inkType.validWidthRange.lowerBound && inkType != .marker ? .pen : inkType
+        let visible = uiColor.cgColor.alpha > 0 ? uiColor : uiColor.withAlphaComponent(1)
+        return PKInkingTool(native, color: visible, width: requested)
     }
 
     var widthName: String {
@@ -972,6 +871,15 @@ final class Toolbox: ObservableObject {
             shelf.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         ]
         memory.select(choice, isEraser: choice == .eraser)
+        if let store, !store.bool(forKey: "owlEraserMigration60") {
+            let tap = store.string(forKey: SettingsKey.pencilDoubleTap)
+            if tap == nil || tap == GestureAction.temporaryEraser.rawValue {
+                store.set(GestureAction.eraser.rawValue, forKey: SettingsKey.pencilDoubleTap)
+            }
+            eraser.returnToPen = false
+            save()
+            store.set(true, forKey: "owlEraserMigration60")
+        }
     }
 
     /// The pen in hand; nil while it is the eraser or the lasso.
@@ -1029,18 +937,8 @@ final class Toolbox: ObservableObject {
         }
     }
 
-    /// The tool in hand as a writing canvas takes it: a fine pen in clear
-    /// ink (see `ToolPreset.canvasTool`), everything else as `tool(zoom:)`.
-    func canvasTool(zoom: CGFloat) -> PKTool {
-        switch choice {
-        case .pen: pen?.canvasTool ?? PKInkingTool(.pen)
-        case .eraser: eraser.tool
-        case .lasso: PKLassoTool()
-        }
-    }
+    func canvasTool(zoom: CGFloat) -> PKTool { tool(zoom: zoom) }
 
-    /// The pen to go back to when a temporary eraser is done: set only while the eraser was taken up by the
-    /// double-tap gesture, never by picking it in the tray.
     @Published private(set) var temporaryEraserReturn: ToolChoice?
 
     var isTemporaryEraser: Bool { temporaryEraserReturn != nil && choice == .eraser }
@@ -1073,8 +971,8 @@ final class Toolbox: ObservableObject {
     }
 
     func gestureEraser() {
-        if choice == .eraser && !isTemporaryEraser { switchEraser() }
-        else { toggleTemporaryEraser() }
+        if isTemporaryEraser { finishTemporaryEraser() }
+        else { switchEraser() }
     }
 
     func finishEraserRub() {

@@ -82,13 +82,14 @@ struct CollectionToolTray: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(store.current?.name ?? "笔集合"))
         .accessibilityIdentifier("editor.pens.floatingTray")
-        .alert("还没有可加入的笔", isPresented: $warning) {
-            Button("好", role: .cancel) {}
-        } message: { Text("先拿起一支笔，再加入这个集合。") }
-        .alert("这支笔已在集合里", isPresented: Binding(get: { duplicateAsk != nil },
+        .notice("还没有可加入的笔", isPresented: $warning) {
+            OwlAction("好", role: .cancel) {}
+            OwlMessage("先拿起一支笔，再加入这个集合。")
+        }
+        .notice("这支笔已在集合里", isPresented: Binding(get: { duplicateAsk != nil },
                                                      set: { if !$0 { duplicateAsk = nil } })) {
-            Button("不用了", role: .cancel) { duplicateAsk = nil }
-            Button("另存一支") {
+            OwlAction("不用了", role: .cancel) { duplicateAsk = nil }
+            OwlAction("另存一支") {
                 if let request = duplicateAsk,
                    let collection = store.collections.first(where: { $0.id == request.collectionID }),
                    store.append(request.pen, to: collection.id) {
@@ -96,8 +97,7 @@ struct CollectionToolTray: View {
                 }
                 duplicateAsk = nil
             }
-        } message: {
-            Text("已定位到集合里那支相同的笔。还要再存一支吗？")
+            OwlMessage("已定位到集合里那支相同的笔。还要再存一支吗？")
         }
     }
 

@@ -56,13 +56,13 @@ struct CardReview: View {
         .task(id: session.current?.id) { await loadImages() }
         .legacyOnChange(of: session.current?.id) { focusOnCard = true }
         .legacyOnChange(of: session.isRevealed) { _, revealed in if revealed { showAnswerToVoiceOver() } }
-        .notice("Delete this flashcard?", isPresented: $confirmingDelete, message: Text("The page it was made from stays as it is.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Flashcard", role: .destructive, action: deleteCurrent)
+        .notice(String(localized: "Delete this flashcard?"), isPresented: $confirmingDelete, message: (String(localized: "The page it was made from stays as it is."))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("删除闪卡", role: .destructive, action: deleteCurrent)
         }
-        .notice("Something went wrong", isPresented: Binding(get: { library.lastError != nil }, set: { if !$0 { library.clearError() } }),
-                message: Text(library.lastError ?? "")) {
-            Button("OK", role: .cancel) {}
+        .notice("出错了", isPresented: Binding(get: { library.lastError != nil }, set: { if !$0 { library.clearError() } }),
+                message: (library.lastError ?? "")) {
+            OwlAction("好", role: .cancel) {}
         }
     }
 

@@ -77,12 +77,14 @@ assert "objects: [:]" in between(stack, "func keepOnlySelectedInk()", "func sele
 assert "owlImageOpacity" in edit and "owlBakeImage" not in between(edit, "func owlSetOpacity(", "/// Trim edges")
 assert "owlImageScale" in read("Canvas/PageItemRenderer") and "owlImageScale" in read("Services/PageSVG")
 assert "owlClipboardItems()" not in edit
-assert "defer { self.toolbox.finishEraserRub() }" in stack
+assert "defer { self.toolbox.finishEraserRub() }" not in stack
+rub = between(stack, "canvas.pressureEraserFinished =", "return canvas\n")
+assert rub.index("canErase(on: canvas)") < rub.index("guard document.updateInk") < rub.index("toolbox.finishEraserRub()")
 assert stack.count("preferred: UIPencilInteraction.preferredTapAction, doubleTap: true") == 2
 assert "case .doubleTap: .fitPage" in read("Canvas/PencilGestures")
 assert "fitContentOrPage()" in stack.split("case .fitPage:", 1)[1].split("case .toggleTools", 1)[0]
 assert "fit(.page)" in between(stack, "func fitContentOrPage()", "private var pendingPage")
-assert "var isFine: Bool { landedScale < 1 }" in preset and "2 + native / 2" not in preset
+assert "fineLanded" not in preset and "color: .clear" not in preset
 assert "median * factor" not in preset
 assert "let candidates: [Data?]" in read("Library/OwlZNDPackage")
 assert "soundFiles.removeFirst()" not in read("Library/OwlZNDPackage")

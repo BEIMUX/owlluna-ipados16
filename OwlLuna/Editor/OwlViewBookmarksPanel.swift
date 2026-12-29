@@ -92,10 +92,10 @@ struct OwlViewBookmarksPanel: View {
             OwlPresentationConfig(hold: holdSeconds, transition: transitionSeconds, loops: loops,
                                   autoPlay: autoPlay, fitPageFirst: fitPageFirst).save()
         }
-        .alert("书签名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名称", text: $draft)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("保存") {
+        .notice("书签名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            OwlField("名称", text: $draft)
+            OwlAction("取消", role: .cancel) { renaming = nil }
+            OwlAction("保存") {
                 if let renaming, let index = bookmarks.firstIndex(where: { $0.id == renaming.id }) {
                     let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !name.isEmpty {

@@ -106,7 +106,7 @@ struct InkTextSheet: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .notice("Couldn't Translate", message: $failure)
+        .notice(String(localized: "Couldn't Translate"), message: $failure)
     }
 
     private var translateMenu: some View {

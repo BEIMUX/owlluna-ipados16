@@ -228,13 +228,14 @@ struct OwlPaletteEditor: View {
         }
         .padding(Space.x2)
         .background(Color.well, in: RoundedRectangle.plate)
-        .alert("删除这个色盘？", isPresented: $removing) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .notice("删除这个色盘？", isPresented: $removing) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("删除", role: .destructive) {
                 if let id = draft.existing { store.delete(id) }
                 close()
             }
-        } message: { Text("已设置的笔颜色和页面上的笔迹不会改变。") }
+            OwlMessage("已设置的笔颜色和页面上的笔迹不会改变。")
+        }
     }
 }
 
@@ -302,23 +303,24 @@ struct OwlColourPaletteView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("颜色"))
-        .alert("颜色集合改名", isPresented: Binding(get: { renamingPalette != nil },
+        .notice("颜色集合改名", isPresented: Binding(get: { renamingPalette != nil },
                                                   set: { if !$0 { renamingPalette = nil } })) {
-            TextField("集合名称", text: $paletteNameDraft)
-            Button("取消", role: .cancel) { renamingPalette = nil }
-            Button("保存") {
+            OwlField("集合名称", text: $paletteNameDraft)
+            OwlAction("取消", role: .cancel) { renamingPalette = nil }
+            OwlAction("保存") {
                 if let renamingPalette { store.renamePalette(renamingPalette.id, to: paletteNameDraft) }
                 renamingPalette = nil
             }.disabled(paletteNameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .alert("删除这个颜色集合？", isPresented: Binding(get: { deletingPalette != nil },
+        .notice("删除这个颜色集合？", isPresented: Binding(get: { deletingPalette != nil },
                                                       set: { if !$0 { deletingPalette = nil } })) {
-            Button("取消", role: .cancel) { deletingPalette = nil }
-            Button("删除", role: .destructive) {
+            OwlAction("取消", role: .cancel) { deletingPalette = nil }
+            OwlAction("删除", role: .destructive) {
                 if let deletingPalette { store.delete(deletingPalette.id) }
                 deletingPalette = nil
             }
-        } message: { Text("已设置的笔颜色和页面上的笔迹不会改变。") }
+            OwlMessage("已设置的笔颜色和页面上的笔迹不会改变。")
+        }
     }
 
     /// One strip a collection: the built-in set, then each of the user's,

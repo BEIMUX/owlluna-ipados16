@@ -74,10 +74,10 @@ struct DeckSheet: View {
             }
             .appModels()
         }
-        .notice("Something went wrong", isPresented: Binding(get: { failure != nil || library.lastError != nil },
+        .notice("出错了", isPresented: Binding(get: { failure != nil || library.lastError != nil },
                                                              set: { if !$0 { failure = nil; library.clearError() } }),
-                message: Text(failure ?? library.lastError ?? "")) {
-            Button("OK", role: .cancel) {}
+                message: (failure ?? library.lastError ?? "")) {
+            OwlAction("好", role: .cancel) {}
         }
     }
 
@@ -348,7 +348,7 @@ struct CardComposer: View {
             }
             .appModels()
         }
-        .notice("The card couldn't be saved", message: $failure)
+        .notice(String(localized: "The card couldn't be saved"), message: $failure)
     }
 
     /// A tape card's page and its tape, while both are still in the open notebook and the card still has a clipping.

@@ -227,15 +227,15 @@ struct LibraryRootView: View {
             }
         }
         .notice("无法导入笔记", message: $notebookImportError)
-        .notice("The note couldn't be created", message: $quickNoteError)
+        .notice(String(localized: "The note couldn't be created"), message: $quickNoteError)
         .legacyOnChange(of: app.sync.question, initial: true) { _, question in syncQuestion = question }
-        .notice(Text(SyncQuestion.title(syncQuestion ?? .firstSync)),
+        .notice((SyncQuestion.title(syncQuestion ?? .firstSync)),
                 // Taken down because something came in front of the library, the question still stands for when it is back.
                 isPresented: Binding(get: { syncQuestion != nil && libraryInFront }, set: { if !$0, libraryInFront { syncQuestion = nil } }),
-                message: Text(SyncQuestion.message(syncQuestion ?? .firstSync))) {
-            Button(SyncQuestion.refuse(syncQuestion ?? .firstSync), role: .cancel) { Task { await app.sync.answer(false) } }
+                message: (SyncQuestion.message(syncQuestion ?? .firstSync))) {
+            OwlAction(SyncQuestion.refuse(syncQuestion ?? .firstSync), role: .cancel) { Task { await app.sync.answer(false) } }
                 .accessibilityIdentifier("sync.question.refuse")
-            Button(SyncQuestion.allow(syncQuestion ?? .firstSync)) { Task { await app.sync.answer(true) } }
+            OwlAction(SyncQuestion.allow(syncQuestion ?? .firstSync)) { Task { await app.sync.answer(true) } }
                 .accessibilityIdentifier("sync.question.allow")
         }
         .background(SceneReader {

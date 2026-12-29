@@ -98,7 +98,7 @@ struct NewNotebookView: View {
                 }
                 .boardBackground()
             }
-            .notice("Something went wrong", message: $errorMessage)
+            .notice("出错了", message: $errorMessage)
             .sheet(isPresented: $showingPlannerWizard) {
                 OwlPlannerWizard { config in
                     Task { await createPlanner(config) }

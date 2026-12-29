@@ -61,9 +61,9 @@ struct StickerDrawer: View {
         }
         .task { await reload() }
         .notice("未找到主体", isPresented: Binding(isPresent: $uncut),
-                message: Text("OwlLuna 没能从这张照片里找到清晰的主体。你可以改用整张照片做贴纸。")) {
-            Button("取消", role: .cancel) {}
-            Button("使用整张照片") { if let uncut { keepWhole(uncut) } }
+                message: ("OwlLuna 没能从这张照片里找到清晰的主体。你可以改用整张照片做贴纸。")) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("使用整张照片") { if let uncut { keepWhole(uncut) } }
         }
         .notice("出错了", message: $failure)
     }

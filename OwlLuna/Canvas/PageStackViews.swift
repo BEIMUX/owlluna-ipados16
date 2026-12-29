@@ -28,14 +28,8 @@ final class PageCanvasView: PKCanvasView {
         ring.zPosition = 100
         return ring
     }()
-    /// The fine pen in hand on this page (see FineInk.swift), its live line
-    /// and the preview ribbons of fine lines landed but not yet given to a canvas.
-    var finePen: ToolPreset?
-    var fineActive: FineActive?
-    var finePreviews: [Date: FinePreview] = [:]
-    var fineUnboundPreviews: [FinePreview] = []
-    var finePendingDates: [Date] = []
-    private let fineTrail = FineInkTrail()
+    var erasedDuringRub = false
+    private let writingContact = OwlWritingContact()
     var pressureEraserBegan: (() -> Void)?
     var pressureEraserFinished: (([PressureEraser.Contact]) -> Bool)?
     /// A touch landed on this canvas, in its bounds points (C07: the zoom
@@ -117,11 +111,7 @@ final class PageCanvasView: PKCanvasView {
     private var swept: [(way: CGMutablePath, cut: CAShapeLayer)] = []
     /// Drawings the ground was given for an eraser and has yet to draw, and how many it has been given in all.
     private var owed = 0, echoes = 0
-    /// Strokes the page already holds reshaped while the canvas goes on showing them as drawn: by when each was drawn, with how many points.
-    private var held: [Date: (points: Int, reshaped: PKStroke)] = [:]
     private var atRest: CanvasRest?
-    /// How many rests the held strokes have waited for PencilKit to draw the ink as it landed.
-    private var heldWaits = 0
 
     /// Where a page's ink lies: the highlighter's under and the rest over, or all of it on one of the two canvases.
     /// Doubled, all of it is over, the highlighter's unseen there, and the highlighter's is under as well, in sight.
@@ -133,20 +123,18 @@ final class PageCanvasView: PKCanvasView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         addGestureRecognizer(holdGuard)
-        fineTrail.onTouch = { [weak self] touch, phase, event in
+        writingContact.onBegin = { [weak self] touch, event in
             guard let self else { return }
             // Only a writing contact can accept the continuation. Ignore
             // palm rests, pinch gestures and fingers in Pencil-only mode.
-            if phase == .began, let down = owner.onTouchDown,
+            if let down = owner.onTouchDown,
                drawingGestureRecognizer.isEnabled, tool is PKInkingTool,
-               owner.fineActive == nil,
                touch.type == .pencil || (touch.type == .direct && drawingPolicy == .anyInput
                     && touch.majorRadius < 22 && event.allTouches?.count == 1) {
                 down(touch.location(in: self))
             }
-            owner.fineTouch(touch, phase: phase, event: event, on: self)
         }
-        addGestureRecognizer(fineTrail)
+        addGestureRecognizer(writingContact)
         pressureTouch.isEnabled = false
         addGestureRecognizer(pressureTouch)
         drawingGestureRecognizer.require(toFail: pressureTouch)
@@ -350,7 +338,6 @@ final class PageCanvasView: PKCanvasView {
             if canvas.contentOffset != offset { canvas.contentOffset = offset }
         }
         wash?.place(frame: frame, offset: offset, scale: scale)
-        rebuildFineOverlays()
         pressurePreviews.forEach { $0.updateGeometry(scale) }
     }
 
@@ -428,7 +415,7 @@ final class PageCanvasView: PKCanvasView {
 
     private var nativeInk: PKDrawing {
         get {
-            guard let ground else { return withHeld(drawing) }
+            guard let ground else { return drawing }
             if let whole { return whole }
             var merged = lay == .under ? UnseenInk.shown(ground.drawing) : lay == .doubled ? UnseenInk.shown(drawing) : drawing
             let under = lay == .apart ? UnseenInk.shown(ground.drawing).strokes : []
@@ -448,14 +435,13 @@ final class PageCanvasView: PKCanvasView {
                 merged = over.isEmpty ? UnseenInk.shown(ground.drawing) : PKDrawing(strokes: strokes + over[o...] + under[u...])
             }
             marks = merged.strokes.map { $0.ink.inkType == .marker }
-            merged = withHeld(merged)
             whole = merged
             return merged
         }
         set { put(newValue, handingOver: false) }
     }
 
-    // MARK: Strokes held reshaped
+    // MARK: Canvas rest
 
     /// Tells when this page's two canvases can be given a drawing. A touch on either counts if it could draw: with Pencil-only drawing a finger scrolls and a palm rests.
     var canvasRest: CanvasRest {
@@ -463,80 +449,6 @@ final class PageCanvasView: PKCanvasView {
         atRest = rest
         for canvas in both { rest.watch(canvas) { [weak self] touch in self?.drawingPolicy != .pencilOnly || touch.type == .pencil } }
         return rest
-    }
-
-    /// Whether the canvas still shows as drawn a stroke the page holds reshaped.
-    var isHolding: Bool { !held.isEmpty }
-
-    /// The page holds `reshaped` in place of `drawn`, which the canvas goes on showing until `showHeld`.
-    func hold(_ reshaped: PKStroke, for drawn: PKStroke) {
-        let native = paperOrigin == .zero ? reshaped : InkLasso.changed(reshaped, by: CGAffineTransform(translationX: paperOrigin.x, y: paperOrigin.y))
-        held[drawn.path.creationDate] = (drawn.path.count, native)
-        whole = nil
-        paperInk = nil
-    }
-
-    /// The reshaped stroke the page holds in place of one on a canvas, if that one is still whole as it was drawn.
-    private func reshaped(for stroke: PKStroke) -> PKStroke? {
-        guard let waiting = held[stroke.path.creationDate], stroke.mask == nil, stroke.path.count == waiting.points else { return nil }
-        if stroke.transform == waiting.reshaped.transform { return waiting.reshaped }
-        // A fine pen's held stroke carries the fine scale in its transform
-        // where the stroke as drawn does not: unscaling the held transform
-        // must give the drawn one, or the stroke has been moved since.
-        let scale = waiting.reshaped.owlTransformScale
-        guard scale < 1,
-              stroke.transform == CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).concatenating(waiting.reshaped.transform)
-        else { return nil }
-        return waiting.reshaped
-    }
-
-    /// `laid` as the page holds it, with each stroke that is held reshaped in place of the one drawn. One no canvas has whole any more is forgotten.
-    private func withHeld(_ laid: PKDrawing) -> PKDrawing {
-        guard !held.isEmpty else { return laid }
-        var found: Set<Date> = []
-        let strokes = laid.strokes.map { stroke -> PKStroke in
-            guard let reshaped = reshaped(for: stroke) else { return stroke }
-            found.insert(stroke.path.creationDate)
-            return reshaped
-        }
-        if found.count != held.count { held = held.filter { found.contains($0.key) } }
-        return found.isEmpty ? laid : PKDrawing(strokes: strokes)
-    }
-
-    /// Whether the canvases can be given the strokes held reshaped: PencilKit has drawn every tile ink runs through, or has had twenty rests to. Given a drawing before it has drawn a stroke that just landed, a canvas shows nothing of that stroke for a moment.
-    func isReadyToShowHeld() -> Bool {
-        guard heldWaits < 20, both.contains(where: \.hasBlankInkTile) else { return true }
-        heldWaits += 1
-        return false
-    }
-
-    /// Gives the canvases the reshaped strokes in place of the ones drawn, and returns those it gave a drawing: only a canvas that has one, and its own drawing with those strokes changed.
-    @discardableResult
-    func showHeld() -> [PageCanvasView] {
-        guard !held.isEmpty else { return [] }
-        heldWaits = 0
-        var shown: [PageCanvasView] = []
-        isLaying = true
-        for canvas in both {
-            var drawing = canvas.drawing
-            let strokes = drawing.strokes
-            guard strokes.contains(where: { reshaped(for: $0) != nil }) else { continue }
-            drawing.strokes = strokes.map { reshaped(for: $0).map(Self.redrawn) ?? $0 }
-            canvas.drawing = drawing
-            shown.append(canvas)
-        }
-        isLaying = false
-        dropFinePreviews(for: Array(held.keys))
-        held.removeAll()
-        whole = nil
-        paperInk = nil
-        return shown
-    }
-
-    /// From iOS 27 PencilKit is known to draw again a stroke it knows once its path has changed. Before, the canvas is given a new stroke to be sure.
-    private static func redrawn(_ stroke: PKStroke) -> PKStroke {
-        if #available(iOS 27.0, *) { return stroke }
-        return PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
     }
 
     /// The stroke as one PencilKit has not met, in the render group it was drawn in.
@@ -554,11 +466,6 @@ final class PageCanvasView: PKCanvasView {
     /// Ink a tool change moves from one canvas to the other is taken off the first only once the second has drawn
     /// it, so it never blinks.
     private func put(_ ink: PKDrawing, handingOver: Bool) {
-        // The ink being laid includes every landed fine stroke, so their
-        // preview ribbons have nothing left to stand in for.
-        clearFinePreviews()
-        held.removeAll()
-        heldWaits = 0
         // Nothing waits to be shown any more, but a canvas that lost a tile still waits for its rest; an emptied one has nothing to draw again.
         if ink.strokes.isEmpty { for canvas in both { canvas.awaitsRedraw = false } }
         // PencilKit can draw such a canvas's tiles from the drawing it had, and show a stroke that was taken away until the next one lands (iOS 27.0 to 27.2).
@@ -710,15 +617,6 @@ final class PageCanvasView: PKCanvasView {
     /// Whether the ground draws a highlighter stroke itself: one the highlighter has drawn since ink was last laid.
     private func draws(_ stroke: PKStroke) -> Bool {
         stroke.ink.inkType == .marker && !UnseenInk.isUnseen(stroke) && stroke.ink.color.cgColor.alpha > 0
-    }
-
-    /// The wash is laid again from the ink as the page holds it: a fine
-    /// highlighter stroke lands in clear ink, so the wash only learns of it
-    /// once it is held reshaped in its own colour.
-    func refreshEvenWash() {
-        guard hides else { return }
-        layWash(nativeInk.strokes)
-        veilAtRest()
     }
 
     /// At rest the ground shows nothing of its own while the wash shows the highlights, whatever PencilKit has in its

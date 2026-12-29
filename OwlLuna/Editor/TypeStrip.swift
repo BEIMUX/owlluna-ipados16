@@ -143,11 +143,10 @@ struct TypeStrip: View {
                     notebook: session.document.id, item: item.id)
             }
         }
-        .alert("绑到这个单元格？", isPresented: $bindAskShown) {
-            Button("不绑", role: .cancel) {}
-            Button("绑定") { bindToCell() }
-        } message: {
-            Text("这个文字框压在表格单元格上。绑定后它会随单元格走。")
+        .notice("绑到这个单元格？", isPresented: $bindAskShown) {
+            OwlAction("不绑", role: .cancel) {}
+            OwlAction("绑定") { bindToCell() }
+            OwlMessage("这个文字框压在表格单元格上。绑定后它会随单元格走。")
         }
     }
 

@@ -40,27 +40,23 @@ struct PageMoveMenu: View {
         }
         .accessibilityHint(Text("Moves the selected pages"))
         .accessibilityIdentifier("navigator.selection.move")
-        .notice(count == 1 ? Text("Move Page Before") : Text("Move \(count) Pages Before"), isPresented: $askingBefore,
-                message: Text("Type a page number up to \(pageCount).")) {
-            TextField("Page number", text: $typed)
+        .notice(count == 1 ? ("将页面移到指定页之前") : (String(localized: "Move \(count) Pages Before")), isPresented: $askingBefore,
+                message: ("请输入不超过 \(pageCount) 的页码。")) {
+            OwlField("页码", text: $typed)
                 .keyboardType(.numbersAndPunctuation)
-                .noticeFieldWrong(!typed.isEmpty && page == nil)
                 .accessibilityIdentifier("navigator.move.page")
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Move", action: moveBefore)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("移动", action: moveBefore)
                 .disabled(page == nil)
                 .accessibilityIdentifier("navigator.move.confirm")
         }
-        .notice(count == 1 ? Text("Move Page After") : Text("Move \(count) Pages After"), isPresented: $askingAfter,
-                message: Text("Type a page number up to \(pageCount).")) {
-            TextField("Page number", text: $typed)
+        .notice(count == 1 ? ("将页面移到指定页之后") : (String(localized: "Move \(count) Pages After")), isPresented: $askingAfter,
+                message: ("请输入不超过 \(pageCount) 的页码。")) {
+            OwlField("页码", text: $typed)
                 .keyboardType(.numbersAndPunctuation)
-                .noticeFieldWrong(!typed.isEmpty && page == nil)
                 .accessibilityIdentifier("navigator.move.page")
-        } actions: {
-            Button("Cancel", role: .cancel) {}
-            Button("Move", action: moveAfter)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("移动", action: moveAfter)
                 .disabled(page == nil)
                 .accessibilityIdentifier("navigator.move.confirm")
         }

@@ -22,7 +22,7 @@ struct OwlLunaSettingsView: View {
     @AppStorage(SettingsKey.scribbleErases) private var scribbleErases = false
     @AppStorage(SettingsKey.scribbleSensitivity) private var scribbleSensitivity: ScribbleSensitivity = .standard
     @AppStorage(SettingsKey.circleSelects) private var circleSelects = true
-    @AppStorage(SettingsKey.pencilDoubleTap) private var pencilDoubleTap: GestureAction = .temporaryEraser
+    @AppStorage(SettingsKey.pencilDoubleTap) private var pencilDoubleTap: GestureAction = .eraser
     @AppStorage(SettingsKey.pencilSqueeze) private var pencilSqueeze: GestureAction = .system
     @AppStorage(SettingsKey.fingerDoubleTap) private var fingerDoubleTap = FingerTap.doubleTap.initial
     @AppStorage(SettingsKey.twoFingerTap) private var twoFingerTap = FingerTap.twoFingers.initial
@@ -143,7 +143,7 @@ struct OwlLunaSettingsView: View {
         .fileImporter(isPresented: $choosingBackup, allowedContentTypes: LibraryBackup.importContentTypes) { result in
             if case .success(let url) = result { restore(url) }
         }
-        .notice("Backup", message: $backupMessage)
+        .notice("备份", message: $backupMessage)
     }
 
     @ViewBuilder
@@ -243,10 +243,10 @@ struct OwlLunaSettingsView: View {
             SettingsActionRow(title: "Reset Pen Tray…", systemImage: "arrow.counterclockwise", role: .destructive) { confirmingPenReset = true }
                 .disabled(toolbox.shelf.isAsItStarted)
                 .accessibilityIdentifier("settings.pens.reset")
-                .notice("Reset the pen tray?", isPresented: $confirmingPenReset,
-                        message: Text("It goes back to the four it started with: a black, a blue and a red pen and a yellow highlighter. Pens you added or changed are taken off it.")) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Reset Pen Tray", role: .destructive) { toolbox.resetPens() }
+                .notice(String(localized: "Reset the pen tray?"), isPresented: $confirmingPenReset,
+                        message: (String(localized: "It goes back to the four it started with: a black, a blue and a red pen and a yellow highlighter. Pens you added or changed are taken off it."))) {
+                    OwlAction("取消", role: .cancel) {}
+                    OwlAction("重置笔栏", role: .destructive) { toolbox.resetPens() }
                 }
         }
     }
@@ -402,7 +402,7 @@ struct OwlLunaSettingsView: View {
                 SettingsActionRow(title: "Stop Using Daily Journal", systemImage: "calendar.badge.minus") { store.setDailyJournal(nil) }
             }
         }
-        .notice("Calendar", message: $agendaMessage)
+        .notice("日历", message: $agendaMessage)
     }
 
     private var historySection: some View {
@@ -410,10 +410,10 @@ struct OwlLunaSettingsView: View {
             Toggle("Keep Writing History", isOn: Binding(get: { activity.isEnabled }, set: { activity.isEnabled = $0 })).settingsRow()
             SettingsActionRow(title: "Clear Writing History…", systemImage: "trash", role: .destructive) { confirmingHistoryClear = true }
                 .disabled(!activity.hasRecord)
-                .notice("Clear your writing history?", isPresented: $confirmingHistoryClear,
-                        message: Text("The week strip and calendar start afresh. Your notebooks and pages aren't affected.")) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Clear Writing History", role: .destructive) { Task { await activity.clear() } }
+                .notice(String(localized: "Clear your writing history?"), isPresented: $confirmingHistoryClear,
+                        message: (String(localized: "The week strip and calendar start afresh. Your notebooks and pages aren't affected."))) {
+                    OwlAction("取消", role: .cancel) {}
+                    OwlAction("清除书写记录", role: .destructive) { Task { await activity.clear() } }
                 }
         }
     }

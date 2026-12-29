@@ -19,15 +19,10 @@ extension View {
         modifier(OwlClampedSheet(title: Text(title), isPresented: isPresented, sheetContent: content))
     }
 
-    /// 钳制版 alert：中间区通知卡替代系统 alert（系统 alert 居中全屏，
-    /// 会盖住停靠行且无法钳制）。按钮在 actions 里给，点完自动关闭
-    /// 由调用方在按钮动作里置 isPresented = false。
-    func owlClampedAlert<Actions: View>(_ title: LocalizedStringKey,
-                                        isPresented: Binding<Bool>,
-                                        message: String? = nil,
-                                        @ViewBuilder actions: @escaping () -> Actions) -> some View {
-        modifier(OwlClampedAlert(titleKey: title, isPresented: isPresented,
-                                 message: message, actions: actions))
+    @MainActor
+    func owlClampedAlert(_ title: String, isPresented: Binding<Bool>, message: String? = nil,
+                         @OwlAlertBuilder actions: () -> [OwlAlertPart]) -> some View {
+        notice(title, isPresented: isPresented, message: message, content: actions)
     }
 }
 
@@ -49,38 +44,6 @@ private struct OwlClampedSheet<SheetContent: View>: ViewModifier {
             anchor.sheet(isPresented: $isPresented) {
                 sheetContent().presentationBackground(Color.surface)
                     .presentationCornerRadius(Radius.sheet).appModels()
-            }
-        }
-    }
-}
-
-private struct OwlClampedAlert<Actions: View>: ViewModifier {
-    let titleKey: LocalizedStringKey
-    @Binding var isPresented: Bool
-    var message: String?
-    @ViewBuilder var actions: () -> Actions
-    @Environment(\.panelTopInset) private var topInset
-
-    func body(content anchor: Content) -> some View {
-        if topInset > 0 {
-            // NoticeStage 把卡片居中在中间区（停靠行以下），不盖顶行。
-            anchor.modifier(PanelPresenter(isPresented: $isPresented, notice: true) {
-                PanelChrome { Text(titleKey) } content: {
-                    VStack(alignment: .leading, spacing: Space.x3) {
-                        if let message {
-                            Text(message).fixedSize(horizontal: false, vertical: true)
-                        }
-                        HStack(spacing: Space.x3) { actions() }
-                    }
-                    .padding(Space.x3)
-                    .frame(maxWidth: 420, alignment: .leading)
-                }
-            })
-        } else {
-            anchor.alert(titleKey, isPresented: $isPresented) {
-                actions()
-            } message: {
-                if let message { Text(message) }
             }
         }
     }

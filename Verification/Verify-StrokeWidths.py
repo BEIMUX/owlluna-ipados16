@@ -16,7 +16,7 @@ def kinds(text):
 
 assert kinds(source) == kinds(original), "复核原版可选笔尖与系统版本分支"
 start = source.index("    static let leastWidth")
-end = source.index("    var landedScale:", start)
+end = source.index("    var canvasTool:", start)
 harness = """
 import Foundation
 enum PKInkingTool { struct InkType { let validWidthRange: ClosedRange<CGFloat> } }
@@ -30,10 +30,7 @@ for floor: CGFloat in [0.1, 0.5, 1, 2, 4, 8] {
         let width = Double(i) / 100
         let expected = CGFloat(i == 0 ? 0.15 : width)
         let live = ToolPreset.liveWidth(width, for: ink)
-        let scale = ToolPreset.landedScale(width, for: ink)
-        precondition(live >= floor && scale > 0 && scale <= 1)
-        precondition(abs(live * scale - expected) < 1e-10)
-        if expected >= floor { precondition(scale == 1) }
+        precondition(live == max(expected, floor))
         for zoom: CGFloat in [0.25, 1, 5, 100] {
             precondition(ToolPreset.drawingWidth(width, for: ink, zoom: zoom) == expected)
         }

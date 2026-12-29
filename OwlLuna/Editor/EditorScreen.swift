@@ -107,11 +107,11 @@ struct EditorScreen: View {
             self.document = nil
             Task { await open() }
         }
-        .notice("Your latest changes aren't saved yet", isPresented: Binding(isPresent: $unsavedReason),
-                message: Text("OwlLuna couldn't write to this device: \(unsavedReason ?? ""). If you close now, it keeps trying in the background, but changes that haven't been saved are lost if the app quits first.")) {
-            Button("Keep Editing", role: .cancel) {}
-            Button("Close Anyway", role: .destructive) { closeWhileSaving() }
-            Button("Try Again") { close() }
+        .notice(String(localized: "Your latest changes aren't saved yet"), isPresented: Binding(isPresent: $unsavedReason),
+                message: ("未能保存到本机。\(unsavedReason ?? "") 关闭后会继续在后台重试。保存成功前退出应用，未保存的改动会丢失。")) {
+            OwlAction("继续编辑", role: .cancel) {}
+            OwlAction("仍然关闭", role: .destructive) { closeWhileSaving() }
+            OwlAction("重试") { close() }
         }
     }
 

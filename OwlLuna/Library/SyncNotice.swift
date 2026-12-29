@@ -34,17 +34,17 @@ struct SyncNoticeButton: View {
         .panel("iCloud", isPresented: $showing) {
             SyncNoticeCard(sync: sync, onOpen: onOpen, onDelete: { confirmingDelete = true }, onReplace: { confirmingReplace = true })
         }
-        .notice(Text("Delete \(news.held.count) notebooks?"), isPresented: $confirmingDelete,
-                message: Text("Any device that still has them moves them to Recently Deleted, where they stay as long as that device keeps deleted notebooks.")) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { Task { await sync.letHeldGo() } }
+        .notice((String(localized: "Delete \(news.held.count) notebooks?")), isPresented: $confirmingDelete,
+                message: (String(localized: "Any device that still has them moves them to Recently Deleted, where they stay as long as that device keeps deleted notebooks."))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("删除", role: .destructive) { Task { await sync.letHeldGo() } }
         }
-        .notice(Text("Replace the folder list in iCloud?"), isPresented: $confirmingReplace,
+        .notice((String(localized: "Replace the folder list in iCloud?")), isPresented: $confirmingReplace,
                 message: (Device.isMac
-                    ? Text("A new one is made from this Mac's folders, and your other devices add theirs to it, so no folder is lost. A folder deleted while folders weren't syncing may come back.")
-                    : Text("A new one is made from this iPad's folders, and your other devices add theirs to it, so no folder is lost. A folder deleted while folders weren't syncing may come back."))) {
-            Button("Cancel", role: .cancel) {}
-            Button("Replace") { Task { await sync.replaceFolders() } }
+                    ? (String(localized: "A new one is made from this Mac's folders, and your other devices add theirs to it, so no folder is lost. A folder deleted while folders weren't syncing may come back."))
+                    : (String(localized: "A new one is made from this iPad's folders, and your other devices add theirs to it, so no folder is lost. A folder deleted while folders weren't syncing may come back.")))) {
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("替换") { Task { await sync.replaceFolders() } }
         }
     }
 }

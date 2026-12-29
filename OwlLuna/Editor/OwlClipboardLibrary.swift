@@ -168,25 +168,30 @@ struct OwlClipLibraryView: View {
         .padding(Space.x3)
         .frame(maxWidth: 560, maxHeight: 640)
         .background(Color.board)
-        .confirmationDialog("这个旧剪辑附带影片", isPresented: Binding(get: { movie != nil },
-                             set: { if !$0 { movie = nil } }), titleVisibility: .visible, presenting: movie) { card in
-            Button("连同影片粘贴") { paste(card, includeMovie: true) }
-            Button("仅粘贴封面和其他内容") { paste(card, includeMovie: false) }
-            Button("取消", role: .cancel) {}
+        .notice("这个旧剪辑附带影片", isPresented: Binding(get: { movie != nil },
+                             set: { if !$0 { movie = nil } })) {
+            if let card = movie {
+                OwlAction("连同影片粘贴") { paste(card, includeMovie: true) }
+                OwlAction("仅粘贴封面和其他内容") { paste(card, includeMovie: false) }
+                OwlAction("取消", role: .cancel) {}
+            }
         }
-        .alert("剪辑名称", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
-               presenting: editing) { id in
-            TextField("名称", text: $draft)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
-                library.edit(.rename(id, draft))
-            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .notice("剪辑名称", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            if let id = editing {
+                OwlField("名称", text: $draft)
+                OwlAction("取消", role: .cancel) {}
+                OwlAction("保存") {
+                    library.edit(.rename(id, draft))
+                }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
-        .alert(confirmation, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-               presenting: pending) { action in
-            Button("取消", role: .cancel) {}
-            Button("确认移除", role: .destructive) { library.edit(action) }
-        } message: { _ in Text("此操作不能撤销。已粘贴到笔记里的内容不受影响。") }
+        .notice(confirmation, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            if let action = pending {
+                OwlAction("取消", role: .cancel) {}
+                OwlAction("确认移除", role: .destructive) { library.edit(action) }
+                OwlMessage("此操作不能撤销。已粘贴到笔记里的内容不受影响。")
+            }
+        }
     }
 
     private func paste(_ clip: OwlClipCard, includeMovie: Bool) {

@@ -1,217 +1,210 @@
 import SwiftUI
+import UIKit
 
-extension View {
-    /// Stands a notice in the middle of the screen while `isPresented` is true: the app's own alert. A button with the
-    /// cancel role is its way out, and one that destroys turns its edge tomato.
-    func notice<Fields: View, Actions: View>(_ title: Text, isPresented: Binding<Bool>, message: Text? = nil,
-                                             @ViewBuilder fields: @escaping () -> Fields = { EmptyView() },
-                                             @ViewBuilder actions: @escaping () -> Actions) -> some View {
-        modifier(PanelPresenter(isPresented: isPresented, notice: true) {
-            NoticeCard(title: title, message: message) { fields() } actions: { actions() }
-        })
-    }
+/// 数据描述，不创建 SwiftUI 输入框或额外的模态宿主。
+struct OwlAlertPart {
+    enum Kind { case field, action, message }
+    let kind: Kind
+    let label: String
+    var value: Binding<String>?
+    var secure = false
+    var keyboard = UIKeyboardType.default
+    var role = UIAlertAction.Style.default
+    var perform: @MainActor () -> Void = {}
+    var blocked = false
+    var identifier: String?
 
-    func notice<Actions: View>(_ title: LocalizedStringKey, isPresented: Binding<Bool>, message: Text? = nil,
-                               @ViewBuilder actions: @escaping () -> Actions) -> some View {
-        notice(Text(title), isPresented: isPresented, message: message, actions: actions)
-    }
-
-    /// A notice with only OK, shown while `message` holds something to say.
-    func notice(_ title: LocalizedStringKey, message: Binding<String?>) -> some View {
-        notice(title, isPresented: Binding(isPresent: message), message: Text(message.wrappedValue ?? "")) {
-            Button("OK", role: .cancel) {}
-        }
-    }
-
-    /// A notice that asks for something to be typed: its first field is ready to type in as it opens.
-    func notice<Fields: View, Actions: View>(_ title: LocalizedStringKey, isPresented: Binding<Bool>, message: Text? = nil,
-                                             @ViewBuilder fields: @escaping () -> Fields,
-                                             @ViewBuilder actions: @escaping () -> Actions) -> some View {
-        notice(Text(title), isPresented: isPresented, message: message, fields: fields, actions: actions)
-    }
+    func disabled(_ flag: Bool) -> Self { var copy = self; copy.blocked = flag; return copy }
+    func keyboardType(_ type: UIKeyboardType) -> Self { var copy = self; copy.keyboard = type; return copy }
+    func accessibilityIdentifier(_ id: String) -> Self { var copy = self; copy.identifier = id; return copy }
 }
 
-/// What a notice's buttons do, for the keys and gestures that stand for them: Return in a field, and the way out.
-@MainActor
-private final class NoticeKeys {
-    var main: (() -> Void)?
-    var cancel: (() -> Void)?
+func OwlField(_ title: String, text: Binding<String>, secure: Bool = false) -> OwlAlertPart {
+    OwlAlertPart(kind: .field, label: title, value: text, secure: secure)
 }
-
-private struct NoticeDestroys: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+func OwlAction(_ title: String, role: UIAlertAction.Style = .default,
+               action: @escaping @MainActor () -> Void) -> OwlAlertPart {
+    OwlAlertPart(kind: .action, label: title, role: role, perform: action)
 }
+func OwlMessage(_ message: String) -> OwlAlertPart { OwlAlertPart(kind: .message, label: message) }
 
-extension EnvironmentValues {
-    fileprivate var noticeKeys: NoticeKeys? {
-        get { self[LegacyNoticeKeysKey.self] }
-        set { self[LegacyNoticeKeysKey.self] = newValue }
-    }
-}
-
-private struct NoticeFieldWrongKey: _ViewTraitKey {
-    static let defaultValue = false
-}
-
-private struct NoticeBareKey: _ViewTraitKey {
-    static let defaultValue = false
+@resultBuilder
+enum OwlAlertBuilder {
+    static func buildExpression(_ part: OwlAlertPart) -> [OwlAlertPart] { [part] }
+    static func buildBlock(_ groups: [OwlAlertPart]...) -> [OwlAlertPart] { groups.flatMap { $0 } }
+    static func buildOptional(_ group: [OwlAlertPart]?) -> [OwlAlertPart] { group ?? [] }
+    static func buildEither(first: [OwlAlertPart]) -> [OwlAlertPart] { first }
+    static func buildEither(second: [OwlAlertPart]) -> [OwlAlertPart] { second }
+    static func buildArray(_ groups: [[OwlAlertPart]]) -> [OwlAlertPart] { groups.flatMap { $0 } }
 }
 
 extension View {
-    func noticeFieldWrong(_ wrong: Bool) -> some View { _trait(NoticeFieldWrongKey.self, wrong) }
-
-    func noticeBare() -> some View { _trait(NoticeBareKey.self, true) }
-}
-
-/// A board with a cloth edge that says what kind of notice it is, over its words, its fields and its buttons.
-private struct NoticeCard<Fields: View, Actions: View>: View {
-    let title: Text
-    let message: Text?
-    @ViewBuilder var fields: Fields
-    @ViewBuilder var actions: Actions
-    @State private var destroys = false
-    @State private var keys = NoticeKeys()
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(destroys ? Color.destructiveCloth : Color.primaryCloth)
-                .clothWeave(in: Rectangle())
-                .frame(width: 6)
-            VStack(alignment: .leading, spacing: 0) {
-                title
-                    .font(.headline)
-                    .foregroundStyle(Color.ink)
-                    .accessibilityAddTraits(.isHeader)
-                if let message {
-                    message
-                        .font(.subheadline)
-                        .foregroundStyle(Color.textSecondary)
-                        .padding(.top, Space.x1)
-                }
-                legacyPanelChildren(fields) { fields in
-                    if !fields.isEmpty {
-                        VStack(spacing: Space.x2) {
-                            ForEach(fields) { field in
-                                if field[NoticeBareKey.self] {
-                                    field
-                                } else {
-                                    field
-                                        .textFieldStyle(.plain)
-                                        .foregroundStyle(Color.ink)
-                                        .padding(.horizontal, Space.x3)
-                                        .frame(minHeight: 44)
-                                        .well(in: RoundedRectangle.plate)
-                                        .overlay {
-                                            if field[NoticeFieldWrongKey.self] {
-                                                RoundedRectangle.plate.strokeBorder(Color.destructiveCloth, lineWidth: 1.5)
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                        .padding(.top, Space.x3)
-                        .submitLabel(.done)
-                        .onSubmit { keys.main?() }
-                        .background { FirstFieldFocus() }
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Space.x2) { actions }
-                    VStack(alignment: .trailing, spacing: 0) { actions }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, Space.x3)
-            }
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, Space.x4)
-            .padding(.top, Space.x4)
-            .padding(.bottom, Space.x3)
+    @MainActor
+    func notice(_ title: String, isPresented: Binding<Bool>, message: String? = nil,
+                @OwlAlertBuilder content: () -> [OwlAlertPart]) -> some View {
+        background(OwlAlertAnchor(title: title, flag: isPresented, message: message,
+                                  parts: isPresented.wrappedValue ? content() : []))
+    }
+    @MainActor
+    func notice(_ title: String, message: Binding<String?>) -> some View {
+        notice(title, isPresented: Binding(isPresent: message), message: message.wrappedValue) {
+            OwlAction("好", role: .cancel) {}
         }
-        .frame(minWidth: 280, maxWidth: 400)
-        .fixedSize(horizontal: false, vertical: true)
-        .clipShape(RoundedRectangle.plate)
-        .plate(in: RoundedRectangle.plate, fill: .board)
-        .buttonStyle(NoticeButtonStyle())
-        .environment(\.noticeKeys, keys)
-        .environment(\.isEnabled, true)
-        .onPreferenceChange(NoticeDestroys.self) { destroys = $0 }
-        .accessibilityAction(.escape) { keys.cancel?() }
     }
 }
 
-/// Puts the caret in a notice's first field as it opens, as an alert does.
-private struct FirstFieldFocus: UIViewRepresentable {
-    func makeUIView(context: Context) -> Seeker { Seeker() }
-
-    func updateUIView(_ view: Seeker, context: Context) {}
-
-    final class Seeker: UIView {
+private struct OwlAlertAnchor: UIViewRepresentable {
+    let title: String
+    let flag: Binding<Bool>
+    let message: String?
+    let parts: [OwlAlertPart]
+    var actions: [OwlAlertPart] { parts.filter { $0.kind == .action } }
+    var detail: String? { parts.first { $0.kind == .message }?.label ?? message }
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ view: Marker, context: Context) {
+        view.request = flag.wrappedValue ? self : nil
+        OwlSystemAlertPresenter.shared.update(view)
+    }
+    static func dismantleUIView(_ view: Marker, coordinator: ()) {
+        view.request = nil
+        OwlSystemAlertPresenter.shared.update(view)
+    }
+    final class Marker: UIView {
+        var request: OwlAlertAnchor?
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in self?.focus() }
-        }
-
-        private func focus() {
-            guard let screen = hostScreen else { return }
-            Self.field(in: screen)?.becomeFirstResponder()
-        }
-
-        private static func field(in view: UIView) -> UITextField? {
-            if let field = view as? UITextField { return field }
-            for child in view.subviews { if let field = field(in: child) { return field } }
-            return nil
+            OwlSystemAlertPresenter.shared.update(self)
         }
     }
 }
 
-/// A notice's button does its work once the notice has gone. Cancel is a plate; what destroys is tomato cloth, and the way on cobalt.
-private struct NoticeButtonStyle: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { NoticeButton(configuration: configuration) }
+/// 锚点绑定所属窗口。菜单退出、前一个系统框退出和下一个呈现串行进行。
+@MainActor
+final class OwlSystemAlertPresenter {
+    static let shared = OwlSystemAlertPresenter()
+    private typealias Marker = OwlAlertAnchor.Marker
+    private var queue: [Marker] = []
+    private weak var active: Marker?
+    private weak var alert: UIAlertController?
+    private weak var candidate: UIViewController?
+    private var pending = false
+    private var finishing = false
 
-    private struct NoticeButton: View {
-        let configuration: Configuration
-        @Environment(\.panelClose) private var close
-        @Environment(\.noticeKeys) private var keys
-
-        var body: some View {
-            let role = configuration.role
-            let press = { if let close { close(then: configuration.trigger) } else { configuration.trigger() } }
-            let _ = note(press, for: role)
-            Group {
-                if role == .cancel {
-                    Button(action: press) { configuration.label }.buttonStyle(NoticePlateStyle())
-                } else {
-                    Button(action: press) { configuration.label }
-                        .buttonStyle(.owlLuna(role == .destructive ? .destructive : .primary, compact: true))
-                }
+    fileprivate func update(_ view: OwlAlertAnchor.Marker) {
+        if active === view, let alert {
+            guard !finishing else { return }
+            guard let data = view.request, view.window != nil else {
+                finishing = true
+                alert.dismiss(animated: true) { self.finished() }
+                return
             }
-            .keyboardShortcut(role == .cancel ? .cancelAction : role == nil ? .defaultAction : nil)
-            .preference(key: NoticeDestroys.self, value: role == .destructive)
+            // 输入变化由原绑定驱动校验，不重建文本框或重置插入点。
+            if alert.message != data.detail { alert.message = data.detail }
+            for (action, spec) in zip(alert.actions, data.actions) { action.isEnabled = !spec.blocked }
+            return
         }
+        if view.request == nil || view.window == nil {
+            queue.removeAll { $0 === view }
+        } else if !queue.contains(where: { $0 === view }) {
+            queue.append(view)
+        }
+        schedule()
+    }
 
-        private func note(_ press: @escaping () -> Void, for role: ButtonRole?) {
-            if role == .cancel { keys?.cancel = press } else if role == nil { keys?.main = press }
+    private func finished() {
+        active = nil
+        alert = nil
+        candidate = nil
+        finishing = false
+        schedule()
+    }
+
+    private func schedule() {
+        guard !pending, !finishing, alert == nil, !queue.isEmpty else { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            self.pending = false
+            self.advance()
         }
     }
-}
 
-/// The quiet button of a notice: a plate, as flat as the notice itself.
-private struct NoticePlateStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.ink)
-            .lineLimit(1)
-            .padding(.horizontal, Space.x3)
-            .frame(minWidth: 44, minHeight: 34)
-            .plate(in: RoundedRectangle.plate, pressed: configuration.isPressed)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .hoverEffect(.highlight)
+    private func advance() {
+        queue.removeAll { $0.window == nil || $0.request?.flag.wrappedValue != true }
+        guard !finishing, alert == nil, let index = queue.firstIndex(where: {
+            $0.window?.windowScene?.activationState == .foregroundActive
+        }) else {
+            if !queue.isEmpty { schedule() }
+            return
+        }
+        let view = queue[index]
+        guard let window = view.window, var top = window.rootViewController,
+              let request = view.request else { return schedule() }
+        while let next = top.presentedViewController { top = next }
+        guard !(top is UIAlertController), !(top is UIDocumentPickerViewController),
+              !top.isBeingPresented, !top.isBeingDismissed, top.transitionCoordinator == nil,
+              top.viewIfLoaded?.window === window else {
+            candidate = nil
+            return schedule()
+        }
+        guard candidate === top else { candidate = top; return schedule() }
+        candidate = nil
+        queue.remove(at: index)
+        let alert = UIAlertController(title: request.title, message: request.detail, preferredStyle: .alert)
+        self.alert = alert
+        active = view
+        for spec in request.parts where spec.kind == .field {
+            alert.addTextField { field in
+                field.placeholder = spec.label
+                field.text = spec.value?.wrappedValue
+                field.keyboardType = spec.keyboard
+                field.isSecureTextEntry = spec.secure
+                field.autocorrectionType = .no
+                field.autocapitalizationType = .none
+                field.accessibilityIdentifier = spec.identifier
+                field.addAction(UIAction { [weak field] _ in
+                    spec.value?.wrappedValue = field?.text ?? ""
+                }, for: .editingChanged)
+            }
+        }
+        for (i, spec) in request.actions.enumerated() {
+            let action = UIAlertAction(title: spec.label, style: spec.role) { [weak self, weak view] _ in
+                self?.complete(view, at: i)
+            }
+            action.accessibilityIdentifier = spec.identifier
+            action.isEnabled = !spec.blocked
+            alert.addAction(action)
+        }
+        if alert.actions.isEmpty {
+            alert.addAction(UIAlertAction(title: "好", style: .cancel) { [weak self, weak view] _ in
+                self?.complete(view, at: -1)
+            })
+        }
+        top.present(alert, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak view, weak alert] in
+            guard let view, self.active === view, !self.finishing,
+                  alert?.presentingViewController == nil else { return }
+            self.finished()
+            self.update(view)
+        }
+    }
+
+    private func complete(_ view: Marker?, at index: Int) {
+        guard !finishing, let view, active === view, let request = view.request else { return }
+        finishing = true
+        let perform = request.actions.indices.contains(index) ? request.actions[index].perform : {}
+        view.request = nil
+        // UIKit 自动关闭。先保留当前被编辑对象，动作完成后再清理源绑定。
+        func settled() {
+            if let alert, alert.presentingViewController != nil || alert.isBeingDismissed {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { settled() }
+                return
+            }
+            perform()
+            if request.flag.wrappedValue { request.flag.wrappedValue = false }
+            finished()
+        }
+        DispatchQueue.main.async { settled() }
     }
 }
 
@@ -221,8 +214,4 @@ extension Binding where Value == Bool {
     init<Wrapped>(isPresent optional: Binding<Wrapped?>) {
         self.init(get: { optional.wrappedValue != nil }, set: { if !$0 { optional.wrappedValue = nil } })
     }
-}
-
-private struct LegacyNoticeKeysKey: EnvironmentKey {
-    static var defaultValue: NoticeKeys? { nil }
 }

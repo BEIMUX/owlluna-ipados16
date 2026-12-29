@@ -161,18 +161,20 @@ struct OwlSymbolShelf: View {
             membership = OwlSymbolSets.membership()
             if !new.contains(where: { $0.id == group }) { group = nil }
         }
-        .alert("符号改名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名称", text: $draftName)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
+        .notice("符号改名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            OwlField("名称", text: $draftName)
+            OwlAction("取消", role: .cancel) {}
+            OwlAction("保存") {
                 if let renaming { update(renaming, .rename(draftName)) }
             }.disabled(draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("从符号库删除？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { pack in
-            Button("删除", role: .destructive) { update(pack.id, .remove) }
-            Button("取消", role: .cancel) {}
-        } message: { pack in Text("已放置的「\(pack.name)」会保留。") }
+        .notice("从符号库删除？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            if let pack = removing {
+                OwlAction("删除", role: .destructive) { update(pack.id, .remove) }
+                OwlAction("取消", role: .cancel) {}
+                OwlMessage("已放置的「\(pack.name)」会保留。")
+            }
+        }
     }
 
     @ViewBuilder
@@ -299,13 +301,14 @@ struct OwlSymbolShelf: View {
         }
         .padding(Space.x3)
         .background(Color.well, in: RoundedRectangle.plate)
-        .alert("删除所选 \(picked.count) 个符号？", isPresented: $confirmingBatchDelete) {
-            Button("删除", role: .destructive) {
+        .notice("删除所选 \(picked.count) 个符号？", isPresented: $confirmingBatchDelete) {
+            OwlAction("删除", role: .destructive) {
                 picked.forEach { update($0.id, .remove) }
                 chosen.removeAll()
             }
-            Button("取消", role: .cancel) {}
-        } message: { Text("已放置到页面上的副本会保留。") }
+            OwlAction("取消", role: .cancel) {}
+            OwlMessage("已放置到页面上的副本会保留。")
+        }
         .sheet(item: $exportFile) { file in
             ShareSheet(items: [file.url]).presentationCornerRadius(Radius.sheet).appModels()
         }
