@@ -5,6 +5,7 @@
 [固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build55)
 
 ## 首先看这里
+**Build 57 进行中**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build57`，接续 7fc8f0c。
 
 **新增参考**　[录屏拆解、23 张原图与计划核查](Docs/ZoomNotesParity/录屏对照与计划核查.md)。用户确认 Antigravity 曾依据录屏调整计划。独立资料分支已有 P0–P2 建议，R3–R5 对应关系仍待核实。
 
@@ -730,3 +731,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-28 18:52 | [Codex] 旧脚本未通过三项新增调度测试，确有共用截止时间问题。 | 改为一次 build-for-testing，按用例 test-without-building。总作业上限 110 分钟，测试使用公开标准免费机器，失败后无自动重试。 |
 | 2026-12-28 18:52 | [Codex] 6 项审计脚本测试通过，模拟有单项超时仍保留其他结果、编译失败停止、全程仅编译一次。Actions 整体显示 cancelled，各发布及归档步骤成功。 | 查公开注解记录最终原因，核实 SHA、档案和三个分支再推送交接。 |
 | 2026-12-28 18:52 | [Codex] 公开注解确认作业超过 70 分钟，IPA 发布及核验不受影响。已标记模拟器未验，截图 0/12，三个远端分支与记录一致。 | 复跑反馈台账、调度及截图自测、版本、应用源码同一性和格式检查，通过后只推送交接及下一阶段测试脚本。 |
+| 2026-12-29 17:41 | [Codex] 核对 GitHub 交接分支与本地均为 7fc8f0c，读取交接与导入台账，创建 codex/ipad16-build57。 | 登记用户实测与两项功能要求，查 Word 文件筛选、转换、截图和时间标布局、播放列表与目录。 |
