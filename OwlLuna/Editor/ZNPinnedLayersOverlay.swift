@@ -225,7 +225,7 @@ struct ZNPinnedLayersOverlay: View {
     }
 
     private func miniRow(_ layer: OwlLayer) -> some View {
-        let isCurrent = layer.id == currentID
+        let isCurrent = !layer.locked && layer.id == currentID
         return HStack(spacing: 4) {
             Button {
                 selectLayer(layer)
@@ -247,10 +247,14 @@ struct ZNPinnedLayersOverlay: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(layer.locked)
             .contextMenu {
                 Button("重命名…") {
-                    draft = layer.name
-                    renaming = layer
+                    let currentName = layer.name
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        draft = currentName
+                        renaming = layer
+                    }
                 }
             }
 
@@ -269,11 +273,20 @@ struct ZNPinnedLayersOverlay: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(layer.visible ? "隐藏图层 \(layer.name)" : "显示图层 \(layer.name)"))
 
-            // 锁定开关（对标图 14）
+            // 锁定开关（对标图 14；锁定当前层时立即自动取消选中并切至未锁定层）
             Button {
                 guard let idx = layers.firstIndex(where: { $0.id == layer.id }) else { return }
                 layers[idx].locked.toggle()
                 persist()
+                if layers[idx].locked, currentID == layer.id {
+                    if let fallback = layers.first(where: { !$0.isMaster && !$0.locked }),
+                       let page = session.shownPage {
+                        currentID = fallback.id
+                        OwlLayers.setCurrent(fallback.id, notebook: session.document.id, page: page, editMaster: false)
+                    } else {
+                        currentID = nil
+                    }
+                }
             } label: {
                 Image(systemName: layer.locked ? "lock.fill" : "lock.open")
                     .font(.system(size: 12, weight: .medium))

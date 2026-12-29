@@ -2,7 +2,9 @@
 
 > **制定与同步说明**：`[Antigravity · Gemini Carbon (档位 High / Effort 1.00)]` 于 `2026-12-29 UTC` 同步至独立分支 `origin/rebuild/zn-z1`。
 > 由于上一轮 Antigravity 会话在提交阶段 Z1 前发生上下文压缩暂停，期间 Codex 基于 `8db332e` 高质量完成了 `Build 55`（统一选区与编辑菜单拆解）、`Build 56`（笔记内 PDF/图片/相册分流导入与分预算模拟器调度）并正在推进 `Build 57`（`W57-1` Word 导入、`W57-2` B 站截图下沿时间标、`W57-3` 播放续播、`W57-4` 分集名一键入标题目录）。
-> **为确保与正在运行的 Codex 零冲突，Antigravity 不触碰 `codex/owlluna-handoff` 与 `codex/ipad16-build57`，而是将用户已批准的 Z1–Z5 完整规划、三项拍板边界与 Z1 编辑器壳层代码完整保存在 `origin/rebuild/zn-z1`，供 Codex 在完成 Build 57 后于 Build 58 平滑汇合。**
+> **为确保与正在运行的 Codex 零冲突，Antigravity 不触碰 `codex/owlluna-handoff` 与 `codex/ipad16-build57`，而是将用户已批准的 Z1–Z5 完整规划、三项拍板边界、P0 五大真机阻塞 Bug 源码根因与 Z1 编辑器壳层代码完整保存在 `origin/rebuild/zn-z1`，供 Codex 在完成 Build 57 后于 Build 58 平滑汇合。**
+>
+> **【2026-12-29 18:32 UTC 最高优先级置顶调度 · 必先执行】**：用户最新实机紧急反馈了 **5 项严重阻塞日常使用的致命问题**（① 锁定的图层仍能被选中；② 橡皮擦擦不到东西且一碰就跳回画笔；③ 画笔写过的字凭空消失且写完抬笔瞬间粗细突然跳变；④ 弹出的功能框点击空白处不能自动消失；⑤ 弹出重命名、删除页面等提示框时整个界面彻底卡死冻结必须强杀重开）。Antigravity 已在 `Build 57` 最新源码中将这 5 项真凶全部定位到具体行号，详见 **[Build58-P0五大阻塞Bug根因与强制修复方案.md](cards/Build58-P0五大阻塞Bug根因与强制修复方案.md)**。**Build 58 必须以 100% 根治这 5 项 P0 阻塞 Bug 为第一铁律，先彻底修好这 5 项并写好防回归契约测试，再合入 Z1 壳层！**
 
 ---
 
