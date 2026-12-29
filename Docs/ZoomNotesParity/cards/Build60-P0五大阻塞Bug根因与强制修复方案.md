@@ -1,7 +1,7 @@
-# Build 58 最高优先级（P0 救火阻塞项）：五大核心体验 Bug 源码级根因与强制根治规格卡
+# Build 60 最高优先级（P0 救火阻塞项）：五大核心体验 Bug 源码级根因与强制根治规格卡
 
-> **制定记录**：`[Antigravity · Gemini Carbon (档位 High / Effort 1.00)]` 于 `2026-12-29 18:32 UTC` 基于 `origin/codex/ipad16-build57`（`90bb3fa`）最新源码逐行排查定位。
-> **最高调度指令**：用户明确指出以下 **5 项真机阻塞问题**已严重导致笔记无法正常书写、擦除与弹窗操作，且部分问题多次反馈仍未彻底解决。**下一阶段（Build 58）必须将彻底根治这 5 项 Bug 列为绝对第一优先级（P0），先于一切新功能推进！未将这 5 项全部根治并通过契约测试前，严禁往前堆叠次要特性。**
+> **制定记录**：`[Antigravity · Gemini Carbon (档位 High / Effort 1.00)]` 于 `2026-12-29 18:32 UTC` 基于 `origin/codex/ipad16-build59`（`e48563b`，核验该 5 处代码与 Build 57 一致）最新源码逐行排查定位。
+> **最高调度指令**：用户明确指出以下 **5 项真机阻塞问题**已严重导致笔记无法正常书写、擦除与弹窗操作，且部分问题多次反馈仍未彻底解决。**下一阶段（Build 60）必须将彻底根治这 5 项 Bug 列为绝对第一优先级（P0），先于一切新功能推进！未将这 5 项全部根治并通过契约测试前，严禁往前堆叠次要特性。**
 
 ---
 
@@ -45,7 +45,7 @@
 
 ### 强制根治方案
 1. **彻底修正跳回画笔逻辑**：
-   - 将 `SettingsKey.pencilDoubleTap` 在全仓的默认值从 `.temporaryEraser` **统一改为 `.eraser`（标准常驻橡皮：双击切橡皮，一直擦到用户再双击或手动点笔为止）**；对旧 `UserDefaults` 做一次性版本迁移（Build 58 首次启动将旧默认 `.temporaryEraser` 与 `eraser.returnToPen` 重置为常驻 `.eraser` 和 `returnToPen = false`，之后只有用户在设置里显式手动开启才生效）。
+   - 将 `SettingsKey.pencilDoubleTap` 在全仓的默认值从 `.temporaryEraser` **统一改为 `.eraser`（标准常驻橡皮：双击切橡皮，一直擦到用户再双击或手动点笔为止）**；对旧 `UserDefaults` 做一次性版本迁移（Build 60 首次启动将旧默认 `.temporaryEraser` 与 `eraser.returnToPen` 重置为常驻 `.eraser` 和 `returnToPen = false`，之后只有用户在设置里显式手动开启才生效）。
    - 移除 `PageStack.swift:1373` 放在 `guard` 之前的无脑 `defer { self.toolbox.finishEraserRub() }`！仅在**确实处于用户主动开启的 `returnToPen` / `temporaryEraser` 且本次擦除真正命中并修改了笔迹（`didErase == true`）**后才允许回笔；空点或未命中时保持橡皮在手！
 2. **彻底修复擦除命中与图层判定**：
    - 新增专用的 `canErase(on canvas: PageCanvasView) -> Bool` 替代 `acceptsInk(canvas)`：只要 `paperEditable` 为真，且（若开启 `onlyCurrentLayer` 则当前层未锁定；若未开启 `onlyCurrentLayer` 则本页存在任意可见未锁定图层），橡皮擦即 100% 启用！
@@ -133,7 +133,7 @@
 
 ---
 
-## Build 58 验收硬指标（缺一不可）
+## Build 60 验收硬指标（缺一不可）
 
 1. **锁定层不可选**：在图层面板锁定当前层后，当前选中自动跳到未锁定层；点已锁定层无法选中；画布上点选或套索（含独立图层页）100% 选不中锁定层上的任何笔迹或对象。
 2. **橡皮擦丝滑常驻**：从工具栏点橡皮或双击 Apple Pencil 切橡皮，能连续多笔稳定擦除任意可见未锁定层的笔迹，**绝不无故跳回画笔**；在隐藏层为当前层时擦其他可见层同样正常。
