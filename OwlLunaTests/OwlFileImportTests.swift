@@ -102,5 +102,23 @@ final class OwlFileImportTests: XCTestCase {
         defer { ExportFolder.discard([output]) }
         let exported = try XCTUnwrap(PDFDocument(url: output))
         XCTAssertEqual(exported.pageCount, 4)
+
+        XCTAssertEqual(OwlCatalogueCommandID.importWord.toolExtra, ToolExtra.importWord)
+        let bundle = Bundle(for: Self.self)
+        let word = try XCTUnwrap(bundle.url(forResource: "lecture", withExtension: "docx")
+            ?? bundle.url(forResource: "lecture", withExtension: "docx", subdirectory: "DocumentFixtures"))
+        try await insert(word, into: a.id)
+        let didSave = await document.flush()
+        XCTAssertTrue(didSave)
+        let result = try await package.readManifest()
+        let inserted = result.manifest.pages
+        XCTAssertGreaterThan(inserted.count, order.count)
+        XCTAssertEqual(inserted[0].id, a.id)
+        XCTAssertEqual(inserted.last?.id, b.id)
+        let sourceFile = try XCTUnwrap(inserted[1].extra["owlSourceDocument"]?.stringValue)
+        XCTAssertEqual(try Data(contentsOf: package.assetURL(sourceFile)), try Data(contentsOf: word))
+        guard case .pdf(let asset, _) = inserted[1].background else { return XCTFail("Missing Word pages") }
+        let content = try XCTUnwrap(PDFDocument(url: package.assetURL(asset))?.string)
+        XCTAssertTrue(content.contains("test 109"))
     }
 }

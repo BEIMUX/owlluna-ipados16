@@ -883,7 +883,7 @@ fileprivate struct EditorContent: View {
     private func commandID(for extra: ToolExtra) -> OwlCommandID? {
         switch extra {
         case .picture, .importImage: .insertImage
-        case .importPDF: nil
+        case .importWord, .importPDF: nil
         case .text: .text
         case .video: .video
         case .layers, .layerShortcut: .layers
@@ -906,6 +906,7 @@ fileprivate struct EditorContent: View {
             return
         }
         switch extra {
+        case .importWord: queuePageFile(filter: .word)
         case .importPDF: queuePageFile(filter: .pdf)
         case .importImage: queuePageFile(filter: .image)
         case .picture:
@@ -3238,6 +3239,13 @@ fileprivate struct EditorContent: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("editor.insert.file")
                     .accessibilityHint("选择 PDF、Office 文档、Markdown、表格、图片或视频")
+                    Button { queuePageFile(filter: .word) } label: {
+                        Label("导入 Word…", systemImage: "doc.text")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editor.insert.word")
                     Divider()
                     addRow("Page Before Current", "arrow.up.doc") { session.addPage(before: session.currentPage) }
                     addRow("Page After Current", "doc.badge.plus") { session.addPage(after: session.currentPage) }
@@ -3358,6 +3366,9 @@ fileprivate struct EditorContent: View {
             .accessibilityIdentifier("editor.more.editMenu")
             Button { queuePageFile() } label: { Label("导入文件…", systemImage: "folder") }
                 .accessibilityIdentifier("editor.more.importFile")
+                .disabled(document.isReadOnly)
+            Button { queuePageFile(filter: .word) } label: { Label("导入 Word…", systemImage: "doc.text") }
+                .accessibilityIdentifier("editor.more.word")
                 .disabled(document.isReadOnly)
             if !headerPlan.showsTitle && !inStrip {
                 Menu { notebookOptions(native: true) } label: { Label(document.title, systemImage: "book.closed") }
@@ -3662,7 +3673,7 @@ fileprivate struct EditorContent: View {
             case .pageFile(let id, let filter):
                 guard document.index(of: id) != nil else { throw OwlDocumentError("原页面已移除，已取消导入。") }
                 let kind = OwlPageFile.classify(url)
-                guard filter == .all || (filter == .pdf && kind == .pdf) || (filter == .image && kind == .image) else {
+                guard filter == .all || (filter == .word && OwlDocumentImport.isWord(url)) || (filter == .pdf && kind == .pdf) || (filter == .image && kind == .image) else {
                     throw OwlDocumentError("所选文件与导入类型不符，请重新选择。")
                 }
                 if kind == .video {

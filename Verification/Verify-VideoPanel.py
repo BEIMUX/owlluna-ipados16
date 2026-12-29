@@ -53,6 +53,15 @@ func verify() throws {
     let shot = PageItem(source: "owlVideoMark", assetFile: "shot.png")
     let label = PageItem(source: "owlVideoMark", link: .init(owlVideoID: mark.id), owlVideoShotID: shot.id)
     let pair = OwlVideoItemPairs([shot, label])
+    for angle in [0.0, Double.pi/2, 0.43] {
+        var image = shot
+        image.size = CGSize(width: 360, height: 240)
+        image.rotation = CGFloat(angle)
+        image.center = CGPoint(x: 230, y: 320)
+        let bounds = 120 * abs(cos(angle)) + 180 * abs(sin(angle))
+        let chip = OwlVideoItemPairs.labelCenter(shot: image, label: CGSize(width: 65, height: 15))
+        precondition(abs(Double(chip.y) - 7.5 - (320 + bounds) - 2) < 0.001)
+    }
     func clone() -> [PageItem] {
         let mapping = [shot.id: UUID(), label.id: UUID()]
         return [shot, label].map { pair.retargeted($0, copyIDs: mapping) }

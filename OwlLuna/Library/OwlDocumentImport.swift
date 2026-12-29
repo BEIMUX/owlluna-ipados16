@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import PDFKit
+import CoreText
 import WebKit
 import QuickLook
 import SwiftUI
@@ -16,8 +17,23 @@ enum OwlDocumentImport {
     static let legacy: Set<String> = ["doc", "ppt", "xls"]
     static let formats = legacy.union(["docx", "pptx", "xlsx", "md", "markdown", "csv", "tsv"])
     static func accepts(_ url: URL) -> Bool { url.isFileURL && formats.contains(url.pathExtension.lowercased()) }
+    static func isWord(_ url: URL) -> Bool {
+        url.isFileURL && ["docx", "doc"].contains(url.pathExtension.lowercased())
+    }
+
     static var types: [UTType] {
-        Array(Set(formats.compactMap { UTType(filenameExtension: $0) } + [.commaSeparatedText, .tabSeparatedText]))
+        Array(Set(formats.compactMap { UTType(filenameExtension: $0) } + wordTypes + [.commaSeparatedText, .tabSeparatedText]))
+    }
+
+    static var wordTypes: [UTType] {
+        // Include both declared Word UTIs and the device's extension mappings.
+        var types = [UTType(importedAs: "org.openxmlformats.wordprocessingml.document"),
+                     UTType(importedAs: "com.microsoft.word.doc")]
+        for ext in ["docx", "doc"] {
+            for type in UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: .data)
+                where !types.contains(type) { types.append(type) }
+        }
+        return types
     }
 
     struct Rendered {
@@ -29,6 +45,22 @@ enum OwlDocumentImport {
     private static func read(_ url: URL, kind: String) throws -> [String: String] {
         let length = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard length > 0, length <= 64 * 1024 * 1024 else { throw OwlDocumentError("文档为空或超过 64 MB，请拆分后导入") }
+        if kind == "doc" {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            if data.starts(with: [0x50, 0x4b, 3, 4]) { return try read(url, kind: "docx") }
+            // Some note exporters write an HTML document under the .doc extension.
+            if let prefix = String(data: data.prefix(1024), encoding: .isoLatin1)?.lowercased(),
+               prefix.contains("<html") || prefix.contains("<!doctype html") {
+                let text = HTMLImportReader.read(data).pages.flatMap(\.blocks).compactMap { block -> String? in
+                    switch block {
+                    case .text(let value, _), .link(_, let value, _): return value
+                    default: return nil
+                    }
+                }.joined(separator: "\n")
+                return ["text": text]
+            }
+            return ["text": try OwlWordBody.binary(data)]
+        }
         if ["md", "markdown", "csv", "tsv"].contains(kind) {
             guard length <= 2_000_000 else { throw OwlDocumentError("文本超过 2 MB，请拆分后导入") }
             let data = try Data(contentsOf: url)
@@ -44,6 +76,10 @@ enum OwlDocumentImport {
         let entries: [String]
         do {
             entries = try ZipArchive.extract(url, to: folder, office: true)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch ZoomNotesImportError.encryptedZip {
+            throw OwlWordBody.Failure.encrypted
         } catch ZoomNotesImportError.zipTooLarge {
             throw OwlDocumentError("解压后的文档过大，请分卷或改用 PDF")
         } catch {
@@ -53,6 +89,8 @@ enum OwlDocumentImport {
         var parts: [String: String] = [:], total = 0
         for name in entries where name.hasPrefix(root) {
             let file = folder.appending(path: name), ext = file.pathExtension.lowercased()
+            if kind == "docx", !["word/document.xml", "word/_rels/document.xml.rels"].contains(name),
+               !name.hasPrefix("word/media/") { continue }
             let media = ["png","jpg","jpeg","gif","webp"].contains(ext)
             guard name.hasSuffix(".xml") || name.hasSuffix(".rels") || (media && name.hasPrefix(root + "media/") && kind != "xlsx") else { continue }
             let data = try Data(contentsOf: file)
@@ -63,7 +101,7 @@ enum OwlDocumentImport {
             if media {
                 let mime = ext == "jpg" ? "jpeg" : ext
                 parts[name] = "data:image/\(mime);base64," + data.base64EncodedString()
-            } else if let text = String(data: data, encoding: .utf8) {
+            } else if let text = String(data: data, encoding: data.starts(with: [255,254]) || data.starts(with: [254,255]) ? .utf16 : .utf8) {
                 parts[name] = text
             } else {
                 throw OwlDocumentError("Office 内部 XML 编码无法识别")
@@ -76,7 +114,7 @@ enum OwlDocumentImport {
     static func convert(_ url: URL, title: String, progress: PDFImport.Progress?) async throws -> Rendered {
         let kind = url.pathExtension.lowercased()
         guard accepts(url) else { throw OwlDocumentError("请选择 Word、PPT、Excel、Markdown、CSV 或 TSV 文档") }
-        if legacy.contains(kind) {
+        if legacy.contains(kind) && kind != "doc" {
             guard QLPreviewController.canPreview(url as NSURL) else { throw OwlDocumentError("系统无法预览此旧版文件。请另存为新版 Office 或 PDF 后导入") }
             let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 768, height: 1024)).pdfData { context in
                 context.beginPage()
@@ -92,6 +130,60 @@ enum OwlDocumentImport {
         } onCancel: { reading.cancel() }
         try Task.checkCancellation()
         progress?(0.12)
+        if kind == "doc", let text = parts["text"] {
+            return try plainWord(text, progress: progress)
+        }
+        let format = kind == "doc" ? "docx" : kind
+        do {
+            return try await layout(parts, kind: format, title: title, progress: progress)
+        } catch {
+            try Task.checkCancellation()
+            guard format == "docx", let body = parts["word/document.xml"] else { throw error }
+            // Preserve a readable copy even if WebKit cannot lay out a large
+            // table or inline image. The original is retained by both callers.
+            let text = try await Task.detached(priority: .userInitiated) { try OwlWordBody.xml(body) }.value
+            return try plainWord(text, progress: progress)
+        }
+    }
+
+    @MainActor
+    private static func plainWord(_ text: String, progress: PDFImport.Progress?) throws -> Rendered {
+        try Task.checkCancellation()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OwlWordBody.Failure.invalid }
+        guard text.utf16.count <= 2_000_000 else { throw OwlWordBody.Failure.oversized }
+        let note = "正文重排版，图片、表格及原始格式请在「文档属性」中查看原件。"
+        let string = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 18), .foregroundColor: UIColor.black])
+        let framesetter = CTFramesetterCreateWithAttributedString(string)
+        let bounds = CGRect(x: 0, y: 0, width: 768, height: 1024)
+        let path = CGPath(rect: bounds.insetBy(dx: 48, dy: 58), transform: nil)
+        var cursor = 0, titles = [String]()
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            while cursor < string.length && titles.count < 400 && !Task.isCancelled {
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: cursor, length: 0), path, nil)
+                let count = CTFrameGetVisibleStringRange(frame).length
+                guard count > 0 else { break }
+                context.beginPage()
+                (note as NSString).draw(at: CGPoint(x: 48, y: 986),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: UIColor.darkGray])
+                let cg = context.cgContext
+                cg.saveGState()
+                cg.textMatrix = .identity
+                cg.translateBy(x: 0, y: bounds.height)
+                cg.scaleBy(x: 1, y: -1)
+                CTFrameDraw(frame, cg)
+                cg.restoreGState()
+                titles.append("")
+                cursor += count
+                progress?(0.15 + 0.65 * Double(cursor) / Double(string.length))
+            }
+        }
+        try Task.checkCancellation()
+        guard cursor == string.length, PDFDocument(data: data)?.pageCount == titles.count else { throw OwlWordBody.Failure.oversized }
+        return Rendered(pdf: data, titles: titles, notes: note)
+    }
+
+    @MainActor
+    private static func layout(_ parts: [String:String], kind: String, title: String, progress: PDFImport.Progress?) async throws -> Rendered {
         guard let asset = Bundle.main.url(forResource: "OwlDocumentReader", withExtension: "html") else {
             throw OwlDocumentError("未找到内置的文档排版器")
         }

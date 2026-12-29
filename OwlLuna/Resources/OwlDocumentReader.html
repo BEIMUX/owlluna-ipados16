@@ -176,7 +176,8 @@ function word(){
      case 'tab':dest.append('    ');break;
      case 'br':case 'cr':dest.append(el('br'));break;
      case 'drawing':case 'pict':{
-      const img=picture(rels.get(attr(one(c,'blip'),'r:embed'))?.path);
+      const ref=attr(one(c,'blip'),'r:embed')||attr(one(c,'imagedata'),'r:id');
+      const img=picture(rels.get(ref)?.path);
       const size=num(one(c,'extent'),'cx')/12700;
       const vertical=num(one(c,'extent'),'cy')/12700;
       if(size>0&&vertical>0){
@@ -192,7 +193,14 @@ function word(){
   add(p,line);return line
  };
  start();
- for(const node of children(body)){
+ // Word and WPS can wrap entire paragraphs and tables in content controls.
+ function* blocks(parent){
+  for(const child of children(parent)){
+   if(['sdt','sdtContent','customXml','ins','moveTo'].includes(child.localName))yield* blocks(child);
+   else yield child;
+  }
+ }
+ for(const node of blocks(body)){
   if(node.localName==='p'){
    if(one(node,'pageBreakBefore')&&area.children.length)start();
    const line=para(node);
@@ -202,7 +210,7 @@ function word(){
    if(all(node,'br').some(b=>attr(b,'w:type')==='page')&&area.children.length)start()
   }else if(node.localName==='tbl'){
    table(children(node,'tr').map(tr=>children(tr,'tc').map(tc=>{
-    const div=el('div');for(const p of children(tc,'p'))div.append(para(p));return div
+    const div=el('div');for(const p of blocks(tc))if(p.localName==='p')div.append(para(p));return div
    })),!!one(children(node,'tr')[0],'tblHeader'))
   }else if(node.localName!=='sectPr')notes.add('部分特殊控件未展开')
  }

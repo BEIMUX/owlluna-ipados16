@@ -1613,7 +1613,7 @@ struct ShelfView: View {
                 queuedDocuments.removeAll()
             }
         } message: {
-            Text("共 \(queuedDocuments.count) 个文件。新版 Office、Markdown 和表格会生成静态批注页。旧版 DOC、PPT、XLS 仅附原件和一页笔记。原件副本会随整本笔记同步和共享。")
+            Text("共 \(queuedDocuments.count) 个文件。新版 Office、Markdown 和表格会生成静态批注页。旧版 Word 以正文重排，图表请对照原件。旧版 PPT、XLS 仅附原件和一页笔记。原件副本会随整本笔记同步和共享。")
         }
     }
 

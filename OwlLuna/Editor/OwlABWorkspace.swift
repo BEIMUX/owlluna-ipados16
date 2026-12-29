@@ -210,7 +210,7 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
     case pen, eraser, typing
     case lasso, ruler, zoomWindow
     case shapes, penColor, penCollections
-    case importPDF, importImage
+    case importPDF, importImage, importWord
     case picture, text, sticker, link, video, table, subpage, symbols, tape
 
     var id: String { rawValue }
@@ -229,7 +229,7 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
         case .lasso, .ruler, .zoomWindow: .selection
         case .shapes, .penColor, .penCollections: .drawing
         case .picture, .importImage, .sticker, .video, .symbols: .media
-        case .importPDF: .document
+        case .importWord, .importPDF: .document
         case .text, .link, .table, .subpage, .tape, .exportNotebook, .documentProperties: .document
         }
     }
@@ -255,6 +255,7 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
         case .penColor: ToolExtra.penColor.title
         case .penCollections: ToolExtra.penCollections.title
         case .picture: ToolExtra.picture.title
+        case .importWord: ToolExtra.importWord.title
         case .importPDF: ToolExtra.importPDF.title
         case .importImage: ToolExtra.importImage.title
         case .text: ToolExtra.text.title
@@ -296,6 +297,7 @@ enum OwlCatalogueCommandID: String, CaseIterable, Identifiable, Sendable {
         case .penColor: .penColor
         case .penCollections: .penCollections
         case .picture: .picture
+        case .importWord: .importWord
         case .importPDF: .importPDF
         case .importImage: .importImage
         case .text: .text

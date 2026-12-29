@@ -23,8 +23,8 @@ catalogue = read("Editor/OwlABWorkspace").split("enum OwlCatalogueCommandID:", 1
 commands = [word for row in re.findall(r"^    case ([^\n]+)", catalogue.split("    var id:")[0], re.M)
             for word in row.split(", ")]
 routes = between(catalogue, "var toolExtra: ToolExtra?", "static func command")
-assert len(commands) == len(set(commands)) == 29
-assert {"picture", "importImage", "importPDF"} <= set(commands)
+assert len(commands) == len(set(commands)) == 30
+assert {"picture", "importImage", "importPDF", "importWord"} <= set(commands)
 assert "catalogueOnlyTile" not in read("Editor/ShortcutOptions")
 for cmd in commands:
     if cmd in {"pen", "eraser", "lasso"}:

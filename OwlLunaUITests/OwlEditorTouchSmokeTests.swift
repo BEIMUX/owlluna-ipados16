@@ -119,7 +119,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
         let app = launchEditor("ImportPickerRegression")
         tap("notebook.Studio Notes 2", in: app)
-        for entry in ["more", "insert", "more", "importPDF", "importImage"] {
+        for entry in ["more", "insert", "more", "importWord", "importPDF", "importImage"] {
             print("IMPORT_PICKER_ATTEMPT=\(entry)")
             if entry == "insert" {
                 let add = element("editor.add", in: app)

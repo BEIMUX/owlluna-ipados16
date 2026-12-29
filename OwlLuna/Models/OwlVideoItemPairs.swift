@@ -78,7 +78,7 @@ struct OwlVideoItemPairs {
 
     /// A single-item gesture edits the anchor and companion together. Moving
     /// either moves both; resizing/cropping/rotating the shot tracks its rotated
-    /// upper-left bounds while keeping the
+    /// lower-left bounds while keeping the
     /// time label at a readable, fixed size.
     func arranging(_ changed: PageItem, in items: [PageItem]) -> [PageItem] {
         guard let previous = items.first(where: { $0.id == changed.id }), previous != changed else { return [] }
@@ -140,12 +140,12 @@ struct OwlVideoItemPairs {
     }
 
     /// Shared between insertion and later resize/rotate/crop, in page points.
-    /// Placed directly OUTSIDE the top-left corner of the screenshot (#1) so
+    /// Placed directly below the lower-left corner of the screenshot (#1) so
     /// the timestamp never obscures the captured video frame.
     static func labelCenter(shot: PageItem, label: CGSize) -> CGPoint {
         let corner = upperLeft(shot)
         return CGPoint(x: corner.x + label.width / 2,
-                       y: corner.y - 2 - label.height / 2)
+                       y: shot.center.y + (shot.center.y - corner.y) + 2 + label.height / 2)
     }
 
     static let lastScreenshotWidthKey = "owlVideo.lastScreenshotWidth"

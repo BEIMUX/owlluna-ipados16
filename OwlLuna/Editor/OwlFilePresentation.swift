@@ -1,7 +1,7 @@
 import Foundation
 
 enum OwlFileFilter: Equatable {
-    case all, pdf, image
+    case all, pdf, image, word
 }
 
 enum OwlFileTarget: Equatable {
@@ -56,6 +56,7 @@ extension OwlFileTarget {
     var types: [UTType] {
         switch self {
         case .libraryVideo, .pageVideo: return [.movie, .video]
+        case .pageFile(_, .word): return OwlDocumentImport.wordTypes
         case .pageFile(_, .pdf): return [.pdf]
         case .pageFile(_, .image): return [.image]
         case .pageFile(_, .all): return [.pdf, .image, .movie, .video] + OwlDocumentImport.types

@@ -1043,7 +1043,7 @@ final class EditorSession: ObservableObject {
             return (stored.file, size)
         }
         let chipSize = PageLinkArt.compactSize(for: link.label, recording: link.owlRecordingLink)
-        let outsideChipHeight = image != nil ? max(44, chipSize.height) + 2 : 0
+        let outsideChipHeight = image != nil ? chipSize.height + 2 : 0
         let blockWidth = max(chipSize.width, image?.size.width ?? 0)
         let blockHeight = image != nil ? (outsideChipHeight + (image?.size.height ?? 0)) : chipSize.height
         let margin: CGFloat = 44, gap: CGFloat = 18
@@ -1101,11 +1101,10 @@ final class EditorSession: ObservableObject {
         if let image {
             var shot = PageItem(content: .image(file: image.file),
                                 center: CGPoint(x: x + image.size.width / 2,
-                                                y: y + outsideChipHeight + image.size.height / 2),
+                                                y: y + image.size.height / 2),
                                 size: image.size)
             shot.source = OwlVideoItemPairs.markSource
             chip.owlVideoShotID = shot.id
-            chip.size.height = max(44, chip.size.height)
             chip.center = OwlVideoItemPairs.labelCenter(shot: shot, label: chip.size)
             // Last item draws above the screenshot and receives the tap.
             placed = [shot, chip]

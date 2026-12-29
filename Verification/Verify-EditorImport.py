@@ -6,6 +6,8 @@ base = Path(__file__).resolve().parents[1] / 'OwlLuna'
 editor = (base / 'Editor/EditorView.swift').read_text()
 model = (base / 'Library/OwlDocumentImport.swift').read_text()
 picker = (base / 'Editor/OwlFilePresentation.swift').read_text()
+assert 'case .importWord: queuePageFile(filter: .word)' in editor
+assert 'case .pageFile(_, .word): return OwlDocumentImport.wordTypes' in picker
 assert editor.count('.sheet(item: filePickerBinding)') == 1
 assert 'UIDocumentPickerViewController(forOpeningContentTypes: request.target.types' in picker
 assert 'case .pageFile(_, .pdf): return [.pdf]' in picker

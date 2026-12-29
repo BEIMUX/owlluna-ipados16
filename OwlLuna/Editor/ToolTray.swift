@@ -626,7 +626,7 @@ struct ToolTray: View {
     /// one opens that same subordinate function, never a replace grid.
     private func hasOwnPanel(_ extra: ToolExtra) -> Bool {
         switch extra {
-        case .importPDF, .importImage, .picture, .sticker, .link, .video, .layers, .table, .subpage, .symbols, .penColor, .penCollections:
+        case .importWord, .importPDF, .importImage, .picture, .sticker, .link, .video, .layers, .table, .subpage, .symbols, .penColor, .penCollections:
             true
         case .undo, .redo, .deleteSelection, .pages, .find, .focusMode, .exportNotebook, .documentProperties, .layerShortcut: false
         case .text, .tape, .ruler, .zoomWindow, .typing, .shapes:

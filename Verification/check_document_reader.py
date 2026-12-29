@@ -92,12 +92,16 @@ def check(d):
                 assert images==[1,1,1] and 'https://example.org/3' in links
             if k=='docx':
                 assert images[0]==1 and '数学' in texts[0] and '第二课' in texts[1]
+                obj['parts']['word/document.xml']=obj['parts']['word/document.xml'].replace('<w:body>','<w:body><w:sdt><w:sdtContent>').replace('</w:body>','</w:sdtContent></w:sdt></w:body>')
+                wrapped,_,pictures=render(obj)
+                assert wrapped==texts and pictures==images
                 assert all(s.count('test %03d'%i)==1 for i in range(110))
             if k=='xlsx':
                 assert all(x in s for x in ['预算','下周','2026-12-22','45%','=D1*2','最右列','row79','复习']) and 'SECRET' not in s,s[:300]
                 assert 'https://example.org/more' in links
             if k=='md':
-                assert '末尾' in s and '☑' in s and 1 in links and 'https://example.org/' in links
+                target=next(i for i,t in enumerate(texts) if '复习' in t and '末尾' in t)
+                assert target>0 and '☑' in s and target in links and 'https://example.org/' in links
             if k=='csv':assert all(x in s for x in ['hello, owl','one\ntwo','quote "ok"','=1+2'])
             if k=='tsv':assert '晚自习' in s
         security=dict(kind='md',title='literal',parts={'text':'<script>alert(1)</script>\n![n](https://example.org/image.png)\n[bad](javascript:alert(1))'})
@@ -152,7 +156,8 @@ def model(folder):
         if j==2:
             assert all(x in s for x in ['预算','下周','2026-12-22','45%','=D1*2','最右列','row79','复习']) and 'SECRET' not in s,s[:300]
             assert 'https://example.org/more' in links
-        if j==3:assert '末尾' in s and '☑' in s and 1 in links and 'https://example.org/' in links,links
+        if j==3:
+            assert "末尾" in s and "☑" in s and 1 in links and "https://example.org/" in links,links
         if j==4:assert all(x in s for x in ['hello, owl','one\ntwo','quote "ok"','=1+2']),s
         if j==5:assert '晚自习' in s
         if j==9:assert images==0 and links==['https://example.org/x'] and '<script>' in s
