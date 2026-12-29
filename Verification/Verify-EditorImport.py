@@ -8,7 +8,11 @@ model = (base / 'Library/OwlDocumentImport.swift').read_text()
 picker = (base / 'Editor/OwlFilePresentation.swift').read_text()
 assert 'case .importWord: queuePageFile(filter: .word)' in editor
 assert 'case .pageFile(_, .word): return OwlDocumentImport.wordTypes' in picker
-assert editor.count('.sheet(item: filePickerBinding)') == 1
+assert editor.count('OwlEditorDocumentPicker(request: request') == 1
+assert '.id(request.id)' in editor and '.sheet(item: filePickerBinding)' not in editor
+assert 'host.present(picker, animated: true)' in picker
+assert 'host.viewIfLoaded?.window === window' in picker
+assert 'presentationControllerDidDismiss' in picker and 'guard active === picker' in picker
 assert 'UIDocumentPickerViewController(forOpeningContentTypes: request.target.types' in picker
 assert 'case .pageFile(_, .pdf): return [.pdf]' in picker
 assert 'case .pageFile(_, .image): return [.image]' in picker

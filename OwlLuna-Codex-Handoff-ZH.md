@@ -5,7 +5,7 @@
 [固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build58)
 
 ## 首先看这里
-**Build 58 已发布，待真机验收**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build58`，接续 5bff3fc。
+**Build 59 验证笔记内系统文件浏览器**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build59`，接续 5f8777a。
 
 **不要用 Build 57 迁移笔记。** [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/aa31e763fa378618e84993ead7d22d2460d1d3d1/ci-report-52581686686.md)与[原始日志](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686/job/162699948564)显示，两页 PDF 插入数量不符，存储用例在 Word 步骤前中断。三项界面用例在查询“更多”时超时，未实际点击导入，图集 2/12。
 
@@ -774,3 +774,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-29 19:44 | [Codex] 51c52c5 已同步回读结果，首页原句使用“和”，脚本按“与”匹配未写入直链。 | 按现有行更新三份文档，核对直链确实出现在全部文件后推送。 |
 | 2026-12-29 20:17 | [Codex] 交接 30eb770 已核对。模拟器报告 cfc1252：PDF 与图片、Word、截图时间标、标题四个存储用例及编辑菜单通过；选择器尝试 Word 时未发现取消按钮，图集 4/12。 | 核对 XCUITest 点击真实记录、选择器宿主与超时，区分选择器未弹出和界面控件名称不符。 |
 | 2026-12-29 20:19 | [Codex] 原始日志显示导航菜单与 editor.more.word 已实际点击，接着只查询取消 8 秒，未见按钮。无法据此判断文件视图是否出现，未见 Word 类型警告。 | 集中处理笔记内系统选择器。保留 OwlPresenter 与原页 ID，移除 SwiftUI sheet 对 UIDocumentPicker 的包裹，改由同窗口直接弹出。验证浏览器语义和取消重开，失败时单独留出模拟器诊断图，避免只按按钮名称误判。 |
+| 2026-12-29 20:20 | [Codex] Build 58 结果 5f8777a 已推送，新分支 codex/ipad16-build59。编辑器使用同一窗口的原生 UIDocumentPicker，启用交互式关闭回调，保留文件页号、取消清理和超时。 | 检查新选择器的单次回调、转场竞争和模拟器证据。单独模拟用户点 Word 后的浏览器内容，避免仅凭取消按钮判定。 |
+| 2026-12-29 20:20 | [Codex] 已加入应用内 Word 选择器的模拟器画面采集，验证要求浏览器内容和可点击关闭按钮同时存在，再实际取消重开。截图不计作自动通过。 | 执行 59 的版本、Swift、9 个测试、完整可移植回归与分支检查。 |
+| 2026-12-29 20:21 | [Codex] 远端 5f8777a 已核验，Build 59 未存在。Swift 解析、版本号和 9 个调度与打包自测通过。 | 同步系统选择器验收范围与现版风险，下一次公开构建只对已合并的编辑器全部文件入口提交。 |
+| 2026-12-29 20:22 | [Codex] 59 全部可移植检查通过。文件选择器路由、取消与重试、旧请求隔离、Word 正文、分页、视频和标题回归均过。 | 原子推送 59 与交接，核实该次设备包、选择器点击路径和模拟器诊断图。 |

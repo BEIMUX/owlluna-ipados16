@@ -1654,13 +1654,6 @@ fileprivate struct EditorContent: View {
         .accessibilityIdentifier("editor.videos.panel")
     }
 
-    private var filePickerBinding: Binding<OwlFilePresentation.Request?> {
-        let id = filePresentation.request?.id
-        return Binding(get: { filePresentation.request }, set: { value in
-            if value == nil, let id { filePresentation.cancel(id) }
-        })
-    }
-
     private func finishFilePicker(_ id: UUID, _ url: URL?) {
         guard let target = filePresentation.take(id), let url else { return }
         receiveFile(url, for: target)
@@ -1668,9 +1661,15 @@ fileprivate struct EditorContent: View {
 
     private func filePickerHost<V: View>(_ base: V) -> some View {
         base
-            .sheet(item: filePickerBinding) { request in
-                OwlEditorDocumentPicker(request: request, appeared: { filePresentation.appeared($0) },
-                                        finish: finishFilePicker)
+            .background {
+                if let request = filePresentation.request {
+                    OwlEditorDocumentPicker(request: request, appeared: { filePresentation.appeared($0) },
+                                            finish: finishFilePicker)
+                        .id(request.id)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .task(id: filePresentation.pendingID) {
                 guard let id = filePresentation.pendingID else { return }

@@ -149,13 +149,25 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                 }
                 tap(id, in: app)
             }
-            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"] as NSArray)).firstMatch
-            XCTAssertTrue(cancel.waitForExistence(timeout: 8), "File browser never opened")
             let browser = app.descendants(matching: .any).matching(NSPredicate(
-                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad", "iCloud Drive", "iCloud 云盘", "Search", "搜索"] as NSArray
+                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad",
+                                        "iCloud Drive", "iCloud 云盘", "Locations", "位置", "Recently Deleted", "最近删除"] as NSArray
             )).firstMatch
-            XCTAssertTrue(browser.waitForExistence(timeout: 5), "Missing document browser controls")
-            XCTAssertTrue(cancel.isHittable)
+            let visible = browser.waitForExistence(timeout: 20)
+            if entry == "word" || !visible {
+                let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("picker_\(entry).png")
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url, options: .atomic)
+            }
+            guard visible else {
+                XCTFail("Missing document browser controls after tapping " + entry)
+                return
+            }
+            let cancel = app.buttons.matching(NSPredicate(
+                format: "label IN %@", ["Cancel", "取消", "Close", "关闭"] as NSArray)).firstMatch
+            guard cancel.waitForExistence(timeout: 8), cancel.isHittable else {
+                XCTFail("Browser appeared but cannot close after tapping " + entry)
+                return
+            }
             print("IMPORT_PICKER_VISIBLE=\(entry)")
             cancel.tap()
             let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),

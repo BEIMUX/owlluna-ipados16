@@ -142,10 +142,18 @@ def main() -> int:
         return build
     storage = phase("storage", 4, "OwlLunaTests/OwlFileImportTests")
     editor = "OwlLunaUITests/OwlEditorTouchSmokeTests/"
+    picker_start = time.time()
     picker = phase("picker", 8, editor + "testImportPickerFromMoreAndInsertCanReopenAfterCancel")
+    sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
+    # Separate evidence from the isolated seeded test. Never count diagnostic
+    # screenshots as a passing UI assertion or a gallery frame.
+    for entry in ("word", "more", "insert", "importWord", "importPDF", "importImage"):
+        for image in sim_data.glob(f"Containers/Data/Application/*/tmp/picker_{entry}.png"):
+            if image.is_file() and image.stat().st_mtime >= picker_start:
+                OUT_DIR.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(image, OUT_DIR / image.name)
     started = time.time()
     gallery = phase("gallery", 10, "OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery")
-    sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     complete = collect_screenshots(sim_data, started, OUT_DIR)
     menu = phase("menu", 5, editor + "testEditMenuCanOpenAndScroll")
     if storage or picker or gallery or menu or not complete:

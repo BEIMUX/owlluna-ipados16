@@ -1,4 +1,10 @@
-# Build 57 · Word 与视频笔记
+# Word 与视频笔记 · Build 57–59
+
+## Build 59 笔记内文件选择器
+
+保留串行调度与原页标识，由当前窗口直接弹出系统浏览器。选择、取消、向下轻扫关闭、笔记关闭与重新选择均按请求编号隔离。先测“更多 → 导入 Word”，再依次测通用文件、插入、通用文件重开和工具总表的 Word、PDF、图片。检验浏览位置、关闭按钮和取消后编辑器是否可点。图片只作诊断，不替代断言。
+
+## Build 57 原始记录（勿用于迁移）
 
 [四项反馈](../Feedback.md#build-57) · [源码 90bb3faad627](https://github.com/BEIMUX/owlluna-ipados16/commit/90bb3faad62767eec6f3d41c24efbdf009656b35) · [本次构建与模拟器检查](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686)
 
