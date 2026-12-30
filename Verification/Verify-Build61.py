@@ -40,6 +40,29 @@ for width in [0.15,0.25,0.5,0.8,1.5] {
 }
 struct OwlDocumentError: Error { init(_ s: String) {} }
 """
+# 编译包含 UUID 关联值的实际工具选择枚举、画笔查询和画布入口。
+swift += pen[pen.index("enum ToolChoice:"):pen.index("/// The eraser takes whole strokes")]
+swift += """
+typealias PKTool = PKInkingTool
+enum PageCanvasView { static let inkScale: CGFloat = 8 }
+struct CanvasTest {
+    let choice: ToolChoice
+    let selected: ToolPreset
+    func preset(_ id: UUID) -> ToolPreset? { selected }
+    func tool(zoom: CGFloat) -> PKTool { PKTool(.pen, color: Color(alpha: 1), width: 999) }
+"""
+swift += pen[pen.index("    var pen: ToolPreset? {"):pen.index("    func preset(_ id: UUID)")]
+swift += pen[pen.index("    func canvasTool(zoom: CGFloat)"):pen.index("    @Published private(set) var temporaryEraserReturn")]
+swift += """
+}
+for width in [0.15,0.25,0.5,0.8,1.5] {
+    let pen = ToolPreset(inkType: .pen, width: width, uiColor: Color(alpha: 1))
+    precondition(CanvasTest(choice: .pen(UUID()), selected: pen).canvasTool(zoom: 1).width == 8 * width)
+    for choice: ToolChoice in [.lasso, .eraser] {
+        precondition(CanvasTest(choice: choice, selected: pen).canvasTool(zoom: 1).width == 999)
+    }
+}
+"""
 # 仅用 ZIP_STORED。Linux 没有 Apple Compression，遇到压缩分支立即失败。
 archive = src['ZoomNotesImport'].split('enum ZoomNotesImportError')[1].split('struct HTMLImport')[0]
 archive = archive.split('    var errorDescription')[0] + '}\nenum ZipArchive' + archive.split('enum ZipArchive')[1]

@@ -965,7 +965,7 @@ final class Toolbox: ObservableObject {
     }
 
     func canvasTool(zoom: CGFloat) -> PKTool {
-        if choice == .pen, let live = pen?.tool(zoom: zoom, coordinateScale: PageCanvasView.inkScale) { return live }
+        if let live = pen?.tool(zoom: zoom, coordinateScale: PageCanvasView.inkScale) { return live }
         return tool(zoom: zoom)
     }
 

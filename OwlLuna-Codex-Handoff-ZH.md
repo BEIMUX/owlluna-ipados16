@@ -6,7 +6,7 @@
 
 ## 首先看这里
 
-**Build 61 开发中**　三项修复与 Z2 源码已接入，七项本地门禁通过。准备一次标准 Intel 集成构建。合集在编辑器右上角「… → 显示合集栏」，点组名管理；图层选项中可指定新文本图层。
+**Build 61 开发中**　首次构建 [52764530212](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52764530212) 在 cd17d4b 编译失败。画布画笔查询已修正，新增测试可在旧提交复现同一错误，修正版本七项本地检查通过。尚无 Build 61 IPA 和模拟器结果。按单次编译约定，等待确认能否再次构建。
 
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
 
@@ -892,3 +892,6 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 13:51 | [Codex] Z2-4 已接入单对象和套索组选区吸附及仅底图渲染；新增原生与可移植测试。四处版本及标准 Intel 工作流已切至 61。 | 执行全量本地门禁，核对反馈与发布条件。 |
 | 2026-12-30 13:53 | [Codex] 首次全量可移植检查在橡皮提交契约失败。已恢复仅擦笔迹时走 updateInk，同时命中对象才走联合撤销，并保护截图与时间卡配对。定向检查通过。新增挂载两种选择器入口并移除宿主触发视图后的回调测试。 | 重跑全部门禁。 |
 | 2026-12-30 13:56 | [Codex] 七项门禁全部通过（Swift 解析、版本、中文、反馈、12 项 Python 测试、J 工程组、Verify-Portable），差异检查通过。远端交接仍为 cbd9f0f，无同号源码或 IPA 分支。 | 原子快进交接和工作分支，触发唯一一次 Build 61 集成构建，检查日志、产物、模拟器与截图。 |
+| 2026-12-30 13:56 | [Codex] 远端两个分支均为 cd17d4b，GitHub Actions 52764530212 已启动。 | 等待设备编译与发布，随后回下载验证。 |
+| 2026-12-30 14:00 | [Codex] 52764530212 编译失败，ToolPreset.swift 第 968 行将带 UUID 的 .pen 用于无参比较，未发布设备包，模拟器跳过。 | 修正画笔选择分支，扩展 Verify-Build61 编译画布真实入口，等待用户对额外构建的决定。 |
+| 2026-12-30 14:03 | [Codex] 修正画布查询，Verify-Build61 编译真实 ToolChoice 及画布入口，在 cd17d4b 复现相同 UUID 编译错误，当前代码通过。七项本地检查全部通过。 | 不触发编译地推送两个分支。待允许再次构建后核对 Xcode、原生委托回读、06、08、08c 截图和设备包哈希。 |
