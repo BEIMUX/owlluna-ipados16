@@ -1,1 +1,1 @@
-c64a3eebb49951037df8888065fb09e95bdc8be9d7e51f36c7101d85171b7a27  OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa
+acf1e26727b86284d96cd160840df0c210eac325646ff639eceafea8efdc5c06  OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa
