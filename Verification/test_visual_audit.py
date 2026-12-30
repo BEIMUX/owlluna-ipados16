@@ -51,6 +51,14 @@ class GalleryTests(unittest.TestCase):
         self.gallery("right", names[6:])
         self.assertFalse(self.collect())
 
+    def test_failure_diagnostic_is_never_an_accepted_frame(self):
+        shots = self.gallery("one", audit["REQUIRED"] - {"04_favorites_strip_bottom"})
+        (shots / "diagnostic_04.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (shots / "diagnostic_unknown.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.assertFalse(self.collect())
+        self.assertTrue((self.root / "output/diagnostic_04.png").exists())
+        self.assertFalse((self.root / "output/diagnostic_unknown.png").exists())
+
     def test_header_clipped(self):
         self.gallery("clipped", audit["ALLOWED"], clip=True)
         self.assertFalse(self.collect())

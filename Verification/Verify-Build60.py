@@ -38,6 +38,17 @@ for source, control in [("PenOptions", "editor.tools.pen.options"), ("OwlInsertT
                         ("ZNPencilQuickPanel", "editor.pencil.quickPanel"), ("ZNPickFunctionTreeView", "editor.pickFunction.tree")]:
     assert f'.accessibilityElement(children: .contain)\n        .accessibilityIdentifier("{control}")' in files[source]
 assert "if let close { close(then: action) }" in editor
+panel_source = files["PanelPresenter"]
+stage = panel_source[panel_source.index("private struct PanelStage"):]
+assert r".environment(\.panelClose, PanelClose(close: close))" in stage
+assert panel_source.count(r".environment(\.panelClose,") == 1
+layers_panel = files["OwlExtras"].split("struct OwlLayersPanel:", 1)[1].split("\n}", 1)[0]
+assert r"@Environment(\.dismiss)" not in layers_panel
+assert "panelClose(then: show)" in layers_panel and "isPresented = false" in layers_panel
+for flag in ("showingLayers", "showingLayerSheet"):
+    assert "OwlLayersPanel(session: session, isPresented: $" + flag + ")" in editor
+gallery = (root.parent / "OwlLunaUITests/OwlVisualAuditTests.swift").read_text()
+assert "-owlFavoritesBarShown" not in gallery and "editor.layers.mini.unpin" in gallery
 assert "session.onTouchDown =" in files["EditorView"] and "favorites.wrappedValue = false" in files["EditorView"]
 assert "OwlOutsideTouch" in files["OwlEditorWiringHost"] and "session?.owlLongPressMenu = nil" in files["EditorView"]
 assert "let enabled = enabled && canvas.isLoaded &&" in stack

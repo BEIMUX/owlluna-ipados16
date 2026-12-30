@@ -52,7 +52,9 @@ final class OwlVisualAuditTests: XCTestCase {
         let key = String(name.prefix { $0 != "_" })
         if let id = anchors[key] {
             let control = element(id, in: app)
-            guard control.waitForExistence(timeout: 5) else {
+            guard control.waitForExistence(timeout: 10) else {
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(
+                    to: outputDir().appendingPathComponent("diagnostic_\(key).png"), options: .atomic)
                 XCTFail("\(name) 找不到 \(id)")
                 return
             }
@@ -147,7 +149,6 @@ final class OwlVisualAuditTests: XCTestCase {
             "-skipLaunchAnimation",
             "-freshToolPresets",
             "-owlToolTrayEdge", "top",
-            "-owlFavoritesBarShown", "NO",
         ]
         app.launch()
 
@@ -177,6 +178,10 @@ final class OwlVisualAuditTests: XCTestCase {
         capture("03_editor_landscape", note: "编辑器横屏主壳层（顶栏图层在右、标签栏、主工具栏、下方收藏入口）", in: app, records: &records)
 
         // 4. 展开下方紧凑收藏预设条
+        // 不用启动参数锁死 AppStorage，否则点击展开后读回的仍为 NO。
+        if element("editor.favorites.bar", in: app).exists {
+            _ = tapIfHittable("editor.favorites.collapse", in: app)
+        }
         let favorites = app.buttons["editor.favorites.block"].firstMatch
         let paper = app.buttons["editor.backToPaper"].firstMatch
         let pages = element("editor.leftPagesBar", in: app)
@@ -230,6 +235,10 @@ final class OwlVisualAuditTests: XCTestCase {
             capture("08_layers_popover", note: "右侧紧凑图层弹窗（含钉住迷你窗按钮）", in: app, topFloorY: topBarMaxY, records: &records)
             if tapIfHittable("panel.pin", in: app, timeout: 2) {
                 capture("08b_pinned_mini_layers", note: "点击钉住后坍缩至画布左上角的 ~184pt 迷你图层常驻窗（对标真图 14）", in: app, records: &records)
+                let fullPanel = app.buttons["editor.layers.add"].firstMatch
+                XCTAssertFalse(fullPanel.exists, "钉住后大图层窗仍未收起")
+                if fullPanel.exists { closeActivePanel(in: app) }
+                XCTAssertTrue(app.buttons["editor.layers.mini.unpin"].firstMatch.isHittable)
             } else {
                 closeActivePanel(in: app)
             }
@@ -238,7 +247,8 @@ final class OwlVisualAuditTests: XCTestCase {
             capture("08c_pencil_quick_panel", note: "顶栏触控笔快捷设置弹窗（单指四档映射+悬停预览+左上迷你图层同屏，对标真图 14/15）", in: app, topFloorY: topBarMaxY, records: &records)
             closeActivePanel(in: app)
         }
-        _ = tapIfHittable("editor.layers.mini.unpin", in: app, timeout: 1.5)
+        XCTAssertTrue(tapIfHittable("editor.layers.mini.unpin", in: app, timeout: 4))
+        XCTAssertTrue(app.buttons["editor.more"].firstMatch.isHittable, "取消钉住后必须能操作顶栏")
 
         // 9. 双列白底大方卡符号库弹窗
         var openedSymbols = tapIfHittable("editor.tools.extra.symbols", in: app, timeout: 2)

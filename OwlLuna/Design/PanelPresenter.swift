@@ -516,7 +516,6 @@ struct PanelPresenter<Panel: View>: ViewModifier {
             PanelProbe(spot: spot, moved: settle,
                        stage: covering ? AnyView(stage
                            .environment(\.self, environment)
-                           .environment(\.panelClose, PanelClose(close: close))
                            .appModels()) : nil,
                        host: host, onDismiss: finish)
                 .allowsHitTesting(false)
@@ -705,6 +704,9 @@ private struct PanelStage<Panel: View>: View {
                               height: max(0, proxy.size.height - floor))
             PanelPlacement(anchor: place(in: proxy), beside: beside, topInset: floor) {
                 panel()
+                    // 在复制来源环境之后注入本卡的关闭动作。否则从顶栏打开的卡
+                    // 会读到编辑器的 dismiss，子卡还可能误关上一级。
+                    .environment(\.panelClose, PanelClose(close: close))
                     .environment(\.panelDragGesture, dragGesture(room: room))
                     .environment(\.panelPin, topInset > 0 ? $pinned : nil)
                     .background {

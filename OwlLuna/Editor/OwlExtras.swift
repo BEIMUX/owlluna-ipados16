@@ -1195,12 +1195,10 @@ enum OwlLayers {
     }
 }
 
-/// The layers panel, as ZoomNotes lays it out: name (tap = current), show, lock and an opacity
-/// slider a layer; background opacity under them. A locked/hidden layer can be current
-/// but takes no writing until it is unlocked/shown, and
-/// locking or hiding the current layer stops writing until a writable layer is chosen.
+/// 图层面板与迷你窗共用选择规则。隐藏层只要未锁就可选可写，锁住当前层立即切换。
 struct OwlLayersPanel: View {
     @ObservedObject var session: EditorSession
+    @Binding var isPresented: Bool
     @State private var layers: [OwlLayer] = []
     @State private var search = ""
     @State private var managing = false
@@ -1222,15 +1220,18 @@ struct OwlLayersPanel: View {
     @State private var removing = false
     @State private var loadedPageID: UUID?
     @State private var gate = TrayHoldGate()
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.panelClose) private var panelClose
 
     private func closeLayersPanel() {
-        if let panelClose {
-            panelClose()
-        } else {
-            dismiss()
+        isPresented = false
+    }
+
+    private func pinMiniWindow() {
+        let show = { [session] in
+            withAnimation(Motion.quick) { session.znLayersMiniPinned = true }
         }
+        if let panelClose { panelClose(then: show) }
+        else { closeLayersPanel(); show() }
     }
 
     var body: some View {
@@ -1435,13 +1436,9 @@ struct OwlLayersPanel: View {
 
                 Divider()
                 HStack(spacing: 0) {
-                    Button {
-                        withAnimation(Motion.quick) {
-                            session.znLayersMiniPinned = true
-                        }
-                        closeLayersPanel()
-                    } label: {
-                        Label("钉住迷你窗（左上常驻）", systemImage: "pin.fill")
+                    Button(action: pinMiniWindow) {
+                        Label("钉住迷你窗", systemImage: "pin.fill")
+                            .labelStyle(.titleAndIcon)
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 12)

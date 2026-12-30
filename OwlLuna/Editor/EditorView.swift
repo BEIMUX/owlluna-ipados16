@@ -1839,7 +1839,7 @@ fileprivate struct EditorContent: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .modifier(PanelPresenter(isPresented: $showingLayerSheet, anchorFrame: panelTriggerFrame) {
-                OwlLayersPanel(session: session)
+                OwlLayersPanel(session: session, isPresented: $showingLayerSheet)
             })
     }
 
@@ -2332,7 +2332,7 @@ fileprivate struct EditorContent: View {
         .accessibilityLabel(Text(ToolExtra.layers.title))
         .accessibilityIdentifier("editor.layers")
         .modifier(PanelPresenter(isPresented: $showingLayers) {
-            OwlLayersPanel(session: session)
+            OwlLayersPanel(session: session, isPresented: $showingLayers)
         })
     }
 
