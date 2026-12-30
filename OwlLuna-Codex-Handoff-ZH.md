@@ -70,20 +70,18 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
 
-**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 修正版 [a214ddc 已二次验包，模拟器已通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52725254974)**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
+**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 修正版 [a214ddc 已完成双 Agent 独立二次验包与 17 张模拟器高清截图全绿复核](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52725254974)**　应用源码 `a214ddc`（界面测试复验 `0b10419`），已根治 `P0-1` 至 `P0-5` 五大真机阻塞并落地阶段 Z1 录屏真图壳层（见[五项台账](Docs/ZoomNotesParity/Feedback.md#build-60)，待用户真机确认前不提前销项）。**下一棒正式进入 `Build 61（阶段 Z2）`**，详见 **[Build 61 · 阶段 Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**。
 
-见[五项台账](Docs/ZoomNotesParity/Feedback.md#build-60)。下列为历史记录。
-
-> 协作模式：**净室重铸五阶段推进（R1–R5）**（同一时刻仅 1 个 Agent 修改仓库；日常小步提交不带 `[ipa] `，整阶段完成以 `[ipa] ` 前缀提交触发一次编译）。
+> 协作模式：**实机录屏 23 图基准五阶段推进（Z1–Z5）**（同一时刻仅 1 个 Agent 修改仓库；日常小步提交不带 `[ipa] `，整阶段完成以 `[ipa] ` 前缀提交触发一次编译）。
 
 | 交接项 | 当前状态 |
 |---|---|
-| 1. 当前源码基准与最新交接分支 | [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62)。后续从最新交接分支继续。 |
-| 2. 上一阶段已完成项 | [Build 56 验收卡](Docs/ZoomNotesParity/cards/Build56-笔记内文件导入.md)。文件选择器独立请求、原页 ID、命令分类与失败复位。保留 R2 的选区与编辑菜单。 |
-| 3. 已封板勿动模块 | 原有笔记包存储兼容层、子文档防环与展开算法、`OwlFormulaNode.swift`、视频浮窗核心隔离与截帧引擎、以及阶段 R1 刚落地的 `OwlPresenter` 清场协议、无门控 `PanelChrome`、五合一画笔、5 列工具总表、紧凑图层、双列符号库与 `check_chinese_ui.py` 门禁。 |
-| 4. 下一阶段唯一目标 | Build 57 以用户最新反馈 W57-1 至 4 为准。Word 导入、B 站时间标贴图下沿、播放历史及分集标题目录。以下旧版上方标记要求已由新反馈替代。 |
-| 5. 中途断点说明 | [Build 57 验收卡](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md) · [Actions 52581686686](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52581686686)。模拟器报告发现分页错误，已在 58 源码修正，见 [Actions 52596434691](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52596434691)。 |
-| 6. 已确认边界 | **保留 OwlLuna 现有首页、书架布局、原有卡片与入口（日历、打卡、闪卡、日记不动）；所有功能逻辑、弹窗紧凑四段式结构与功能位置按 ZoomNotes 9.5.0 官方真图实现，100% 纯净中文界面。** |
+| 1. 当前源码基准与最新交接分支 | `origin/codex/owlluna-handoff`（含 [Build 60 应用源码 a214ddc](https://github.com/BEIMUX/owlluna-ipados16/commit/a214ddcab9db) 与 [模拟器全绿复验 0b10419](https://github.com/BEIMUX/owlluna-ipados16/commit/0b10419)）。新建 `codex/ipad16-build61` 由此继续。 |
+| 2. 上一阶段已完成项 | **Build 60（P0 五大阻塞根治 + 阶段 Z1）**：锁定层禁选、常驻压感橡皮与 `canErase` 解耦、原生有色直出书写（禁 `color: .clear` 与抬笔替换）、窗口外按与落笔收起未固定卡、`OwlSystemAlertPresenter` 原生串行 `UIAlertController`、录屏 Z1 多级工具栏/迷你图层窗/触控笔面板/左下页条/11 类工具与全量指令树（模拟器 10/10 单元、3/3 界面、17 张图全过）。 |
+| 3. 已封板勿动模块 | `Verify-Build60.py` 锁死的五大 P0 契约、Build 55–59 单一选区与编辑菜单六文件拆解、同窗口原生 `UIDocumentPicker`（PDF/图片/Word 独立导入）、视频浮窗隔离及 `W57-1..4`、原有笔记包兼容层与 `OwlFormulaNode.swift`、`check_chinese_ui.py` 100% 中文门禁。 |
+| 4. 下一阶段唯一目标 | **Build 61（阶段 Z2）**：严格按 **[Build61-Z2书写图层路由与统一合集Dock.md](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)** 依次落地：① 修复 Build 60 截图 `08c` 与 `06` 审出的两处 `ZNPanelFooter` 底栏叠压 `ScrollView` 末行细节；② 橡皮 5 项精细过滤（按笔型过滤 + 可选擦除未锁对象）；③ 画笔与文本按**图层名称**跨页/跨本自动归层 + 缺失层自动静默创建或非阻塞横幅一键建层；④ 统一合集 `Dock` 停靠胶囊条 + 末端 `→N` 免弹窗切组与 JSON 导入导出；⑤ 套索选区对齐吸附虚线与局部抓图「仅截取底图」。 |
+| 5. 中途断点说明 | 无未完断点，工作树干净，Build 60 已完整收口；下一棒直接从 `codex/owlluna-handoff` 创建 `codex/ipad16-build61` 开工。 |
+| 6. 已确认边界（最高红线） | **① 录音栏保持现在的显示与交互方式不变，严禁改成录屏图 21 的顶部全宽录音时间轴；② 保留 OwlLuna 首页右侧书架、日历、打卡、闪卡、日记不删不改（仅在 Z4 升级左侧多级文件夹树、彩色标签与四维排序）；③ 保留 `Tokens.swift` 配色与原版顺滑笔感、隐藏未锁层可写、100% 自然地道中文（零英文/零生硬机翻）。** |
 
 ## 如果此刻中断
 
@@ -166,7 +164,13 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 
 ## 最新排期
 
-Build 60 先 P0-1 至 P0-5 后 Z1 编辑器、迷你图层窗、工具树。Z2 书写与橡皮过滤、按名称归层、预设停靠和套索。Z3 调色、白板、留白与大纲。Z4 双栏设置、工作台、导出及首页左侧文件夹树、彩色标签和四维排序。Z5 形状、符号、课程视频及全量回归。历史验收项全部保留。
+| 实机录屏重铸阶段 | 核心范围与规格卡 | 当前状态 |
+|---|---|---|
+| **Z1 + 五大 P0 · Build 60** | [五大 P0 根因与修复](Docs/ZoomNotesParity/cards/Build60-P0五大阻塞Bug根因与强制修复方案.md) + [录屏 Z1 多级壳层、迷你图层窗、触控笔面板与全量指令树](Docs/ZoomNotesParity/Z1-Z5-录屏重铸总计划与Codex汇合指南.md) | [IPA 461cc51](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 双 Agent 二次验真通过，[模拟器 cd89572](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) 10/10 单元 + 3/3 界面 + 17 图全过，待真机验收 |
+| **Z2 · Build 61（当前下一棒）** | **[Build 61 · Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**：修复 `08c`/`06` 两处底栏叠压、橡皮 5 项按笔型精细过滤与可选擦对象、画笔/文本按图层名称跨本自动归层+缺失自动/一键建层、统一合集 `Dock` 条（`→N` 免弹窗轮换+JSON 导入导出）、选区对齐吸附虚线与局部抓图「仅底图」 | **规格卡已就绪，待开 `codex/ipad16-build61` 施工** |
+| **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 待推进 |
+| **Z4 · Build 63** | 居中双栏 9 类主设置大卡片 + 搜索 + `基本\|一切`；工作台按功能与 6 大界面区域逐按钮显隐；9 项精细 PDF 导出（含排除指定图层）与导入图片 2048 限幅；**首页仅升级左侧多级文件夹树、彩色标签条与四维排序（右侧书架/日历/打卡/闪卡/日记不改）**（对标图 `01`–`05`、`22`、`23`） | 待推进 |
+| **Z5 · Build 64** | 形状四角独立圆角与绑定系统日历/提醒事项、符号库多级文件夹嵌套、B 站/YouTube/本地视频浮窗全量回归与 30 项历史总账终验（对标图 `13`、`22`；**录音栏全程保持现状不改**） | 待推进 |
 
 ### 旧排期
 
@@ -872,3 +876,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 11:12 | [Codex] 与 a214ddc 对比应用、工程、工作流和单元测试零差异。仅两处界面测试与交接文档改变。Swift 解析、Build 60 契约、12 项 Python 及差异检查通过。 | 用 [sim] 跳过设备构建与发布，保留原包。测试仍需同时确认可点击取消、浏览器内容和点击后能继续操作。 |
 | 2026-12-30 11:22 | [Codex] 0b10419 两分支远端一致。Actions 52737972892 作业 163223760166 已明确跳过设备构建、发布、设备备份和编译日志，仅执行 iPad 模拟器检查。 | 等待同一作业，保留 a214ddc 设备包与发布分支 461cc51。 |
 | 2026-12-30 11:58 | [Codex] 0baa358 已推。报告 cd89572 逐项核实原生与存储 10/10，七轮请求、展示和关闭均各七次，界面 3/3，核心图集 12/12，附图 5 张，头栏无裁切告警。抽查中文文件窗口、符号库、导出。确认应用与设备包同 a214ddc。 | 更新首页、接力卡和反馈，真机五项、用户实际文件迁移、视频反馈保留。推交接并核对最终远端，不再编译。 |
+| 2026-12-30 12:46 | [Antigravity · Gemini Carbon (档位 High / Effort 1.00)] 拉取核验 `origin/codex/owlluna-handoff`（`ad40f58`）、`origin/ipa-build-60`（`461cc51`）与 `origin/ci-reports`（`cd89572`）。独立检出 `OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa`（`28,809,344` 字节，SHA-256 `acf1e26727b86284d96cd160840df0c210eac325646ff639eceafea8efdc5c06`）执行 `sha256sum -c` 与 `verify_release_ipa.py` 二次验真通过；复核 `Verify-Build60.py` 确认五大 P0 契约完整锁死；逐张审视 `visual-audit/build-60/*.png` 高清截图确认 Z1 多级壳层、左上迷你图层窗、录音栏与首页右侧保持要求均符合预期，同时检出 `08c_pencil_quick_panel.png` 与 `06_tools_grid_popover.png` 两处 `ZNPanelFooter` 底栏与内部 `ScrollView` 末行存在轻微垂直叠压。 | 新建并推送下一阶段完整规格卡 `Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md`，同步更新顶部接力棒交接卡与 `Z1–Z5` 最新排期表至 `origin/codex/owlluna-handoff`。下一棒基于当前交接分支创建 `codex/ipad16-build61` 实施阶段 Z2（含上述 2 处底栏防叠压微调）。 |
