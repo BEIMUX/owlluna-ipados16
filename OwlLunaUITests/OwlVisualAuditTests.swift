@@ -47,8 +47,9 @@ final class OwlVisualAuditTests: XCTestCase {
         let anchors = [
             "01": "notebook.Studio Notes 2", "02": "settings.done",
             "03": "editor.more", "04": "editor.favorites.bar", "05": "editor.more",
-            "06": "editor.tools.card.toggleCustomise", "07": "editor.pen.tab.style",
-            "07b": "editor.pen.tab.layer", "08": "editor.layers.add",
+            "06": "editor.tools.card.list", "06b": "editor.pickFunction.tree",
+            "07": "editor.pen.tab.style", "07b": "editor.pen.tab.layer", "07c": "editor.pen.advanced.panel",
+            "08": "editor.layers.add", "08b": "editor.layers.miniOverlay", "08c": "editor.pencil.singleFingerToggle",
             "09": "editor.symbols.panel", "10": "export.target", "11": "editor.editMenu.panel"
         ]
         let key = String(name.prefix { $0 != "_" })
@@ -168,9 +169,7 @@ final class OwlVisualAuditTests: XCTestCase {
         }
 
         // 3. 进入编辑器（横屏）
-        owlOpenAuditEditor {
-            XCTAssertTrue(tapIfHittable("notebook.Studio Notes 2", in: app, timeout: 10), "应当能打开示例笔记进入编辑器")
-        }
+        owlOpenAuditEditor(in: app)
         // Capture the simulator display without querying the accessibility tree.
         // This diagnostic never counts as a verified editor screenshot.
         try? XCUIScreen.main.screenshot().pngRepresentation.write(
@@ -273,7 +272,10 @@ final class OwlVisualAuditTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(records.filter { !$0.step.hasPrefix("07b_") }.count, 12)
+        let core = records.filter { $0.step.dropFirst(2).first == "_" }
+        XCTAssertEqual(Set(core.map { String($0.step.prefix(2)) }),
+                       Set((1...12).map { String(format: "%02d", $0) }))
+        XCTAssertEqual(core.count, 12)
         XCTAssertFalse(records.contains { $0.headerClipped })
         XCTAssertEqual(app.state, .runningForeground)
     }

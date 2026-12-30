@@ -19,6 +19,7 @@ struct OwlFilePresentation {
     }
     private(set) var request: Request?
     private(set) var pendingID: UUID?
+    private(set) var submittedID: UUID?
 
     mutating func open(_ target: OwlFileTarget) {
         guard request == nil else { return }
@@ -27,14 +28,23 @@ struct OwlFilePresentation {
         pendingID = next.id
     }
 
+    /// 在调用 UIKit 前领取一次。系统可能延后展示，不能从同步返回值推断失败。
+    mutating func submit(_ id: UUID) -> Bool {
+        guard request?.id == id, pendingID == id, submittedID == nil else { return false }
+        pendingID = nil
+        submittedID = id
+        return true
+    }
+
     mutating func appeared(_ id: UUID) {
-        if pendingID == id { pendingID = nil }
+        if submittedID == id { submittedID = nil }
     }
 
     mutating func take(_ id: UUID) -> OwlFileTarget? {
         guard let current = request, current.id == id else { return nil }
         request = nil
         pendingID = nil
+        submittedID = nil
         return current.target
     }
 
@@ -68,6 +78,7 @@ extension OwlFileTarget {
 /// itself so the provider navigation and dismissal belong to the same controller.
 struct OwlEditorDocumentPicker: UIViewRepresentable {
     let request: OwlFilePresentation.Request
+    let submit: (UUID) -> Bool
     let appeared: (UUID) -> Void
     let finish: (UUID, URL?) -> Void
 
@@ -88,13 +99,13 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
         private let parent: OwlEditorDocumentPicker
-        private weak var active: UIDocumentPickerViewController?
+        private var active: UIDocumentPickerViewController?
         private var task: Task<Void, Never>?
 
         init(parent: OwlEditorDocumentPicker) { self.parent = parent }
 
         private func presenter(for anchor: UIView) -> UIViewController? {
-            guard let window = anchor.window else { return nil }
+            guard let window = anchor.window, window.windowScene?.activationState == .foregroundActive else { return nil }
             var responder: UIResponder? = anchor
             while let next = responder, !(next is UIViewController) { responder = next.next }
             guard var host = responder as? UIViewController else { return nil }
@@ -112,14 +123,20 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
                     guard let self, let anchor else { return }
                     guard let host = self.presenter(for: anchor) else { continue }
                     let request = self.parent.request
+                    guard self.active == nil, self.parent.submit(request.id) else { return }
                     let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.target.types, asCopy: false)
                     picker.allowsMultipleSelection = false
                     picker.modalPresentationStyle = .formSheet
                     picker.delegate = self
                     self.active = picker
                     host.present(picker, animated: true) { [weak self, weak picker] in
-                        guard let self, let picker, self.active === picker,
-                              picker.viewIfLoaded?.window != nil else { return }
+                        guard let picker else { return }
+                        guard let self, self.active === picker else {
+                            if !picker.isBeingDismissed { picker.dismiss(animated: false) }
+                            return
+                        }
+                        guard picker.viewIfLoaded?.window != nil else { return }
+                        picker.presentationController?.delegate = self
                         #if DEBUG
                         print("IMPORT_PICKER_STATE=system-window-visible")
                         #endif
@@ -127,11 +144,9 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
                         self.parent.appeared(request.id)
                     }
                     picker.presentationController?.delegate = self
-                    // If a menu won a presentation race, UIKit refuses the
-                    // request synchronously. Try again only after it clears.
-                    if picker.presentingViewController != nil { return }
-                    self.active = nil
-                    picker.delegate = nil
+                    // DocumentManager 注册远端服务期间 presentingViewController 可暂时为空。
+                    // 保留这一实例和委托，直到成功、取消、超时或编辑器离开。
+                    return
                 }
             }
         }

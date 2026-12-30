@@ -1697,7 +1697,8 @@ fileprivate struct EditorContent: View {
         base
             .background {
                 if let request = filePresentation.request {
-                    OwlEditorDocumentPicker(request: request, appeared: { filePresentation.appeared($0) },
+                    OwlEditorDocumentPicker(request: request, submit: { filePresentation.submit($0) },
+                                            appeared: { filePresentation.appeared($0) },
                                             finish: finishFilePicker)
                         .id(request.id)
                         .frame(width: 0, height: 0)
@@ -1709,6 +1710,13 @@ fileprivate struct EditorContent: View {
                 guard let id = filePresentation.pendingID else { return }
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 if filePresentation.expire(id) { errorMessage = "文件浏览器未能打开，请重试。" }
+            }
+            .task(id: filePresentation.submittedID) {
+                guard let id = filePresentation.submittedID else { return }
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                guard filePresentation.submittedID == id else { return }
+                filePresentation.cancel(id)
+                errorMessage = "系统文件浏览器未能完成加载，请重试。"
             }
             .legacyOnChange(of: isCovered || document.isSetAside) { _, unavailable in
                 if unavailable {

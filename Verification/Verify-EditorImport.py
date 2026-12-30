@@ -11,6 +11,9 @@ assert 'case .pageFile(_, .word): return OwlDocumentImport.wordTypes' in picker
 assert editor.count('OwlEditorDocumentPicker(request: request') == 1
 assert '.id(request.id)' in editor and '.sheet(item: filePickerBinding)' not in editor
 assert 'host.present(picker, animated: true)' in picker
+assert picker.index("self.parent.submit(request.id)") < picker.index("host.present(picker, animated: true)")
+assert "if picker.presentingViewController != nil { return }" not in picker
+assert "private weak var active: UIDocumentPickerViewController" not in picker
 assert 'host.viewIfLoaded?.window === window' in picker
 assert 'presentationControllerDidDismiss' in picker and 'guard active === picker' in picker
 assert 'UIDocumentPickerViewController(forOpeningContentTypes: request.target.types' in picker

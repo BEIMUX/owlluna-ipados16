@@ -130,8 +130,9 @@ final class OwlFileImportTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         let host = UIHostingController(rootView: AnyView(Color.white))
         window.rootViewController = host
-        window.isHidden = false
-        defer { window.isHidden = true; window.rootViewController = nil }
+        let previous = scene.windows.first { $0.isKeyWindow }
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
         var state = OwlFilePresentation()
         var appeared: [UUID] = []
         var cancelled: [UUID] = []
@@ -139,7 +140,7 @@ final class OwlFileImportTests: XCTestCase {
             let target = OwlFileTarget.pageFile(UUID(), .word)
             state.open(target)
             let request = try XCTUnwrap(state.request)
-            host.rootView = AnyView(OwlEditorDocumentPicker(request: request, appeared: { id in
+            host.rootView = AnyView(OwlEditorDocumentPicker(request: request, submit: { state.submit($0) }, appeared: { id in
                 appeared.append(id)
                 state.appeared(id)
             }, finish: { id, url in
@@ -147,13 +148,14 @@ final class OwlFileImportTests: XCTestCase {
                 XCTAssertEqual(state.take(id), target)
                 cancelled.append(id)
             }).id(request.id).frame(width: 0, height: 0))
-            for _ in 0..<200 {
+            for _ in 0..<600 {
                 if appeared.last == request.id { break }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
             XCTAssertTrue(picker.viewIfLoaded?.window === window)
             XCTAssertNil(state.pendingID)
+            XCTAssertNil(state.submittedID)
             XCTAssertEqual(appeared.last, request.id)
             let delegate = try XCTUnwrap(picker.delegate)
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in

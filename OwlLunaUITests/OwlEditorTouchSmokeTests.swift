@@ -3,7 +3,19 @@ import XCTest
 /// 画布首次建好之前不向正在切换页面的进程请求完整辅助功能树。
 /// 收到信号后仍须逐一验证并点按真实控件。信号本身不作为通过依据。
 @MainActor
-func owlOpenAuditEditor(_ open: () -> Void) {
+func owlOpenAuditEditor(in app: XCUIApplication) {
+    let notebook = app.descendants(matching: .any).matching(identifier: "notebook.Studio Notes 2").firstMatch
+    let shelf = app.scrollViews["library.scroll"].firstMatch
+    _ = notebook.waitForExistence(timeout: 12)
+    for _ in 0..<3 {
+        if notebook.exists && notebook.isHittable { break }
+        guard shelf.exists && shelf.isHittable else { break }
+        shelf.swipeUp()
+    }
+    guard notebook.exists, notebook.isHittable else {
+        XCTFail("示例笔记不可点击")
+        return
+    }
     let signal = CFNotificationCenterGetDarwinNotifyCenter()
     let expectation = XCTestExpectation(description: "编辑器画布已显示")
     let observer = Unmanaged.passUnretained(expectation).toOpaque()
@@ -16,7 +28,7 @@ func owlOpenAuditEditor(_ open: () -> Void) {
         CFNotificationCenterRemoveEveryObserver(signal, observer)
         withExtendedLifetime(expectation) {}
     }
-    open()
+    notebook.tap()
     let start = ProcessInfo.processInfo.systemUptime
     let ready = XCTWaiter.wait(for: [expectation], timeout: 90) == .completed
     print("EDITOR_ENTRY=appeared:\(ready) elapsed:\(ProcessInfo.processInfo.systemUptime - start)")
@@ -52,7 +64,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
             XCTAssertTrue(button.isHittable, id)
             button.tap()
         }
-        owlOpenAuditEditor { tapControl("notebook.Studio Notes 2") }
+        owlOpenAuditEditor(in: app)
         for turn in 0..<3 {
             tapControl("editor.more")
             tapControl("editor.more.editMenu")
@@ -144,8 +156,11 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
     /// document browser, cancel without touching files, then reopen immediately.
     @MainActor
     func testImportPickerFromMoreAndInsertCanReopenAfterCancel() {
+        let original = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .landscapeLeft
         let app = launchEditor("ImportPickerRegression")
-        owlOpenAuditEditor { tap("notebook.Studio Notes 2", in: app) }
+        owlOpenAuditEditor(in: app)
         assertPresent(element("editor.more", in: app), in: app, id: "editor.more")
         for entry in ["word", "more", "insert", "more", "importWord", "importPDF", "importImage"] {
             print("IMPORT_PICKER_ATTEMPT=\(entry)")
