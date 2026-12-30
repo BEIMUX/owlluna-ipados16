@@ -7,12 +7,14 @@ final class OwlPenPalettes: ObservableObject {
     @Published private(set) var selection: OwlPenPaletteSelection
     /// Colours the user kept one by one, newest first: the strip over the palette.
     @Published private(set) var savedColours: [UInt32]
+    @Published private(set) var recent: [UInt32] = []
     private let defaults: UserDefaults
     private let key = "owlPenPalettes.v1"
     private let savedKey = "owlSavedColours.v1"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        recent = defaults.array(forKey: "owlRecentInk") as? [UInt32] ?? []
         selection = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(OwlPenPaletteSelection.self, from: $0) }
             ?? OwlPenPaletteSelection()
         savedColours = defaults.data(forKey: savedKey).flatMap { try? JSONDecoder().decode([UInt32].self, from: $0) } ?? []
@@ -21,6 +23,23 @@ final class OwlPenPalettes: ObservableObject {
     func select(_ id: UUID) {
         selection.select(id)
         persist()
+    }
+
+    func remember(_ tint: UInt32) {
+        guard recent.first != tint else { return }
+        recent = [tint] + Array(recent.filter { $0 != tint }.prefix(11))
+        defaults.set(recent, forKey: "owlRecentInk")
+    }
+
+    func reorder(_ source: String, onto target: UUID) -> Bool {
+        guard let id = UUID(uuidString: source),
+              let from = selection.custom.firstIndex(where: { $0.id == id }),
+              let to = selection.custom.firstIndex(where: { $0.id == target }), from != to else { return false }
+        var changed = selection
+        for _ in 0..<abs(to - from) { changed.movePalette(id, by: to > from ? 1 : -1) }
+        selection = changed
+        persist()
+        return true
     }
 
     func save(id: UUID?, name: String, list: String) throws {
@@ -247,6 +266,55 @@ struct OwlPaletteEditor: View {
 /// collection and adds the current colour; holding a tile moves or removes
 /// it. 编辑 keeps the batch editor and RGB / HSV / mixer detail.
 /// Applying a colour is the caller's work; this view only chooses.
+private struct OwlHueWheel: View {
+    let tint: UInt32
+    let apply: (UInt32) -> Void
+    @State private var lastHue = 0.0
+
+    var body: some View {
+        let hsv = OwlColourMath.hsv(of: tint)
+        let hue = hsv.saturation == 0 ? lastHue : hsv.hue
+        let colours = (0...24).map { Color(hue: Double($0) / 24, saturation: 1, brightness: 1) }
+        VStack {
+            ZStack {
+                Circle().strokeBorder(AngularGradient(colors: colours, center: .center), lineWidth: 21)
+                    .contentShape(Circle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                        let p = drag.location
+                        let angle = atan2(Double(p.y - 104), Double(p.x - 104)) * 180 / .pi
+                        lastHue = angle < 0 ? angle + 360 : angle
+                        apply(OwlColourMath.tint(hue: lastHue, saturation: hsv.saturation, value: hsv.value))
+                    })
+                Circle().stroke(Color.white, lineWidth: 2).frame(width: 15, height: 15)
+                    .offset(x: 93).rotationEffect(.degrees(hue)).allowsHitTesting(false)
+                LinearGradient(colors: [.white, Color(hue: hue / 360, saturation: 1, brightness: 1)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .overlay(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 110, height: 110)
+                    .overlay {
+                        Circle().stroke(Color.white, lineWidth: 2).shadow(radius: 2).frame(width: 10, height: 10)
+                            .offset(x: (hsv.saturation - 50) * 1.1, y: (50 - hsv.value) * 1.1)
+                    }
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                        lastHue = hue
+                        apply(OwlColourMath.tint(hue: hue, saturation: Double(drag.location.x) / 1.1,
+                                                 value: 100 - Double(drag.location.y) / 1.1))
+                    })
+            }.frame(width: 208, height: 208)
+            HStack {
+                Text("配色建议").font(.caption)
+                ForEach([-30, 30, 120, 180, 240], id: \.self) { delta in
+                    let colour = OwlColourMath.tint(hue: hue + Double(delta), saturation: max(40, hsv.saturation),
+                                                    value: max(55, hsv.value))
+                    Button { apply(colour) } label: {
+                        Circle().fill(Color(uiColor: ToolPreset.uiColor(colour))).frame(width: 30, height: 30)
+                    }.buttonStyle(.plain).accessibilityLabel(Text(OwlPenPaletteSelection.hex(colour)))
+                }
+            }
+        }
+    }
+}
+
 struct OwlColourPaletteView: View {
     /// The built-in swatches, shown while no custom palette is chosen.
     let fallback: [UInt32]
@@ -256,12 +324,20 @@ struct OwlColourPaletteView: View {
     let apply: (UInt32) -> Void
     /// Arms page sampling and closes the panel around this view. Nil where there is no page to sample.
     var eyedropper: (() -> Void)? = nil
+    var samplePalette: ((Bool) -> Void)? = nil
+    @AppStorage("owlDockedPalette") private var dockID = ""
+    @AppStorage("znTrayInlinePalette") private var inlinePalette = true
+    @AppStorage("owlPaletteNames") private var showNames = true
+    @State private var query = ""
+    @State private var paletteMessage = ""
+    @State private var precisionHSV = false
+    @State private var floating = true
 
     @ObservedObject private var store = OwlPenPalettes.shared
     @State private var draft: OwlPaletteDraft?
     @State private var editing = false
     @State private var detail = false
-    @State private var detailMode = DetailMode.rgb
+    @State private var detailMode = DetailMode.palettes
     @State private var dragTint: UInt32?
     @State private var dragOffset: CGSize = .zero
     @State private var suppressTapUntil = Date.distantPast
@@ -272,7 +348,9 @@ struct OwlColourPaletteView: View {
     @State private var extracted: [UInt32] = []
     @Environment(\.colorScheme) private var scheme
 
-    private enum DetailMode: String, CaseIterable { case rgb = "RGB", hsv = "HSV", mixer = "混色" }
+    private enum DetailMode: String, CaseIterable {
+        case rgb = "RGB", hsv = "HSV", precise = "1.0", mixer = "混色", palettes = "色盘"
+    }
     private static let rowHeight: CGFloat = 38
     /// Dragging a swatch this far right takes it out of the palette.
     private static let dragOut: CGFloat = 88
@@ -283,6 +361,20 @@ struct OwlColourPaletteView: View {
         VStack(alignment: .leading, spacing: Space.x2) {
             headerRow
             currentColourRow
+            if !editing {
+                modePicker
+                if !store.recent.isEmpty {
+                    HStack(spacing: 3) {
+                        Text("最近").font(.caption)
+                        ForEach(store.recent, id: \.self) { tint in
+                            Button { apply(tint) } label: {
+                                Rectangle().fill(InkStyle.shown(tint, light: light)).frame(height: 28)
+                            }.buttonStyle(.plain).accessibilityLabel(Text(OwlPenPaletteSelection.hex(tint)))
+                        }
+                    }
+                }
+            }
+            if !paletteMessage.isEmpty { Text(paletteMessage).font(.caption).foregroundStyle(Color.tomato) }
             if !extracted.isEmpty { extractedRow }
             if editing {
                 OwlPaletteControls(store: store, currentSwatches: fallback, draft: $draft)
@@ -297,10 +389,9 @@ struct OwlColourPaletteView: View {
                     .font(.caption).foregroundStyle(Color.textSecondary)
                 swatchList
                 if detail { detailSection }
-            } else {
-                paletteStrips
-            }
+            } else { modeContent }
         }
+        .onDisappear { store.remember(current) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("颜色"))
         .notice("颜色集合改名", isPresented: Binding(get: { renamingPalette != nil },
@@ -327,9 +418,28 @@ struct OwlColourPaletteView: View {
     /// every colour tiled in its strip and picked with a tap.
     private var paletteStrips: some View {
         VStack(alignment: .leading, spacing: Space.x3) {
-            colourStrip(name: "默认色盘", swatches: fallback, palette: nil)
-            ForEach(store.selection.custom) { palette in
+            HStack {
+                Menu {
+                    Button("复制当前色盘") { beginPalette(swatches) }
+                    if let samplePalette {
+                        Button("吸取画布颜色新建色盘") { samplePalette(true) }
+                        Button("吸取画布颜色加入当前色盘") { samplePalette(false) }
+                    }
+                    Button("从剪贴板图片新建色盘") { pasteColours(append: false) }
+                    Button("从剪贴板图片加入当前色盘") { pasteColours(append: true) }
+                } label: { Image(systemName: "plus").frame(width: 36, height: 36) }
+                .accessibilityLabel(Text("添加色盘"))
+                TextField("搜索色盘", text: $query).textFieldStyle(.roundedBorder)
+                Toggle("名称", isOn: $showNames).fixedSize()
+            }
+            if query.isEmpty || "默认色盘".contains(query) {
+                colourStrip(name: "默认色盘", swatches: fallback, palette: nil)
+            }
+            ForEach(store.selection.custom.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { palette in
                 colourStrip(name: palette.name, swatches: palette.swatches, palette: palette)
+                    .dropDestination(for: String.self) { strings, _ in
+                        store.reorder(strings.first ?? "", onto: palette.id)
+                    }
             }
             Button {
                 editing = true
@@ -352,7 +462,11 @@ struct OwlColourPaletteView: View {
     private func colourStrip(name: String, swatches: [UInt32], palette: OwlPenPalette?) -> some View {
         VStack(alignment: .leading, spacing: Space.x1) {
             HStack(spacing: Space.x2) {
-                Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                if let palette {
+                    Image(systemName: "line.3.horizontal").padding(6)
+                        .draggable(palette.id.uuidString).accessibilityLabel(Text("拖动调整色盘顺序"))
+                }
+                if showNames { Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1) }
                 Text("\(swatches.count) 色").font(.caption).foregroundStyle(Color.textSecondary)
                 if let palette, store.selection.selected == palette.id {
                     Image(systemName: "checkmark.circle.fill").font(.caption)
@@ -360,6 +474,11 @@ struct OwlColourPaletteView: View {
                         .accessibilityLabel(Text("当前编辑的集合"))
                 }
                 Spacer(minLength: 0)
+                let id = palette?.id ?? OwlPenPaletteSelection.defaultID
+                Button(dockID == id.uuidString && inlinePalette ? "取消停靠" : "停靠") {
+                    if dockID == id.uuidString && inlinePalette { dockID = "" }
+                    else { store.select(id); dockID = id.uuidString; inlinePalette = true }
+                }.font(.caption).buttonStyle(.borderless)
                 stripMenu(palette: palette)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 28), spacing: 5)], spacing: 5) {
@@ -526,8 +645,7 @@ struct OwlColourPaletteView: View {
             }
             HStack(spacing: Space.x2) {
                 Button {
-                    let list = extracted.map(OwlPenPaletteSelection.hex).joined(separator: "\n")
-                    try? store.save(id: nil, name: "图片主色", list: list)
+                    beginPalette(extracted)
                     extracted = []
                 } label: {
                     Label("存为新色盘", systemImage: "paintpalette")
@@ -760,17 +878,81 @@ struct OwlColourPaletteView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("把当前色加入已保存颜色"))
             }
-            OwlLunaSegmentedPicker("颜色详情", selection: $detailMode, options: DetailMode.allCases) { Text($0.rawValue) }
-            switch detailMode {
-            case .rgb: rgbChannels
-            case .hsv: hsvChannels
-            case .mixer:
-                InkMixer(color: ToolPreset.uiColor(current), inset: false) { apply(ToolPreset.bytes(of: $0) | 0xFF) }
-            }
+            modePicker
+            modeContent
         }
         .padding(Space.x2)
         .background(Color.well, in: RoundedRectangle.plate)
         .accessibilityIdentifier("editor.tools.colour.detailSection")
+    }
+
+    private func beginPalette(_ colours: [UInt32]) {
+        editing = true
+        detail = false
+        draft = OwlPaletteDraft(copying: colours)
+    }
+
+    private func pasteColours(append: Bool) {
+        paletteMessage = ""
+        guard let image = UIPasteboard.general.image else {
+            paletteMessage = "请先复制一张图片，并允许粘贴。"
+            return
+        }
+        let colours = OwlEyedropper.dominantColours(of: image)
+        guard !colours.isEmpty else { paletteMessage = "没有提取到可用颜色。"; return }
+        if append {
+            let extra = colours.filter { !swatches.contains($0) }
+            guard swatches.count + extra.count <= OwlPenPaletteSelection.limit else {
+                paletteMessage = "当前色盘空间不足，请另存为新色盘。"; return
+            }
+            store.editSwatches(fallback: fallback) { $0.append(contentsOf: extra) }
+        } else { beginPalette(colours) }
+    }
+
+    private var modePicker: some View {
+        OwlLunaSegmentedPicker("颜色详情", selection: $detailMode, options: DetailMode.allCases) { Text($0.rawValue) }
+    }
+
+    @ViewBuilder private var modeContent: some View {
+            switch detailMode {
+            case .palettes: paletteStrips
+            case .precise:
+                HStack {
+                    Picker("通道", selection: $precisionHSV) {
+                        Text("RGB").tag(false)
+                        Text("HSV").tag(true)
+                    }.pickerStyle(.segmented)
+                    Toggle("小数", isOn: $floating).fixedSize()
+                }
+                if floating { fractions }
+                else if precisionHSV { hsvChannels } else { rgbChannels }
+            case .rgb: rgbChannels
+            case .hsv:
+                OwlHueWheel(tint: current, apply: apply)
+                hsvChannels
+            case .mixer:
+                InkMixer(color: ToolPreset.uiColor(current), inset: false) { apply(ToolPreset.bytes(of: $0) | 0xFF) }
+            }
+    }
+
+    private var fractions: some View {
+        let rgb = OwlColourMath.rgb(of: current)
+        let hsv = OwlColourMath.hsv(of: current)
+        let values = precisionHSV ? [hsv.hue / 360, hsv.saturation / 100, hsv.value / 100]
+            : [Double(rgb.red) / 255, Double(rgb.green) / 255, Double(rgb.blue) / 255]
+        return ForEach(0..<3, id: \.self) { i in
+            OwlColourChannelRow(title: (precisionHSV ? ["H","S","V"] : ["R","G","B"])[i],
+                                value: values[i], range: 0...1) { value in
+                var v = values
+                v[i] = value
+                if precisionHSV {
+                    apply(OwlColourMath.tint(hue: v[0] * 360, saturation: v[1] * 100, value: v[2] * 100))
+                } else {
+                    let bytes = v.map { Int(($0 * 255).rounded()) }
+                    apply(OwlColourMath.tint(red: bytes[0], green: bytes[1], blue: bytes[2]))
+                }
+            }
+        }
     }
 
     private var rgbChannels: some View {
@@ -820,18 +1002,18 @@ private struct OwlColourChannelRow: View {
         HStack(spacing: Space.x2) {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                 .frame(width: 18, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { apply($0.rounded()) }), in: range, step: 1)
+            Slider(value: Binding(get: { value }, set: apply), in: range, step: range.upperBound == 1 ? 0.001 : 1)
                 .accessibilityLabel(Text(title))
-                .accessibilityValue(Text("\(Int(value.rounded()))\(unit)"))
+                .accessibilityValue(Text(displayValue + unit))
             HStack(spacing: 1) {
-                TextField("\(Int(value.rounded()))", text: $draft)
-                    .keyboardType(.numberPad)
+                TextField(displayValue, text: $draft)
+                    .keyboardType(range.upperBound == 1 ? .decimalPad : .numberPad)
                     .submitLabel(.done)
                     .focused($focused)
                     .onSubmit { commit() }
                     .multilineTextAlignment(.trailing)
                     .font(.subheadline.monospacedDigit())
-                    .frame(width: 44, height: 36)
+                    .frame(width: 58, height: 36)
                     .accessibilityLabel(Text("\(title) 数值"))
                 if !unit.isEmpty { Text(unit).font(.caption).foregroundStyle(Color.textSecondary) }
                 if focused {
@@ -846,16 +1028,19 @@ private struct OwlColourChannelRow: View {
             .background(Color.board, in: RoundedRectangle.plate)
             .overlay { RoundedRectangle.plate.strokeBorder(invalid ? Color.red : Color.hairline, lineWidth: 1) }
         }
-        .onAppear { draft = "\(Int(value.rounded()))" }
-        .legacyOnChange(of: value) { _, value in if !focused { draft = "\(Int(value.rounded()))" } }
+        .onAppear { draft = displayValue }
+        .legacyOnChange(of: displayValue) { _, value in if !focused { draft = value } }
         .legacyOnChange(of: focused) { _, isFocused in
-            draft = isFocused ? "" : "\(Int(value.rounded()))"
+            draft = isFocused ? "" : displayValue
             invalid = false
         }
     }
 
+    private var displayValue: String {
+        range.upperBound == 1 ? String(format: "%.3f", value) : String(Int(value.rounded()))
+    }
     private func commit() {
-        guard let entered = Double(draft.trimmingCharacters(in: .whitespaces)), range.contains(entered) else {
+        guard let entered = Double(draft.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")), range.contains(entered) else {
             invalid = true
             return
         }

@@ -48,6 +48,8 @@ struct ToolTray: View {
     @AppStorage(OwlTrayStyle.storageKey) private var trayStyleRaw = OwlTrayStyle.single.rawValue
     @AppStorage("znToolTrayCollapsed") private var znTrayCollapsed = false
     @AppStorage("znTrayInlinePalette") private var znTrayInlinePalette = true
+    @AppStorage("owlDockedPalette") private var dockID = ""
+    @ObservedObject private var palettes = OwlPenPalettes.shared
     @Environment(\.colorScheme) private var scheme
     private var trayStyle: OwlTrayStyle { OwlTrayStyle(rawValue: trayStyleRaw) ?? .single }
 
@@ -350,7 +352,10 @@ struct ToolTray: View {
         let solid = ToolSwatch.ink(pen, onDark: onDark, solid: true, turned: turned)
         let paper = ToolSwatch.paper(onDark: onDark, night: night)
         let light = onDark || turned
-        let swatches = Array(ToolPreset.palette(for: ink).prefix(8))
+        let custom = palettes.selection.custom.first { $0.id.uuidString == dockID }
+        let fallback = dockID == OwlPenPaletteSelection.defaultID.uuidString
+            ? TrayPenColors.defaults : Array(ToolPreset.palette(for: ink).prefix(8))
+        let swatches = custom?.swatches ?? fallback
         let presetWidths: [Double] = [0.25, 0.5, 1.0, 2.0, 3.5, 6.0, 10.0]
 
         HStack(spacing: 6) {
@@ -381,11 +386,12 @@ struct ToolTray: View {
             .accessibilityLabel(Text("当前笔触预览，线宽 \(pen.widthName)"))
             .accessibilityIdentifier("editor.tools.inlinePreview")
 
-            // 2. 8 枚快捷色块
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 3) {
                 ForEach(swatches, id: \.self) { tint in
                     let isSelected = tint == pen.tint
                     Button {
+                        palettes.remember(tint)
                         toolbox.changePen(pen.id) { $0.setTint(tint) }
                     } label: {
                         RoundedRectangle(cornerRadius: 3)
@@ -405,6 +411,8 @@ struct ToolTray: View {
                     .accessibilityLabel(Text(ToolPreset.colorName(tint, light: light)))
                 }
             }
+            }
+            .frame(width: 189, height: 30)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor.tools.quickColours")
 
@@ -979,7 +987,7 @@ private struct TrayPenColors: View {
     @ObservedObject var toolbox: Toolbox
     @ObservedObject var session: EditorSession
     let close: () -> Void
-    private let swatches: [UInt32] = [
+    static let defaults: [UInt32] = [
         0x000000FF, 0x1D3557FF, 0x6C8EBFFF, 0xFFFFFFFF, 0xB91C1CFF,
         0xE5989BFF, 0x84A98CFF, 0x22D3EEFF, 0xF59E0BFF, 0x7C3AEDFF
     ]
@@ -987,12 +995,24 @@ private struct TrayPenColors: View {
     var body: some View {
         ScrollView {
             if let pen = toolbox.pen {
-                OwlColourPaletteView(fallback: swatches, current: pen.tint,
+                OwlColourPaletteView(fallback: Self.defaults, current: pen.tint,
                                      light: session.inkIsLight || session.paperIsNight,
                                      apply: { tint in toolbox.changePen(pen.id) { $0.setTint(tint) } },
                                      eyedropper: {
                                          session.armEyedropper { tint in
+                                             OwlPenPalettes.shared.remember(tint)
                                              toolbox.changePen(pen.id) { $0.setTint(tint) }
+                                         }
+                                         close()
+                                     }, samplePalette: { create in
+                                         session.armEyedropper { tint in
+                                             let store = OwlPenPalettes.shared
+                                             if create {
+                                                 try? store.save(id: nil, name: "画布取色 \(store.selection.custom.count + 1)",
+                                                                 list: OwlPenPaletteSelection.hex(tint))
+                                             } else {
+                                                 store.editSwatches(fallback: Self.defaults) { $0.append(tint) }
+                                             }
                                          }
                                          close()
                                      })
