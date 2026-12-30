@@ -136,6 +136,10 @@ final class OwlFileImportTests: XCTestCase {
         var state = OwlFilePresentation()
         var appeared: [UUID] = []
         var cancelled: [UUID] = []
+        // 测试主动关闭时系统文件服务可能仍在回传首帧工具栏坐标。
+        // 让两个真实控制器都活到窗口测试结束，避免在远端回调中拆除宿主。
+        var pickers: [UIDocumentPickerViewController] = []
+        defer { withExtendedLifetime(pickers) {} }
         for _ in 0..<2 {
             let target = OwlFileTarget.pageFile(UUID(), .word)
             state.open(target)
@@ -153,13 +157,19 @@ final class OwlFileImportTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
+            XCTAssertFalse(pickers.contains { $0 === picker })
+            pickers.append(picker)
             XCTAssertTrue(picker.viewIfLoaded?.window === window)
             XCTAssertNil(state.pendingID)
             XCTAssertNil(state.submittedID)
             XCTAssertEqual(appeared.last, request.id)
             let delegate = try XCTUnwrap(picker.delegate)
+            // present 完成只代表 UIKit 进入窗口。等远端文件服务渲染后再模拟取消。
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            XCTAssertTrue(host.presentedViewController === picker)
+            XCTAssertNil(picker.transitionCoordinator)
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                picker.dismiss(animated: false) { done.resume() }
+                picker.dismiss(animated: true) { done.resume() }
             }
             delegate.documentPickerWasCancelled?(picker)
             delegate.documentPickerWasCancelled?(picker)

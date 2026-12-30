@@ -15,6 +15,8 @@ assert picker.index("self.parent.submit(request.id)") < picker.index("host.prese
 assert "if picker.presentingViewController != nil { return }" not in picker
 assert "private weak var active: UIDocumentPickerViewController" not in picker
 assert 'host.viewIfLoaded?.window === window' in picker
+assert 'picker.viewIfLoaded?.window === window' in picker
+assert '!picker.isBeingPresented' in picker and 'picker.dismiss(animated: false)' not in picker
 assert 'presentationControllerDidDismiss' in picker and 'guard active === picker' in picker
 assert 'UIDocumentPickerViewController(forOpeningContentTypes: request.target.types' in picker
 assert 'case .pageFile(_, .pdf): return [.pdf]' in picker

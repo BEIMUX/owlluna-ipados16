@@ -220,6 +220,7 @@ struct ZNPencilQuickPanel: View {
         .legacyOnChange(of: singleFingerActionRaw) { _, _ in session.canvas?.toolTrayDidChange() }
         .legacyOnChange(of: useInShape) { _, _ in session.canvas?.toolTrayDidChange() }
         .onDisappear { session.canvas?.toolTrayDidChange() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.pencil.quickPanel")
     }
 }

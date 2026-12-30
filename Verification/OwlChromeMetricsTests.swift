@@ -5,6 +5,17 @@ enum OwlChromeMetricsTests {
     static func main() {
         typealias Metrics = OwlChromeMetrics
         precondition(Metrics.hit >= 44)
+        for width: CGFloat in [0, 44, 64, 112] {
+            for rail in [true, false] {
+                for favorites in [true, false] {
+                    let c = Metrics.BottomControls(trayWidth: width, hasRail: rail, favoritesVisible: favorites)
+                    precondition(c.railX >= width)
+                    precondition(c.favoritesX >= (rail ? c.railX + 36 : width) + 8)
+                    precondition(c.paperX >= c.favoritesX + (favorites ? 52 : 0))
+                    precondition(c.paperX + 88 <= 320)
+                }
+            }
+        }
         for width in stride(from: 0, through: 1500, by: 1) {
             let available = CGFloat(width)
             for kind in [Metrics.Card.narrow, .grid] {

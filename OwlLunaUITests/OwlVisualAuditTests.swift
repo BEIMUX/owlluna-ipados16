@@ -22,10 +22,7 @@ final class OwlVisualAuditTests: XCTestCase {
 
     @MainActor
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
-        if id == "editor.more" {
-            let button = app.navigationBars.buttons[id].firstMatch
-            if button.waitForExistence(timeout: 12) { return button }
-        }
+        if let button = owlAuditButton(id, in: app) { return button }
         return app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
@@ -180,8 +177,19 @@ final class OwlVisualAuditTests: XCTestCase {
         capture("03_editor_landscape", note: "编辑器横屏主壳层（顶栏图层在右、标签栏、主工具栏、下方收藏入口）", in: app, records: &records)
 
         // 4. 展开下方紧凑收藏预设条
+        let favorites = app.buttons["editor.favorites.block"].firstMatch
+        let paper = app.buttons["editor.backToPaper"].firstMatch
+        let pages = element("editor.leftPagesBar", in: app)
+        XCTAssertTrue(pages.exists && favorites.isHittable && paper.isHittable)
+        if pages.exists && favorites.exists && paper.exists {
+            XCTAssertFalse(pages.frame.intersects(favorites.frame))
+            XCTAssertFalse(favorites.frame.intersects(paper.frame))
+            XCTAssertFalse(pages.frame.intersects(paper.frame))
+        }
         if tapIfHittable("editor.favorites.block", in: app, timeout: 2) {
             capture("04_favorites_strip_bottom", note: "下方横向紧凑常用/收藏条（对标 #19 #20）", in: app, records: &records)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.55)).tap()
+            XCTAssertTrue(favorites.waitForExistence(timeout: 6) && favorites.isHittable)
         }
 
         // 5. 编辑器竖屏自适应（优先藏标题，绝不藏左侧按钮）
@@ -192,7 +200,7 @@ final class OwlVisualAuditTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         // 6. 工具总表 11 大类方块网格弹窗 + 全量指令库子页（对标录屏图 06–09）
-        if tapIfHittable("editor.tools.card", in: app, timeout: 3) || tapIfHittable("editor.toolSettings", in: app, timeout: 3) {
+        if tapIfHittable("editor.tools.card", in: app, timeout: 5) {
             capture("06_tools_grid_popover", note: "11大类全量工具网格+三栈独立撤销+左上工作台+右下全量指令库（对标真图 06/07）", in: app, topFloorY: topBarMaxY, records: &records)
             if tapIfHittable("zn.panel.footer.trailing", in: app, timeout: 2) {
                 capture("06b_pick_function_tree", note: "全量可搜索折叠功能指令树（对标真图 08/09）", in: app, topFloorY: topBarMaxY, records: &records)

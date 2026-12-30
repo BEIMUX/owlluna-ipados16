@@ -1,5 +1,24 @@
 import XCTest
 
+/// 导航栏中的同名背景视图可能先于按钮出现。只在实际按钮上测可点性。
+@MainActor
+func owlAuditButton(_ id: String, in app: XCUIApplication) -> XCUIElement? {
+    let toolbar = ["editor.more", "editor.add", "editor.tools.card", "editor.toolSettings",
+                   "editor.layers", "editor.export", "editor.pencilQuick"]
+    if toolbar.contains(id) {
+        let button = app.navigationBars.buttons[id].firstMatch
+        if button.waitForExistence(timeout: id == "editor.more" ? 12 : 2), button.isHittable { return button }
+    } else if !id.hasPrefix("editor.tools.card.") && id != "editor.favorites.block" {
+        return nil
+    }
+    let buttons = app.buttons.matching(identifier: id)
+    if buttons.firstMatch.exists && buttons.firstMatch.isHittable { return buttons.firstMatch }
+    let matches = buttons.allElementsBoundByIndex
+    if let hit = matches.first(where: { $0.isHittable }) { return hit }
+    print("EDITOR_BUTTON=\(id) frames=\(matches.map { $0.frame })")
+    return matches.first
+}
+
 /// 画布首次建好之前不向正在切换页面的进程请求完整辅助功能树。
 /// 收到信号后仍须逐一验证并点按真实控件。信号本身不作为通过依据。
 @MainActor
@@ -109,10 +128,7 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
 
     @MainActor
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
-        if identifier == "editor.more" {
-            let button = app.navigationBars.buttons[identifier].firstMatch
-            if button.waitForExistence(timeout: 12) { return button }
-        }
+        if let button = owlAuditButton(identifier, in: app) { return button }
         return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
@@ -178,11 +194,11 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                 tap(entry == "word" ? "editor.more.word" : "editor.more.importFile", in: app)
             } else {
                 tap("editor.tools.card", in: app)
-                let grid = element("editor.tools.card.list", in: app)
+                let grid = app.scrollViews["editor.tools.card.list"].firstMatch
                 assertPresent(grid, in: app, id: "editor.tools.card.list")
                 let id = "editor.tools.card.\(entry)"
-                let tile = element(id, in: app)
-                for _ in 0..<3 {
+                let tile = app.buttons[id].firstMatch
+                for _ in 0..<7 {
                     if tile.exists && tile.isHittable { break }
                     grid.swipeUp()
                 }

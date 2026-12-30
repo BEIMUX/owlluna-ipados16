@@ -1028,6 +1028,7 @@ struct OwlSymbolPanel: View {
                 renamingSymbol = nil
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.symbols.panel")
     }
 

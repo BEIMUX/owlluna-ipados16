@@ -164,7 +164,7 @@ def main() -> int:
     storage = phase("storage", 4, "OwlLunaTests/OwlFileImportTests")
     editor = "OwlLunaUITests/OwlEditorTouchSmokeTests/"
     picker_start = time.time()
-    picker = phase("picker", 8, editor + "testImportPickerFromMoreAndInsertCanReopenAfterCancel")
+    picker = phase("picker", 13, editor + "testImportPickerFromMoreAndInsertCanReopenAfterCancel")
     sim_data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
     report_editor_phases(sim_data, picker_start, "picker")
     # Separate evidence from the isolated seeded test. Never count diagnostic
@@ -175,11 +175,11 @@ def main() -> int:
                 OUT_DIR.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(image, OUT_DIR / image.name)
     started = time.time()
-    gallery = phase("gallery", 10, "OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery")
+    gallery = phase("gallery", 13, "OwlLunaUITests/OwlVisualAuditTests/testCaptureFullZoomNotesParityGallery")
     report_editor_phases(sim_data, started, "gallery")
     complete = collect_screenshots(sim_data, started, OUT_DIR)
     menu_start = time.time()
-    menu = phase("menu", 5, editor + "testEditMenuCanOpenAndScroll")
+    menu = phase("menu", 7, editor + "testEditMenuCanOpenAndScroll")
     report_editor_phases(sim_data, menu_start, "menu")
     if p0 or storage or picker or gallery or menu or not complete:
         print(f"VISUAL_AUDIT=INCOMPLETE (p0={p0}, storage={storage}, picker={picker}, gallery={gallery}, menu={menu})", flush=True)

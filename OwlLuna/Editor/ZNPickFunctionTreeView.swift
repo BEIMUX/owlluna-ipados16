@@ -366,6 +366,7 @@ struct ZNPickFunctionTreeView: View {
                 onSwitch: onBack
             )
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.pickFunction.tree")
     }
 

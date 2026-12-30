@@ -70,6 +70,7 @@ struct OwlPenOptionsCard: View {
         .presentationBackground(Color.board)
         .presentationCompactAdaptation(.popover)
         .onDisappear { session?.canvas?.toolTrayDidChange() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.tools.pen.options")
     }
 }
@@ -924,6 +925,7 @@ struct ZNPenAdvancedOptionsView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(idealHeight: 410, maxHeight: 480)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.pen.advanced.panel")
     }
 

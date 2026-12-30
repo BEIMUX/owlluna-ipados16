@@ -129,13 +129,17 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
                     picker.modalPresentationStyle = .formSheet
                     picker.delegate = self
                     self.active = picker
-                    host.present(picker, animated: true) { [weak self, weak picker] in
+                    host.present(picker, animated: true) { [weak self, weak picker, weak anchor] in
                         guard let picker else { return }
                         guard let self, self.active === picker else {
-                            if !picker.isBeingDismissed { picker.dismiss(animated: false) }
+                            Self.dismissIfPresented(picker)
                             return
                         }
-                        guard picker.viewIfLoaded?.window != nil else { return }
+                        guard let window = anchor?.window, picker.viewIfLoaded?.window === window else {
+                            Self.dismissIfPresented(picker)
+                            self.complete(picker, url: nil)
+                            return
+                        }
                         picker.presentationController?.delegate = self
                         #if DEBUG
                         print("IMPORT_PICKER_STATE=system-window-visible")
@@ -151,6 +155,12 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
             }
         }
 
+        private static func dismissIfPresented(_ picker: UIDocumentPickerViewController) {
+            guard picker.presentingViewController != nil, !picker.isBeingDismissed,
+                  !picker.isBeingPresented else { return }
+            picker.dismiss(animated: true)
+        }
+
         func stop() {
             task?.cancel()
             task = nil
@@ -158,9 +168,8 @@ struct OwlEditorDocumentPicker: UIViewRepresentable {
             active = nil
             picker.delegate = nil
             picker.presentationController?.delegate = nil
-            if picker.presentingViewController != nil && !picker.isBeingDismissed {
-                picker.dismiss(animated: false)
-            }
+            // 仍在进入窗口时，改由 present 的完成回调收尾，避免和系统转场冲突。
+            Self.dismissIfPresented(picker)
         }
 
         private func complete(_ picker: UIDocumentPickerViewController, url: URL?) {

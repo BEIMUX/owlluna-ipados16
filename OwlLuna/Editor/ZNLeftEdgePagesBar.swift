@@ -9,11 +9,10 @@ struct ZNLeftEdgePagesBar: View {
     var onOpenPagePaperSettings: () -> Void
     var onOpenProperties: () -> Void
 
-    @AppStorage("znLeftEdgePagesBarShown") private var barShown = true
     @AppStorage("znLeftEdgePagesBarCollapsed") private var collapsed = false
 
     var body: some View {
-        if barShown, session.mode == .writing {
+        if session.mode == .writing {
             if collapsed {
                 Button {
                     withAnimation(Motion.quick) { collapsed = false }
@@ -147,6 +146,7 @@ struct ZNLeftEdgePagesBar: View {
                 }
                 .padding(.vertical, 4)
                 .padding(.horizontal, 2)
+                .frame(width: OwlChromeMetrics.BottomControls.railWidth)
                 .background(Color.board.opacity(0.95), in: RoundedRectangle(cornerRadius: 9))
                 .overlay {
                     RoundedRectangle(cornerRadius: 9)

@@ -519,6 +519,8 @@ struct PanelPresenter<Panel: View>: ViewModifier {
                            .environment(\.panelClose, PanelClose(close: close))
                            .appModels()) : nil,
                        host: host, onDismiss: finish)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 .legacyOnChange(of: PanelAsk(shown: isPresented, within: within, least: least, anchorFrame: anchorFrame), initial: true) { settle() }
         }
     }

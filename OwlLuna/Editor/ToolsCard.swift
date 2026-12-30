@@ -19,6 +19,7 @@ struct ToolsCard: View {
             Label("工具", systemImage: Self.symbol)
         }
         .buttonStyle(TrayIconStyle(mustard: !changing.isEmpty))
+        .accessibilityIdentifier("editor.tools.card")
         .modifier(PanelPresenter(isPresented: $showingPanel) {
             ZNToolsGridPanel(session: session, toolbox: toolbox, use: use) {
                 showingPanel = false
@@ -28,7 +29,6 @@ struct ToolsCard: View {
         .accessibilityHint(Text("打开十一类紧凑方块工具总表与笔栏自定义"))
         .accessibilityAddTraits(changing.isEmpty ? [] : .isSelected)
         .recordsPanelTrigger()
-        .accessibilityIdentifier("editor.tools.card")
         .anchorPreference(key: ToolsPlateKey.self, value: .bounds) { $0 }
     }
 }
@@ -84,7 +84,8 @@ private struct ZNToolsGridPanel: View {
     }
 
     private func triggerExtra(_ extra: ToolExtra) {
-        if let panelClose, [.importPDF, .importImage, .importWord, .picture].contains(extra) {
+        let nextPanel = (extra == .symbols || extra == .table) && panelPin?.wrappedValue != true
+        if let panelClose, nextPanel || [.importPDF, .importImage, .importWord, .picture].contains(extra) {
             panelClose(then: { use(extra) })
             return
         }

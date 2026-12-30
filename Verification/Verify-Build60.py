@@ -23,6 +23,21 @@ for name, source in files.items():
     assert not re.search(r"^\s*\.(alert|confirmationDialog)\(", source, re.M), name
     assert "notice: true" not in source
 assert "OwlOutsideTouch" in files["EditorView"] and "if !pinned" in files["PanelPresenter"]
+editor = files["EditorView"]
+for name in ["railX", "favoritesX", "paperX"]:
+    assert ".padding(.leading, bottomControls." + name + ")" in editor
+for source, control, presented in [
+    ("ToolsCard", "editor.tools.card", "showingPanel"),
+    ("EditorView", "editor.layers", "showingLayers"),
+    ("EditorView", "editor.pencilQuick", "showingPencilQuick"),
+    ("EditorView", "editor.toolSettings", "showingToolSettings"),
+]:
+    assert files[source].index(f'.accessibilityIdentifier("{control}")') < files[source].index(
+        "PanelPresenter(isPresented: $" + presented + ")")
+for source, control in [("PenOptions", "editor.tools.pen.options"), ("OwlInsertTools", "editor.symbols.panel"),
+                        ("ZNPencilQuickPanel", "editor.pencil.quickPanel"), ("ZNPickFunctionTreeView", "editor.pickFunction.tree")]:
+    assert f'.accessibilityElement(children: .contain)\n        .accessibilityIdentifier("{control}")' in files[source]
+assert "if let close { close(then: action) }" in editor
 assert "session.onTouchDown =" in files["EditorView"] and "favorites.wrappedValue = false" in files["EditorView"]
 assert "OwlOutsideTouch" in files["OwlEditorWiringHost"] and "session?.owlLongPressMenu = nil" in files["EditorView"]
 assert "let enabled = enabled && canvas.isLoaded &&" in stack

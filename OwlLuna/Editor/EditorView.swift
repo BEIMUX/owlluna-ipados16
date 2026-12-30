@@ -481,7 +481,7 @@ fileprivate struct EditorContent: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if !inStrip && !owlVideos.fullscreen && !isCompact && session.mode == .writing {
+                    if bottomControls.hasRail {
                         ZNLeftEdgePagesBar(
                             session: session,
                             onOpenPageNavigator: { showingPages = true },
@@ -493,8 +493,8 @@ fileprivate struct EditorContent: View {
                             },
                             onOpenProperties: { showingProperties = true }
                         )
-                        .padding(.leading, 6)
-                        .padding(.bottom, max(12, session.zoomPanelLift + (offersTrays && trayEdge == "bottom" ? ToolTray.height + ToolTray.gap * 2 : 12)))
+                        .padding(.leading, bottomControls.railX)
+                        .padding(.bottom, max(12, favoritesBottomInset))
                     }
                 }
                 .overlay(alignment: .topLeading) { textControlsOverlay }
@@ -783,8 +783,8 @@ fileprivate struct EditorContent: View {
                         .background(Color.board.opacity(0.92), in: Capsule())
                         .overlay { Capsule().strokeBorder(Color.hairline) }
                     }
-                    .padding(.leading, Space.x3)
-                    .padding(.bottom, (offersTrays && trayEdge == "bottom" ? ToolTray.height : 0) + Space.x3)
+                    .padding(.leading, bottomControls.paperX)
+                    .padding(.bottom, favoritesBottomInset + (showingFavoritesBar ? ToolTray.height + Space.x2 : 0))
                 }
             }
     }
@@ -1939,10 +1939,20 @@ fileprivate struct EditorContent: View {
         (session.selection != nil && session.mode != .presenting && !session.isEditingText)
     }
 
-    /// The favourites collection hangs directly under the top rows (the page
-    /// stack already starts below the toolbar, tab row and any top-docked
-    /// tray), overlaying the page at one tray row's height: the three top
-    /// rows are not pushed taller. Opened from its block in the top bar.
+    @AppStorage("znLeftEdgePagesBarShown") private var showsLeftPagesBar = true
+    private var bottomControls: OwlChromeMetrics.BottomControls {
+        var width: CGFloat = 0
+        if offersTrays && !inStrip && trayEdge == "leading" {
+            width += max(ToolTray.height, traySize.width)
+        }
+        if offersTrays && collectionTrayShown && collectionTrayEdge == "leading" {
+            width += max(ToolTray.height, collectionTraySize.width)
+        }
+        return .init(trayWidth: width,
+                     hasRail: showsLeftPagesBar && !inStrip && !isCompact && !owlVideos.fullscreen && session.mode == .writing,
+                     favoritesVisible: offersTrays && !showingFavoritesBar)
+    }
+
     private var favoritesBottomInset: CGFloat {
         var inset = session.zoomPanelLift
         if offersTrays && !inStrip && trayEdge == "bottom" { inset += max(ToolTray.height, traySize.height) }
@@ -1969,13 +1979,14 @@ fileprivate struct EditorContent: View {
                                     collapse: { showingFavoritesBar = false })
                         .background { OwlOutsideTouch { showingFavoritesBar = false } }
                 }
+                .padding(.leading, bottomControls.favoritesX)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 favoritesBlockButton
                     .buttonStyle(.plain)
                     .board(in: RoundedRectangle.bar)
                     .padding(.bottom, favoritesBottomInset)
-                    .padding(.leading, trayEdge == "leading" ? ToolTray.height + Space.x2 : Space.x2)
+                    .padding(.leading, bottomControls.favoritesX)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -1992,6 +2003,7 @@ fileprivate struct EditorContent: View {
                 .frame(width: OwlChromeMetrics.hit, height: OwlChromeMetrics.hit)
                 .contentShape(Rectangle())
         }
+        .accessibilityIdentifier("editor.favorites.block")
         .toolHold {
             showingFavoritesBar = true
             session.owlPanelRequest = .favoritesEdit
@@ -2000,7 +2012,6 @@ fileprivate struct EditorContent: View {
         .accessibilityValue(Text(showingFavoritesBar ? "已展开" : "已收起"))
         .accessibilityHint(Text("点按展开常用功能集合，长按添加功能"))
         .recordsPanelTrigger()
-        .accessibilityIdentifier("editor.favorites.block")
     }
 
     @ViewBuilder
@@ -2270,6 +2281,7 @@ fileprivate struct EditorContent: View {
         Button { showingToolSettings = true } label: {
             Label("自定义工具", systemImage: "slider.horizontal.3")
         }
+        .accessibilityIdentifier("editor.toolSettings")
         .modifier(PanelPresenter(isPresented: $showingToolSettings) {
             PanelChrome(fill: Color.board, done: { showingToolSettings = false }) {
                 Text("自定义工具")
@@ -2277,7 +2289,6 @@ fileprivate struct EditorContent: View {
                 ShortcutOptions(toolbox: Toolbox.shared, close: { showingToolSettings = false })
             }
         })
-        .accessibilityIdentifier("editor.toolSettings")
     }
 
     private var pageNumberButton: some View {
@@ -2318,23 +2329,23 @@ fileprivate struct EditorContent: View {
         }
         .buttonStyle(.plain)
         .focused($chromeFocus, equals: .layers)
+        .accessibilityLabel(Text(ToolExtra.layers.title))
+        .accessibilityIdentifier("editor.layers")
         .modifier(PanelPresenter(isPresented: $showingLayers) {
             OwlLayersPanel(session: session)
         })
-        .accessibilityLabel(Text(ToolExtra.layers.title))
-        .accessibilityIdentifier("editor.layers")
     }
 
     private var pencilQuickButton: some View {
         Button { showingPencilQuick.toggle() } label: {
             Label("触控笔设置", systemImage: "applepencil.gen2")
         }
+        .accessibilityIdentifier("editor.pencilQuick")
         .modifier(PanelPresenter(isPresented: $showingPencilQuick) {
             ZNPencilQuickPanel(session: session) {
                 showingPencilQuick = false
             }
         })
-        .accessibilityIdentifier("editor.pencilQuick")
     }
 
     @ViewBuilder
@@ -2409,6 +2420,7 @@ fileprivate struct EditorContent: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
+        .accessibilityIdentifier("editor.export")
         .popover(item: Binding(
             get: { (!compactHeader && !inStrip) ? export : nil },
             set: { if $0 == nil { export = nil } }
@@ -2419,7 +2431,6 @@ fileprivate struct EditorContent: View {
                 .presentationCompactAdaptation(.popover)
                 .appModels()
         }
-        .accessibilityIdentifier("editor.export")
     }
 
     private var cameraButton: some View {
@@ -3368,17 +3379,29 @@ fileprivate struct EditorContent: View {
     }
 
     private func addRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button {
-            showingMediaInsert = false
-            action()
-        } label: {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+        InsertRow(title: title, symbol: symbol, showing: $showingMediaInsert, action: action)
+    }
+
+    /// 在卡内读取关闭回调，避免新面板挂到正在退出的「添加」上。
+    private struct InsertRow: View {
+        let title: String
+        let symbol: String
+        @Binding var showing: Bool
+        let action: () -> Void
+        @Environment(\.panelClose) private var close
+
+        var body: some View {
+            Button {
+                if let close { close(then: action) }
+                else { showing = false; action() }
+            } label: {
+                Label(LocalizedStringKey(title), systemImage: symbol)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Color.ink)
-        .padding(.vertical, 6)
     }
 
     private func insertClipboardHere() {
