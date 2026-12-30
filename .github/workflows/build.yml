@@ -203,6 +203,7 @@ jobs:
               grep '^EDITOR_SAMPLE=' "$SRC_ROOT/visual-audit.log" | tail -121 || true
               grep -E 'IMPORT_PICKER_(VISIBLE|ATTEMPT|STATE)=' "$SRC_ROOT/visual-audit.log" | tail -16 || true
               grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -30 || true
+              grep -oE 'OWL_EXTENT=[a-z]+|freed pointer was not the last allocation|Restarting after unexpected exit' "$SRC_ROOT/visual-audit.log" | tail -30 || true
               grep -E 'error: -\[OwlLuna(Tests|UITests)\.' "$SRC_ROOT/visual-audit.log" | cut -c1-450 | head -20 || true
             fi
             if [ -d "$SRC_ROOT/visual-audit-output" ]; then

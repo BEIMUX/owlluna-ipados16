@@ -6,7 +6,7 @@
 
 ## 首先看这里
 
-**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，[12b79d4 设备构建通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52790921588)。[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-62/OwlLuna-Build62-iPadOS16.6-12b79d481d85-unsigned.ipa) 已回下载验真，模拟器测试中。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
+**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，[12b79d4 设备构建通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52790921588)。[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-62/OwlLuna-Build62-iPadOS16.6-12b79d481d85-unsigned.ipa) 已回下载验真，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/d21bf9d/ci-report-52790921588.md) 未全部通过，页面留白的笔迹回读测试中断，先用副本试用。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
 
 **Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器通过，图 08 裁切由 62 跟进，真机反馈保留。
 
@@ -74,7 +74,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
 
-当前以顶部 Build 62 和文末日志为准。先处理 B61-3，再按录屏 16、17 开发 Z3。以下是历史卡片。
+**下一步先查页面留白与笔迹往返。** 设备包与应用源码 12b79d4。报告 52790921588 的存储组超时，完整日志显示测试进程异常重启，未定位至具体语句。交接分支追加测试诊断，未重编，不要将构建成功视为此项通过。用户要求每个大阶段只编译一次，额外模拟器验证待允许。以下是复测说明及历史卡片。
 
 ### Build 62 复测顺序
 
@@ -186,7 +186,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 |---|---|---|
 | **Z1 + 五大 P0 · Build 60** | [五大 P0 根因与修复](Docs/ZoomNotesParity/cards/Build60-P0五大阻塞Bug根因与强制修复方案.md) + [录屏 Z1 多级壳层、迷你图层窗、触控笔面板与全量指令树](Docs/ZoomNotesParity/Z1-Z5-录屏重铸总计划与Codex汇合指南.md) | [IPA 461cc51](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 双 Agent 二次验真通过，[模拟器 cd89572](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) 10/10 单元 + 3/3 界面 + 17 图全过，待真机验收 |
 | **Z2 · Build 61** | **[Build 61 · Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**：修复 `08c`/`06` 两处底栏叠压、橡皮 5 项按笔型精细过滤与可选擦对象、画笔/文本按图层名称跨本自动归层+缺失自动/一键建层、统一合集 `Dock` 条（`→N` 免弹窗轮换+JSON 导入导出）、选区对齐吸附虚线与局部抓图「仅底图」 | d88327a 已出包，真机待验 |
-| **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 12b79d4 已出包，模拟器验证中 |
+| **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 12b79d4 已出包，页面回读待排查 |
 | **Z4 · Build 63** | 居中双栏 9 类主设置大卡片 + 搜索 + `基本\|一切`；工作台按功能与 6 大界面区域逐按钮显隐；9 项精细 PDF 导出（含排除指定图层）与导入图片 2048 限幅；**首页仅升级左侧多级文件夹树、彩色标签条与四维排序（右侧书架/日历/打卡/闪卡/日记不改）**（对标图 `01`–`05`、`22`、`23`） | 待推进 |
 | **Z5 · Build 64** | 形状四角独立圆角与绑定系统日历/提醒事项、符号库多级文件夹嵌套、B 站/YouTube/本地视频浮窗全量回归与 30 项历史总账终验（对标图 `13`、`22`；**录音栏全程保持现状不改**） | 待推进 |
 
@@ -922,3 +922,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 16:23 | [Codex] 版本四处为 62。全仓 Swift 解析、版本、中文、反馈、12 项 Python、J 工程组默认检查与可移植套件通过。中文初检的通道名已修正。补充真机框架下的图片色盘和页面笔迹撤销、存档测试。 | 远端两分支均为 174a044，无 ipa-build-62。只启动一次公开仓库 macos-15-intel 构建，随后核验设备包与模拟器。 |
 | 2026-12-30 16:23 | [Codex] 已推送 12b79d4，核对远端工作分支及交接分支，均为该提交。GitHub Actions 52790921588，任务 163403625017 已启动。 | 核查 Xcode 编译结果、ipa-build-62 与直链，等待独立模拟器报告。补充 Z3 测试说明。 |
 | 2026-12-30 16:42 | [Codex] 设备构建和发布成功。拉取 ipa-build-62 @ 19b4b47，经 GitHub 直链回下载 HTTP 200，29,169,542 字节逐字节相同，SHA-256 7619eedfbe6011442630621c15c27aa9f21a8e1c70c07f793002c15567617714，主应用和小组件均为 ARM64、最低 16.6、版本 62。 | 先推送交付与复测说明至交接分支，工作分支保留打包提交。等候模拟器结果并核查截图。 |
+| 2026-12-30 17:40 | [Codex] 3170eb4 已推送。d21bf9d 报告为 INCOMPLETE。6 项橡皮相关、7 项存储相关、3 项界面通过，12/12 核心截图齐全。图 08 滑块完整。testPageExtentAndInkRoundTrip 启动后日志出现 freed pointer was not the last allocation，测试进程重启，存储组达 240 秒超时。 | 日志没有崩溃栈，不能断定发生在业务代码或测试框架。分离同步变更和异步读取，增加阶段日志与落盘笔迹复核，待另行原生验证。此次不重复启动编译。 |
+| 2026-12-30 17:41 | [Codex] 逐图复核 08、08c 滑块与末行已完整，06 为中间滚动位置。B62-1 已登记。仅调整回读测试、阶段日志和报告采集，12b79d4 应用代码无差异。Swift 解析、反馈、Build 62 可移植模型和 12 项 Python 通过。 | 推送交接，不触发编译。若获准再用 [sim] 针对同版源码核查 OWL_EXTENT 最后阶段、原生读写与撤销。用户真机验收前不销项。 |

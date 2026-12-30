@@ -331,35 +331,64 @@ final class OwlFileImportTests: XCTestCase {
 
     @MainActor
     func testPageExtentAndInkRoundTrip() async throws {
+        NSLog("OWL_EXTENT=setup")
         let (_, session) = try await newSession()
         let document = session.document
-        let page = document.pages[0]
-        _ = await document.ink(page.id)
+        let pageID = document.pages[0].id
+        NSLog("OWL_EXTENT=load")
+        _ = await document.ink(pageID)
+        let key = seedExtentStroke(document, pageID: pageID)
+        let target = OwlPageExtent(base: document.pages[0].size, horizontal: 20, vertical: 10, wide: true)
+        NSLog("OWL_EXTENT=apply")
+        let applied = await document.applyExtent(target, on: document.pages[0])
+        XCTAssertTrue(applied)
+        try checkExtentUndo(document, pageID: pageID, key: key)
+        NSLog("OWL_EXTENT=flush")
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        NSLog("OWL_EXTENT=manifest")
+        let disk = try await document.package.readManifest()
+        XCTAssertEqual(disk.manifest.pages[0].extent, target)
+        NSLog("OWL_EXTENT=ink")
+        let result = await document.package.readInk(pageID)
+        guard case .ink(let drawing, _) = result else { return XCTFail("未能重新读取调整留白后的笔迹") }
+        let stored = try XCTUnwrap(drawing.strokes.first)
+        XCTAssertEqual(OwlLayers.strokeKey(stored), key)
+        XCTAssertEqual(stored.transform.tx, 100, accuracy: 0.01)
+        XCTAssertEqual(stored.transform.ty, 60, accuracy: 0.01)
+        NSLog("OWL_EXTENT=done")
+    }
+
+    @MainActor
+    private func seedExtentStroke(_ document: NotebookDocument, pageID: UUID) -> String {
+        NSLog("OWL_EXTENT=seed")
         let points = (0..<10).map { i in
             PKStrokePoint(location: CGPoint(x: 20 + i, y: 55), timeOffset: Double(i) / 60,
                           size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
         }
         let stroke = PKStroke(ink: PKInk(.pen, color: .black),
                               path: PKStrokePath(controlPoints: points, creationDate: Date()))
-        document.replaceInk(page.id, with: PKDrawing(strokes: [stroke]))
-        let original = document.pages[0]
-        let target = OwlPageExtent(base: page.size, horizontal: 20, vertical: 10, wide: true)
-        let applied = await document.applyExtent(target, on: original)
-        XCTAssertTrue(applied)
+        document.replaceInk(pageID, with: PKDrawing(strokes: [stroke]))
+        return OwlLayers.strokeKey(stroke)
+    }
+
+    @MainActor
+    private func checkExtentUndo(_ document: NotebookDocument, pageID: UUID, key: String) throws {
+        NSLog("OWL_EXTENT=check")
+        let originalSize = CGSize(width: 500, height: 600)
         XCTAssertEqual(document.pages[0].size, CGSize(width: 1200, height: 720))
-        XCTAssertEqual(document.pages[1].size, page.size)
-        let moved = try XCTUnwrap(document.loadedInk(page.id)?.strokes.first)
-        XCTAssertEqual(OwlLayers.strokeKey(moved), OwlLayers.strokeKey(stroke))
+        XCTAssertEqual(document.pages[1].size, originalSize)
+        let moved = try XCTUnwrap(document.loadedInk(pageID)?.strokes.first)
+        XCTAssertEqual(OwlLayers.strokeKey(moved), key)
         XCTAssertEqual(moved.transform.tx, 100)
         XCTAssertEqual(moved.transform.ty, 60)
+        NSLog("OWL_EXTENT=undo")
         document.undoManager.undo()
-        XCTAssertEqual(document.pages[0].size, page.size)
-        XCTAssertEqual(document.loadedInk(page.id)?.strokes.first?.transform, .identity)
+        XCTAssertEqual(document.pages[0].size, originalSize)
+        XCTAssertEqual(document.loadedInk(pageID)?.strokes.first?.transform, .identity)
+        NSLog("OWL_EXTENT=redo")
         document.undoManager.redo()
-        let saved = await document.flush()
-        XCTAssertTrue(saved)
-        let disk = try await document.package.readManifest()
-        XCTAssertEqual(disk.manifest.pages[0].extent, target)
+        XCTAssertEqual(document.pages[0].size, CGSize(width: 1200, height: 720))
     }
 
     @MainActor
