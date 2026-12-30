@@ -1699,9 +1699,8 @@ fileprivate struct EditorContent: View {
                 if let request = filePresentation.request {
                     OwlEditorDocumentPicker(request: request, submit: { filePresentation.submit($0) },
                                             appeared: { filePresentation.appeared($0) },
-                                            finish: finishFilePicker)
+                                            finish: finishFilePicker, failure: { errorMessage = $0 })
                         .id(request.id)
-                        .frame(width: 0, height: 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -1711,16 +1710,9 @@ fileprivate struct EditorContent: View {
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 if filePresentation.expire(id) { errorMessage = "文件浏览器未能打开，请重试。" }
             }
-            .task(id: filePresentation.submittedID) {
-                guard let id = filePresentation.submittedID else { return }
-                do { try await Task.sleep(for: .seconds(45)) } catch { return }
-                guard filePresentation.submittedID == id else { return }
-                filePresentation.cancel(id)
-                errorMessage = "系统文件浏览器未能完成加载，请重试。"
-            }
             .legacyOnChange(of: isCovered || document.isSetAside) { _, unavailable in
                 if unavailable {
-                    if let id = filePresentation.request?.id { filePresentation.cancel(id) }
+                    if let id = filePresentation.pendingID { filePresentation.cancel(id) }
                     pickerQueue.cancel()
                 }
             }
@@ -3772,6 +3764,9 @@ fileprivate struct EditorContent: View {
                 if kind == .video {
                     document.perform { await owlVideos.importFileOnPage(url, pageID: id, session: session) }
                     return
+                }
+                if url.pathExtension.lowercased() == "znd" {
+                    throw OwlDocumentError("请在首页选择「导入 ZoomNotes 笔记…」将此文件导入为整本笔记。")
                 }
                 guard kind != .unsupported else {
                     throw OwlDocumentError("请选择 PDF、Office、Markdown、CSV、TSV、图片或 MP4/MOV/M4V 视频。")

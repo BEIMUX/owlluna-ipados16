@@ -152,6 +152,9 @@ struct ZNPanelFooter: View {
             .padding(.vertical, 3)
             .background(Color.well.opacity(0.48))
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .layoutPriority(1)
+        .background(Color.board)
     }
 }
 

@@ -118,7 +118,7 @@ struct RecordingList: View {
             OwlAction("取消", role: .cancel) {}
             OwlAction("删除录音", role: .destructive) { if let deleting { recorder.delete(deleting) } }
         }
-        .fileImporter(isPresented: Binding(
+        .owlFilePicker(isPresented: Binding(
             get: { reconnecting != nil },
             set: { if !$0 { reconnecting = nil } }),
             allowedContentTypes: [.audio]) { result in

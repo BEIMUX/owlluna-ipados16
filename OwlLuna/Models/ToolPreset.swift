@@ -332,10 +332,12 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     var tool: PKInkingTool? { tool(zoom: 1) }
 
     /// 极细档直接用原生细笔。旧预设中完全透明的颜色保留色相并恢复可见。
-    func tool(zoom: CGFloat) -> PKInkingTool? {
+    func tool(zoom: CGFloat) -> PKInkingTool? { tool(zoom: zoom, coordinateScale: 1) }
+
+    func tool(zoom: CGFloat, coordinateScale: CGFloat) -> PKInkingTool? {
         guard let inkType else { return nil }
         let scale = UserDefaults.standard.bool(forKey: "znPenScaleWithZoom") && zoom.isFinite && zoom > 0 ? zoom : 1
-        let requested = min(Self.drawingWidth(width, for: inkType) / scale, CGFloat(Self.greatestWidth))
+        let requested = min(Self.drawingWidth(width, for: inkType) / scale, CGFloat(Self.greatestWidth)) * coordinateScale
         var native: PKInkingTool.InkType = requested < inkType.validWidthRange.lowerBound && inkType != .marker ? .pen : inkType
         if #available(iOS 17.0, *), inkType != .marker,
            UserDefaults.standard.object(forKey: "znPenCapturePressure") as? Bool == false {
@@ -942,7 +944,10 @@ final class Toolbox: ObservableObject {
         }
     }
 
-    func canvasTool(zoom: CGFloat) -> PKTool { tool(zoom: zoom) }
+    func canvasTool(zoom: CGFloat) -> PKTool {
+        if choice == .pen, let live = pen?.tool(zoom: zoom, coordinateScale: PageCanvasView.inkScale) { return live }
+        return tool(zoom: zoom)
+    }
 
     @Published private(set) var temporaryEraserReturn: ToolChoice?
 

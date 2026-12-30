@@ -1222,6 +1222,9 @@ struct OwlLayersPanel: View {
     @State private var gate = TrayHoldGate()
     @Environment(\.panelClose) private var panelClose
 
+    private var visibleLayers: [OwlLayer] { layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
+    private var listHeight: CGFloat { min(max(CGFloat(visibleLayers.count) * 66 + 28, 96), 340) }
+
     private func closeLayersPanel() {
         isPresented = false
     }
@@ -1333,6 +1336,8 @@ struct OwlLayersPanel: View {
                         .accessibilityIdentifier("editor.layers.manage")
                         .accessibilityHint(Text("拖动排序图层"))
                 }
+                .frame(height: 40)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
 
@@ -1357,6 +1362,7 @@ struct OwlLayersPanel: View {
                 .background(Color.well, in: RoundedRectangle(cornerRadius: 8))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
+                .fixedSize(horizontal: false, vertical: true)
 
                 if let current = layers.first(where: { $0.id == currentID }) {
                     if current.isMaster {
@@ -1365,16 +1371,19 @@ struct OwlLayersPanel: View {
                             .font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.bottom, 4)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if !OwlLayerLogic.isWritable(current) {
                         Text("当前层「\(current.name)」已锁定禁写")
                             .font(.caption2.weight(.semibold)).foregroundStyle(Color.tomato)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.bottom, 4)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if !current.visible {
                         Text("当前层「\(current.name)」已隐藏（允许继续正常写入）")
                             .font(.caption2).foregroundStyle(Color.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.bottom, 4)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -1382,7 +1391,7 @@ struct OwlLayersPanel: View {
 
                 List {
                     Section {
-                        ForEach(layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }) { layer in
+                        ForEach(visibleLayers) { layer in
                             layerRow(layer)
                                 .listRowBackground(Color.board)
                                 .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 10))
@@ -1405,7 +1414,7 @@ struct OwlLayersPanel: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(managing && search.isEmpty && !masterMode ? .active : .inactive))
-                .frame(minHeight: 200, idealHeight: 310, maxHeight: 380)
+                .frame(minHeight: 60, idealHeight: listHeight, maxHeight: listHeight)
 
                 Divider()
 
@@ -1426,6 +1435,7 @@ struct OwlLayersPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .fixedSize(horizontal: false, vertical: true)
 
                 if let copyStatus {
                     Text(copyStatus).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -1464,6 +1474,7 @@ struct OwlLayersPanel: View {
                     .modifier(PanelDragSurface())
                 }
                 .background(Color.well.opacity(0.45))
+                .fixedSize(horizontal: false, vertical: true)
             }
             .frame(width: 328)
         }

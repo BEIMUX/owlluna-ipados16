@@ -214,11 +214,13 @@ struct LibraryRootView: View {
         }
         .background {
             // On a view of its own: two file choosers on one view don't both open.
-            Color.clear.fileImporter(isPresented: $shelfRequests.presentNotebookPicker, allowedContentTypes: NotebookFile.importContentTypes,
+            Color.clear.owlFilePicker(isPresented: $shelfRequests.presentNotebookPicker, allowedContentTypes: NotebookFile.importContentTypes + OwlGoodNotesImport.types,
                                      allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let files):
-                    incoming.bringIn(files, shelf: folder?.id, store: store)
+                    let pages = files.filter { [.goodNotes, .pdf, .office, .image].contains(OwlPageFile.classify($0)) || $0.pathExtension.lowercased() == "znd" }
+                    shelfRequests.incomingPDFs += pages
+                    incoming.bringIn(files.filter { !pages.contains($0) }, shelf: folder?.id, store: store)
                 case .failure(let error):
                     if !(error is CancellationError), (error as NSError).code != NSUserCancelledError {
                         notebookImportError = error.localizedDescription

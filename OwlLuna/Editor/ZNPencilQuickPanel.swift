@@ -209,7 +209,8 @@ struct ZNPencilQuickPanel: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: 336)
-                .frame(idealHeight: 380, maxHeight: 470)
+                .frame(maxHeight: 470)
+                .clipped()
 
                 ZNPanelFooter()
             }

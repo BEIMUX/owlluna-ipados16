@@ -116,7 +116,7 @@ def verify_routes():
     lib=base/'OwlLuna/Library'
     with (base/'Config/Info.plist').open('rb') as f: info=plistlib.load(f)
     assert 'net.daringfireball.markdown' in info['CFBundleDocumentTypes'][0]['LSItemContentTypes']
-    for filename,tokens in [('ShelfView',['library.new.importOffice','store.importOfficeDocument','queueDocuments']),('LibraryStore',['package.importAsset','OwlDocumentImport.convert','PDFImport.pages','owlSourceDocument']),('OwlABLibrary',['OwlDocumentSourceSection']),('OwlDocumentImport',['createPDF(configuration:','annotation.destination','quickLookPreview'])]:
+    for filename,tokens in [('ShelfView',['library.new.importOffice','store.importShelfFile','queueDocuments']),('LibraryStore',['importOfficeDocument(from: url','package.importAsset','OwlDocumentImport.convert','PDFImport.pages','owlSourceDocument']),('OwlABLibrary',['OwlDocumentSourceSection']),('OwlDocumentImport',['createPDF(configuration:','annotation.destination','quickLookPreview'])]:
         assert all(token in (lib/(filename+'.swift')).read_text() for token in tokens)
     print('PASS Swift source and plist wiring (static only)')
 def model(folder):

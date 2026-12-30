@@ -149,7 +149,7 @@ final class PageCanvasView: PKCanvasView {
         }
         pressureTouch.onSweep = { [weak self] course in
             guard let self, owner.pressureLive else { return }
-            for mask in owner.pressurePreviews { mask.show(course, scale: zoomScale) }
+            for mask in owner.pressurePreviews { mask.show(course, scale: pageZoom) }
         }
         pressureTouch.onFinished = { [weak self] course in
             guard let owner = self?.owner else { return }
@@ -319,7 +319,12 @@ final class PageCanvasView: PKCanvasView {
 
     /// Both canvases are the same window onto the page: `frame`, with the page `content` large and scrolled to `offset`.
     /// While the page is pinched, by `pinch` so far, each covers only the part of that window its strokes reach.
+    nonisolated static let inkScale: CGFloat = 8
+    var pageZoom: CGFloat { zoomScale * Self.inkScale }
+
     func place(frame: CGRect, content: CGSize, offset: CGPoint, scale: CGFloat, pinch: CGFloat? = nil) {
+        // 屏幕窗口与偏移仍按点计量。底层笔迹、蒙版和荧光笔共用八倍坐标。
+        let scale = scale / Self.inkScale
         for canvas in both {
             let (frame, offset) = canvas.window(frame, content: content, offset: offset, scale: scale, pinch: pinch)
             if canvas.zoomScale != scale || canvas.minimumZoomScale != scale || canvas.maximumZoomScale != scale {
@@ -338,7 +343,7 @@ final class PageCanvasView: PKCanvasView {
             if canvas.contentOffset != offset { canvas.contentOffset = offset }
         }
         wash?.place(frame: frame, offset: offset, scale: scale)
-        pressurePreviews.forEach { $0.updateGeometry(scale) }
+        pressurePreviews.forEach { $0.updateGeometry(pageZoom) }
     }
 
     /// Where the strokes lie on the page, kept from the start of a pinch to its end.
@@ -401,15 +406,14 @@ final class PageCanvasView: PKCanvasView {
     var ink: PKDrawing {
         get {
             if let paperInk { return paperInk }
-            let value = nativeInk
-            guard paperOrigin != .zero else { return value }
-            let paper = value.transformed(using: CGAffineTransform(translationX: -paperOrigin.x, y: -paperOrigin.y))
+            let k = Self.inkScale
+            let paper = nativeInk.transformed(using: CGAffineTransform(a: 1/k, b: 0, c: 0, d: 1/k, tx: -paperOrigin.x, ty: -paperOrigin.y))
             paperInk = paper
             return paper
         }
         set {
-            let shifted = paperOrigin == .zero ? newValue : newValue.transformed(using: CGAffineTransform(translationX: paperOrigin.x, y: paperOrigin.y))
-            nativeInk = shifted
+            let k = Self.inkScale
+            nativeInk = newValue.transformed(using: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: paperOrigin.x * k, ty: paperOrigin.y * k))
             paperInk = newValue
         }
     }
@@ -748,7 +752,7 @@ final class PageCanvasView: PKCanvasView {
     private func finishTurningOn() {
         guard turning == .on, let ground else { return }
         turning = nil
-        put(ink, handingOver: false)
+        put(nativeInk, handingOver: false)
         layAfresh(ground.drawing.strokes)
     }
 

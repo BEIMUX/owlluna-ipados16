@@ -323,7 +323,7 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
     private func capture(_ touch: UITouch, atLift: Bool = false) {
         guard let canvas = view as? PageCanvasView else { return }
         let shown = touch.preciseLocation(in: canvas)
-        let scale = max(canvas.zoomScale, 0.01)
+        let scale = max(canvas.pageZoom, 0.01)
         let applied: CGFloat
         if usingSpeed {
             // Speed mode (C06): page points a second between samples.

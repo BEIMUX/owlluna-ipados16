@@ -140,7 +140,7 @@ struct OwlLunaSettingsView: View {
             backingUp?.cancel()
             if let lastBackup { ExportFolder.discard([lastBackup]) }
         }
-        .fileImporter(isPresented: $choosingBackup, allowedContentTypes: LibraryBackup.importContentTypes) { result in
+        .owlFilePicker(isPresented: $choosingBackup, allowedContentTypes: LibraryBackup.importContentTypes) { result in
             if case .success(let url) = result { restore(url) }
         }
         .notice("备份", message: $backupMessage)
@@ -599,7 +599,7 @@ struct OwlLunaSettingsView: View {
             refreshAutoBackupVersions()
         }
         .legacyOnChange(of: autoBackup) { _, config in config.save() }
-        .fileImporter(isPresented: $choosingAutoBackupFolder,
+        .owlFilePicker(isPresented: $choosingAutoBackupFolder,
                       allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 autoBackup.targetFolder = url.path(percentEncoded: false)

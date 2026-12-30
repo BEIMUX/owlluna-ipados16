@@ -6,6 +6,8 @@
 
 ## 首先看这里
 
+**Build 61 开发中**　codex/ipad16-build61 从 7c67986 接手。三项真机反馈已完成首轮源码修改和可移植自测。进入 Z2，等待统一编译、看图和真机复测。
+
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
 
 设备包 a214ddc，界面测试 0b10419，应用代码相同。单元测试 10/10、三组界面测试 3/3、核心截图 12/12，另有 5 张附图。常用栏点空白收起、钉住和解钉后顶栏、工具总表三种独立导入、编辑菜单滚动均通过。模拟器未连接真机触控笔，未实测用户的迁移文件。真机五项与 #13 保留。下一阶段为 Z2，本次未改首页右侧和录音栏。
@@ -878,3 +880,7 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 11:58 | [Codex] 0baa358 已推。报告 cd89572 逐项核实原生与存储 10/10，七轮请求、展示和关闭均各七次，界面 3/3，核心图集 12/12，附图 5 张，头栏无裁切告警。抽查中文文件窗口、符号库、导出。确认应用与设备包同 a214ddc。 | 更新首页、接力卡和反馈，真机五项、用户实际文件迁移、视频反馈保留。推交接并核对最终远端，不再编译。 |
 | 2026-12-30 12:46 | [Antigravity · Gemini Carbon (档位 High / Effort 1.00)] 拉取核验 `origin/codex/owlluna-handoff`（`ad40f58`）、`origin/ipa-build-60`（`461cc51`）与 `origin/ci-reports`（`cd89572`）。独立检出 `OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa`（`28,809,344` 字节，SHA-256 `acf1e26727b86284d96cd160840df0c210eac325646ff639eceafea8efdc5c06`）执行 `sha256sum -c` 与 `verify_release_ipa.py` 二次验真通过；复核 `Verify-Build60.py` 确认五大 P0 契约完整锁死；逐张审视 `visual-audit/build-60/*.png` 高清截图确认 Z1 多级壳层、左上迷你图层窗、录音栏与首页右侧保持要求均符合预期，同时检出 `08c_pencil_quick_panel.png` 与 `06_tools_grid_popover.png` 两处 `ZNPanelFooter` 底栏与内部 `ScrollView` 末行存在轻微垂直叠压。 | 新建并推送下一阶段完整规格卡 `Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md`，同步更新顶部接力棒交接卡与 `Z1–Z5` 最新排期表至 `origin/codex/owlluna-handoff`。下一棒基于当前交接分支创建 `codex/ipad16-build61` 实施阶段 Z2（含上述 2 处底栏防叠压微调）。 |
 | 2026-12-30 13:08 | [Antigravity · Gemini Carbon (档位 High / Effort 1.00)] 用户反馈 Build 60 真机实测结果：确认画笔丢字与抬笔突变已解决，但暴露 3 项真机问题并已逐一定位源码真凶：① `B61-1` 极细笔触底不再变细（`ToolPreset.tool(zoom:)` 直接受限于 PencilKit `validWidthRange.lowerBound`，需在画布内部采用固定超采样高精度坐标系使 `0.15..1.0pt` 原生连续变细且严禁退回透明假丝带）；② `B61-2` 首页点击各类导入及 GoodNotes 完全不弹窗（`ShelfView` 与 `LibraryRootView` 仍残留 4 个同树冲突的 SwiftUI `.fileImporter` 且无 `.goodnotes` 解析），而笔记内点导入弹框后选文件无反应（`OwlFilePresentation.swift:137` `picker.viewIfLoaded?.window === window` 远程窗口误判 + `dismantleUIView -> stop()` 提前将展示中文件框的 `picker.delegate = nil` 拔空 + `asCopy: false` 跨沙盒异步令牌失效）；③ `B61-3` 图层面板上方大片空白（`08_layers_popover.png` 与 `OwlExtras.swift:1214` 顶部工具行缺 `fixedSize` 被容器剩余高度撑开 ~110pt）。 | 已将 `B61-1`–`B61-3` 正式登记入 `Docs/ZoomNotesParity/Feedback.md`，并在 `Build61-Z2书写图层路由与统一合集Dock.md` 与顶部接力卡置顶为 Build 61 最高优必达项同步推送至 `origin/codex/owlluna-handoff`。 |
+| 2026-12-30 13:37 | [Codex] 接续 Build 61，抓取全部远端分支，核对交接卡、反馈 B61-1 至 3 与 Z2 规格，本地工作分支从 7c67986 新建。 | 先检查主画布、放大窗、压感橡皮与存档坐标。 |
+| 2026-12-30 13:39 | [Codex] B61-1 已改 PageStackViews、ToolPreset、PageStack 和 PressureEraser。原生画布八倍坐标，存档与橡皮接触半径保持页面单位，新增五档工具与原点断言。 | B61-2 替换九处文件选择器，让系统委托独立于视图生命周期，接入导入与取消测试。 |
+| 2026-12-30 13:42 | [Codex] B61-2 已接入书架、侧栏、通用笔记本与编辑器入口，保留图片插图行为。新增委托回调双路径四格式回读 XCTest，待苹果平台执行。Build 60 原契约脚本已通过。 | B61-3 固定图层行高，按筛选后行数约束列表，工具与手势面板为底栏留位。 |
+| 2026-12-30 13:43 | [Codex] B61-3 已设 40 点工具行、动态列表高度及不透明固定底栏。Swift 全量解析、Verify-EditorImport、Build60、Build61、中文与差异检查通过。苹果端测试与看图未执行。 | 推送不编译节点。进入 Z2，核对过滤、图层绑定、合集、套索与局部抓图。 |

@@ -195,6 +195,36 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    @discardableResult
+    func importShelfFile(_ url: URL, folder: FolderRecord?, goodNotes: Bool = false,
+                         password: PDFImport.Password?, progress: PDFImport.Progress?) async throws -> UUID {
+        let kind = OwlPageFile.classify(url)
+        if kind == .goodNotes || goodNotes {
+            try checkSpace(forFileAt: url)
+            return try await importPages(folder: folder) { package in
+                let source = try await package.importAsset(from: url, ext: "goodnotes")
+                let (pages, _) = try await OwlGoodNotesImport.pages(source: source, package: package, password: password, progress: progress)
+                return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: pages,
+                    sourceFile: source, sourceName: url.lastPathComponent, sourceNotes: OwlGoodNotesImport.note)
+            }
+        }
+        switch kind {
+        case .pdf: return try await importPDF(from: url, folder: folder, password: password, progress: progress)
+        case .office: return try await importOfficeDocument(from: url, folder: folder, progress: progress)
+        case .image:
+            return try await importPages(folder: folder) { package in
+                let file = try await package.importAsset(from: url, ext: url.pathExtension.lowercased())
+                guard let image = UIImage(contentsOfFile: package.assetURL(file).path(percentEncoded: false)) else { throw ImportError.unreadable }
+                let page = NotebookPage(background: .image(file: file), paperColor: .white, size: image.size)
+                return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: [page])
+            }
+        default:
+            let ids = try await importZoomNotes(from: url, folder: folder, password: password, progress: progress)
+            guard let id = ids.first else { throw ImportError.empty }
+            return id
+        }
+    }
+
     /// Keep the original in the same transaction as its annotation pages.
     @discardableResult
     func importOfficeDocument(from url: URL, folder: FolderRecord?, progress: PDFImport.Progress?) async throws -> UUID {

@@ -23,6 +23,18 @@ final class OwlEraserTests: XCTestCase {
         let canvas = PageCanvasView(frame: CGRect(x: 0, y: 0, width: 512, height: 512))
         canvas.setPaperOrigin(CGPoint(x: 24.125, y: 98.75))
         canvas.ink = source
+        let live = try XCTUnwrap(canvas.drawing.strokes.first)
+        XCTAssertEqual(live.transform.a, 8)
+        XCTAssertEqual(live.transform.tx, 24.125 * 8)
+        var previous: CGFloat = 0
+        for width in [0.15, 0.25, 0.5, 0.8, 1.5] {
+            let preset = ToolPreset(ink: .pen, color: 0x305080FF, width: width)
+            let tool = try XCTUnwrap(preset.tool(zoom: 1, coordinateScale: PageCanvasView.inkScale))
+            XCTAssertGreaterThan(tool.width, previous)
+            XCTAssertGreaterThan(tool.color.cgColor.alpha, 0)
+            previous = tool.width
+        }
+        XCTAssertTrue(canvas.inkDidChange())
         let reread = try PKDrawing(data: canvas.ink.dataRepresentation())
         XCTAssertEqual(reread.strokes.count, 1)
         XCTAssertEqual(reread.bounds.minX, source.bounds.minX, accuracy: 0.01)

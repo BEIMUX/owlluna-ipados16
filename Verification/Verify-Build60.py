@@ -52,7 +52,7 @@ assert "-owlFavoritesBarShown" not in gallery and "editor.layers.mini.unpin" in 
 assert "session.onTouchDown =" in files["EditorView"] and "favorites.wrappedValue = false" in files["EditorView"]
 assert "OwlOutsideTouch" in files["OwlEditorWiringHost"] and "session?.owlLongPressMenu = nil" in files["EditorView"]
 assert "let enabled = enabled && canvas.isLoaded &&" in stack
-assert "canvas === zoomCanvas ? canvas.zoomScale : bakedScale" in stack
+assert "canvas === zoomCanvas ? canvas.pageZoom : bakedScale" in stack
 zoom_window = stack[stack.index("private func showZoomWindow()"):stack.index("private func showZoomPaper(")]
 assert zoom_window.index("canvas.place(") < zoom_window.index("syncTool(canvas)")
 assert "needsTool && !canvas.isInUse" in zoom_window

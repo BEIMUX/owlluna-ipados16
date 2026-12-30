@@ -69,127 +69,155 @@ extension OwlFileTarget {
         case .pageFile(_, .word): return OwlDocumentImport.wordTypes
         case .pageFile(_, .pdf): return [.pdf]
         case .pageFile(_, .image): return [.image]
-        case .pageFile(_, .all): return [.pdf, .image, .movie, .video] + OwlDocumentImport.types
+        case .pageFile(_, .all): return [.pdf, .image, .movie, .video] + OwlDocumentImport.types + OwlGoodNotesImport.types
         }
     }
 }
 
-/// A marker in this editor's window. UIKit presents the document picker
-/// itself so the provider navigation and dismissal belong to the same controller.
-struct OwlEditorDocumentPicker: UIViewRepresentable {
+/// 请求发出后，系统文件服务可以独立于原菜单、面板和 SwiftUI 视图运行。
+@MainActor
+final class OwlSystemDocumentPickerCoordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    static let shared = OwlSystemDocumentPickerCoordinator()
+    private var active: UIDocumentPickerViewController?
+    private var reply: ((Result<[URL], Error>?) -> Void)?
+
+    func open(in window: UIWindow, types: [UTType], multiple: Bool,
+              appeared: @escaping () -> Void = {},
+              finish: @escaping (Result<[URL], Error>?) -> Void) {
+        guard active == nil else { return finish(.failure(OwlDocumentError("请先完成上一次文件选择。"))) }
+        let picker = prepare(types: types, multiple: multiple, finish: finish)
+        BenchProbes.phase("pickerRequested")
+        Task { @MainActor in
+            var candidate: UIViewController?
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .milliseconds(65))
+                guard active === picker else { return }
+                guard window.windowScene?.activationState == .foregroundActive,
+                      !window.isHidden, var host = window.rootViewController else { continue }
+                while let next = host.presentedViewController { host = next }
+                guard host.viewIfLoaded?.window === window, !host.isBeingPresented, !host.isBeingDismissed,
+                      host.transitionCoordinator == nil, !(host is UIAlertController),
+                      !(host is UIDocumentPickerViewController) else { candidate = nil; continue }
+                guard candidate === host else { candidate = host; continue }
+                host.present(picker, animated: true) { [weak self, weak picker] in
+                    guard let self, let picker, self.active === picker else { return }
+                    BenchProbes.phase("pickerPresented")
+                    appeared()
+                }
+                picker.presentationController?.delegate = self
+                return
+            }
+            complete(picker, .failure(OwlDocumentError("文件浏览器未能打开，请关闭其他弹窗后重试。")))
+        }
+    }
+
+    // 备份目录需要写入原位置，所有文件都以副本形式导入。
+    func prepare(types: [UTType], multiple: Bool, finish: @escaping (Result<[URL], Error>?) -> Void) -> UIDocumentPickerViewController {
+        let picker = types == [.folder]
+            ? UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+            : UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = multiple
+        picker.modalPresentationStyle = .formSheet
+        picker.delegate = self
+        active = picker
+        reply = finish
+        return picker
+    }
+
+    private func complete(_ picker: UIDocumentPickerViewController, _ result: Result<[URL], Error>?) {
+        guard active === picker else { return }
+        let finish = reply
+        active = nil
+        reply = nil
+        BenchProbes.phase("pickerDismissed")
+        finish?(result)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard !urls.isEmpty else { return complete(controller, .failure(OwlDocumentError("未收到所选文件，请重新选择。"))) }
+        complete(controller, .success(urls))
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { complete(controller, nil) }
+    func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+        guard let picker = controller.presentedViewController as? UIDocumentPickerViewController else { return }
+        complete(picker, nil)
+    }
+}
+
+private struct OwlPickerWindow: UIViewRepresentable {
+    let start: @MainActor (UIWindow) -> Void
+    final class Anchor: UIView {
+        var open: (@MainActor (UIWindow) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, let open else { return }
+            self.open = nil
+            Task { @MainActor in open(window) }
+        }
+    }
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.open = start
+        return view
+    }
+    func updateUIView(_ view: Anchor, context: Context) {}
+}
+
+struct OwlEditorDocumentPicker: View {
     let request: OwlFilePresentation.Request
     let submit: (UUID) -> Bool
     let appeared: (UUID) -> Void
     let finish: (UUID, URL?) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    func makeUIView(context: Context) -> UIView {
-        let anchor = UIView()
-        anchor.isUserInteractionEnabled = false
-        context.coordinator.start(anchor)
-        return anchor
-    }
-
-    func updateUIView(_ anchor: UIView, context: Context) {}
-
-    static func dismantleUIView(_ anchor: UIView, coordinator: Coordinator) {
-        coordinator.stop()
-    }
-
-    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
-        private let parent: OwlEditorDocumentPicker
-        private var active: UIDocumentPickerViewController?
-        private var task: Task<Void, Never>?
-
-        init(parent: OwlEditorDocumentPicker) { self.parent = parent }
-
-        private func presenter(for anchor: UIView) -> UIViewController? {
-            guard let window = anchor.window, window.windowScene?.activationState == .foregroundActive else { return nil }
-            var responder: UIResponder? = anchor
-            while let next = responder, !(next is UIViewController) { responder = next.next }
-            guard var host = responder as? UIViewController else { return nil }
-            while let ancestor = host.parent { host = ancestor }
-            guard host.viewIfLoaded?.window === window, host.presentedViewController == nil,
-                  !host.isBeingPresented, !host.isBeingDismissed, host.transitionCoordinator == nil else { return nil }
-            return host
-        }
-
-        func start(_ anchor: UIView) {
-            BenchProbes.phase("pickerRequested")
-            task = Task { @MainActor [weak self, weak anchor] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
-                    guard let self, let anchor else { return }
-                    guard let host = self.presenter(for: anchor) else { continue }
-                    let request = self.parent.request
-                    guard self.active == nil, self.parent.submit(request.id) else { return }
-                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.target.types, asCopy: false)
-                    picker.allowsMultipleSelection = false
-                    picker.modalPresentationStyle = .formSheet
-                    picker.delegate = self
-                    self.active = picker
-                    host.present(picker, animated: true) { [weak self, weak picker, weak anchor] in
-                        guard let picker else { return }
-                        guard let self, self.active === picker else {
-                            Self.dismissIfPresented(picker)
-                            return
-                        }
-                        guard let window = anchor?.window, picker.viewIfLoaded?.window === window else {
-                            Self.dismissIfPresented(picker)
-                            self.complete(picker, url: nil)
-                            return
-                        }
-                        picker.presentationController?.delegate = self
-                        #if DEBUG
-                        print("IMPORT_PICKER_STATE=system-window-visible")
-                        #endif
-                        BenchProbes.phase("pickerPresented")
-                        self.parent.appeared(request.id)
-                    }
-                    picker.presentationController?.delegate = self
-                    // DocumentManager 注册远端服务期间 presentingViewController 可暂时为空。
-                    // 保留这一实例和委托，直到成功、取消、超时或编辑器离开。
-                    return
-                }
+    var failure: (String) -> Void = { _ in }
+    var body: some View {
+        OwlPickerWindow { window in
+            guard submit(request.id) else { return }
+            OwlSystemDocumentPickerCoordinator.shared.open(in: window, types: request.target.types, multiple: false,
+                appeared: { appeared(request.id) }) { result in
+                if case .failure(let error)? = result { failure(error.localizedDescription) }
+                finish(request.id, try? result?.get().first)
             }
         }
+    }
+}
 
-        private static func dismissIfPresented(_ picker: UIDocumentPickerViewController) {
-            guard picker.presentingViewController != nil, !picker.isBeingDismissed,
-                  !picker.isBeingPresented else { return }
-            picker.dismiss(animated: true)
-        }
+private struct OwlFileModifier: ViewModifier {
+    @Binding var presented: Bool
+    let types: [UTType]
+    let multiple: Bool
+    let receive: (Result<[URL], Error>) -> Void
+    @State private var problem: String?
+    @State private var pending = false
 
-        func stop() {
-            task?.cancel()
-            task = nil
-            guard let picker = active else { return }
-            active = nil
-            picker.delegate = nil
-            picker.presentationController?.delegate = nil
-            // 仍在进入窗口时，改由 present 的完成回调收尾，避免和系统转场冲突。
-            Self.dismissIfPresented(picker)
-        }
+    func body(content: Content) -> some View {
+        content.background {
+            if presented {
+                OwlPickerWindow { window in
+                    guard presented, !pending else { return }
+                    pending = true
+                    OwlSystemDocumentPickerCoordinator.shared.open(in: window, types: types, multiple: multiple) { result in
+                        if case .failure(let error)? = result { problem = error.localizedDescription }
+                        if case .success(let urls)? = result { receive(.success(urls)) }
+                        presented = false
+                        pending = false
+                    }
+                }
+            }
+        }.notice("无法选择文件", message: $problem)
+    }
+}
 
-        private func complete(_ picker: UIDocumentPickerViewController, url: URL?) {
-            guard active === picker else { return }
-            active = nil
-            BenchProbes.phase("pickerDismissed")
-            parent.finish(parent.request.id, url)
-        }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            complete(controller, url: urls.first)
-        }
-
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            complete(controller, url: nil)
-        }
-
-        func presentationControllerDidDismiss(_ controller: UIPresentationController) {
-            guard let picker = controller.presentedViewController as? UIDocumentPickerViewController else { return }
-            complete(picker, url: nil)
+extension View {
+    func owlFilePicker(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool,
+                       onCompletion: @escaping (Result<[URL], Error>) -> Void) -> some View {
+        modifier(OwlFileModifier(presented: isPresented, types: allowedContentTypes,
+                                 multiple: allowsMultipleSelection, receive: onCompletion))
+    }
+    func owlFilePicker(isPresented: Binding<Bool>, allowedContentTypes: [UTType],
+                       onCompletion: @escaping (Result<URL, Error>) -> Void) -> some View {
+        owlFilePicker(isPresented: isPresented, allowedContentTypes: allowedContentTypes, allowsMultipleSelection: false) {
+            onCompletion($0.map { $0[0] })
         }
     }
 }

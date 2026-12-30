@@ -1416,7 +1416,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// A new or reused canvas takes the tool in hand.
     private func syncTool(_ canvas: PageCanvasView) {
-        let scale = canvas === zoomCanvas ? canvas.zoomScale : bakedScale
+        let scale = canvas === zoomCanvas ? canvas.pageZoom : bakedScale
         canvas.take(toolbox.canvasTool(zoom: scale),
                     ruler: toolbox.isRulerActive, highlighterOnly: toolbox.eraser.highlighterOnly)
         setDrawingEnabled(paperEditable && canvas.isLoaded, canvas)
@@ -1612,20 +1612,20 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The stroke with each point pulled onto the guide where it came
     /// near, converted page -> window -> page. Nil when nothing moved.
     private func rulerSnapped(_ stroke: PKStroke, guide: OwlRulerGuide, on canvas: PageCanvasView) -> PKStroke? {
-        guard canvas.zoomScale > 0, canvas.window != nil else { return nil }
+        guard canvas.pageZoom > 0, canvas.window != nil else { return nil }
         let inverse = stroke.transform.inverted()
         var moved = false
         let points = stroke.path.map { point -> PKStrokePoint in
             let page = point.location.applying(stroke.transform)
-            let bounds = CGPoint(x: (page.x + canvas.paperOrigin.x) * canvas.zoomScale,
-                                 y: (page.y + canvas.paperOrigin.y) * canvas.zoomScale)
+            let bounds = CGPoint(x: (page.x + canvas.paperOrigin.x) * canvas.pageZoom,
+                                 y: (page.y + canvas.paperOrigin.y) * canvas.pageZoom)
             let window = canvas.convert(bounds, to: nil)
             let snappedWindow = guide.snapped(window)
             guard snappedWindow != window else { return point }
             moved = true
             let back = canvas.convert(snappedWindow, from: nil)
-            let snappedPage = CGPoint(x: back.x / canvas.zoomScale - canvas.paperOrigin.x,
-                                      y: back.y / canvas.zoomScale - canvas.paperOrigin.y)
+            let snappedPage = CGPoint(x: back.x / canvas.pageZoom - canvas.paperOrigin.x,
+                                      y: back.y / canvas.pageZoom - canvas.paperOrigin.y)
             return point.owlMoved(to: snappedPage.applying(inverse))
         }
         guard moved else { return nil }
@@ -1861,7 +1861,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                     !OwlLayerLogic.isProtected(tagged: $0.raw["layer"]?.stringValue, in: layers) }
                 func nearest(_ point: CGPoint) -> (UUID, CGPoint)? {
                     var best: (UUID, CGPoint)?
-                    var limit: CGFloat = 18 / max(canvas.zoomScale, 0.1)
+                    var limit: CGFloat = 18 / max(canvas.pageZoom, 0.1)
                     for item in shapes {
                         let box = LassoObjects.box(of: item)
                         for spot in [CGPoint(x: 0.5, y: 0), CGPoint(x: 1, y: 0.5), CGPoint(x: 0.5, y: 1), CGPoint(x: 0, y: 0.5)] {
@@ -5456,7 +5456,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard area.width > 0, window.rect.width > 0 else { return }
         let scale = area.width / window.rect.width
         let size = CGSize(width: page.size.width * scale, height: page.size.height * scale)
-        let needsTool = canvas.pageID == nil || canvas.zoomScale != scale
+        let needsTool = canvas.pageID == nil || canvas.pageZoom != scale
         canvas.place(frame: area, content: size, offset: CGPoint(x: window.rect.minX * scale, y: window.rect.minY * scale), scale: scale)
         if needsTool && !canvas.isInUse { syncTool(canvas) }
         canvas.paperIsDark = page.isDark(night: night)
@@ -5604,10 +5604,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func zoomStrokeBegan(at point: CGPoint, on canvas: PageCanvasView) {
         guard ZoomWindow.autoAdvance, let stroke = zoomContinuationStroke, var window = zoomWindow,
               canvas.isLoaded, canvas.pageID == window.pageID, canvas.tool is PKInkingTool,
-              canvas.zoomScale > 0 else { return }
+              canvas.pageZoom > 0 else { return }
         zoomContinuationStroke = nil
-        let pagePoint = CGPoint(x: point.x / canvas.zoomScale - canvas.paperOrigin.x,
-                                y: point.y / canvas.zoomScale - canvas.paperOrigin.y)
+        let pagePoint = CGPoint(x: point.x / canvas.pageZoom - canvas.paperOrigin.x,
+                                y: point.y / canvas.pageZoom - canvas.paperOrigin.y)
         if window.advanceForNextStroke(startingAt: pagePoint, after: stroke) {
             zoomWindow = window
             showZoomWindow()

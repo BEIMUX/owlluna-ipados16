@@ -59,11 +59,12 @@ struct ShelfView: View {
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     private enum ShelfPicker {
-        case pdf(OwlPDFPickerMode), office, zoomNotes, notebooks
+        case pdf(OwlPDFPickerMode), office, zoomNotes, goodNotes, notebooks
         case confirmPDF(URL), pages(URL), insertTarget(URL), confirmOffice, scanner, export(ExportJob)
     }
     @State private var importQueue = OwlPresenter<ShelfPicker>()
     @State private var pdfMode = OwlPDFPickerMode.document
+    @State private var importingGoodNotes = false
     @State private var importingPDF = false
     @State private var importingZoomNotes = false
     @State private var importingOffice = false
@@ -283,12 +284,16 @@ struct ShelfView: View {
             // A dedicated presenter avoids the PDF picker's cached UTTypes
             // and page / destination flags, including after a cancellation.
             officePresenter
-            Color.clear.fileImporter(isPresented: $importingZoomNotes,
+            Color.clear.owlFilePicker(isPresented: $importingGoodNotes, allowedContentTypes: OwlGoodNotesImport.types,
+                                      allowsMultipleSelection: true) { result in
+                importPDFs(result, goodNotes: true)
+            }
+            Color.clear.owlFilePicker(isPresented: $importingZoomNotes,
                                      allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 importPDFs(result, zoomNotes: true)
             }
         }
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf],
+        .owlFilePicker(isPresented: $importingPDF, allowedContentTypes: [.pdf],
                       allowsMultipleSelection: pdfMode.allowsMultiple) { result in
             receivePDF(result)
         }
@@ -436,6 +441,11 @@ struct ShelfView: View {
             guard asked else { return }
             requests?.importOffice = false
             queueImport(.office)
+        }
+        .legacyOnChange(of: requests?.importGoodNotes ?? false, initial: true) { _, asked in
+            guard asked else { return }
+            requests?.importGoodNotes = false
+            queueImport(.goodNotes)
         }
         .legacyOnChange(of: requests?.importZoomNotes ?? false, initial: true) { _, asked in
             guard asked else { return }
@@ -1201,6 +1211,10 @@ struct ShelfView: View {
                         Label("导入 Word、PPT、Excel、Markdown…", systemImage: "doc.text")
                     }
                     .accessibilityIdentifier("library.new.importOffice")
+                    Button { queueImport(.goodNotes) } label: {
+                        Label("导入 GoodNotes 笔记…", systemImage: "book")
+                    }
+                    .accessibilityIdentifier("library.new.importGoodNotes")
                     Button(action: beginZoomNotesImport) {
                         Label("导入 ZoomNotes 笔记…", systemImage: "archivebox")
                     }
@@ -1546,7 +1560,7 @@ struct ShelfView: View {
     }
 
     private func queueImport(_ route: ShelfPicker) {
-        let busy = importingOffice || importingPDF || importingZoomNotes ||
+        let busy = importingGoodNotes || importingOffice || importingPDF || importingZoomNotes ||
             requests?.presentNotebookPicker == true || confirmingDocuments ||
             confirmingImport != nil || pdfPagePick != nil || pendingInsert != nil
         guard importQueue.enqueue(route, busy: busy) else { return }
@@ -1560,6 +1574,7 @@ struct ShelfView: View {
         case .scanner: scanning = true
         case .export(let job): export = job
         case .pdf: importingPDF = true
+        case .goodNotes: importingGoodNotes = true
         case .zoomNotes: importingZoomNotes = true
         case .office: importingOffice = true
         case .notebooks: requests?.presentNotebookPicker = true
@@ -1590,7 +1605,7 @@ struct ShelfView: View {
     }
 
     private var officePresenter: some View {
-        Color.clear.fileImporter(isPresented: $importingOffice, allowedContentTypes: OwlDocumentImport.types,
+        Color.clear.owlFilePicker(isPresented: $importingOffice, allowedContentTypes: OwlDocumentImport.types,
                                  allowsMultipleSelection: true) { result in
             switch result {
             case .success(let files): queueDocuments(files)
@@ -1628,16 +1643,16 @@ struct ShelfView: View {
     // rather than losing the confirmation or replacing the in-flight request.
     private var canConfirmDocuments: Bool {
         !queuedDocuments.isEmpty && !confirmingDocuments && importQueue.token == nil &&
-            !isCovered && !importingOffice && !importingPDF && !importingZoomNotes &&
+            !isCovered && !importingGoodNotes && !importingOffice && !importingPDF && !importingZoomNotes &&
             requests?.presentNotebookPicker != true && confirmingImport == nil &&
             pendingInsert == nil && pdfPagePick == nil
     }
 
-    private func importPDFs(_ result: Result<[URL], Error>, zoomNotes: Bool = false, confirmedOffice: Bool = false) {
+    private func importPDFs(_ result: Result<[URL], Error>, zoomNotes: Bool = false, goodNotes: Bool = false, confirmedOffice: Bool = false) {
         do {
             var urls = try result.get()
             let folder = folder, store = store
-            if !confirmedOffice {
+            if !confirmedOffice && !goodNotes {
                 queueDocuments(urls.filter(OwlDocumentImport.accepts))
                 urls.removeAll(where: OwlDocumentImport.accepts)
             }
@@ -1648,12 +1663,10 @@ struct ShelfView: View {
             run.add(urls, cancellable: true) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
                 try Task.checkCancellation()
-                if OwlDocumentImport.accepts(url) {
-                    try await store.importOfficeDocument(from: url, folder: folder, progress: progress)
-                } else if !zoomNotes && url.pathExtension.lowercased() == "pdf" {
-                    try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
-                } else {
+                if zoomNotes {
                     try await store.importZoomNotes(from: url, folder: folder, password: password, progress: progress)
+                } else {
+                    try await store.importShelfFile(url, folder: folder, goodNotes: goodNotes, password: password, progress: progress)
                 }
             }
         } catch {

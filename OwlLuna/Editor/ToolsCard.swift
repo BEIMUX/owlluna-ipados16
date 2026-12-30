@@ -545,7 +545,7 @@ private struct ZNToolsGridPanel: View {
                     onClosePanel: closeIfUnlocked
                 )
                 .frame(minWidth: 0, idealWidth: 404, maxWidth: 404)
-                .frame(idealHeight: 520, maxHeight: 600)
+                .frame(maxHeight: 600)
             case .grid:
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
@@ -599,6 +599,7 @@ private struct ZNToolsGridPanel: View {
                         }
                         .padding(Space.x3)
                     }
+                    .clipped()
                     .accessibilityIdentifier("editor.tools.card.list")
                     .scrollBounceBehavior(.basedOnSize)
 
@@ -616,7 +617,7 @@ private struct ZNToolsGridPanel: View {
                     )
                 }
                 .frame(minWidth: 0, idealWidth: 404, maxWidth: 404)
-                .frame(idealHeight: 520, maxHeight: 600)
+                .frame(maxHeight: 600)
             }
         }
     }

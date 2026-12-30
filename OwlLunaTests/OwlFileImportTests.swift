@@ -121,6 +121,77 @@ final class OwlFileImportTests: XCTestCase {
         XCTAssertEqual(exported.pageCount, 4)
     }
 
+    @MainActor
+    func testPickedFilesReachShelfAndOpenNotebook() async throws {
+        let (root, session) = try await newSession()
+        let store = LibraryStore(root: StorageRoot(url: root), context: ModelContainer().mainContext)
+        let page = session.document.pages[0].id
+        let box = root.appending(path: "attachments")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        let pdf = box.appending(path: "第一页.pdf")
+        let size = CGSize(width: 350, height: 480)
+        try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { ctx in
+            ctx.beginPage()
+            ("测试底图" as NSString).draw(at: .zero, withAttributes: nil)
+        }.write(to: pdf)
+        let archive = root.appending(path: "课堂.goodnotes")
+        try RecordingExport.zip(box, to: archive)
+        let image = root.appending(path: "图片.png")
+        try UIGraphicsImageRenderer(size: size).pngData { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+        }.write(to: image)
+        let bundle = Bundle(for: Self.self)
+        let word = try XCTUnwrap(bundle.url(forResource: "lecture", withExtension: "docx")
+            ?? bundle.url(forResource: "lecture", withExtension: "docx", subdirectory: "DocumentFixtures"))
+        let coordinator = OwlSystemDocumentPickerCoordinator.shared
+        for file in [pdf, word, image, archive] {
+            let original = try Data(contentsOf: file)
+            for shelf in [true, false] {
+                let count = session.document.pages.count
+                var outcome: Task<UUID?, Error>?
+                var calls = 0
+                let picker = coordinator.prepare(types: OwlFileTarget.pageFile(page, .all).types, multiple: shelf) { result in
+                    calls += 1
+                    outcome = Task { @MainActor in
+                        let picked = try XCTUnwrap(try result?.get().first)
+                        if shelf {
+                            return try await store.importShelfFile(picked, folder: nil, password: nil, progress: nil)
+                        }
+                        try await self.insert(picked, into: page, using: session)
+                        return nil
+                    }
+                }
+                let delegate = try XCTUnwrap(picker.delegate)
+                delegate.documentPicker?(picker, didPickDocumentsAt: [file])
+                delegate.documentPickerWasCancelled?(picker)
+                XCTAssertEqual(calls, 1)
+                let operation = try XCTUnwrap(outcome)
+                let created = try await operation.value
+                if shelf {
+                    let id = try XCTUnwrap(created)
+                    XCTAssertNotNil(store.record(id))
+                    let saved = try await NotebookPackage(root: store.root, id: id).readManifest()
+                    XCTAssertFalse(saved.manifest.pages.isEmpty)
+                    if file == archive {
+                        guard case .pdf = saved.manifest.pages.first?.background else { return XCTFail("缺少底图") }
+                    }
+                } else {
+                    let saved = await session.document.flush()
+                    XCTAssertTrue(saved)
+                    let reopened = try await session.document.package.readManifest()
+                    if file == image {
+                        XCTAssertNotNil(reopened.manifest.pages[0].items.first?.assetFile)
+                    } else {
+                        XCTAssertGreaterThan(reopened.manifest.pages.count, count)
+                        guard case .pdf = reopened.manifest.pages[1].background else { return XCTFail("插入的页面没有底图") }
+                    }
+                }
+                XCTAssertEqual(try Data(contentsOf: file), original)
+            }
+        }
+    }
+
     /// 独立于导航栏与辅助功能查询，核实系统控制器确实进入所属窗口。
     /// 程序化取消和重复委托回调单独测试，用户点击取消另由界面测试覆盖。
     @MainActor

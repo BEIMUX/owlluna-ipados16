@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class ShelfRequests: ObservableObject {
     @Published var importPDF = false
+    @Published var importGoodNotes = false
     @Published var importZoomNotes = false
     @Published var importOffice = false
     @Published var scan = false
@@ -171,6 +172,10 @@ struct ThumbIndex: View {
                 Label("导入 Word、PPT、Excel、Markdown…", systemImage: "doc.text")
             }
             .accessibilityIdentifier("library.rail.importOffice")
+            Button { requests.importGoodNotes = true } label: {
+                Label("导入 GoodNotes 笔记…", systemImage: "book")
+            }
+            .accessibilityIdentifier("library.rail.importGoodNotes")
             Button { requests.importZoomNotes = true } label: {
                 Label("导入 ZoomNotes 笔记…", systemImage: "archivebox")
             }

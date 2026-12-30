@@ -3354,7 +3354,7 @@ struct OwlVideoFloatingPlayer: View {
             OwlAction("取消", role: .cancel) { playback.outOfRangeTarget = nil }
             OwlMessage("要跳到的时间比现在这条视频的时长还长（可能是换了分集或时长变了）。原目标会保留在时间标签里，不会被悄悄改掉。")
         }
-        .fileImporter(isPresented: $importingCaptions,
+        .owlFilePicker(isPresented: $importingCaptions,
                       allowedContentTypes: [.plainText, .text, .data]) { result in
             if case .success(let url) = result {
                 playback.onCaptionImported?(url)

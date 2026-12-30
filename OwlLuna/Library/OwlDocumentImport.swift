@@ -327,11 +327,12 @@ struct OwlDocumentSourceSection: View {
 }
 
 enum OwlPageFile {
-    case pdf, office, image, video, unsupported
+    case pdf, office, image, video, goodNotes, unsupported
 
     static func classify(_ url: URL) -> Self {
         guard url.isFileURL else { return .unsupported }
         let ext = url.pathExtension.lowercased()
+        if ext == "goodnotes" { return .goodNotes }
         if ext == "pdf" { return .pdf }
         if OwlDocumentImport.accepts(url) { return .office }
         if ["mp4", "mov", "m4v"].contains(ext) { return .video }
@@ -375,6 +376,15 @@ extension EditorSession {
             return // addPicture wrote its own scaled asset
         case .pdf:
             pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
+        case .goodNotes:
+            let imported = try await OwlGoodNotesImport.pages(source: file, package: package, password: password, progress: progress)
+            pages = imported.0
+            staged += imported.1
+            for index in pages.indices {
+                pages[index].extra["owlSourceDocument"] = .string(file)
+                pages[index].extra["owlSourceName"] = .string(url.lastPathComponent)
+                pages[index].extra["owlSourceNotes"] = .string(OwlGoodNotesImport.note)
+            }
         case .office:
             let imported = try await LibraryStore.officePages(source: file, title: url.deletingPathExtension().lastPathComponent,
                                                               in: package, progress: progress)
