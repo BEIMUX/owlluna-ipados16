@@ -233,6 +233,13 @@ final class OwlVisualAuditTests: XCTestCase {
         // 8. 右侧紧凑图层面板 + 钉住坍缩左上角迷你图层常驻窗（对标真图 14）+ 触控笔快捷设置弹窗（对标真图 15）
         if tapIfHittable("editor.layers", in: app, timeout: 3) {
             capture("08_layers_popover", note: "右侧紧凑图层弹窗（含钉住迷你窗按钮）", in: app, topFloorY: topBarMaxY, records: &records)
+            let opacity = app.staticTexts["editor.layers.opacity.title"].firstMatch
+            let background = app.staticTexts["editor.layers.background.title"].firstMatch
+            XCTAssertTrue(opacity.waitForExistence(timeout: 2) && background.exists)
+            if opacity.exists && background.exists {
+                XCTAssertGreaterThanOrEqual(background.frame.minY - opacity.frame.midY, 20,
+                                            "图层不透明度滑块被背景设置裁切")
+            }
             if tapIfHittable("panel.pin", in: app, timeout: 2) {
                 capture("08b_pinned_mini_layers", note: "点击钉住后坍缩至画布左上角的 ~184pt 迷你图层常驻窗（对标真图 14）", in: app, records: &records)
                 let fullPanel = app.buttons["editor.layers.add"].firstMatch

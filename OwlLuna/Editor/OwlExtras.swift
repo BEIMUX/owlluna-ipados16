@@ -1223,7 +1223,10 @@ struct OwlLayersPanel: View {
     @Environment(\.panelClose) private var panelClose
 
     private var visibleLayers: [OwlLayer] { layers.filter { (!masterMode || $0.isMaster) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
-    private var listHeight: CGFloat { min(max(CGFloat(visibleLayers.count) * 66 + 28, 96), 340) }
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 64
+    private var listHeight: CGFloat {
+        min(CGFloat(max(1, visibleLayers.count)) * (max(64, rowHeight) + 6), 340)
+    }
 
     private func closeLayersPanel() {
         isPresented = false
@@ -1389,10 +1392,16 @@ struct OwlLayersPanel: View {
 
                 Divider()
 
+                Text(masterMode ? "母版层" : "页面图层")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .fixedSize(horizontal: false, vertical: true)
                 List {
-                    Section {
                         ForEach(visibleLayers) { layer in
                             layerRow(layer)
+                                .frame(height: max(64, rowHeight))
                                 .listRowBackground(Color.board)
                                 .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 10))
                         }
@@ -1405,22 +1414,18 @@ struct OwlLayersPanel: View {
                             layers.move(fromOffsets: from, toOffset: to)
                             persist()
                         }
-                    } header: {
-                        Text(masterMode ? "母版层" : "页面图层")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.textSecondary)
-                    }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(managing && search.isEmpty && !masterMode ? .active : .inactive))
-                .frame(minHeight: 60, idealHeight: listHeight, maxHeight: listHeight)
+                .frame(minHeight: min(listHeight, 70), idealHeight: listHeight, maxHeight: listHeight)
 
                 Divider()
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("页面背景不透明度")
+                            .accessibilityIdentifier("editor.layers.background.title")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.textSecondary)
                         Spacer()
@@ -1831,6 +1836,7 @@ struct OwlLayersPanel: View {
             }
             HStack(spacing: Space.x2) {
                 Text("不透明度").font(.caption2).foregroundStyle(Color.textSecondary)
+                    .accessibilityIdentifier("editor.layers.opacity.title")
                     .frame(width: 44, alignment: .leading)
                 OwlOpacitySlider(value: opacityBinding(layer), height: 24) { _ in persist() }
                     .accessibilityLabel(Text("图层 \(layer.name) 不透明度"))

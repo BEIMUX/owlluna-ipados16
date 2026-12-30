@@ -6,6 +6,8 @@
 
 ## 首先看这里
 
+**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，修复图层列表高度，开发中。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
+
 **Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器测试中，真机反馈保留。
 
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
@@ -71,6 +73,8 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 [单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [最新排期](#最新排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
+
+当前以顶部 Build 62 和文末日志为准。先处理 B61-3，再按录屏 16、17 开发 Z3。以下是历史卡片。
 
 **Build 61 接棒进度**　基线 7c67986，首段 cbd9f0f，当前 codex/ipad16-build61。B61-1 八倍画布原生墨迹，B61-2 同窗文件选择与 GoodNotes 归档底图，B61-3 图层卡和共用底栏已修改。Z2 覆盖橡皮、指定图层、合集栏、对齐与仅底图。七项本地检查通过。继续看文末构建记录，未获用户真机确认前不得关闭反馈。以下 Build 60 卡片保留供核对基线。
 
@@ -899,3 +903,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 14:27 | [Codex] 已原子推送 d88327a，应用源码与 562b238 相同。GitHub Actions 52769867224 已排队。 | 等待设备包编译和校验，随后复核产物与模拟器。 |
 | 2026-12-30 14:53 | [Codex] 52769867224 设备构建、校验与发布成功，模拟器测试进行中。 | 从公开直链下载，核对发布分支文件、SHA-256 和包内版本。 |
 | 2026-12-30 14:53 | [Codex] 回下载 HTTP 200，29,009,386 字节与 ipa-build-61 @ c58b7ad 逐字节一致，SHA-256 4cd9159a3d7b2fc644e89fb1c84763d0bd8f8cc4f27b5568746c55513512703b。主应用及小组件均为 ARM64、最低 16.6、版本 61。 | 等候模拟器原生和界面测试结果，查验 06、08、08c。 |
+| 2026-12-30 16:10 | [Codex] 从干净的 e263009 接棒。首次拉取代理不可达，获准后重试成功。创建 codex/ipad16-build62，核对交接、反馈、录屏 16/17 与 435f7fb 报告。 | 61 模拟器 12 项单元、3 项界面通过。08 图层滑块被裁切，先修复并加布局断言，随后依次做调色盘、单页设置、目录树。 |
+| 2026-12-30 16:11 | [Codex] 图层标题独立布局，行高和列表共用缩放尺，新增截图间距断言。Swift 语法与空白检查通过，待 Xcode。 | 核对 16/17、现有取色、纸张和目录实现，扩展色盘与工具栏停靠。 |
