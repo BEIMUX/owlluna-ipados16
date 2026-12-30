@@ -22,7 +22,7 @@
 
 Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-report-52606245237.md)中四项存储和编辑菜单通过。Word 选择器用例失败，截图为系统主屏，图集仅 2/12，未查明退出原因。继续保留 W57 四项和 #13 真机验收。Z1 关闭压感使用系统等宽笔尖，限 iPadOS 17 及以上；16.6 保留原生笔压。后续先按本版证据修正，再进 Z2。
 
-**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa) 修正版 [f67d857 已验包，图层窗退出修正待集成](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52712967454)**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
+**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa) 修正版 [f67d857 已验包，等待图层窗修正包 a214ddc](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52712967454)**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
 
 **Build 59 已发布，待真机确认**　用户实测 Word 迁移失败、B 站时间标离图太远。另需播放记录、从分集插入索引标题。见[四项反馈](Docs/ZoomNotesParity/Feedback.md#build-57)。工作分支 `codex/ipad16-build59`，接续 5f8777a。
 
@@ -41,7 +41,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 | 目标 | 保留 OwlLuna 视觉皮肤、原版书写手感与 iPadOS 16.6 兼容，**按 ZoomNotes 完整的功能逻辑、弹窗结构与功能位置逐项移植**（用户说的 Room Notes / Roonote / root notes 均指 ZoomNotes）。用户没有 Mac。 |
 | 仓库 | [BEIMUX/owlluna-ipados16](https://github.com/BEIMUX/owlluna-ipados16)（**2026-12-23 经用户明确授权已改为公开仓库**，用于免费 GitHub Actions macOS 编译 IPA；仍严禁提交任何私密笔记、凭据或个人样本）。保留各阶段分支。 |
 | 历史源码阶段 | [Build 57 四项修复和功能](Docs/ZoomNotesParity/cards/Build57-Word与视频笔记.md)，修正后为 [Build 58 源码 a496ccf](https://github.com/BEIMUX/owlluna-ipados16/commit/a496ccfc7049d4c03d04b9e9552f1f24cfc8cfd4)，系统选择器由 [Build 59 源码 e48563b](https://github.com/BEIMUX/owlluna-ipados16/commit/e48563bea2c573e22042704ae9d6d09ca9ceaf62) 接续，分支 `codex/ipad16-build59`。 |
-| 当前工作 | [Z1 遮挡和文件窗口修正 f67d857](https://github.com/BEIMUX/owlluna-ipados16/commit/f67d857)，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/0c97926003ab9ef286cf57dd0ebfca297de4031e/ci-report-52712967454.md) 原生与存储 10/10，界面导入 7/7，编辑菜单通过，图集 7/12。正修复钉住图层窗后顶栏不可达。上次 [Build 60 源码 fec67fc](https://github.com/BEIMUX/owlluna-ipados16/commit/fec67fc) · [Actions 52647698167](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52647698167)。系统选择器重复提交已修，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/ba12bea/ci-report-52650055593.md) 原生 5/5，文件与视频四项读写通过，独立窗口测试异常。界面导入 4/7，图集 4/12，编辑菜单通过。 |
+| 当前工作 | [图层面板修正 a214ddc](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52725254974) 已推，等待新包。上一轮 [Z1 遮挡和文件窗口修正 f67d857](https://github.com/BEIMUX/owlluna-ipados16/commit/f67d857)，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/0c97926003ab9ef286cf57dd0ebfca297de4031e/ci-report-52712967454.md) 原生与存储 10/10，界面导入 7/7，编辑菜单通过，图集 7/12。正修复钉住图层窗后顶栏不可达。上次 [Build 60 源码 fec67fc](https://github.com/BEIMUX/owlluna-ipados16/commit/fec67fc) · [Actions 52647698167](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52647698167)。系统选择器重复提交已修，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/ba12bea/ci-report-52650055593.md) 原生 5/5，文件与视频四项读写通过，独立窗口测试异常。界面导入 4/7，图集 4/12，编辑菜单通过。 |
 | 已交付的最近安装包 | **[Build 60 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa)**，28,807,328 字节。[发布提交](https://github.com/BEIMUX/owlluna-ipados16/commit/00c69cfbf6c0e78331db40b89daf1463836d8257) 。SHA-256 `c64a3eebb49951037df8888065fb09e95bdc8be9d7e51f36c7101d85171b7a27`。回读直链与发布分支逐字节一致，主程序与小组件的二进制、版本、设备类型和系统下限均通过。先备份，用笔记副本自签测试。 |
 | 上一版 | **[Build 59 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-59/OwlLuna-Build59-iPadOS16.6-e48563bea2c5-unsigned.ipa)**，28,642,609 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-59) `722ebf688fc6`。SHA-256 `4c686b5b3de3c5219b26e52eb116e11f632e41c6a939d820ff0ff086274b0e8a`。 |
 | 历史安装包 | **[Build 58 未签名 IPA（iPadOS 16.6 / ARM64）](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-58/OwlLuna-Build58-iPadOS16.6-a496ccfc7049-unsigned.ipa)**，28,640,806 字节。[发布分支](https://github.com/BEIMUX/owlluna-ipados16/tree/ipa-build-58) `a65713fc8a2b`。SHA-256 `a6a8e9ccc374f771082293a499acb6c036e60dcfbc4e63dc9220893ce81f9bd9`。 |
@@ -64,7 +64,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
 
-**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa) 修正版 [f67d857 已验包，图层窗退出修正待集成](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52712967454)**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
+**[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-f67d8575f378-unsigned.ipa) 修正版 [f67d857 已验包，等待图层窗修正包 a214ddc](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52712967454)**　分支 `codex/ipad16-build60`，基线 e48563b，交接 e09b4f6。依据 9af4245，P0 节点 0b527d2，已接入 Z1 和回归测试。录音栏和首页右侧保持不动。真机验收前不销项。
 
 见[五项台账](Docs/ZoomNotesParity/Feedback.md#build-60)。下列为历史记录。
 
@@ -856,3 +856,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 09:49 | [Codex] 1eaf21b 已推。报告 0c97926 核验原生 5/5、存储 5/5、七次导入窗口和三轮编辑菜单全部通过，未出现宿主释放崩溃。图集 7/12，横竖屏已不遮挡。常用栏点击后未出现，点钉住后无法获取顶栏，后续四项未执行。 | 检查 NSArgumentDomain 固定常用栏、弹窗环境覆盖关闭回调和图层进入迷你窗的时机。保持图集断言，补失败诊断，避免影响后续证据。 |
 | 2026-12-30 09:50 | [Codex] 已经将关闭动作移到实际卡片内部，避免被来源环境覆盖。图层两处入口显式绑定各自展示状态，移除编辑器 dismiss 回退，退出大窗后再显示迷你窗。常用栏测试取消参数覆盖，新增复位、遮挡断言与失败截图隔离测试。 | 重跑门禁，检查本次影响的工具、添加菜单和图层切换。若通过，集中发布包含面板退出修正的包，并用同一任务完成模拟器复验。 |
 | 2026-12-30 09:52 | [Codex] 完整便携回归、12 项 Python、J 系列默认检查、Swift 解析、反馈、版本和中文门禁通过。两分支与发布记录符合预期。 | 因 f67d857 钉住图层后无法访问顶栏，集中更新原生面板退出链和回归，按 Build 60 重新出包。仅测试截图问题不重复出包。 |
+| 2026-12-30 09:53 | [Codex] 两分支已快进到 a214ddc，ls-remote 已核对。Actions 52725254974 作业 163180823455 排队。 | 核对编译、发布与模拟器报告。以新版本替换交接页链接后复查两分支与工作树。 |
