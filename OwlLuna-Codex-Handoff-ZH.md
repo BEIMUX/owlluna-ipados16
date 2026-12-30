@@ -6,7 +6,7 @@
 
 ## 首先看这里
 
-**Build 61 开发中**　首次构建 [52764530212](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52764530212) 在 cd17d4b 编译失败。画布画笔查询已修正，新增测试可在旧提交复现同一错误，修正版本七项本地检查通过。尚无 Build 61 IPA 和模拟器结果。按单次编译约定，等待确认能否再次构建。
+**Build 61 进度**　已获一次免费重编授权。修复基线 562b238，等候设备包和模拟器结果。
 
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
 
@@ -895,3 +895,4 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 13:56 | [Codex] 远端两个分支均为 cd17d4b，GitHub Actions 52764530212 已启动。 | 等待设备编译与发布，随后回下载验证。 |
 | 2026-12-30 14:00 | [Codex] 52764530212 编译失败，ToolPreset.swift 第 968 行将带 UUID 的 .pen 用于无参比较，未发布设备包，模拟器跳过。 | 修正画笔选择分支，扩展 Verify-Build61 编译画布真实入口，等待用户对额外构建的决定。 |
 | 2026-12-30 14:03 | [Codex] 修正画布查询，Verify-Build61 编译真实 ToolChoice 及画布入口，在 cd17d4b 复现相同 UUID 编译错误，当前代码通过。七项本地检查全部通过。 | 不触发编译地推送两个分支。待允许再次构建后核对 Xcode、原生委托回读、06、08、08c 截图和设备包哈希。 |
+| 2026-12-30 14:26 | [Codex] 用户已允许一次免费重编。核对两条远端分支均为 562b238，无同号 IPA，上次普通推送未编译。再次确认版本号和 Verify-Build61 通过。 | 仅更新交接记录，以 [ipa] 提交触发一次公开仓库 macos-15-intel 构建。 |
