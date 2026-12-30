@@ -8,7 +8,7 @@ func owlAuditButton(_ id: String, in app: XCUIApplication) -> XCUIElement? {
     if toolbar.contains(id) {
         let button = app.navigationBars.buttons[id].firstMatch
         if button.waitForExistence(timeout: id == "editor.more" ? 12 : 2), button.isHittable { return button }
-    } else if !id.hasPrefix("editor.tools.card.") && id != "editor.favorites.block" {
+    } else if !id.hasPrefix("editor.tools.card.import") && id != "editor.favorites.block" {
         return nil
     }
     let buttons = app.buttons.matching(identifier: id)
@@ -17,6 +17,29 @@ func owlAuditButton(_ id: String, in app: XCUIApplication) -> XCUIElement? {
     if let hit = matches.first(where: { $0.isHittable }) { return hit }
     print("EDITOR_BUTTON=\(id) frames=\(matches.map { $0.frame })")
     return matches.first
+}
+
+/// 文件服务分两步加载。先等导航按钮，再等远端文件列表，防止连续扫描
+/// 尚未接入的完整辅助功能树。两项都通过才允许截图或点击取消。
+@MainActor
+func owlAuditDocumentBrowser(in app: XCUIApplication) -> XCUIElement? {
+    let cancel = app.buttons.matching(NSPredicate(
+        format: "label IN %@", ["Cancel", "取消", "Close", "关闭"] as NSArray)).firstMatch
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: cancel)
+    guard cancel.waitForExistence(timeout: 50),
+          XCTWaiter.wait(for: [ready], timeout: 12) == .completed else {
+        print("IMPORT_PICKER_STATE=cancel-unavailable")
+        return nil
+    }
+    let browser = app.descendants(matching: .any).matching(NSPredicate(
+        format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad",
+                                "iCloud Drive", "iCloud 云盘", "Locations", "位置", "Recently Deleted", "最近删除"] as NSArray
+    )).firstMatch
+    guard browser.waitForExistence(timeout: 30), cancel.isHittable else {
+        print("IMPORT_PICKER_STATE=browser-content-unavailable")
+        return nil
+    }
+    return cancel
 }
 
 /// 画布首次建好之前不向正在切换页面的进程请求完整辅助功能树。
@@ -204,26 +227,14 @@ final class OwlEditorTouchSmokeTests: XCTestCase {
                 }
                 tap(id, in: app)
             }
-            let browser = app.descendants(matching: .any).matching(NSPredicate(
-                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad",
-                                        "iCloud Drive", "iCloud 云盘", "Locations", "位置", "Recently Deleted", "最近删除"] as NSArray
-            )).firstMatch
-            let visible = browser.waitForExistence(timeout: 20)
+            let cancel = owlAuditDocumentBrowser(in: app)
+            let visible = cancel != nil
             print("IMPORT_PICKER_STATE=\(entry) app=\(app.state.rawValue) browser=\(visible)")
             if entry == "word" || !visible {
                 let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("picker_\(entry).png")
                 try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url, options: .atomic)
             }
-            guard visible else {
-                XCTFail("Missing document browser controls after tapping " + entry)
-                return
-            }
-            let cancel = app.buttons.matching(NSPredicate(
-                format: "label IN %@", ["Cancel", "取消", "Close", "关闭"] as NSArray)).firstMatch
-            guard cancel.waitForExistence(timeout: 8), cancel.isHittable else {
-                XCTFail("Browser appeared but cannot close after tapping " + entry)
-                return
-            }
+            guard let cancel else { return XCTFail("文件窗口未就绪 \(entry)") }
             print("IMPORT_PICKER_VISIBLE=\(entry)")
             cancel.tap()
             let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),

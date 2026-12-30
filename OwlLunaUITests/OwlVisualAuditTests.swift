@@ -280,13 +280,16 @@ final class OwlVisualAuditTests: XCTestCase {
 
         // 12. 真实点击导入文件 -> 验证系统文件选择器确实弹出
         if tapIfHittable("editor.more", in: app, timeout: 3), tapIfHittable("editor.more.importFile", in: app, timeout: 3) {
-            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"] as NSArray)).firstMatch
-            let browser = app.descendants(matching: .any).matching(NSPredicate(
-                format: "label IN %@", ["Browse", "浏览", "Recents", "最近项目", "最近使用", "On My iPad", "我的 iPad", "iCloud Drive", "iCloud 云盘"] as NSArray
-            )).firstMatch
-            if cancel.waitForExistence(timeout: 8), cancel.isHittable, browser.waitForExistence(timeout: 5) {
+            if let cancel = owlAuditDocumentBrowser(in: app) {
                 capture("12_system_import_picker_open", note: "系统文件导入浏览器真实弹出画面（验证 #13 导入必响应）", in: app, records: &records)
                 cancel.tap()
+                let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                                     object: app.navigationBars.buttons["editor.more"].firstMatch)
+                XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 15), .completed)
+            } else {
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(
+                    to: dir.appendingPathComponent("diagnostic_12.png"), options: .atomic)
+                XCTFail("文件窗口未就绪")
             }
         }
 
