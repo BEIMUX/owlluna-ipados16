@@ -176,6 +176,7 @@ struct ToolPreset: Codable, Hashable, Identifiable, Sendable {
     /// keyed by `OwlPenKind.rawValue`. Absent in older archives.
     var kindParams: [String: OwlPenKindParams]?
     /// Optional layer this pen always writes to (nil = follow current layer).
+    var assignedLayerName: String?
     var assignedLayerID: UUID? = nil
 
     init(id: UUID = UUID(), ink: PKInkingTool.InkType, color: UInt32, width: Double, assignedLayerID: UUID? = nil) {
@@ -633,7 +634,24 @@ struct Eraser: Codable, Hashable, Sendable {
     /// The maximum diameter under pressure (C06); the pair with
     /// `minimumWidth` and `gamma` gives d = min + (max-min) * p^gamma.
     var width = 24.0
+    enum Filter: String, Codable, CaseIterable, Sendable {
+        case all = "全部笔迹", marker = "仅荧光笔", pencil = "仅铅笔草稿", pen = "仅钢笔与针管笔"
+        func allows(_ type: PKInkingTool.InkType) -> Bool {
+            switch self {
+            case .all: return true
+            case .marker: return type == .marker
+            case .pencil: return type == .pencil
+            case .pen:
+                if #available(iOS 17, *), type == .monoline || type == .fountainPen { return true }
+                return type == .pen
+            }
+        }
+    }
     var highlighterOnly = false
+    var filter = Filter.all
+    var eraseObjects = false
+    var effectiveFilter: Filter { highlighterOnly ? .marker : filter }
+    var needsSweep: Bool { eraseObjects || effectiveFilter != .all || onlyCurrentLayer }
     var usesPressure = true
     /// Smallest diameter at no pressure. 0.1 unless set as a pair.
     var minimumWidth = 0.1
@@ -689,6 +707,8 @@ extension Eraser {
         if let kind = try values.decodeIfPresent(Kind.self, forKey: .kind) { self.kind = kind }
         if let width = try values.decodeIfPresent(Double.self, forKey: .width) { self.width = width }
         if let only = try values.decodeIfPresent(Bool.self, forKey: .highlighterOnly) { highlighterOnly = only }
+        filter = try values.decodeIfPresent(Filter.self, forKey: .filter) ?? .all
+        eraseObjects = try values.decodeIfPresent(Bool.self, forKey: .eraseObjects) ?? false
         if let usesPressure = try values.decodeIfPresent(Bool.self, forKey: .usesPressure) { self.usesPressure = usesPressure }
         if let value = try values.decodeIfPresent(Double.self, forKey: .minimumWidth) { minimumWidth = value }
         if let value = try values.decodeIfPresent(Double.self, forKey: .gamma) { gamma = value }

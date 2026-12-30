@@ -6,7 +6,7 @@
 
 ## 首先看这里
 
-**Build 61 开发中**　codex/ipad16-build61 从 7c67986 接手。三项真机反馈已完成首轮源码修改和可移植自测。进入 Z2，等待统一编译、看图和真机复测。
+**Build 61 开发中**　三项修复与 Z2 源码已接入，七项本地门禁通过。准备一次标准 Intel 集成构建。合集在编辑器右上角「… → 显示合集栏」，点组名管理；图层选项中可指定新文本图层。
 
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
 
@@ -71,6 +71,8 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 [单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [最新排期](#最新排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
+
+**Build 61 接棒进度**　基线 7c67986，首段 cbd9f0f，当前 codex/ipad16-build61。B61-1 八倍画布原生墨迹，B61-2 同窗文件选择与 GoodNotes 归档底图，B61-3 图层卡和共用底栏已修改。Z2 覆盖橡皮、指定图层、合集栏、对齐与仅底图。七项本地检查通过。继续看文末构建记录，未获用户真机确认前不得关闭反馈。以下 Build 60 卡片保留供核对基线。
 
 **[Build 60 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 修正版 [a214ddc 已完成双 Agent 独立二次验包与 17 张模拟器高清截图全绿复核](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52725254974)**　应用源码 `a214ddc`（界面测试复验 `0b10419`），已根治 `P0-1` 至 `P0-5` 五大真机阻塞并落地阶段 Z1 录屏真图壳层（见[五项台账](Docs/ZoomNotesParity/Feedback.md#build-60)，待用户真机确认前不提前销项）。**下一棒正式进入 `Build 61（阶段 Z2）`**，详见 **[Build 61 · 阶段 Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**。
 
@@ -884,3 +886,9 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 13:39 | [Codex] B61-1 已改 PageStackViews、ToolPreset、PageStack 和 PressureEraser。原生画布八倍坐标，存档与橡皮接触半径保持页面单位，新增五档工具与原点断言。 | B61-2 替换九处文件选择器，让系统委托独立于视图生命周期，接入导入与取消测试。 |
 | 2026-12-30 13:42 | [Codex] B61-2 已接入书架、侧栏、通用笔记本与编辑器入口，保留图片插图行为。新增委托回调双路径四格式回读 XCTest，待苹果平台执行。Build 60 原契约脚本已通过。 | B61-3 固定图层行高，按筛选后行数约束列表，工具与手势面板为底栏留位。 |
 | 2026-12-30 13:43 | [Codex] B61-3 已设 40 点工具行、动态列表高度及不透明固定底栏。Swift 全量解析、Verify-EditorImport、Build60、Build61、中文与差异检查通过。苹果端测试与看图未执行。 | 推送不编译节点。进入 Z2，核对过滤、图层绑定、合集、套索与局部抓图。 |
+| 2026-12-30 13:45 | [Codex] 远端交接已核对 cbd9f0f。Z2-1 已接入按笔刷过滤、可选对象与统一撤销路径。 | Z2-2 加入名称优先的画笔和文本路由，缺层提示跟踪笔迹键和文本对象编号。 |
+| 2026-12-30 13:47 | [Codex] Z2-2 已接入按名匹配、自动建层及对已写笔迹和文本草稿的迁入操作，保留旧编号。 | Z2-3 将统一合集放在画布上方独占一行；沿用原钢笔盒、符号与选区命令。 |
+| 2026-12-30 13:49 | [Codex] Z2-3 已接入五类合集，编辑器更多菜单控制停靠，JSON 合集文件按组追加。自存符号引用本机符号库。 | Z2-4 统一拖动预览与落点的吸附算法，抓图预览与输出共用同一底图策略。 |
+| 2026-12-30 13:51 | [Codex] Z2-4 已接入单对象和套索组选区吸附及仅底图渲染；新增原生与可移植测试。四处版本及标准 Intel 工作流已切至 61。 | 执行全量本地门禁，核对反馈与发布条件。 |
+| 2026-12-30 13:53 | [Codex] 首次全量可移植检查在橡皮提交契约失败。已恢复仅擦笔迹时走 updateInk，同时命中对象才走联合撤销，并保护截图与时间卡配对。定向检查通过。新增挂载两种选择器入口并移除宿主触发视图后的回调测试。 | 重跑全部门禁。 |
+| 2026-12-30 13:56 | [Codex] 七项门禁全部通过（Swift 解析、版本、中文、反馈、12 项 Python 测试、J 工程组、Verify-Portable），差异检查通过。远端交接仍为 cbd9f0f，无同号源码或 IPA 分支。 | 原子快进交接和工作分支，触发唯一一次 Build 61 集成构建，检查日志、产物、模拟器与截图。 |

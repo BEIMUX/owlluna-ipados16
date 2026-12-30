@@ -274,9 +274,11 @@ final class OwlPressureEraserTouch: UIGestureRecognizer {
             fingersDraw: canvas.drawingPolicy == .anyInput, speedMode: eraser.speedMode,
             force: touch.force, limit: touch.maximumPossibleForce,
             estimating: touch.estimatedPropertiesExpectingUpdates.contains(.force))
-        guard input != .native else { state = .failed; return }
-        usingSpeed = input == .speed
-        minimum = eraser.minimumWidth
+        let custom = eraser.needsSweep && (touch.type == .pencil || canvas.drawingPolicy == .anyInput)
+        guard input != .native || custom else { state = .failed; return }
+        let dynamic = eraser.usesPressure && eraser.kind == .part && input != .native
+        usingSpeed = dynamic && input == .speed
+        minimum = dynamic ? eraser.minimumWidth : Double(base)
         gamma = eraser.gamma
         lastSample = nil
         width = base

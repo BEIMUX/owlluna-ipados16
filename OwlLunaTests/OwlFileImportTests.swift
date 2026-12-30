@@ -144,17 +144,30 @@ final class OwlFileImportTests: XCTestCase {
         let bundle = Bundle(for: Self.self)
         let word = try XCTUnwrap(bundle.url(forResource: "lecture", withExtension: "docx")
             ?? bundle.url(forResource: "lecture", withExtension: "docx", subdirectory: "DocumentFixtures"))
-        let coordinator = OwlSystemDocumentPickerCoordinator.shared
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: AnyView(Color.white))
+        window.rootViewController = host
+        let previous = scene.windows.first { $0.isKeyWindow }
+        window.makeKeyAndVisible()
+        var pickers: [UIDocumentPickerViewController] = []
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+            withExtendedLifetime(pickers) {}
+        }
         for file in [pdf, word, image, archive] {
             let original = try Data(contentsOf: file)
             for shelf in [true, false] {
                 let count = session.document.pages.count
                 var outcome: Task<UUID?, Error>?
                 var calls = 0
-                let picker = coordinator.prepare(types: OwlFileTarget.pageFile(page, .all).types, multiple: shelf) { result in
+                let receive: @MainActor (URL?) -> Void = { url in
                     calls += 1
                     outcome = Task { @MainActor in
-                        let picked = try XCTUnwrap(try result?.get().first)
+                        let picked = try XCTUnwrap(url)
                         if shelf {
                             return try await store.importShelfFile(picked, folder: nil, password: nil, progress: nil)
                         }
@@ -162,7 +175,36 @@ final class OwlFileImportTests: XCTestCase {
                         return nil
                     }
                 }
+                var state = OwlFilePresentation()
+                if shelf {
+                    host.rootView = AnyView(Color.white.owlFilePicker(isPresented: .constant(true),
+                        allowedContentTypes: NotebookFile.importContentTypes + OwlGoodNotesImport.types,
+                        allowsMultipleSelection: true) { result in receive(try? result.get().first) })
+                } else {
+                    state.open(.pageFile(page, .all))
+                    let request = try XCTUnwrap(state.request)
+                    host.rootView = AnyView(OwlEditorDocumentPicker(request: request,
+                        submit: { state.submit($0) }, appeared: { state.appeared($0) },
+                        finish: { id, url in
+                            XCTAssertEqual(state.take(id), .pageFile(page, .all))
+                            receive(url)
+                        }))
+                }
+                for _ in 0..<300 {
+                    if let picker = host.presentedViewController as? UIDocumentPickerViewController,
+                       !picker.isBeingPresented, picker.transitionCoordinator == nil { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
+                pickers.append(picker)
+                XCTAssertEqual(picker.allowsMultipleSelection, shelf)
+                // 撤掉触发视图，模拟菜单消失和 SwiftUI 重建，再经系统委托注入外部文件。
+                host.rootView = AnyView(Color.white)
+                try await Task.sleep(nanoseconds: 2_000_000_000)
                 let delegate = try XCTUnwrap(picker.delegate)
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    picker.dismiss(animated: true) { done.resume() }
+                }
                 delegate.documentPicker?(picker, didPickDocumentsAt: [file])
                 delegate.documentPickerWasCancelled?(picker)
                 XCTAssertEqual(calls, 1)

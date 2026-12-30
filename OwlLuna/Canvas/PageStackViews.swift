@@ -139,7 +139,7 @@ final class PageCanvasView: PKCanvasView {
         addGestureRecognizer(pressureTouch)
         drawingGestureRecognizer.require(toFail: pressureTouch)
         pressureTouch.currentWidth = { [weak self] in
-            guard let self, let eraser = tool as? PKEraserTool, eraser.eraserType == .fixedWidthBitmap,
+            guard let self, let eraser = tool as? PKEraserTool, eraser.eraserType == .fixedWidthBitmap || Toolbox.shared.eraser.needsSweep,
                   owner.isLoaded, drawingGestureRecognizer.isEnabled else { return nil }
             return owner.pressureWidth
         }
@@ -188,6 +188,8 @@ final class PageCanvasView: PKCanvasView {
         clearPressurePreview()
         if awaited != nil { settle() }
         pressureLive = true
+        // 混合笔刷共用同一画布，整层遮罩会让受保护的笔迹短暂消失。
+        if Toolbox.shared.eraser.needsSweep { return }
         var targets: [UIView] = []
         if !pressureHighlightsOnly && !drawing.strokes.isEmpty { targets.append(self) }
         // In even-highlight mode the wash draws the visible highlights while

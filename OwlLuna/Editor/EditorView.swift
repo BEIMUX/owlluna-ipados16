@@ -230,6 +230,7 @@ fileprivate struct EditorContent: View {
     @AppStorage("owlToolTrayFloatY") private var trayFloatY: Double = 0.8
     @GestureState private var trayDrag: CGSize = .zero
     @State private var traySize: CGSize = .zero
+    @AppStorage("znDockShown") private var dockShown = false
     @State private var collectionTrayShown = false
     @GestureState private var collectionTrayDrag: CGSize = .zero
     @State private var collectionTraySize: CGSize = .zero
@@ -425,6 +426,10 @@ fileprivate struct EditorContent: View {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("editor.tools.dockedRow")
                             .zIndex(1)
+                    }
+                    if dockShown && !isCovered && !owlVideos.fullscreen && !document.isReadOnly &&
+                        (session.mode == .writing || session.mode == .selecting) {
+                        ZNCollectionDock(session: session, shown: $dockShown)
                     }
                     HStack(spacing: 0) {
                         if side == .leading { AnyView(sidePanels) }
@@ -2011,7 +2016,11 @@ fileprivate struct EditorContent: View {
         if let notice = session.owlEditNotice {
             HStack(spacing: Space.x2) {
                 Text(notice).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
+                if let pending = session.missingLayer, notice == pending.message {
+                    Button("一键新建「\(pending.name)」并迁入") { session.migratePendingLayer() }
+                }
                 Button {
+                    session.missingLayer = nil
                     session.owlEditNotice = nil
                 } label: {
                     Label("关闭", systemImage: "xmark").labelStyle(.iconOnly)
@@ -2026,7 +2035,7 @@ fileprivate struct EditorContent: View {
             .accessibilityIdentifier("editor.owl.notice")
             .task(id: notice) {
                 try? await Task.sleep(for: .seconds(4))
-                if session.owlEditNotice == notice { session.owlEditNotice = nil }
+                if session.owlEditNotice == notice, session.missingLayer?.message != notice { session.owlEditNotice = nil }
             }
         }
     }
@@ -3448,6 +3457,9 @@ fileprivate struct EditorContent: View {
             }
             .keyboardShortcut(shortcut("e", [.command, .shift]))
             .accessibilityIdentifier("editor.more.editMenu")
+            Button { dockShown.toggle() } label: {
+                Label(dockShown ? "收起合集栏" : "显示合集栏", systemImage: "square.stack.3d.up")
+            }
             Button { queuePageFile() } label: { Label("导入文件…", systemImage: "folder") }
                 .accessibilityIdentifier("editor.more.importFile")
                 .disabled(document.isReadOnly)

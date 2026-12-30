@@ -126,6 +126,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     var inkTrialAtOnce = 32
     /// Selecting ink as a mode of its own locks the pages. The tray's lasso lays the same overlay and locks nothing.
     private var isSelectingInk = false
+    private let alignmentGuide = CAShapeLayer()
     private var lassoMoveOrigin: CGPoint?
     private var isMovingInk = false
     private lazy var lassoPan = GripPan(target: self, action: #selector(lassoPanned))
@@ -1402,12 +1403,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let map = OwlLayers.inkLayerMap(of: page)
             let current = toolbox.eraser.onlyCurrentLayer
                 ? OwlLayers.currentID(notebook: document.id, layers: layers, page: page) : nil
-            guard let erased = PressureEraser.erasing(course, from: before,
-                highlightsOnly: toolbox.eraser.highlighterOnly, eligibleStroke: { stroke in
-                    OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey(stroke)],
+            let erased = PressureEraser.erasing(course, from: before,
+                highlightsOnly: toolbox.eraser.highlighterOnly, wholeStrokes: toolbox.eraser.kind == .strokes, eligibleStroke: { stroke in
+                    self.toolbox.eraser.effectiveFilter.allows(stroke.ink.inkType) && OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey(stroke)],
                                            in: layers, restrictedTo: current)
-                }) else { return false }
-            guard document.updateInk([id: erased], actionName: String(localized: "橡皮擦")) else { return false }
+                })
+            let items = remainingObjects(page, course: course, layers: layers, current: current)
+            if let items {
+                guard document.updateLasso(ink: erased.map { [id: $0] } ?? [:], items: [id: items],
+                                           actionName: "橡皮擦") else { return false }
+            } else {
+                guard let erased else { return false }
+                guard document.updateInk([id: erased], actionName: "橡皮擦") else { return false }
+            }
             toolbox.finishEraserRub()
             return true
         }
@@ -1424,7 +1432,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     private func configurePressureEraser(_ canvas: PageCanvasView, enabled: Bool) {
         let eraser = toolbox.eraser
-        let pressure = enabled && canvas.isLoaded && toolbox.choice == .eraser && eraser.kind == .part && eraser.usesPressure
+        let pressure = enabled && canvas.isLoaded && toolbox.choice == .eraser && (eraser.needsSweep || (eraser.kind == .part && eraser.usesPressure))
         canvas.allowPressureEraser(maximum: pressure ? CGFloat(eraser.pressureWidth) : nil, highlightsOnly: eraser.highlighterOnly)
     }
 
@@ -1563,7 +1571,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let snapped = typing || canvas === zoomCanvas ? nil : shape(of: drawn, on: canvas, rest: rest)
         let landedPen = toolbox.pen
         let erasing = canvasView.tool is PKEraserTool
-        let assignedLayerID = erasing ? nil : landedPen?.assignedLayerID
+        let assignedLayerID = erasing ? nil : drawn.flatMap { stroke in
+            session.routedLayer(pageID: id, name: landedPen?.assignedLayerName, legacy: landedPen?.assignedLayerID,
+                                stroke: OwlLayers.strokeKey(stroke))
+        }
         document.canvasDidChangeInk(id, to: canvas.ink,
                                     onlyCurrentLayer: erasing && toolbox.eraser.onlyCurrentLayer,
                                     assignedLayerID: assignedLayerID)
@@ -2199,6 +2210,19 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         view.covered = max(0, self.view.safeAreaInsets.top + Self.barsDepth - scrollView.contentInset.top - (slot.frame.minY - slot.bounds.minY))
         view.naturalAspect = { [weak slot, id = item.id] in slot?.itemViews[id]?.naturalAspect }
         if !view.isChanging { view.show(item) }
+        view.alignMove = { [weak self, weak slot] item in
+            guard let self, let slot, let frame = self.stackFrames[slot.page.id] else { return item }
+            let bounds = LassoObjects.box(of: item).bounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            let pairs = OwlVideoItemPairs(slot.page.items)
+            var excluded: Set<UUID> = [item.id]
+            if let other = pairs.companion(of: item.id) { excluded.insert(other) }
+            let correction = self.align(bounds, page: slot.page, frame: frame, excluding: excluded)
+            var result = item
+            result.center.x += correction.width
+            result.center.y += correction.height
+            return result
+        }
+        view.endMove = { [weak self] in self?.alignmentGuide.removeFromSuperlayer() }
         view.onChange = { [weak self] item, final in self?.selectedItemChanged(item, final: final) }
         view.onTap = { [weak self] point in self?.tappedSelection(at: point) }
         view.onLongPress = { [weak self, id = item.id] _ in
@@ -2984,7 +3008,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         guard let id = canvas.pageID, let index = document.index(of: id) else { return false }
         let page = document.pages[index], layers = OwlLayers.layers(forPage: page, notebook: document.id)
         let current = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
-        return OwlLayerLogic.inkTarget(assignedLayerID: toolbox.pen?.assignedLayerID, currentID: current, in: layers) != nil
+        let target = OwlLayerLogic.assigned(name: toolbox.pen?.assignedLayerName, legacy: toolbox.pen?.assignedLayerID, in: layers)
+        return OwlLayerLogic.inkTarget(assignedLayerID: target?.locked == false ? target?.id : nil, currentID: current, in: layers) != nil
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
@@ -3468,8 +3493,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             guard let page = session.shownPage else { return nil }
             let layers = OwlLayers.layers(forPage: page, notebook: document.id)
             let active = OwlLayers.currentID(notebook: document.id, layers: layers, page: page)
-            if toolbox.choice != .eraser, let assigned = toolbox.pen?.assignedLayerID,
-               let layer = layers.first(where: { $0.id == assigned && !$0.isMaster }) {
+            if toolbox.choice != .eraser, let layer = OwlLayerLogic.assigned(name: toolbox.pen?.assignedLayerName, legacy: toolbox.pen?.assignedLayerID, in: layers), !layer.locked {
                 return layer
             }
             return layers.first(where: { $0.id == active })
@@ -4037,8 +4061,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             if holds { trackInkDrag() } else if draws { overlay.add(point) }
         case .ended:
             if holds, let origin = lassoMoveOrigin {
+                let delta = snappedDelta(point, origin: origin)
                 endInkDrag()
-                moveInkSelection(by: CGSize(width: point.x - origin.x, height: point.y - origin.y), copying: false)
+                moveInkSelection(by: delta, copying: false)
             } else if draws {
                 // Complete the last corner even when UIKit coalesces the
                 // final movement with touch-up. Freehand closes as drawn.
@@ -4095,7 +4120,53 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         lassoScroll = link
     }
 
+    private func align(_ moving: CGRect, page: NotebookPage, frame: CGRect, excluding ids: Set<UUID>) -> CGSize {
+        alignmentGuide.removeFromSuperlayer()
+        guard UserDefaults.standard.object(forKey: ZNAlignment.key) as? Bool != false else { return .zero }
+        let targets = page.items.compactMap { item -> CGRect? in
+            guard !ids.contains(item.id), !OwlLayers.isHidden(item, notebook: document.id, page: page) else { return nil }
+            return LassoObjects.box(of: item).bounds.offsetBy(dx: frame.minX, dy: frame.minY)
+        }
+        let result = ZNAlignment(moving: moving, targets: [frame] + targets, tolerance: 6 / max(effectiveScale, 0.01))
+        guard result.x != nil || result.y != nil else { return .zero }
+        let path = UIBezierPath()
+        if let x = result.x {
+            path.move(to: CGPoint(x: x, y: frame.minY))
+            path.addLine(to: CGPoint(x: x, y: frame.maxY))
+        }
+        if let y = result.y {
+            path.move(to: CGPoint(x: frame.minX, y: y))
+            path.addLine(to: CGPoint(x: frame.maxX, y: y))
+        }
+        path.apply(CGAffineTransform(scaleX: bakedScale, y: bakedScale))
+        CATransaction.withoutActions {
+            alignmentGuide.path = path.cgPath
+            alignmentGuide.strokeColor = UIColor.systemBlue.cgColor
+            alignmentGuide.lineWidth = 1 / max(scrollView.zoomScale, 0.01)
+            alignmentGuide.lineDashPattern = [5, 4]
+            alignmentGuide.fillColor = nil
+            alignmentGuide.zPosition = 100
+            contentView.layer.addSublayer(alignmentGuide)
+        }
+        return result.offset
+    }
+
+    private func snappedDelta(_ point: CGPoint, origin: CGPoint) -> CGSize {
+        let raw = CGSize(width: point.x - origin.x, height: point.y - origin.y)
+        guard let bounds = inkLasso?.selectionBounds, hypot(raw.width, raw.height) * effectiveScale > 2 else {
+            alignmentGuide.removeFromSuperlayer()
+            return raw
+        }
+        let moved = bounds.offsetBy(dx: raw.width, dy: raw.height)
+        let frames = stackFrames
+        guard let id = InkLasso.page(at: CGPoint(x: moved.midX, y: moved.midY), frames: frames),
+              let frame = frames[id], let i = document.index(of: id) else { return raw }
+        let correction = align(moved, page: document.pages[i], frame: frame, excluding: objectSelection[id] ?? [])
+        return CGSize(width: raw.width + correction.width, height: raw.height + correction.height)
+    }
+
     private func endInkDrag() {
+        alignmentGuide.removeFromSuperlayer()
         lassoMoveOrigin = nil
         lassoHolder = nil
         lassoScroll?.invalidate()
@@ -4107,7 +4178,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func trackInkDrag() {
         guard let origin = lassoMoveOrigin, let holder = lassoHolder, let overlay = inkLasso, bakedScale > 0 else { return trackInkShape() }
         let point = stackPoint(holder)
-        overlay.follow(CGAffineTransform(translationX: point.x - origin.x, y: point.y - origin.y))
+        let delta = snappedDelta(point, origin: origin)
+        overlay.follow(CGAffineTransform(translationX: delta.width, y: delta.height))
     }
 
     // MARK: Shaping caught ink by its handles
@@ -6227,7 +6299,28 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         laser.end()
     }
 
+    private func remainingObjects(_ page: NotebookPage, course: [PressureEraser.Contact], layers: [OwlLayer], current: UUID?) -> [PageItem]? {
+        guard toolbox.eraser.eraseObjects, !page.items.isEmpty else { return nil }
+        let path = PressureEraser.contour(course).normalized(using: .winding)
+        let pairs = OwlVideoItemPairs(page.items)
+        let eligible = page.items.filter {
+            !$0.owlLocked && LassoObjects.isSelectable($0, notebook: document.id, page: page) &&
+            OwlLayerLogic.mayErase(tagged: $0.raw["layer"]?.stringValue, in: layers, restrictedTo: current)
+        }
+        let allowed = Set(eligible.map(\.id))
+        var removed = Set<UUID>()
+        for item in eligible {
+            let box = LassoObjects.box(of: item)
+            let corners = [CGPoint.zero, CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
+            guard path.intersects(OwlLassoRegion.polygon(corners.map { box.point($0) })) else { continue }
+            let group = pairs.expanded([item.id])
+            if group.isSubset(of: allowed) { removed.formUnion(group) }
+        }
+        return removed.isEmpty ? nil : page.items.filter { !removed.contains($0.id) }
+    }
+
     private func eraseFingerTrace(_ points: [CGPoint]) {
+        var items: [UUID: [PageItem]] = [:]
         var updates: [UUID: PKDrawing] = [:]
         let radius = CGFloat(toolbox.eraser.pressureWidth) / 2
         let swept = ShapeRecognizer.bounds(of: points).insetBy(dx: -radius, dy: -radius)
@@ -6240,12 +6333,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             let map = OwlLayers.inkLayerMap(of: page)
             let current = toolbox.eraser.onlyCurrentLayer ? OwlLayers.currentID(notebook: document.id, layers: layers, page: page) : nil
             let course = points.map { PressureEraser.Contact(point: CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY), radius: radius) }
+            items[id] = remainingObjects(page, course: course, layers: layers, current: current)
             updates[id] = PressureEraser.erasing(course, from: drawing, highlightsOnly: toolbox.eraser.highlighterOnly,
                 wholeStrokes: toolbox.eraser.kind == .strokes, eligibleStroke: {
-                    OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey($0)], in: layers, restrictedTo: current)
+                    self.toolbox.eraser.effectiveFilter.allows($0.ink.inkType) && OwlLayerLogic.mayErase(tagged: map[OwlLayers.strokeKey($0)], in: layers, restrictedTo: current)
                 })
         }
-        if !updates.isEmpty { document.updateInk(updates, actionName: "手指擦除") }
+        if document.updateLasso(ink: updates, items: items, actionName: "手指擦除") { toolbox.finishEraserRub() }
     }
 
     @objc private func pointLaser(_ gesture: UILongPressGestureRecognizer) {

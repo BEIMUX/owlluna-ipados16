@@ -53,6 +53,7 @@ enum UTType {
 func route(_ ext: String) -> OwlPageFile { .classify(URL(fileURLWithPath: "/tmp/课件." + ext)) }
 for ext in ["md","MARKDOWN","CSV","tsv","pptx","xlsx","docx","DOC","xls","ppt"] { precondition(route(ext) == .office) }
 for ext in ["m4v","MOV","MP4"] { precondition(route(ext) == .video) }
+precondition(route("GOODNOTES") == .goodNotes)
 precondition(route("PDF") == .pdf && route("PNG") == .image)
 precondition(route("exe") == .unsupported && route("pdf.zip") == .unsupported)
 precondition(OwlPageFile.classify(URL(string: "https://example.com/a.pdf")!) == .unsupported)

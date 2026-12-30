@@ -112,7 +112,7 @@ final class OwlSystemDocumentPickerCoordinator: NSObject, UIDocumentPickerDelega
     }
 
     // 备份目录需要写入原位置，所有文件都以副本形式导入。
-    func prepare(types: [UTType], multiple: Bool, finish: @escaping (Result<[URL], Error>?) -> Void) -> UIDocumentPickerViewController {
+    private func prepare(types: [UTType], multiple: Bool, finish: @escaping (Result<[URL], Error>?) -> Void) -> UIDocumentPickerViewController {
         let picker = types == [.folder]
             ? UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
             : UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)

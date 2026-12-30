@@ -53,6 +53,31 @@ precondition(files.map { $0.lastPathComponent } == ["10.pdf", "2.pdf"])
 let data = try Data(contentsOf: files[0])
 precondition(data.starts(with: "%PDF-".utf8))
 """
+assert "effectiveFilter.allows" in src["PageStack"] and "eraseObjects" in src["PenOptions"]
+assert "ZNTextStyle.current.assignedLayerName" in src["EditorSession"]
+assert "ZNDockGroup.next" in src["ZNCollectionDock"] and "→" in src["ZNCollectionDock"]
+assert "page: source.page, ink: source.ink" in src["OwlVideoGrab"]
+swift += '\n' + src['ZNAlignment'] + '\n' + src['OwlLayerLogic']
+swift += '\n' + src["ZNCollectionDock"].split("    static func next",1)[1].split("\n",1)[0].join(["func next",""]) + '\n'
+swift += pen[pen.index("    enum Filter:"):pen.index("    var highlighterOnly")]
+swift += """
+struct NotebookPage { var items: [Int] }
+struct PKDrawing { var strokes = [Int]() }
+""" + src["OwlVideoGrab"].split("enum OwlGrab {", 1)[1].split("    /// Render", 1)[0].replace("static func source", "func source") + """
+let result = source(page: NotebookPage(items: [2]), ink: PKDrawing(strokes: [1]), backgroundOnly: true)
+precondition(result.page.items.isEmpty && result.ink.strokes.isEmpty)
+precondition(next(4,count: 5) == 0 && next(0,count: 5) == 1 && next(0,count: 0) == 0)
+let layer = OwlLayer(name: "批注", visible: false)
+let master = OwlLayer(name: "批注", isMaster: true)
+precondition(OwlLayerLogic.assigned(name: "批注", legacy: nil, in: [master,layer]) == layer)
+precondition(OwlLayerLogic.assigned(name: "批注", legacy: layer.id, in: [master]) == nil)
+let grid = ZNAlignment(moving: CGRect(x: 18,y: 14,width: 10,height: 8), targets: [CGRect(x: 30,y: 13,width: 20,height: 10)], tolerance: 4)
+precondition(grid.offset.width == 2 && grid.y == 18)
+precondition(Filter.pencil.allows(.pencil) && !Filter.pencil.allows(.pen))
+precondition(Filter.pen.allows(.pen) && !Filter.pen.allows(.marker))
+precondition(Filter.marker.allows(.marker) && Filter.all.allows(.pencil))
+"""
+swift = swift.replace("case pen, pencil, marker, monoline", "case pen, pencil, marker, monoline, fountainPen")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     with zipfile.ZipFile(path/'test.goodnotes', 'w') as bundle:
@@ -62,4 +87,4 @@ with tempfile.TemporaryDirectory() as tmp:
     (path/'main.swift').write_text(swift)
     subprocess.run(['swiftc','main.swift','-o','test61'], cwd=tmp, check=True)
     subprocess.run(['./test61'], cwd=tmp, check=True)
-print("PASS: Build 61 原生笔参数、文件委托契约、GoodNotes 归档解包顺序与面板尺寸约束")
+print("PASS: Build 61 原生笔参数、文件委托契约、GoodNotes 归档解包顺序、面板尺寸与 Z2 过滤、路由、轮换、吸附和底图选择")

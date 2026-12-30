@@ -232,6 +232,77 @@ final class EditorSession: ObservableObject {
     }
     /// Last thing an Edit Menu action wants the reader to see (a sum, a length, a size).
     @Published var owlEditNotice: String?
+    struct MissingLayer {
+        let name: String
+        let page: UUID
+        var strokes = Set<String>()
+        var items = Set<UUID>()
+        var message: String { "未找到图层「\(name)」，已暂存到当前层。" }
+    }
+    @Published var missingLayer: MissingLayer?
+
+    func routedLayer(pageID: UUID, name: String?, legacy: UUID?, stroke: String? = nil, item: UUID? = nil) -> UUID? {
+        guard let i = document.index(of: pageID), !document.isReadOnly else { return nil }
+        let page = document.pages[i]
+        let layers = OwlLayers.definitions(for: page, notebook: document.id)
+        if let match = OwlLayerLogic.assigned(name: name, legacy: legacy, in: layers) {
+            if match.locked {
+                owlNotice("图层「\(match.name)」已锁定，改用当前可写图层。")
+                return nil
+            }
+            return match.id
+        }
+        guard let name, !name.isEmpty else { return nil }
+        if UserDefaults.standard.bool(forKey: "znAutoCreateAssignedLayer") {
+            return makeLayer(name, on: page)
+        }
+        var pending = missingLayer ?? MissingLayer(name: name, page: pageID)
+        if pending.name != name || pending.page != pageID { pending = MissingLayer(name: name, page: pageID) }
+        if let stroke { pending.strokes.insert(stroke) }
+        if let item { pending.items.insert(item) }
+        missingLayer = pending
+        owlEditNotice = pending.message
+        return nil
+    }
+
+    private func makeLayer(_ name: String, on page: NotebookPage) -> UUID? {
+        let local = OwlLayers.pageLayers(of: page)
+        let list = local ?? OwlLayers.layers(notebook: document.id)
+        if let existing = OwlLayerLogic.assigned(name: name, legacy: nil, in: list) {
+            return existing.locked ? nil : existing.id
+        }
+        let layer = OwlLayer(name: name)
+        document.editLayerDefinitions(list + [layer], localPage: local == nil ? nil : page.id)
+        return layer.id
+    }
+
+    func migratePendingLayer() {
+        guard let pending = missingLayer, let i = document.index(of: pending.page),
+              !document.isReadOnly, !document.isSetAside else { return }
+        let page = document.pages[i]
+        let layers = OwlLayers.definitions(for: page, notebook: document.id)
+        let tags = OwlLayers.inkLayerMap(of: page)
+        let keys = document.loadedInk(page.id)?.strokes.map { OwlLayers.strokeKey($0) }.filter {
+            pending.strokes.contains($0) && !OwlLayerLogic.isLocked(tagged: tags[$0], in: layers)
+        } ?? []
+        let ids = Set(page.items.filter { pending.items.contains($0.id) &&
+            !OwlLayers.isLocked($0, notebook: document.id, page: page) }.map(\.id))
+        let draft = textDraft.flatMap { pending.items.contains($0.id) && !OwlLayers.isLocked($0, notebook: document.id, page: page) ? $0.id : nil }
+        missingLayer = nil
+        guard !keys.isEmpty || !ids.isEmpty || draft != nil, let layer = makeLayer(pending.name, on: page) else {
+            return owlNotice("内容已移除或图层已锁定，未迁入。")
+        }
+        if !keys.isEmpty { document.setInkLayer(keysByPage: [page.id: keys], to: layer, actionName: "迁入指定图层") }
+        if draft != nil { textDraft?.raw["layer"] = .string(layer.uuidString) }
+        if !ids.isEmpty {
+            document.updatePage(page.id, actionName: "迁入指定图层") { page in
+                var items = page.items
+                for j in items.indices where ids.contains(items[j].id) { items[j].raw["layer"] = .string(layer.uuidString) }
+                page.items = items
+            }
+        }
+        owlNotice("已迁入「\(pending.name)」。")
+    }
     /// The live text editor's selection, reported by the canvas (D05).
     @Published var owlTextSelectionRange: NSRange?
     /// F: play the time anchor(s) bound to an item. The chrome owns the
@@ -675,7 +746,8 @@ final class EditorSession: ObservableObject {
             owlNotice("目标页图层不可写，请先显示或解锁图层")
             return false
         }
-        item.raw["layer"] = .string(layer.id.uuidString)
+        let assigned = item.text == nil ? nil : routedLayer(pageID: target, name: ZNTextStyle.current.assignedLayerName, legacy: nil, item: item.id)
+        item.raw["layer"] = .string((assigned ?? layer.id).uuidString)
         return true
     }
 
@@ -860,7 +932,7 @@ final class EditorSession: ObservableObject {
         guard isPlacingText, !isEditingText, !document.isReadOnly,
               let index = document.index(of: pageID), let canvas else { return }
         let page = document.pages[index]
-        let box = TextBox(string: "")
+        let box = ZNTextStyle.current.box()
         // D05: 220pt wide (narrower only when the paper itself is), and
         // the tap is the box's exact top-left — no silent clamping.
         let width = max(1, min(TextPlacement.defaultWidth, page.size.width))
@@ -883,7 +955,7 @@ final class EditorSession: ObservableObject {
     /// a draft until words are typed, so backing out leaves the page as it was.
     func beginTextOver(_ item: PageItem, onPage pageID: UUID) {
         guard !document.isReadOnly, !isEditingText, document.index(of: pageID) != nil, let canvas else { return }
-        var draft = PageItem(content: .text(TextBox(string: "")), center: item.center,
+        var draft = PageItem(content: .text(ZNTextStyle.current.box()), center: item.center,
                              size: CGSize(width: max(item.size.width, PageItem.minimumWidth),
                                           height: max(item.size.height, 28)),
                              rotation: item.rotation)
@@ -904,7 +976,7 @@ final class EditorSession: ObservableObject {
               let index = document.index(of: pageID), let canvas else { return }
         let page = document.pages[index]
         let frame = TextPlacement.fullPageBox(page: page.sheetSize)
-        var draft = PageItem(content: .text(TextBox(string: "")),
+        var draft = PageItem(content: .text(ZNTextStyle.current.box()),
                              center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size)
         guard tagCurrentLayer(&draft, onPage: pageID) else { return }
         textDraft = draft
@@ -920,7 +992,7 @@ final class EditorSession: ObservableObject {
     func beginTextAt(_ point: CGPoint, onPage pageID: UUID) {
         guard !document.isReadOnly, !isEditingText,
               document.index(of: pageID) != nil, let canvas else { return }
-        let box = TextBox(string: "")
+        let box = ZNTextStyle.current.box()
         let width = TextPlacement.defaultWidth
         let size = CGSize(width: width, height: box.height(width: width))
         let anchor = TextPlacement.exactAnchor(at: point)

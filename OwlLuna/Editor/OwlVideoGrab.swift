@@ -9,6 +9,13 @@ import PencilKit
 /// selection, cursor or floating windows — and transparent
 /// outlines stay transparent PNG (no black backing).
 enum OwlGrab {
+    static func source(page: NotebookPage, ink: PKDrawing, backgroundOnly: Bool) -> (page: NotebookPage, ink: PKDrawing) {
+        guard backgroundOnly else { return (page, ink) }
+        var paper = page
+        paper.items = []
+        return (paper, PKDrawing())
+    }
+
     /// Render `rect` (page points) of a page. Freeform outlines
     /// clip with transparency. Large outputs render in tiles so a
     /// 4000px grab never needs one giant context; a memory warning
@@ -156,6 +163,10 @@ struct OwlGrabToolView: View {
     var onShare: (UIImage) -> Void
     var onCancel: () -> Void
 
+    @AppStorage("znGrabBackgroundOnly") private var backgroundOnly = false
+    private var source: (page: NotebookPage, ink: PKDrawing) {
+        OwlGrab.source(page: page, ink: ink, backgroundOnly: backgroundOnly)
+    }
     @State private var freeform = false
     @State private var rect: CGRect?
     @State private var outline: [CGPoint] = []
@@ -215,17 +226,17 @@ struct OwlGrabToolView: View {
 
     private func fit(_ size: CGSize, in container: CGSize) -> CGRect {
         let scale = min(container.width / max(size.width, 1),
-                        (container.height - 90) / max(size.height, 1))
+                        (container.height - 155) / max(size.height, 1))
         let fitted = CGSize(width: size.width * scale,
                             height: size.height * scale)
         return CGRect(x: (container.width - fitted.width) / 2,
-                      y: max(0, (container.height - 90 - fitted.height) / 2),
+                      y: max(0, (container.height - 155 - fitted.height) / 2),
                       width: fitted.width, height: fitted.height)
     }
 
     private func pagePreview(frame: CGRect) -> some View {
         Image(uiImage: PageRenderer.image(
-            of: page, ink: ink, assets: assets,
+            of: source.page, ink: source.ink, assets: assets,
             width: page.sheetSize.width, scale: 1))
             .resizable()
             .frame(width: frame.width, height: frame.height)
@@ -329,6 +340,9 @@ struct OwlGrabToolView: View {
 
     private var destinationBar: some View {
         VStack(spacing: 8) {
+            Toggle("仅底图（忽略手写与前景批注）", isOn: $backgroundOnly)
+                .fixedSize().padding(8).background(Color.board, in: Capsule())
+                .onChange(of: backgroundOnly) { _ in rendered = nil }
             HStack(spacing: 14) {
                 Picker("形状", selection: $freeform) {
                     Text("矩形").tag(false)
@@ -385,10 +399,12 @@ struct OwlGrabToolView: View {
         if let rendered { return rendered }
         guard let selection, usable else { return nil }
         memoryCancelled = false
+        let requested = backgroundOnly
         let image = await OwlGrab.renderChunked(
-            page: page, ink: ink, assets: assets, rect: selection,
+            page: source.page, ink: source.ink, assets: assets, rect: selection,
             outline: freeform ? outline : nil,
-            cancelled: { memoryCancelled })
+            cancelled: { memoryCancelled || requested != backgroundOnly })
+        guard requested == backgroundOnly else { return nil }
         rendered = image
         return image
     }

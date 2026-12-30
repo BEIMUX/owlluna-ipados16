@@ -29,6 +29,8 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
     var covered: CGFloat = 0
     /// Width over height of the part of a picture that shows, as the file has it. Squeezing settles on it.
     var naturalAspect: () -> CGFloat? = { nil }
+    var alignMove: ((PageItem) -> PageItem)?
+    var endMove: (() -> Void)?
     var onChange: ((PageItem, _ final: Bool) -> Void)?
     /// Where it was tapped, in page points from the item's top left.
     var onTap: ((CGPoint) -> Void)?
@@ -303,8 +305,11 @@ final class ItemSelectionView: UIView, UIGestureRecognizerDelegate {
         }
         guard let base else { return }
         let moved = gesture.translation(in: superview)
-        gesture.setTranslation(.zero, in: superview)
-        report(composed(from: base, translation: CGPoint(x: moved.x / max(scale, 0.01), y: moved.y / max(scale, 0.01))), state: gesture.state)
+        var candidate = composed(from: base)
+        candidate.center = CGPoint(x: base.center.x + moved.x / max(scale, 0.01), y: base.center.y + moved.y / max(scale, 0.01))
+        if gesture.state == .changed || gesture.state == .ended { candidate = alignMove?(candidate) ?? candidate }
+        report(candidate, state: gesture.state)
+        if gesture.state != .changed { endMove?() }
     }
 
     @objc private func doubleTapped() {

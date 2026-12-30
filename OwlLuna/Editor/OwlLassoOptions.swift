@@ -18,6 +18,7 @@ struct OwlLassoOptions: View {
     @AppStorage("owlSelection.rotationSnaps") private var rotationSnaps = true
     @AppStorage("owlSelection.pinchScales") private var pinchScales = false
     @AppStorage("owlSelection.anchor") private var anchor: OwlSelectionSettings.Anchor = .diagonal
+    @AppStorage(ZNAlignment.key) private var alignmentGuides = true
     @AppStorage(OwlStrokeLink.key) private var strokeLink = false
 
     /// Kinds the lasso can catch, in menu order. PDF 链接 and 学习胶带
@@ -36,6 +37,8 @@ struct OwlLassoOptions: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x3) {
+                Toggle("拖动时吸附并显示对齐虚线", isOn: $alignmentGuides)
+                    .toggleStyle(.owlLuna)
                 Text("选择范围").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
                 OwlLunaSegmentedPicker("选择范围", selection: $rule, options: OwlLassoRule.allCases) { option in
                     Text(option == .touching ? "碰到就选" : "完全框住才选")

@@ -42,6 +42,33 @@ final class OwlEraserTests: XCTestCase {
     }
 
     @MainActor
+    func testNamedRoutingFilterDockAndGrab() throws {
+        let local = OwlLayer(name: "批注", visible: false)
+        let master = OwlLayer(name: "批注", isMaster: true)
+        let base = OwlLayer(name: "基础")
+        XCTAssertEqual(OwlLayerLogic.assigned(name: "批注", legacy: base.id, in: [base, master, local]), local)
+        XCTAssertNil(OwlLayerLogic.assigned(name: "批注", legacy: base.id, in: [base, master]))
+        XCTAssertEqual(OwlLayerLogic.assigned(name: nil, legacy: base.id, in: [base]), base)
+        let old = try JSONDecoder().decode(Eraser.self, from: Data(#"{"highlighterOnly":true}"#.utf8))
+        XCTAssertTrue(old.effectiveFilter.allows(.marker))
+        XCTAssertFalse(old.effectiveFilter.allows(.pen))
+        XCTAssertFalse(old.eraseObjects)
+        XCTAssertTrue(Eraser.Filter.pencil.allows(.pencil))
+        XCTAssertFalse(Eraser.Filter.pen.allows(.pencil))
+        let groups = [ZNDockGroup(name: "课程", entries: [.text("正文", ZNTextStyle(assignedLayerName: "批注")), .shape("line"), .action("copy")])]
+        let decoded = try ZNDockGroup.read(JSONEncoder().encode(groups))
+        XCTAssertEqual(decoded[0].entries, groups[0].entries)
+        XCTAssertEqual(ZNDockGroup.next(4, count: 5), 0)
+        let size = CGSize(width: 350, height: 480)
+        var page = NotebookPage(background: .template(.blank), paperColor: .white, size: size)
+        page.items = [PageItem(content: .text(TextBox(string: "前景")), center: .zero, size: size)]
+        let paper = OwlGrab.source(page: page, ink: PKDrawing(), backgroundOnly: true)
+        XCTAssertTrue(paper.page.items.isEmpty && paper.ink.strokes.isEmpty)
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertEqual(paper.page.sheetSize, size)
+    }
+
+    @MainActor
     func testSerialAlertLifecycle() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive })

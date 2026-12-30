@@ -314,13 +314,14 @@ struct PenOptions: View {
                 return OwlLayers.layers(notebook: session.document.id).filter { !$0.isMaster }
             }()
             VStack(alignment: .leading, spacing: Space.x2) {
-                Text("此画笔书写自动归入的目标图层（隐藏未锁定层同样允许直接写入）：")
+                ZNLayerDefaults(layers: layers)
+                Text("按名称匹配画笔图层，隐藏的未锁定图层也可以写入。")
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Button {
-                    toolbox.changePen(id) { $0.assignedLayerID = nil }
+                    toolbox.changePen(id) { $0.assignedLayerID = nil; $0.assignedLayerName = nil }
                 } label: {
                     HStack {
                         Image(systemName: pen.assignedLayerID == nil ? "checkmark.circle.fill" : "circle")
@@ -339,9 +340,9 @@ struct PenOptions: View {
                 .buttonStyle(.plain)
 
                 ForEach(layers) { layer in
-                    let isChosen = pen.assignedLayerID == layer.id
+                    let isChosen = OwlLayerLogic.assigned(name: pen.assignedLayerName, legacy: pen.assignedLayerID, in: layers)?.id == layer.id
                     Button {
-                        toolbox.changePen(id) { $0.assignedLayerID = layer.id }
+                        toolbox.changePen(id) { $0.assignedLayerID = layer.id; $0.assignedLayerName = layer.name }
                     } label: {
                         HStack(spacing: Space.x2) {
                             Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
@@ -481,9 +482,9 @@ struct PenOptions: View {
             }
             return OwlLayers.layers(notebook: session.document.id).filter { !$0.isMaster }
         }()
-        let chosen = pen.assignedLayerID.flatMap { target in layers.first(where: { $0.id == target }) }
+        let chosen = OwlLayerLogic.assigned(name: pen.assignedLayerName, legacy: pen.assignedLayerID, in: layers)
         let labelText: String = {
-            guard let chosen else { return "跟随当前图层" }
+            guard let chosen else { return pen.assignedLayerName ?? "跟随当前图层" }
             if chosen.locked { return "\(chosen.name)（已锁定）" }
             if !chosen.visible { return "\(chosen.name)（已隐藏）" }
             return chosen.name
@@ -495,7 +496,7 @@ struct PenOptions: View {
             Spacer(minLength: Space.x2)
             Menu {
                 Button {
-                    toolbox.changePen(id) { $0.assignedLayerID = nil }
+                    toolbox.changePen(id) { $0.assignedLayerID = nil; $0.assignedLayerName = nil }
                 } label: {
                     if pen.assignedLayerID == nil || chosen == nil {
                         Label("跟随当前图层", systemImage: "checkmark")
@@ -507,10 +508,10 @@ struct PenOptions: View {
                     Divider()
                     ForEach(layers) { layer in
                         Button {
-                            toolbox.changePen(id) { $0.assignedLayerID = layer.id }
+                            toolbox.changePen(id) { $0.assignedLayerID = layer.id; $0.assignedLayerName = layer.name }
                         } label: {
                             let suffix = layer.locked ? "（已锁定）" : (!layer.visible ? "（已隐藏）" : "")
-                            if pen.assignedLayerID == layer.id {
+                            if OwlLayerLogic.assigned(name: pen.assignedLayerName, legacy: pen.assignedLayerID, in: layers)?.id == layer.id {
                                 Label("\(layer.name)\(suffix)", systemImage: "checkmark")
                             } else {
                                 Text("\(layer.name)\(suffix)")
@@ -1034,12 +1035,15 @@ struct StripKnob: View {
 
 /// What the eraser takes, how wide it is when it takes part of a stroke, and whether it keeps to the highlighter.
 struct EraserOptions: View {
+    @AppStorage(ZNDisclosureKeys.allMode) private var allTools = true
     @ObservedObject var toolbox: Toolbox
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let eraser = toolbox.eraser, night = scheme == .dark
         let width = eraser.pressureWidth.formatted(.number.precision(.fractionLength(0...2)))
+        VStack(spacing: 0) {
+        ScrollView {
         VStack(alignment: .leading, spacing: Space.x2) {
             OwlLunaSegmentedPicker("Eraser", selection: Binding(get: { eraser.kind }, set: { kind in
                 var changed = eraser
@@ -1135,23 +1139,30 @@ struct EraserOptions: View {
             }
             .toggleStyle(.owlLuna)
             .accessibilityIdentifier("editor.tools.eraser.returnToPen")
-            Toggle(isOn: Binding(get: { eraser.highlighterOnly }, set: { only in
-                var changed = eraser
-                changed.highlighterOnly = only
-                toolbox.setEraser(changed)
-            })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Highlighter Only").foregroundStyle(Color.ink)
-                    Text("Writing under a highlight is left as it is.")
-                        .font(.footnote)
-                        .foregroundStyle(Color.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            ZNHelpRow(help: "只擦除选中类型的笔迹。锁定层始终受保护，图片和文字默认保留。") {
+                Picker("擦除范围", selection: Binding(get: { eraser.effectiveFilter }, set: { value in
+                    var changed = eraser
+                    changed.highlighterOnly = value == .marker
+                    changed.filter = value == .marker ? .all : value
+                    toolbox.setEraser(changed)
+                })) {
+                    ForEach(Eraser.Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.menu)
             }
-            .toggleStyle(.owlLuna)
             .accessibilityIdentifier("editor.tools.eraser.highlighter")
+            if allTools || eraser.eraseObjects {
+                Toggle("同时擦除文字、图片等对象", isOn: Binding(get: { eraser.eraseObjects }, set: { value in
+                    var changed = eraser
+                    changed.eraseObjects = value
+                    toolbox.setEraser(changed)
+                })).toggleStyle(.owlLuna)
+            }
         }
         .padding(Space.x4)
+        }
+        .frame(maxHeight: 490)
+        ZNPanelFooter(onSwitch: { toolbox.switchEraser() })
+        }
         .frame(width: 384)
     }
 }

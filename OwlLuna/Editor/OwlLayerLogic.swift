@@ -117,6 +117,15 @@ enum OwlLayerLogic {
     /// Resolves which ordinary layer receives newly drawn ink: the pen's
     /// assigned layer (#15) when set and present, otherwise the current layer.
     /// Hidden unlocked layers are accepted (#22); locked or master layers block.
+    static func assigned(name: String?, legacy: UUID?, in layers: [OwlLayer]) -> OwlLayer? {
+        let ordinary = layers.filter { !$0.isMaster }
+        if let name, !name.isEmpty {
+            let matching = ordinary.filter { $0.name == name }
+            return matching.first { !$0.locked } ?? matching.first
+        }
+        return ordinary.first { $0.id == legacy }
+    }
+
     static func inkTarget(assignedLayerID: UUID?, currentID: UUID, in layers: [OwlLayer]) -> OwlLayer? {
         if let assignedLayerID,
            let assigned = layers.first(where: { $0.id == assignedLayerID && !$0.isMaster }) {
