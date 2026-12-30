@@ -79,6 +79,8 @@
 
 ## Build 60
 
+**最新复验 a214ddc**　[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)。0b10419 仅调整界面测试与交接。七轮按「更多 → Word、更多 → 文件、添加 → 文件、更多 → 文件、工具总表 → Word / PDF / 图片」依次执行，均看到实际系统浏览内容，点取消后返回编辑器。另验 Word 样本插入、原件逐字节回读和正文、存储、视频时间标及标题。图集 12/12。未选择用户真机文件，#13、W57 及 P0 真机验收均保留。
+
 **f67d857 复验**　[报告 52712967454](https://github.com/BEIMUX/owlluna-ipados16/blob/0c97926003ab9ef286cf57dd0ebfca297de4031e/ci-report-52712967454.md) 单元测试 10/10，含同窗两次打开、重复回调和 Word 正文与原件回读。界面测试连续七次打开系统「文件」、取消、返回笔记通过，包含工具总表 Word、PDF 和图片。未选择真机文件，不能关闭 #13。左下三个入口已分开，图集 7/12。常用栏受测试启动参数影响，点钉住后无法访问工具栏，需验证展开、收起、钉住、取消钉住与后续操作。
 
 **#13、W57-1 和 Z1 复查**　[模拟器 52650055593](https://github.com/BEIMUX/owlluna-ipados16/blob/ba12bea/ci-report-52650055593.md) 已从更多的 Word、通用文件、添加的文件、再开通用文件四次打开系统浏览器并取消。工具总表按钮不可点击，三种独立格式需重验。Word 读写通过，单独模拟强制关闭文件窗口时进程异常。横竖屏同时检查左下角页条、常用功能、回到纸面互不遮挡。
