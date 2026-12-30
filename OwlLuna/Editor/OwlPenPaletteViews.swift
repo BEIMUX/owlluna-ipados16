@@ -919,8 +919,8 @@ struct OwlColourPaletteView: View {
             case .precise:
                 HStack {
                     Picker("通道", selection: $precisionHSV) {
-                        Text("RGB").tag(false)
-                        Text("HSV").tag(true)
+                        Text("红绿蓝").tag(false)
+                        Text("色相、饱和度、明度").tag(true)
                     }.pickerStyle(.segmented)
                     Toggle("小数", isOn: $floating).fixedSize()
                 }

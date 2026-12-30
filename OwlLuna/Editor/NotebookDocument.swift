@@ -848,7 +848,7 @@ final class NotebookDocument: ObservableObject {
               target.bounded.width <= Whiteboard.side, target.bounded.height <= Whiteboard.side else { return false }
         _ = await ink(id)
         guard !isReadOnly, !isSetAside, let i = index(of: id), pages[i] == original,
-              let drawing = loadedInk(id) else { return false }
+              !damagedPages.contains(id), let drawing = loadedInk(id) else { return false }
         let old = original.extent
         let dx = target.origin.x - old.origin.x
         let dy = target.origin.y - old.origin.y

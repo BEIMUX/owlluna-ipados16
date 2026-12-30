@@ -156,6 +156,7 @@ fileprivate struct EditorContent: View {
     @State private var owlManualLessonURL = ""
     @State private var showingRecordingsSheet = false
     @State private var showingPages = false
+    @State private var openOutline = false
     @State private var showingRecordings = false
     private enum EditorPicker {
         case file(OwlFileTarget)
@@ -489,7 +490,7 @@ fileprivate struct EditorContent: View {
                     if bottomControls.hasRail {
                         ZNLeftEdgePagesBar(
                             session: session,
-                            onOpenPageNavigator: { showingPages = true },
+                            onOpenPageNavigator: { openOutline = true; showingPages = true },
                             onGoToPageNumber: { goToText = ""; goToPage = true },
                             onOpenPagePaperSettings: {
                                 if let current = session.shownPage {
@@ -1021,7 +1022,8 @@ fileprivate struct EditorContent: View {
             get: { showingPages && (!headerPlan.regularLeading || inStrip) },
             set: { if !$0 { showingPages = false } }
         )) {
-            PageNavigator(session: session)
+            PageNavigator(session: session, startsInOutline: openOutline)
+                .onDisappear { openOutline = false }
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
         }
@@ -2311,7 +2313,8 @@ fileprivate struct EditorContent: View {
                 get: { showingPages && headerPlan.regularLeading && !inStrip },
                 set: { if !$0 { showingPages = false } }
             ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                PageNavigator(session: session)
+                PageNavigator(session: session, startsInOutline: openOutline)
+                    .onDisappear { openOutline = false }
                     .frame(idealWidth: 420, maxWidth: 460, idealHeight: 560, maxHeight: 640)
                     .presentationBackground(Color.board)
                     .presentationCompactAdaptation(.popover)

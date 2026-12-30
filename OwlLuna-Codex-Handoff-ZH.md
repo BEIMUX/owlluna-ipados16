@@ -2,13 +2,13 @@
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build60)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build61)
 
 ## 首先看这里
 
-**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，修复图层列表高度，开发中。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
+**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，准备单次集成编译。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
 
-**Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器测试中，真机反馈保留。
+**Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器通过，图 08 裁切由 62 跟进，真机反馈保留。
 
 **Build 60 当前交付**　[下载 a214ddc 未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) · [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) · [本轮截图](https://github.com/BEIMUX/owlluna-ipados16/tree/cd89572c880ab64e967ca39d198cecb97a69a997/visual-audit/build-60)
 
@@ -175,8 +175,8 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 | 实机录屏重铸阶段 | 核心范围与规格卡 | 当前状态 |
 |---|---|---|
 | **Z1 + 五大 P0 · Build 60** | [五大 P0 根因与修复](Docs/ZoomNotesParity/cards/Build60-P0五大阻塞Bug根因与强制修复方案.md) + [录屏 Z1 多级壳层、迷你图层窗、触控笔面板与全量指令树](Docs/ZoomNotesParity/Z1-Z5-录屏重铸总计划与Codex汇合指南.md) | [IPA 461cc51](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 双 Agent 二次验真通过，[模拟器 cd89572](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) 10/10 单元 + 3/3 界面 + 17 图全过，待真机验收 |
-| **Z2 · Build 61（当前下一棒）** | **[Build 61 · Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**：修复 `08c`/`06` 两处底栏叠压、橡皮 5 项按笔型精细过滤与可选擦对象、画笔/文本按图层名称跨本自动归层+缺失自动/一键建层、统一合集 `Dock` 条（`→N` 免弹窗轮换+JSON 导入导出）、选区对齐吸附虚线与局部抓图「仅底图」 | **规格卡已就绪，待开 `codex/ipad16-build61` 施工** |
-| **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 待推进 |
+| **Z2 · Build 61** | **[Build 61 · Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**：修复 `08c`/`06` 两处底栏叠压、橡皮 5 项按笔型精细过滤与可选擦对象、画笔/文本按图层名称跨本自动归层+缺失自动/一键建层、统一合集 `Dock` 条（`→N` 免弹窗轮换+JSON 导入导出）、选区对齐吸附虚线与局部抓图「仅底图」 | d88327a 已出包，真机待验 |
+| **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 本地通过，待原生验证 |
 | **Z4 · Build 63** | 居中双栏 9 类主设置大卡片 + 搜索 + `基本\|一切`；工作台按功能与 6 大界面区域逐按钮显隐；9 项精细 PDF 导出（含排除指定图层）与导入图片 2048 限幅；**首页仅升级左侧多级文件夹树、彩色标签条与四维排序（右侧书架/日历/打卡/闪卡/日记不改）**（对标图 `01`–`05`、`22`、`23`） | 待推进 |
 | **Z5 · Build 64** | 形状四角独立圆角与绑定系统日历/提醒事项、符号库多级文件夹嵌套、B 站/YouTube/本地视频浮窗全量回归与 30 项历史总账终验（对标图 `13`、`22`；**录音栏全程保持现状不改**） | 待推进 |
 
@@ -908,3 +908,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 16:14 | [Codex] 五页选色、色轮与配色建议、图片主色命名和追加、拖序、吸管、最近色和停靠已接线。首次独立颜色测试因 Linux 缺 CoreGraphics 中断，按可移植套件方式仅替换临时副本导入，复测颜色和视图历史均通过。 | 先推送无编译检查点。随后接入原白板、渲染、页面变更和撤销，网格拆页保留原板。 |
 | 2026-12-30 16:15 | [Codex] 174a044 原子推送成功，工作分支与交接分支同点，未触发打包。 | 按图 17 将版心、页面外框和白板中心分开，保留笔迹图层键，拆分按可见内容渲染并一次插页。 |
 | 2026-12-30 16:17 | [Codex] 已接入页面留白、双倍宽度、虚线、白板切换与网格拆分。首次界面补丁锚点不符，按实际声明重定位后通过语法检查。拆分生成可批注图片页，原板保留。 | 核查文本段落与视频标题，扩展现有目录序列和撤销，补防循环与折叠测试。 |
+| 2026-12-30 16:19 | [Codex] 目录从左侧栏直达，拖动手柄移动整棵子树，文本与分集标题用原对象和段落回跳，保留 PDF 原目录。语法解析通过。 | 补充 Swift 模型边界测试、版本和免费运行器门控，执行可移植套件与整体检查。 |
+| 2026-12-30 16:23 | [Codex] 版本四处为 62。全仓 Swift 解析、版本、中文、反馈、12 项 Python、J 工程组默认检查与可移植套件通过。中文初检的通道名已修正。补充真机框架下的图片色盘和页面笔迹撤销、存档测试。 | 远端两分支均为 174a044，无 ipa-build-62。只启动一次公开仓库 macos-15-intel 构建，随后核验设备包与模拟器。 |

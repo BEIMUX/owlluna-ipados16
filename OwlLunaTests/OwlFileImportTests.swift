@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import UIKit
 import PDFKit
+import PencilKit
 import UniformTypeIdentifiers
 @testable import OwlLuna
 
@@ -326,6 +327,63 @@ final class OwlFileImportTests: XCTestCase {
         }
         let content = try XCTUnwrap(pdf.string)
         XCTAssertTrue(content.contains("test 109"))
+    }
+
+    @MainActor
+    func testPageExtentAndInkRoundTrip() async throws {
+        let (_, session) = try await newSession()
+        let document = session.document
+        let page = document.pages[0]
+        _ = await document.ink(page.id)
+        let points = (0..<10).map { i in
+            PKStrokePoint(location: CGPoint(x: 20 + i, y: 55), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        document.replaceInk(page.id, with: PKDrawing(strokes: [stroke]))
+        let original = document.pages[0]
+        let target = OwlPageExtent(base: page.size, horizontal: 20, vertical: 10, wide: true)
+        let applied = await document.applyExtent(target, on: original)
+        XCTAssertTrue(applied)
+        XCTAssertEqual(document.pages[0].size, CGSize(width: 1200, height: 720))
+        XCTAssertEqual(document.pages[1].size, page.size)
+        let moved = try XCTUnwrap(document.loadedInk(page.id)?.strokes.first)
+        XCTAssertEqual(OwlLayers.strokeKey(moved), OwlLayers.strokeKey(stroke))
+        XCTAssertEqual(moved.transform.tx, 100)
+        XCTAssertEqual(moved.transform.ty, 60)
+        document.undoManager.undo()
+        XCTAssertEqual(document.pages[0].size, page.size)
+        XCTAssertEqual(document.loadedInk(page.id)?.strokes.first?.transform, .identity)
+        document.undoManager.redo()
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        let disk = try await document.package.readManifest()
+        XCTAssertEqual(disk.manifest.pages[0].extent, target)
+    }
+
+    @MainActor
+    func testImagePalettePersistenceAndOrder() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 32)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 32, y: 0, width: 32, height: 32))
+        }
+        let colours = OwlEyedropper.dominantColours(of: image)
+        XCTAssertGreaterThanOrEqual(colours.count, 2)
+        let store = OwlPenPalettes(defaults: defaults)
+        try store.save(id: nil, name: "主色", list: colours.map(OwlPenPaletteSelection.hex).joined(separator: " "))
+        let first = store.selection.selected
+        store.remember(0xFF0000FF)
+        try store.save(id: nil, name: "备用", list: "#002244")
+        XCTAssertTrue(store.reorder(store.selection.selected.uuidString, onto: first))
+        let restored = OwlPenPalettes(defaults: defaults)
+        XCTAssertEqual(restored.selection.custom.last?.swatches, colours)
+        XCTAssertEqual(restored.recent, [0xFF0000FF])
     }
 
     @MainActor

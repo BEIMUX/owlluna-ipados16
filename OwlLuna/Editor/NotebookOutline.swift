@@ -102,6 +102,7 @@ struct OutlineFolds: Equatable {
 
     func hasParts(_ entry: OutlineEntry) -> Bool { parents.contains(entry.id) }
     func isFolded(_ entry: OutlineEntry) -> Bool { folded.contains(entry.id) }
+    mutating func foldAll(_ fold: Bool) { folded = fold ? parents : [] }
 
     /// The entries with nothing folded over them, in order.
     var shown: [OutlineEntry] {
@@ -245,22 +246,116 @@ struct OwlOutlineEntry: Identifiable, Equatable, Sendable {
     var title: String
     var pageID: UUID
     var level: Int
+    var headingKey: String?
 
     init(id: UUID = UUID(), title: String, pageID: UUID, level: Int = 0) {
         self.id = id
         self.title = title
         self.pageID = pageID
-        self.level = min(max(level, 0), 4)
+        self.level = min(max(level, 0), 31)
     }
 
     init?(json: JSONValue) {
         guard let id = json["id"]?.uuidValue, let title = json["title"]?.stringValue,
               let pageID = json["page"]?.uuidValue else { return nil }
         self.init(id: id, title: title, pageID: pageID, level: json["level"]?.intValue ?? 0)
+        headingKey = json["headingKey"]?.stringValue
     }
 
     var json: JSONValue {
-        .object(["id": .string(id.uuidString), "title": .string(title),
-                 "page": .string(pageID.uuidString), "level": .number(Double(level))])
+        var fields: [String: JSONValue] = ["id": .string(id.uuidString), "title": .string(title),
+                 "page": .string(pageID.uuidString), "level": .number(Double(level))]
+        if let headingKey { fields["headingKey"] = .string(headingKey) }
+        return .object(fields)
+    }
+}
+
+/// 与旧版本相同的先序序列。移动与折叠以整棵子树为单位。
+enum OwlOutlineTree {
+    typealias Entry = OwlOutlineEntry
+
+    static func end(_ rows: [Entry], _ index: Int) -> Int {
+        var j = index + 1
+        while j < rows.count && rows[j].level > rows[index].level { j += 1 }
+        return j
+    }
+
+    static func shown(_ rows: [Entry], folded: Set<UUID>) -> [Int] {
+        var result: [Int] = []
+        var i = 0
+        while i < rows.count {
+            result.append(i)
+            i = folded.contains(rows[i].id) ? end(rows, i) : i + 1
+        }
+        return result
+    }
+
+    static func moving(_ rows: [Entry], id: UUID, under parent: UUID?) -> [Entry]? {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        let range = i..<end(rows, i)
+        var rest = rows
+        rest.removeSubrange(range)
+        var level = 0, target = rest.count
+        if let parent {
+            guard let p = rest.firstIndex(where: { $0.id == parent }) else { return nil }
+            level = rest[p].level + 1
+            target = end(rest, p)
+        }
+        let delta = level - rows[i].level
+        let branch = rows[range].map { row -> Entry in
+            var copy = row
+            copy.level += delta
+            return copy
+        }
+        guard branch.allSatisfy({ $0.level < 32 }) else { return nil }
+        rest.insert(contentsOf: branch, at: target)
+        return rest
+    }
+
+    static func reordering(_ rows: [Entry], index i: Int, by step: Int) -> [Entry]? {
+        let stop = end(rows, i)
+        var target = stop
+        if step < 0 {
+            target = i - 1
+            while target >= 0 && rows[target].level > rows[i].level { target -= 1 }
+        }
+        guard rows.indices.contains(target), rows[target].level == rows[i].level else { return nil }
+        let a = min(target, i), b = max(target, i)
+        let last = end(rows, b)
+        var copy = rows
+        copy.replaceSubrange(a..<last, with: Array(rows[b..<last]) + Array(rows[a..<b]))
+        return copy
+    }
+
+    static func removing(_ rows: [Entry], at index: Int) -> [Entry] {
+        var result = rows
+        for i in (index + 1)..<end(rows, index) { result[i].level -= 1 }
+        result.remove(at: index)
+        return result
+    }
+
+    static func linked(_ saved: [Entry], headings: [Entry]) -> [Entry] {
+        var fresh: [String: Entry] = [:]
+        for row in headings { if let key = row.headingKey { fresh[key] = row } }
+        var result: [Entry] = []
+        var removed: [Int] = []
+        for var row in saved {
+            while let last = removed.last, last >= row.level { removed.removeLast() }
+            if let key = row.headingKey {
+                guard let current = fresh.removeValue(forKey: key) else { removed.append(row.level); continue }
+                row.title = current.title
+                row.pageID = current.pageID
+            }
+            row.level = min(max(0, row.level - removed.count), (result.last?.level ?? -1) + 1)
+            result.append(row)
+        }
+        var ceiling = 0
+        for var row in headings {
+            guard let key = row.headingKey, fresh.removeValue(forKey: key) != nil else { continue }
+            row.level = min(row.level, ceiling)
+            ceiling = row.level + 1
+            result.append(row)
+        }
+        return result
     }
 }

@@ -10,6 +10,8 @@ struct NotebookContents: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var adding = false
     @State private var headingTick = 0
+    @State private var collapsed: Set<UUID> = []
+    @State private var dropHint = ""
     @State private var renaming: OwlOutlineEntry?
     @State private var draftTitle = ""
 
@@ -21,7 +23,7 @@ struct NotebookContents: View {
         let here = folds.mark(for: session.currentPage, places: places)?.id
         // A list with nothing to fold keeps no column for the chevrons.
         let folding = folds.entries.contains { $0.parent != nil }
-        let manual = document.owlOutline
+        let manual = treeRows
         ScrollViewReader { proxy in
             Ledger {
                 if !shown.isEmpty {
@@ -34,52 +36,28 @@ struct NotebookContents: View {
                         Text("Contents")
                     }
                 }
-                if !headingRows.isEmpty {
-                    LegacyPanelSection {
-                        ForEach(headingRows, id: \.heading.id) { row in
-                            Button {
-                                OwlHeadingIndex.pushBack(row.heading.id)
-                                headingTick += 1
-                                openHeading(row)
-                            } label: {
-                                HStack(alignment: .lastTextBaseline, spacing: Space.x2) {
-                                    Text(row.heading.title)
-                                        .font(row.page == session.currentPage ? .body.weight(.semibold) : .body)
-                                        .foregroundStyle(Color.ink)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .layoutPriority(1)
-                                    Spacer(minLength: Space.x2)
-                                    Text("\(row.page + 1)")
-                                        .font(.body.monospacedDigit())
-                                        .foregroundStyle(Color.textSecondary)
-                                }
-                                .padding(.leading, CGFloat(max(row.heading.level - 1, 0)) * 16)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("navigator.heading.\(row.heading.id)")
-                        }
-                        if headingBackAvailable {
-                            Button {
-                                if let id = OwlHeadingIndex.popBack(),
-                                   let row = headingRows.first(where: { $0.heading.id == id }) {
-                                    openHeading(row)
-                                }
-                                headingTick += 1
-                            } label: {
-                                Label("返回上一标题", systemImage: "arrow.uturn.backward")
-                                    .foregroundStyle(Color.ink)
-                            }
-                            .accessibilityIdentifier("navigator.heading.back")
-                        }
-                    } header: {
-                        Text("标题目录")
-                    }
-                }
                 LegacyPanelSection {
-                    ForEach(Array(manual.enumerated()), id: \.element.id) { index, entry in
-                        manualRow(entry, at: index, of: manual, places: places)
+                    HStack {
+                        Button("全部展开") { collapsed.removeAll(); folds.foldAll(false) }
+                        Spacer()
+                        Button("全部折叠") { collapsed = Set(manual.map(\.id)); folds.foldAll(true) }
+                    }.buttonStyle(.borderless)
+                    if headingBackAvailable {
+                        Button("返回上一标题") {
+                            if let id = OwlHeadingIndex.popBack(),
+                               let row = headingRows.first(where: { $0.heading.id == id }) { openHeading(row) }
+                            headingTick += 1
+                        }
+                    }
+                    if !dropHint.isEmpty { Text(dropHint).font(.caption).foregroundStyle(Color.tomato) }
+                    ForEach(OwlOutlineTree.shown(manual, folded: collapsed), id: \.self) { index in
+                        treeRow(manual, index, places: places)
+                    }
+                    if !document.isReadOnly && !manual.isEmpty {
+                        Text("拖到这里移至最外层").font(.caption)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(Color.well, in: RoundedRectangle.plate)
+                            .dropDestination(for: String.self) { tokens, _ in drop(tokens, under: nil) }
                     }
                     if !document.isReadOnly {
                         Button {
@@ -127,6 +105,72 @@ struct NotebookContents: View {
         }
     }
 
+    private func key(_ heading: OwlHeading) -> String { heading.itemID.uuidString + "/" + heading.id }
+
+    private var treeRows: [OwlOutlineEntry] {
+        let entries = headingRows.map { row -> OwlOutlineEntry in
+            var bytes = row.heading.itemID.uuid
+            var paragraph = UUID(uuidString: row.heading.id)?.uuid ?? UUID(uuid: (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)).uuid
+            withUnsafeMutableBytes(of: &bytes) { destination in
+                withUnsafeBytes(of: &paragraph) { source in
+                    for i in 0..<16 { destination[i] ^= source[i] }
+                }
+            }
+            if UUID(uuidString: row.heading.id) == nil {
+                bytes.14 ^= UInt8(truncatingIfNeeded: row.heading.line >> 8)
+                bytes.15 ^= UInt8(truncatingIfNeeded: row.heading.line)
+            }
+            var entry = OwlOutlineEntry(id: UUID(uuid: bytes), title: row.heading.title,
+                                        pageID: document.pages[row.page].id, level: row.heading.level - 1)
+            entry.headingKey = key(row.heading)
+            return entry
+        }
+        return OwlOutlineTree.linked(document.owlOutline, headings: entries)
+    }
+
+    private func drop(_ tokens: [String], under parent: UUID?) -> Bool {
+        guard !document.isReadOnly, let token = tokens.first, token.hasPrefix("owl-outline/"),
+              let id = UUID(uuidString: String(token.dropFirst(12))) else { return false }
+        return reparent(id, under: parent)
+    }
+
+    @discardableResult private func reparent(_ id: UUID, under parent: UUID?) -> Bool {
+        guard !document.isReadOnly,
+              let result = OwlOutlineTree.moving(treeRows, id: id, under: parent) else {
+            dropHint = "不能移入自身或子目录，目录最多可嵌套 32 层。"
+            return false
+        }
+        document.setOwlOutline(result, actionName: "移动目录")
+        if let parent { collapsed.remove(parent) }
+        dropHint = ""
+        headingTick += 1
+        return true
+    }
+
+    private func treeRow(_ rows: [OwlOutlineEntry], _ index: Int, places: [UUID: Int]) -> some View {
+        let entry = rows[index]
+        let folded = collapsed.contains(entry.id)
+        let parent = index + 1 < rows.count && rows[index + 1].level > entry.level
+        return HStack(spacing: 2) {
+            if parent {
+                Button {
+                    if folded { collapsed.remove(entry.id) } else { collapsed.insert(entry.id) }
+                } label: {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down").frame(width: 32, height: 40)
+                }.buttonStyle(.plain).accessibilityLabel(Text(folded ? "展开" : "折叠"))
+            }
+            manualRow(entry, at: index, of: rows, places: places)
+            if !document.isReadOnly {
+                Image(systemName: "line.3.horizontal").frame(width: 34, height: 40)
+                    .contentShape(Rectangle()).draggable("owl-outline/" + entry.id.uuidString)
+                    .accessibilityLabel(Text("拖动目录"))
+            }
+        }
+        .padding(.leading, CGFloat(min(entry.level, 8)) * 14)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { tokens, _ in drop(tokens, under: entry.id) }
+    }
+
     private func openHeading(_ row: (page: Int, heading: OwlHeading)) {
         let page = document.pages[row.page]
         open(row.page)
@@ -149,7 +193,7 @@ struct NotebookContents: View {
         guard document.pages.indices.contains(session.currentPage) else { return }
         let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        document.setOwlOutline(document.owlOutline + [
+        document.setOwlOutline(treeRows + [
             OwlOutlineEntry(title: title, pageID: document.pages[session.currentPage].id)
         ], actionName: String(localized: "Add Outline Entry"))
     }
@@ -162,7 +206,7 @@ struct NotebookContents: View {
     }
 
     private func update(_ id: UUID, _ change: (inout OwlOutlineEntry) -> Void) {
-        var entries = document.owlOutline
+        var entries = treeRows
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         change(&entries[index])
         document.setOwlOutline(entries)
@@ -173,7 +217,12 @@ struct NotebookContents: View {
         let page = places[entry.pageID]
         let isHere = page == session.currentPage
         return Button {
-            if let page { open(page) }
+            if let headingKey = entry.headingKey,
+               let row = headingRows.first(where: { key($0.heading) == headingKey }) {
+                OwlHeadingIndex.pushBack(row.heading.id)
+                headingTick += 1
+                openHeading(row)
+            } else if let page { open(page) }
         } label: {
             HStack(alignment: .lastTextBaseline, spacing: Space.x2) {
                 Text(entry.title)
@@ -198,7 +247,7 @@ struct NotebookContents: View {
             }
         }
         .buttonStyle(ContentsRowStyle(leading: Space.x3))
-        .padding(.leading, CGFloat(entry.level) * Space.x5)
+        .accessibilityIdentifier("navigator.outline." + entry.id.uuidString)
         .overlay(alignment: .leading) { if isHere { Rectangle().fill(Color.accentColor).frame(width: 3) } }
         .ledgerFlush()
         .accessibilityLabel(page.map { Text("\(entry.title), page \($0 + 1)") }
@@ -206,41 +255,40 @@ struct NotebookContents: View {
         .accessibilityHint(page == nil ? Text("Hold to point this entry at the page on show")
                                        : Text("Opens this page"))
         .heldMenu(Text(entry.title), when: !document.isReadOnly) {
-            Button {
-                draftTitle = entry.title
-                renaming = entry
-            } label: { Label("Rename…", systemImage: "pencil") }
-            if page == nil, document.pages.indices.contains(session.currentPage) {
+            if entry.headingKey == nil {
                 Button {
-                    update(entry.id) { $0.pageID = document.pages[session.currentPage].id }
-                } label: { Label("Point at Current Page", systemImage: "scope") }
+                    draftTitle = entry.title
+                    renaming = entry
+                } label: { Label("重命名…", systemImage: "pencil") }
+                if page == nil, document.pages.indices.contains(session.currentPage) {
+                    Button {
+                        update(entry.id) { $0.pageID = document.pages[session.currentPage].id }
+                    } label: { Label("指向当前页", systemImage: "scope") }
+                }
             }
-            if index > 0 {
-                Button { move(entry, by: -1) } label: { Label("Move Up", systemImage: "arrow.up") }
+            if let up = OwlOutlineTree.reordering(entries, index: index, by: -1) {
+                Button { document.setOwlOutline(up) } label: { Label("上移", systemImage: "arrow.up") }
             }
-            if index < entries.count - 1 {
-                Button { move(entry, by: 1) } label: { Label("Move Down", systemImage: "arrow.down") }
+            if let down = OwlOutlineTree.reordering(entries, index: index, by: 1) {
+                Button { document.setOwlOutline(down) } label: { Label("下移", systemImage: "arrow.down") }
             }
-            if entry.level < 4, index > 0, entry.level <= entries[index - 1].level {
-                Button { update(entry.id) { $0.level += 1 } } label: { Label("Indent", systemImage: "increase.indent") }
+            if let previous = entries.prefix(index).last(where: { $0.level <= entry.level }),
+               previous.level == entry.level {
+                Button { reparent(entry.id, under: previous.id) } label: { Label("缩进", systemImage: "increase.indent") }
             }
             if entry.level > 0 {
-                Button { update(entry.id) { $0.level -= 1 } } label: { Label("Outdent", systemImage: "decrease.indent") }
+                Button {
+                    let ancestor = entries.prefix(index).last { $0.level == entry.level - 2 }
+                    reparent(entry.id, under: ancestor?.id)
+                } label: { Label("减少缩进", systemImage: "decrease.indent") }
             }
-            MenuBreak()
-            Button(role: .destructive) {
-                document.setOwlOutline(document.owlOutline.filter { $0.id != entry.id },
-                                       actionName: String(localized: "Delete Outline Entry"))
-            } label: { Label("Delete Entry", systemImage: "trash") }
+            if entry.headingKey == nil {
+                MenuBreak()
+                Button(role: .destructive) {
+                    document.setOwlOutline(OwlOutlineTree.removing(entries, at: index), actionName: "删除目录条目")
+                } label: { Label("删除条目", systemImage: "trash") }
+            }
         }
-    }
-
-    private func move(_ entry: OwlOutlineEntry, by step: Int) {
-        var entries = document.owlOutline
-        guard let index = entries.firstIndex(where: { $0.id == entry.id }),
-              entries.indices.contains(index + step) else { return }
-        entries.swapAt(index, index + step)
-        document.setOwlOutline(entries)
     }
 
     private func row(_ entry: OutlineEntry, page: Int, isHere: Bool, folding: Bool) -> some View {

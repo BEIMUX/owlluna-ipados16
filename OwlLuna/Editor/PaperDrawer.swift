@@ -1352,6 +1352,7 @@ private struct OwlExtentControls: View {
 
     @MainActor private func splitBoard(_ document: NotebookDocument) async throws -> String? {
         let drawing = await document.ink(page.id)
+        guard !document.damagedPages.contains(page.id) else { return "白板笔迹暂时无法读取，请先恢复笔迹。" }
         let visible = OwlLayers.exportPage(page, allPages: document.pages, notebook: document.id)
         let ink = OwlLayers.exportInk(drawing, page: page, notebook: document.id)
         var bounds = Whiteboard.contentBounds(of: visible, ink: ink) ?? CGRect.null

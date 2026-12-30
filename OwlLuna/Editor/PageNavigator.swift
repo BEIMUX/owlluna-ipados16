@@ -8,6 +8,10 @@ struct PageNavigator: View {
     @State private var goToPage = ""
     @FocusState private var goToFocused: Bool
     @State private var tab = Tab.pages
+    init(session: EditorSession, startsInOutline: Bool = false) {
+        self.session = session
+        _tab = State(initialValue: startsInOutline ? .contents : .pages)
+    }
     @State private var folds = OutlineFolds()
     @State private var barRoom = CGFloat.infinity
     @State private var tabsWidth: CGFloat = 0
