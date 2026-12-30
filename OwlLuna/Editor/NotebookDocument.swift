@@ -841,6 +841,42 @@ final class NotebookDocument: ObservableObject {
         undoManager.setActionName(String(localized: "页面设置"))
     }
 
+    /// 页边移动只做平移。笔画创建时间、随机种子及图层归属保持不变。
+    func applyExtent(_ target: OwlPageExtent, on original: NotebookPage) async -> Bool {
+        let id = original.id
+        guard !isReadOnly, !isSetAside, index(of: id) != nil,
+              target.bounded.width <= Whiteboard.side, target.bounded.height <= Whiteboard.side else { return false }
+        _ = await ink(id)
+        guard !isReadOnly, !isSetAside, let i = index(of: id), pages[i] == original,
+              let drawing = loadedInk(id) else { return false }
+        let old = original.extent
+        let dx = target.origin.x - old.origin.x
+        let dy = target.origin.y - old.origin.y
+        let shift = CGAffineTransform(translationX: dx, y: dy)
+        let moves = dx != 0 || dy != 0
+        if target.board, let content = Whiteboard.contentBounds(of: original, ink: drawing),
+           !CGRect(origin: .zero, size: target.size).contains(content.offsetBy(dx: dx, dy: dy)) { return false }
+        undoManager.beginUndoGrouping()
+        updatePage(id, actionName: "调整页面留白") { page in
+            page.extent = target
+            if moves && page.hasItems {
+                page.items = page.items.map { item in
+                    var copy = item
+                    copy.center = item.center.applying(shift)
+                    return copy
+                }
+            }
+        }
+        if moves && !drawing.strokes.isEmpty {
+            let shifted = drawing.transformed(using: shift)
+            registerInkUndo(id, restoring: drawing, then: shifted)
+            replaceInk(id, with: shifted)
+        }
+        undoManager.endUndoGrouping()
+        undoManager.setActionName("调整页面留白")
+        return true
+    }
+
     // MARK: Layer content
 
     /// Moves the given strokes (by key, per page) to a layer, as one undo step. This is how

@@ -113,17 +113,26 @@ struct PaperDrawer: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x5) {
                         paperSegmentBar(proxy)
+                        if let page = changing {
+                            OwlExtentControls(session: session, page: page)
+                                .id(page.id).disabled(document.isReadOnly)
+                        }
                         controls.id("paper.sizeSection")
+                            .disabled(lockedPaper)
                         Divider().overlay(Color.hairline)
                         PaperGallery(template: Binding(get: { selectedTemplate }, set: { template = $0 }), color: selectedColor,
                                      pageSize: previewSize, hint: { _ in hint }, onPick: pick, only: isBoard ? Whiteboard.templates : nil,
                                      own: isBoard ? nil : PaperGallery.Own(root: document.package.root, chosen: selectedPaper, hint: hint, onPick: pickPaper))
                             .id("paper.templates")
+                            .disabled(lockedPaper)
                     }
                     .padding(Space.x5)
                 }
                 .accessibilityIdentifier("paper.drawer")
-                .onAppear { if let selectedPaper { proxy.scrollTo(selectedPaper) } else { proxy.scrollTo(selectedTemplate) } }
+                .onAppear {
+                    guard mode.isAdding else { return }
+                    if let selectedPaper { proxy.scrollTo(selectedPaper) } else { proxy.scrollTo(selectedTemplate) }
+                }
             }
             .background(Color.surface)
             .navigationTitle(mode.isAdding ? "选择纸张" : "页面设置")
@@ -173,6 +182,11 @@ struct PaperDrawer: View {
                 .accessibilityIdentifier("paper.segment.\(index)")
             }
         }
+    }
+
+    private var lockedPaper: Bool {
+        guard let page = changing else { return false }
+        return page.extra["owlExtent"] != nil || (page.template == nil && page.notebookPaper == nil)
     }
 
     private var controls: some View {
@@ -1228,6 +1242,148 @@ struct PaperColorChips: View {
 }
 
 /// A page's paper at its true aspect and colour, rendered off the main thread by the page renderer.
+private struct OwlExtentControls: View {
+    @ObservedObject var session: EditorSession
+    let page: NotebookPage
+    @State private var draft: OwlPageExtent
+    @State private var sheet = PageSize.letter
+    @State private var busy = false
+    @State private var message = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(session: EditorSession, page: NotebookPage) {
+        self.session = session
+        self.page = page
+        _draft = State(initialValue: page.extent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("本页画布").font(.headline)
+            preview
+            if !draft.board {
+                Toggle("双倍宽度", isOn: $draft.wide)
+                percent("左右各留白", $draft.horizontal)
+                percent("上下各留白", $draft.vertical)
+            }
+            Toggle("显示原纸张虚线边界", isOn: $draft.guide)
+            Toggle("无限白板模式", isOn: $draft.board)
+            if page.extra["owlExtent"] != nil {
+                Text("更换纸张前请还原页面范围。纸外内容可用「适合全部内容」查看。").font(.caption)
+                Button("还原原始纸张范围") { draft = OwlPageExtent(base: page.extent.base) }
+            }
+            Button("应用到本页") { run(split: false) }
+                .disabled(draft == page.extent)
+                .accessibilityIdentifier("paper.extent.apply")
+            if page.isBoard && draft.board {
+                Divider()
+                Picker("拆分页大小", selection: $sheet) {
+                    ForEach(PageSize.allCases) { size in Text(size.displayName).tag(size) }
+                }
+                Text("从左到右、从上到下拆分。保留原白板，后面插入可批注的图片页，每次最多 100 页。")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                Button("按网格拆分白板") { run(split: true) }
+                    .disabled(draft != page.extent)
+                    .accessibilityIdentifier("paper.extent.split")
+            }
+            if busy { ProgressView() }
+            if !message.isEmpty { Text(message).foregroundStyle(Color.tomato) }
+        }
+        .disabled(busy)
+        .padding(12).background(Color.board, in: RoundedRectangle.plate)
+        .legacyOnChange(of: page.extent) { _, updated in draft = updated }
+    }
+
+    private var preview: some View {
+        GeometryReader { proxy in
+            let size = draft.bounded
+            let scale = min(proxy.size.width / max(1, size.width), 112 / max(1, size.height))
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Color.well)
+                Rectangle().fill(Color.paper)
+                    .overlay {
+                        if draft.guide { Rectangle().stroke(Color.accentColor, style: StrokeStyle(dash: [4, 3])) }
+                    }
+                    .frame(width: draft.base.width * scale, height: draft.base.height * scale)
+                    .offset(x: draft.padding.x * scale, y: draft.padding.y * scale)
+            }
+            .frame(width: size.width * scale, height: size.height * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(height: 116)
+    }
+
+    private func percent(_ title: String, _ value: Binding<Double>) -> some View {
+        let limited = Binding<Double>(get: { value.wrappedValue }, set: { value.wrappedValue = min(100, max(0, $0)) })
+        return VStack {
+            HStack {
+                Text(title)
+                Spacer()
+                TextField("0", value: limited, format: .number.precision(.fractionLength(0...1)))
+                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .textFieldStyle(.roundedBorder).frame(width: 76)
+                Text("%")
+            }
+            Slider(value: value, in: 0...100, step: 1).accessibilityLabel(Text(title))
+        }
+    }
+
+    private func run(split: Bool) {
+        busy = true
+        message = ""
+        Task { @MainActor in
+            defer { busy = false }
+            let document = session.document
+            guard !document.isReadOnly, !document.isSetAside, document.index(of: page.id) != nil else { return }
+            if split {
+                do {
+                    if let failure = try await splitBoard(document) { message = failure; return }
+                } catch { message = "无法写入拆分页，请检查可用空间。"; return }
+            } else if !(await document.applyExtent(draft, on: page)) {
+                message = "页面已变化或超出画布范围。请重新打开设置或缩小留白。"
+                return
+            }
+            dismiss()
+            await Task.yield()
+            if let index = document.index(of: page.id) {
+                session.go(to: index + (split ? 1 : 0), animated: false)
+            }
+        }
+    }
+
+    @MainActor private func splitBoard(_ document: NotebookDocument) async throws -> String? {
+        let drawing = await document.ink(page.id)
+        let visible = OwlLayers.exportPage(page, allPages: document.pages, notebook: document.id)
+        let ink = OwlLayers.exportInk(drawing, page: page, notebook: document.id)
+        var bounds = Whiteboard.contentBounds(of: visible, ink: ink) ?? CGRect.null
+        if page.extra["owlExtent"] != nil {
+            bounds = bounds.union(CGRect(origin: page.extent.origin, size: page.extent.base))
+        }
+        guard !bounds.isNull else { return "白板还没有可拆分的内容。" }
+        let cells = OwlPageExtent.grid(bounds, sheet: sheet.points)
+        guard !cells.isEmpty else { return "需要拆分的页数过多，请选择更大的纸张。" }
+        var pages: [NotebookPage] = []
+        for rect in cells {
+            try Task.checkCancellation()
+            let tile = Whiteboard.piece(of: visible, in: rect)
+            let data = autoreleasepool {
+                PageRenderer.image(of: tile, ink: ink, assets: document.package.assetsDirectory,
+                                   width: min(2048, rect.width * 2)).pngData()
+            }
+            guard let data else { return "生成页面失败，原白板已保留。" }
+            let file = try await document.package.writeAsset(data, ext: "png")
+            var copy = NotebookPage(background: .image(file: file), paperColor: .white, size: rect.size)
+            copy.owlParentID = page.owlParentID
+            pages.append(copy)
+        }
+        guard let index = document.index(of: page.id), document.pages[index] == page,
+              !document.isReadOnly, !document.isSetAside, document.loadedInk(page.id)?.dataRepresentation() == drawing.dataRepresentation() else {
+            return "白板已变化，请重新拆分。"
+        }
+        document.insertPages(pages, at: index + 1, actionName: "拆分白板")
+        return nil
+    }
+}
+
 struct PaperPreview: View {
     let template: PaperTemplate
     let color: PaperColor

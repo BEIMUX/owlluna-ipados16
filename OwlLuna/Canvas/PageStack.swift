@@ -779,6 +779,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let size: CGSize
         let day: String?
         let styleKey: String
+        let extent: OwlPageExtent
 
         init(_ page: NotebookPage) {
             id = page.id
@@ -787,6 +788,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             size = page.size
             day = page.day
             styleKey = page.owlPageStyle.key
+            extent = page.extent
         }
     }
 

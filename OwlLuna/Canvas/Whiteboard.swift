@@ -1,6 +1,69 @@
 import UIKit
 import PencilKit
 
+/// 版心永远使用原始纸张坐标，重复调整不会累积缩放。
+struct OwlPageExtent: Equatable, Sendable {
+    var base: CGSize
+    var horizontal = 0.0
+    var vertical = 0.0
+    var wide = false
+    var guide = true
+    var board = false
+
+    var padding: CGPoint {
+        CGPoint(x: base.width * horizontal / 100, y: base.height * vertical / 100)
+    }
+    var bounded: CGSize {
+        CGSize(width: base.width * (wide ? 2 : 1) + 2 * padding.x, height: base.height + 2 * padding.y)
+    }
+    var origin: CGPoint {
+        guard board else { return padding }
+        return CGPoint(x: (Whiteboard.side - bounded.width) / 2 + padding.x,
+                       y: (Whiteboard.side - bounded.height) / 2 + padding.y)
+    }
+    var size: CGSize { board ? Whiteboard.size : bounded }
+    var expanded: Bool { board || wide || horizontal > 0 || vertical > 0 }
+
+    static func grid(_ bounds: CGRect, sheet: CGSize) -> [CGRect] {
+        guard sheet.width > 0, sheet.height > 0, !bounds.isEmpty,
+              bounds.minX.isFinite, bounds.minY.isFinite else { return [] }
+        let nx = ceil(bounds.width / sheet.width), ny = ceil(bounds.height / sheet.height)
+        guard nx * ny <= 100, nx >= 1, ny >= 1 else { return [] }
+        let x = bounds.midX - nx * sheet.width / 2
+        let y = bounds.midY - ny * sheet.height / 2
+        return (0..<Int(nx * ny)).map { i in
+            CGRect(x: x + CGFloat(i % Int(nx)) * sheet.width,
+                   y: y + CGFloat(i / Int(nx)) * sheet.height, width: sheet.width, height: sheet.height)
+        }
+    }
+}
+
+extension NotebookPage {
+    var extent: OwlPageExtent {
+        get {
+            guard let raw = extra["owlExtent"]?.objectValue,
+                  let w = raw["w"]?.doubleValue, let h = raw["h"]?.doubleValue, w > 0, h > 0 else {
+                return OwlPageExtent(base: isBoard ? Whiteboard.sheet : size, board: isBoard)
+            }
+            return OwlPageExtent(base: CGSize(width: w, height: h),
+                                 horizontal: min(100, max(0, raw["x"]?.doubleValue ?? 0)),
+                                 vertical: min(100, max(0, raw["y"]?.doubleValue ?? 0)),
+                                 wide: raw["wide"]?.boolValue ?? false,
+                                 guide: raw["guide"]?.boolValue ?? true, board: isBoard)
+        }
+        set {
+            size = newValue.size
+            extra["board"] = newValue.board ? .bool(true) : nil
+            extra["owlGridBoard"] = nil
+            extra["owlExtent"] = newValue.expanded ? .object([
+                "w": .number(newValue.base.width), "h": .number(newValue.base.height),
+                "x": .number(newValue.horizontal), "y": .number(newValue.vertical),
+                "wide": .bool(newValue.wide), "guide": .bool(newValue.guide)
+            ]) : nil
+        }
+    }
+}
+
 /// A whiteboard is a page with no edges to run into: a sheet far larger than anyone fills, opened on its own and
 /// moved about freely. Wherever a whole page is wanted (thumbnails, exports, search), the part with something on it stands in.
 enum Whiteboard {

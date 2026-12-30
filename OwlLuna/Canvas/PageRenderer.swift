@@ -91,6 +91,40 @@ enum PageRenderer {
     }
 
     static func drawPaper(_ page: NotebookPage, assets: URL, in ctx: CGContext, size: CGSize, night: Bool) {
+        if page.extra["owlExtent"] != nil {
+            let extent = page.extent
+            let scale = size.width / max(1, page.size.width)
+            let cut = page.cut ?? .zero
+            let box = CGRect(origin: extent.origin, size: extent.base).offsetBy(dx: -cut.x, dy: -cut.y)
+            var sheet = page
+            sheet.extra["owlExtent"] = nil
+            sheet.extra["board"] = nil
+            sheet.cut = nil
+            sheet.size = extent.base
+            ctx.saveGState()
+            ctx.scaleBy(x: scale, y: scale)
+            if page.isBoard, let template = page.template {
+                drawBoardPaper(template, color: page.paperColor, origin: cut, scale: 1, in: ctx,
+                               night: night, style: page.owlPageStyle)
+            }
+            if ctx.boundingBoxOfClipPath.intersects(box) {
+                ctx.saveGState()
+                ctx.clip(to: box)
+                ctx.translateBy(x: box.minX, y: box.minY)
+                ctx.setFillColor(paperColor(page.effectivePaperColor, night: night).cgColor)
+                ctx.fill(CGRect(origin: .zero, size: extent.base))
+                drawPaper(sheet, assets: assets, in: ctx, size: extent.base, night: night)
+                ctx.restoreGState()
+            }
+            if extent.guide {
+                ctx.setStrokeColor(UIColor.systemGray.cgColor)
+                ctx.setLineWidth(1)
+                ctx.setLineDash(phase: 0, lengths: [6, 5])
+                ctx.stroke(box)
+            }
+            ctx.restoreGState()
+            return
+        }
         switch page.background {
         case .template where page.isBoard:
             drawBoardPaper(page.template ?? .blank, color: page.paperColor, origin: page.cut ?? .zero, scale: size.width / max(page.size.width, 1), in: ctx,

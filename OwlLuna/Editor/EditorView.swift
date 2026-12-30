@@ -716,7 +716,7 @@ fileprivate struct EditorContent: View {
                 if session.mode == .writing && (isCompact || inStrip) {
                     OwlDockableBar(storageKey: "owlPageRail", defaultEdge: .leading) { vertical, _ in
                         ZoomPageRail(session: session, vertical: vertical, onPageSettings: {
-                            if let current = session.shownPage, current.template != nil || current.notebookPaper != nil {
+                            if let current = session.shownPage {
                                 paperMode = .change(pageID: current.id)
                             }
                         })
@@ -3556,7 +3556,7 @@ fileprivate struct EditorContent: View {
     @ViewBuilder
     private var pageRows: some View {
         let current = session.shownPage
-        if let current, current.template != nil || current.notebookPaper != nil {
+        if let current {
             Button { paperMode = .change(pageID: current.id) } label: { Label("页面设置（模板/大小/方向）…", systemImage: "slider.horizontal.3") }
         }
         if let current {
