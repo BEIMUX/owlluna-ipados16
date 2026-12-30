@@ -22,19 +22,20 @@ permissions:
 
 jobs:
   build:
-    # 普通推送只保存进度。仅在大阶段集成完成后，以 [ipa] 开头的提交申请编译。
+    # [ipa] 编译并发布设备包。[sim] 只补模拟器验证，保留已经发布的设备包。
     if: >-
       github.repository == 'BEIMUX/owlluna-ipados16' &&
       github.event.repository.visibility == 'public' &&
       startsWith(github.ref, 'refs/heads/codex/ipad16-build') &&
       ((github.event_name == 'push' && !github.event.deleted &&
-        startsWith(github.event.head_commit.message, '[ipa] ')) ||
+        (startsWith(github.event.head_commit.message, '[ipa] ') ||
+         startsWith(github.event.head_commit.message, '[sim] '))) ||
        (github.event_name == 'workflow_dispatch' &&
         contains(fromJSON('["macos-15-intel","macos-26-intel","macos-26","macos-15"]'), inputs.runner)))
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    # Standard Intel for 55–59 because both preceding arm64 queues expired.
+    # 55–60 沿用标准 Intel 运行器。
     runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57' || github.ref_name == 'codex/ipad16-build58' || github.ref_name == 'codex/ipad16-build59' || github.ref_name == 'codex/ipad16-build60') && 'macos-15-intel') || 'macos-15' }}
     # Allow a cold simulator build and independent test windows after IPA publication.
     timeout-minutes: 110
@@ -60,6 +61,7 @@ jobs:
           xcodebuild -version | tee xcode-version.txt
           swiftc --version
       - name: Extract binary assets from source zip
+        id: assets
         run: |
           set -euo pipefail
           unzip -nq owlluna-video16-cn-source.zip '*.png' '*.ttf'
@@ -71,6 +73,8 @@ jobs:
             exit 1
           fi
       - name: Build and verify unsigned device IPA
+        id: device
+        if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[sim] ')
         env:
           OWL_DEVICE_ONLY: "1"
           OWL_STAGE_IPA: "1"
@@ -79,7 +83,7 @@ jobs:
           git rev-parse HEAD > source-revision.txt
           bash Build-Legacy.sh
       - name: Publish verified IPA to ipa-build branch
-        if: success() && startsWith(github.ref_name, 'codex/ipad16-build')
+        if: steps.device.outcome == 'success' && startsWith(github.ref_name, 'codex/ipad16-build')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -122,7 +126,8 @@ jobs:
           git commit -m "Distribute verified unsigned OwlLuna Build ${build} for iPadOS 16.6 from ${GITHUB_SHA:0:12}"
           git push origin "HEAD:refs/heads/${branch}"
       - name: Upload staged IPA and metadata
-        if: success()
+        if: steps.device.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: OwlLuna-iPadOS16.6-unsigned-ipa
@@ -133,7 +138,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload build log
-        if: always()
+        if: always() && steps.device.outcome != 'skipped'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: legacy-build-log
@@ -141,7 +147,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Run iPad Simulator Visual Audit (zh-Hans screenshots)
-        if: success()
+        if: >-
+          !cancelled() && steps.assets.outcome == 'success' &&
+          (steps.device.outcome == 'success' || steps.device.outcome == 'skipped')
         continue-on-error: true
         run: |
           set -o pipefail
