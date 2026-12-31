@@ -117,6 +117,28 @@ def collect_screenshots(sim_data: Path, started: float, output: Path) -> bool:
     return not missing and not clipped
 
 
+def extent_crash_frames(since: float) -> None:
+    """只输出当前 OwlLuna 崩溃线程的模块与符号，不发布完整诊断。"""
+    folder = Path.home() / "Library/Logs/DiagnosticReports"
+    for path in folder.glob("OwlLuna-*.ips"):
+        try:
+            if path.stat().st_mtime < since:
+                continue
+            raw = path.read_text()
+            report, offset = json.JSONDecoder().raw_decode(raw)
+            if "threads" not in report:
+                report = json.loads(raw[offset:])
+            images = report["usedImages"]
+            for thread in report["threads"]:
+                if thread.get("triggered"):
+                    for frame in thread["frames"][:32]:
+                        module = images[frame["imageIndex"]].get("name", "?")
+                        symbol = frame.get("symbol") or str(frame.get("imageOffset", "?"))
+                        print(f"OWL_EXTENT_FRAME={module} {symbol[:250]}", flush=True)
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+
+
 def main() -> int:
     dev = pick_ipad_simulator()
     if dev is None:
@@ -161,6 +183,16 @@ def main() -> int:
     if build:
         print(f"VISUAL_AUDIT=INCOMPLETE (compile={build})", flush=True)
         return build
+    if os.environ.get("OWL_EXTENT_AUDIT") == "1":
+        # 同一个已编译的模拟器程序，先单独运行，再按原存储组顺序运行。
+        started = time.time()
+        storage_class = "OwlLunaTests/OwlFileImportTests"
+        isolated = phase("extent", 4, storage_class + "/testPageExtentAndInkRoundTrip")
+        storage = phase("storage", 8, storage_class)
+        if isolated or storage:
+            extent_crash_frames(started)
+        print("VISUAL_AUDIT=EXTENT_" + ("INCOMPLETE" if isolated or storage else "PASS"), flush=True)
+        return isolated or storage
     p0 = phase("p0", 3, "OwlLunaTests/OwlEraserTests")
     storage = phase("storage", 4, "OwlLunaTests/OwlFileImportTests")
     editor = "OwlLunaUITests/OwlEditorTouchSmokeTests/"

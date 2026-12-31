@@ -6,6 +6,8 @@
 
 ## 首先看这里
 
+**B62-1 专项复核进行中**　沿用 Build 62 应用代码，仅补模拟器和测试诊断。先核对文末进展，存储组验证前不销项。
+
 **当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，[12b79d4 设备构建通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52790921588)。[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-62/OwlLuna-Build62-iPadOS16.6-12b79d481d85-unsigned.ipa) 已回下载验真，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/d21bf9d/ci-report-52790921588.md) 未全部通过，页面留白的笔迹回读测试中断，先用副本试用。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
 
 **Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器通过，图 08 裁切由 62 跟进，真机反馈保留。
@@ -924,3 +926,5 @@ python3 Verification/Run-EditorSmoke.py
 | 2026-12-30 16:42 | [Codex] 设备构建和发布成功。拉取 ipa-build-62 @ 19b4b47，经 GitHub 直链回下载 HTTP 200，29,169,542 字节逐字节相同，SHA-256 7619eedfbe6011442630621c15c27aa9f21a8e1c70c07f793002c15567617714，主应用和小组件均为 ARM64、最低 16.6、版本 62。 | 先推送交付与复测说明至交接分支，工作分支保留打包提交。等候模拟器结果并核查截图。 |
 | 2026-12-30 17:40 | [Codex] 3170eb4 已推送。d21bf9d 报告为 INCOMPLETE。6 项橡皮相关、7 项存储相关、3 项界面通过，12/12 核心截图齐全。图 08 滑块完整。testPageExtentAndInkRoundTrip 启动后日志出现 freed pointer was not the last allocation，测试进程重启，存储组达 240 秒超时。 | 日志没有崩溃栈，不能断定发生在业务代码或测试框架。分离同步变更和异步读取，增加阶段日志与落盘笔迹复核，待另行原生验证。此次不重复启动编译。 |
 | 2026-12-30 17:41 | [Codex] 逐图复核 08、08c 滑块与末行已完整，06 为中间滚动位置。B62-1 已登记。仅调整回读测试、阶段日志和报告采集，12b79d4 应用代码无差异。Swift 解析、反馈、Build 62 可移植模型和 12 项 Python 通过。 | 推送交接，不触发编译。若获准再用 [sim] 针对同版源码核查 OWL_EXTENT 最后阶段、原生读写与撤销。用户真机验收前不销项。 |
+| 2026-12-31 19:37 | [Codex] 按用户继续工作的要求恢复 B62-1。核对交接 1c51c13、打包源码 12b79d4 和远端全部分支，无新增提交。 | 只在公开免费运行器做一次 [sim] 专项，共用一次模拟器编译，隔离留白测试并复核存储组。保留已有截图和 IPA，应用源码不变。 |
+| 2026-12-31 19:38 | [Codex] 专项流程和诊断已就绪。13 项 Python 测试、Swift 解析、页面目录模型、反馈、四处版本、工作流和差异检查通过。应用、小组件、共享源码和工程文件与 12b79d4 相同。 | 以 [sim] B62-1 提交触发一次模拟器编译，要求独立与整组两次通过并到达重读完成标志，拒绝进程异常退出。 |

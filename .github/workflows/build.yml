@@ -150,12 +150,21 @@ jobs:
         if: >-
           !cancelled() && steps.assets.outcome == 'success' &&
           (steps.device.outcome == 'success' || steps.device.outcome == 'skipped')
-        continue-on-error: true
+        continue-on-error: ${{ !startsWith(github.event.head_commit.message, '[sim] B62-1 ') }}
+        env:
+          OWL_EXTENT_AUDIT: ${{ startsWith(github.event.head_commit.message, '[sim] B62-1 ') && '1' || '0' }}
         run: |
           set -o pipefail
           if ! python3 -u Verification/Run-VisualAudit.py 2>&1 | tee visual-audit.log; then
             echo "::warning::iPad visual audit incomplete. See the CI report for individual test results."
             exit 1
+          fi
+          if [ "$OWL_EXTENT_AUDIT" = 1 ]; then
+            test "$(grep -c "Test Case .*testPageExtentAndInkRoundTrip.* passed" visual-audit.log)" -eq 2 || exit 1
+            test "$(grep -c 'OWL_EXTENT=done' visual-audit.log)" -ge 2 || exit 1
+            if grep -Eq 'freed pointer was not the last allocation|Restarting after unexpected exit' visual-audit.log; then
+              exit 1
+            fi
           fi
       - name: Upload visual audit screenshots
         if: always()
@@ -204,6 +213,7 @@ jobs:
               grep -E 'IMPORT_PICKER_(VISIBLE|ATTEMPT|STATE)=' "$SRC_ROOT/visual-audit.log" | tail -16 || true
               grep '^VISUAL_AUDIT' "$SRC_ROOT/visual-audit.log" | tail -30 || true
               grep -oE 'OWL_EXTENT=[a-z]+|freed pointer was not the last allocation|Restarting after unexpected exit' "$SRC_ROOT/visual-audit.log" | tail -30 || true
+              grep '^OWL_EXTENT_FRAME=' "$SRC_ROOT/visual-audit.log" | head -40 || true
               grep -E 'error: -\[OwlLuna(Tests|UITests)\.' "$SRC_ROOT/visual-audit.log" | cut -c1-450 | head -20 || true
             fi
             if [ -d "$SRC_ROOT/visual-audit-output" ]; then

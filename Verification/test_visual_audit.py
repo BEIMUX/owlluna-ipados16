@@ -94,6 +94,15 @@ class AuditSchedulingTests(unittest.TestCase):
             rc = audit["main"]()
         return rc, calls
 
+    def test_extent_audit_isolated_then_storage_same_build(self):
+        with patch.dict(os.environ, OWL_EXTENT_AUDIT="1"):
+            for results, expected in [([0, 0, 0], 0), ([0, 65, 0], 65), ([0, 0, 124], 124)]:
+                rc, calls = self.simulate(results)
+                self.assertEqual(rc, expected)
+                self.assertEqual([c[0] for c in calls], ["build-for-testing", "test-without-building", "test-without-building"])
+                self.assertTrue(calls[1][1][0].endswith("/testPageExtentAndInkRoundTrip"))
+                self.assertTrue(calls[2][1][0].endswith("/OwlFileImportTests"))
+
     def test_one_compile_with_independent_deadlines(self):
         rc, calls = self.simulate([0, 0, 0, 0, 0, 0])
         self.assertEqual(rc, 0)
