@@ -25,6 +25,8 @@ struct OwlShapeSpec: Sendable, Hashable {
     var sides: Int = 5
     /// Corner radius in page points for rectangle/diamond.
     var cornerRadius: CGFloat = 0
+    var profile = OwlShapeProfile()
+    var schedule: OwlShapeSchedule?
     /// Stroke colour, RGBA bytes packed as ToolPreset packs a pen colour.
     var stroke: UInt32 = 0x1B22_30FF
     var strokeWidth: CGFloat = 2
@@ -56,8 +58,8 @@ struct OwlShapeSpec: Sendable, Hashable {
         let path = CGMutablePath()
         switch kind {
         case .rectangle:
-            let radius = min(max(cornerRadius, 0), min(size.width, size.height) / 2)
-            path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
+            let vertices = profile.vertices(size)
+            addCorners(vertices, to: path)
         case .ellipse:
             path.addEllipse(in: rect)
         case .triangle:
@@ -66,11 +68,10 @@ struct OwlShapeSpec: Sendable, Hashable {
                                     CGPoint(x: rect.minX, y: rect.maxY)])
             path.closeSubpath()
         case .diamond:
-            path.addLines(between: [CGPoint(x: rect.midX, y: rect.minY),
-                                    CGPoint(x: rect.maxX, y: rect.midY),
-                                    CGPoint(x: rect.midX, y: rect.maxY),
-                                    CGPoint(x: rect.minX, y: rect.midY)])
-            path.closeSubpath()
+            addCorners([CGPoint(x: rect.midX, y: rect.minY),
+                        CGPoint(x: rect.maxX, y: rect.midY),
+                        CGPoint(x: rect.midX, y: rect.maxY),
+                        CGPoint(x: rect.minX, y: rect.midY)], to: path)
         case .polygon:
             let count = min(max(sides, 3), 12)
             let points = (0..<count).map { index -> CGPoint in
@@ -87,6 +88,23 @@ struct OwlShapeSpec: Sendable, Hashable {
             }
         }
         return path
+    }
+
+    private func addCorners(_ points: [CGPoint], to path: CGMutablePath) {
+        let first = points[0], last = points[3]
+        path.move(to: CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2))
+        for i in points.indices {
+            let a = points[(i + 3) % 4], b = points[i], c = points[(i + 1) % 4]
+            let u = CGVector(dx: a.x - b.x, dy: a.y - b.y)
+            let v = CGVector(dx: c.x - b.x, dy: c.y - b.y)
+            let m = hypot(u.dx, u.dy), n = hypot(v.dx, v.dy)
+            let dot = u.dx * v.dx + u.dy * v.dy
+            let tangent = sqrt(max(0, m * n - dot) / max(0.000001, m * n + dot))
+            let radius = min(profile.radius(i, base: cornerRadius), min(m, n) * tangent / 2)
+            if radius > 0 { path.addArc(tangent1End: b, tangent2End: c, radius: radius) }
+            else { path.addLine(to: b) }
+        }
+        path.closeSubpath()
     }
 
     /// Signed area of the outline at `size`; holes count against the total.

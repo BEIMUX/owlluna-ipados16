@@ -74,15 +74,12 @@ struct OwlShapePanel: View {
                                 .font(.subheadline).foregroundStyle(Color.ink)
                         }
                         if spec.kind == .rectangle || spec.kind == .diamond {
-                            HStack {
-                                Text("圆角").font(.subheadline).foregroundStyle(Color.ink)
-                                Slider(value: Binding(get: { Double(spec.cornerRadius) },
-                                                      set: { value in session.updateSelectedShape { $0.cornerRadius = CGFloat(value) } }),
-                                       in: 0...60, step: 1)
-                                Text("\(Int(spec.cornerRadius))").monospacedDigit().foregroundStyle(Color.textSecondary)
-                            }
+                            OwlCornerControls(session: session, spec: spec)
+                                .id(session.selectedItem?.id)
                         }
                         if allTools {
+                            OwlScheduleControls(session: session, spec: spec)
+                                .id(session.selectedItem?.id)
                             patternSection(spec)
                             windowSection(spec)
                             booleanSection
@@ -121,23 +118,7 @@ struct OwlShapePanel: View {
 
     private func shapePath(_ spec: OwlShapeSpec) -> Path {
         let rect = CGRect(x: 60, y: 14, width: 280, height: 68)
-        switch spec.kind {
-        case .ellipse:
-            return Path(ellipseIn: rect)
-        case .rectangle:
-            return Path(roundedRect: rect, cornerRadius: min(spec.cornerRadius, 30))
-        case .triangle, .diamond, .polygon, .path:
-            let sides = spec.kind == .triangle ? 3 : spec.kind == .diamond ? 4 : max(3, spec.sides)
-            var path = Path()
-            for i in 0..<sides {
-                let angle = -Double.pi / 2 + Double(i) * 2 * Double.pi / Double(sides)
-                let point = CGPoint(x: rect.midX + cos(angle) * rect.width / 2,
-                                    y: rect.midY + sin(angle) * rect.height / 2)
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
-            path.closeSubpath()
-            return path
-        }
+        return Path(spec.outline(in: rect.size)).offsetBy(dx: rect.minX, dy: rect.minY)
     }
 
     private func fillSection(_ spec: OwlShapeSpec) -> some View {

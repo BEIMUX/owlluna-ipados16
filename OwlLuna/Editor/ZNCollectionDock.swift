@@ -28,6 +28,11 @@ enum ZNDockEntry: Codable, Equatable {
             if let value = ShapeKind(rawValue: kind) { Toolbox.shared.pick(value) }
         case .glyph(let glyph): session.insertGlyph(glyph)
         case .symbol(let id, _):
+            if let packs = try? OwlSymbolPacks.shared.read(), let pack = packs.first(where: { $0.id == id }) {
+                let repeatStamp = UserDefaults.standard.bool(forKey: "owlSymbolContinuous")
+                session.owlSymbolStamp = OwlSymbolStamp(pack: pack, continuous: repeatStamp, includeMovie: false)
+                return
+            }
             guard let symbol = OwlSymbolLibrary.saved().first(where: { $0.id == id }) else {
                 return session.owlNotice("当前设备没有这个符号，请先导入对应的符号库。")
             }
@@ -63,9 +68,18 @@ struct ZNDockGroup: Codable, Identifiable {
         groups.append(Self(name: "几何形状", entries: ShapeKind.allCases.map { .shape($0.rawValue) }))
         groups.append(Self(name: "符号", entries: OwlSymbolLibrary.glyphs.map { .glyph($0.glyph) }))
         let symbols = OwlSymbolLibrary.saved()
-        for set in OwlSymbolSets.sets() {
+        let packs = (try? OwlSymbolPacks.shared.read()) ?? []
+        let sets = OwlSymbolSets.sets()
+        let unsorted = packs.filter { OwlSymbolSets.setID(of: $0.id) == nil }
+        if !unsorted.isEmpty {
+            groups.append(Self(name: "我的符号", entries: unsorted.map { .symbol($0.id, $0.name) }))
+        }
+        for set in sets {
             let entries = symbols.filter { OwlSymbolSets.setID(of: $0.id) == set.id }.map { ZNDockEntry.symbol($0.id, $0.name) }
-            if !entries.isEmpty { groups.append(Self(name: set.name, entries: entries)) }
+            let placed = packs.filter { OwlSymbolSets.setID(of: $0.id) == set.id }.map { ZNDockEntry.symbol($0.id, $0.name) }
+            if !entries.isEmpty || !placed.isEmpty {
+                groups.append(Self(name: OwlSymbolSets.title(set.id, in: sets), entries: entries + placed))
+            }
         }
         let actions: [OwlFavorite] = [.copy, .cut, .duplicate, .align, .rotate, .group, .ungroup, .grab]
         groups.append(Self(name: "选区操作", entries: actions.map { .action($0.rawValue) }))
@@ -146,6 +160,7 @@ private struct ZNDockManager: View {
     @Binding var index: Int
     @Binding var shown: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var packs = (try? OwlSymbolPacks.shared.read()) ?? []
     @State private var importing = false
     @State private var exporting = false
     @State private var file: ZNDockFile?
@@ -272,6 +287,7 @@ private struct ZNDockManager: View {
             Menu("符号") {
                 ForEach(OwlSymbolLibrary.glyphs, id: \.glyph) { item in Button(item.glyph) { add(.glyph(item.glyph)) } }
                 ForEach(OwlSymbolLibrary.saved()) { symbol in Button(symbol.name) { add(.symbol(symbol.id, symbol.name)) } }
+                ForEach(packs) { pack in Button(pack.name) { add(.symbol(pack.id, pack.name)) } }
             }
             Menu("选区操作") {
                 ForEach(OwlFavorite.allCases) { action in Button(action.title) { add(.action(action.rawValue)) } }

@@ -880,6 +880,7 @@ struct OwlSymbolPanel: View {
             .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
+    @State private var newSetParent: UUID?
     @State private var showingSaveDraft = false
     @State private var showingBuiltinGlyphs = false
 
@@ -999,7 +1000,8 @@ struct OwlSymbolPanel: View {
             OwlAction("创建") {
                 let name = setNameDraft.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return }
-                _ = OwlSymbolSets.create(name: name)
+                _ = OwlSymbolSets.create(name: name, parentID: newSetParent)
+                newSetParent = nil
                 sets = OwlSymbolSets.sets()
                 setNameDraft = ""
             }
@@ -1056,6 +1058,7 @@ struct OwlSymbolPanel: View {
     private var bottomBar: some View {
         HStack(spacing: Space.x2) {
             Button {
+                newSetParent = nil
                 setNameDraft = ""
                 creatingSet = true
             } label: {
@@ -1065,11 +1068,13 @@ struct OwlSymbolPanel: View {
             .accessibilityIdentifier("editor.symbols.newSet.bottom")
             Menu {
                 Button {
+                    newSetParent = nil
                     setNameDraft = ""
                     creatingSet = true
                 } label: { Label("新建符号集", systemImage: "folder.badge.plus") }
                 ForEach(sets) { set in
-                    Menu(set.name) {
+                    Menu(OwlSymbolSets.title(set.id, in: sets)) {
+                        folderActions(set)
                         Button {
                             setNameDraft = set.name
                             renamingSet = set
@@ -1131,6 +1136,27 @@ struct OwlSymbolPanel: View {
     /// One set strip: its name and count, its … menu, and every symbol in
     /// the set tiled under it.
     @ViewBuilder
+    @ViewBuilder private func folderActions(_ set: OwlSymbolSets.Set_) -> some View {
+        Button("新建子文件夹") {
+            newSetParent = set.id
+            setNameDraft = ""
+            creatingSet = true
+        }
+        Menu("移到…") {
+            Button("顶层") { moveFolder(set.id, to: nil) }
+            ForEach(sets) { target in
+                if !OwlSymbolSets.path(target.id, in: sets).contains(where: { $0.id == set.id }) {
+                    Button(OwlSymbolSets.title(target.id, in: sets)) { moveFolder(set.id, to: target.id) }
+                }
+            }
+        }
+    }
+
+    private func moveFolder(_ id: UUID, to parent: UUID?) {
+        OwlSymbolSets.reparent(id, to: parent)
+        sets = OwlSymbolSets.sets()
+    }
+
     private func savedStrip(name: String, setID: UUID?, set: OwlSymbolSets.Set_?) -> some View {
         let members = symbols(in: setID)
         if search.isEmpty || !members.isEmpty {

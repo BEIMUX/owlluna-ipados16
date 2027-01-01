@@ -86,7 +86,13 @@ struct OwlSymbolShelf: View {
     @State private var membership = [String: String]()
     @State private var group: UUID?
     @State private var favoritesOnly = false
-    @State private var continuous = false
+    @AppStorage("owlSymbolContinuous") private var continuous = false
+    @AppStorage("owlSymbolList") private var singleColumn = false
+    @AppStorage("owlSymbolFoldersFirst") private var foldersFirst = true
+    @AppStorage("owlSymbolShapeFit") private var fitShapes = false
+    @AppStorage("owlSymbolAutoScale") private var autoScale = true
+    @AppStorage("owlImageLongSide") private var resolution = 2048
+    @AppStorage("owlSymbolResize") private var resize = true
     @State private var preview: UUID?
     @State private var renaming: UUID?
     @State private var draftName = ""
@@ -99,6 +105,37 @@ struct OwlSymbolShelf: View {
 
     private func groupID(_ id: UUID) -> UUID? {
         membership[id.uuidString].flatMap(UUID.init(uuidString:))
+    }
+
+    private var folders: some View {
+        VStack(alignment: .leading) {
+            if let group {
+                Button {
+                    self.group = sets.first(where: { $0.id == group })?.parentID
+                } label: { Label("上一级", systemImage: "arrow.turn.up.left") }
+            }
+            ForEach(sets) { folder in
+                if search.isEmpty ? folder.parentID == group : folder.name.localizedCaseInsensitiveContains(search) {
+                    Button { group = folder.id } label: {
+                        Label(search.isEmpty ? folder.name : OwlSymbolSets.title(folder.id, in: sets),
+                              systemImage: "folder").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                }
+            }
+        }
+    }
+
+    private var options: some View {
+        DisclosureGroup("符号选项") {
+            Toggle("文件夹排在前面", isOn: $foldersFirst)
+            Toggle("列表显示", isOn: $singleColumn)
+            Toggle("自动缩放到可见范围", isOn: $autoScale)
+            Toggle("放入形状时自动适配", isOn: $fitShapes)
+            Toggle("保存符号时缩小大图", isOn: $resize)
+            if resize {
+                Stepper("图片最长边 \(resolution) 像素", value: $resolution, in: 512...4096, step: 256)
+            }
+        }.font(.subheadline)
     }
 
     private var shown: [OwlSymbolPack] {
@@ -114,7 +151,7 @@ struct OwlSymbolShelf: View {
             HStack {
                 Menu {
                     Button("全部符号集") { group = nil }
-                    ForEach(sets) { set in Button(set.name) { group = set.id } }
+                    ForEach(sets) { set in Button(OwlSymbolSets.title(set.id, in: sets)) { group = set.id } }
                 } label: {
                     Label(sets.first(where: { $0.id == group })?.name ?? "全部符号集", systemImage: "folder")
                         .lineLimit(1)
@@ -128,6 +165,8 @@ struct OwlSymbolShelf: View {
             }
             .font(.subheadline)
             if let problem { OwlEUI.note(problem) }
+            options
+            if foldersFirst { folders }
             let entries = shown
             if entries.isEmpty {
                 OwlEUI.note(packs.isEmpty ? "选中对象或套索笔迹后，可在此保存符号。" : "没有符合条件的符号。")
@@ -135,8 +174,7 @@ struct OwlSymbolShelf: View {
                 OwlEUI.note("点按后在纸上选位置，或长按缩略图拖到纸上。删除符号不影响已放置的副本。")
                 let sections = Dictionary(grouping: entries) { groupID($0.id) }
                 // ZoomNotes Symbols (9.5.0 p.82): two-column preview cards.
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.x3),
-                                    GridItem(.flexible(), spacing: Space.x3)],
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.x3), count: singleColumn ? 1 : 2),
                           alignment: .leading, spacing: Space.x3) {
                     ForEach(entries) { pack in
                         row(pack, peers: sections[groupID(pack.id)] ?? [])
@@ -144,6 +182,7 @@ struct OwlSymbolShelf: View {
                 }
                 if selecting.wrappedValue { batchBar(entries) }
             }
+            if !foldersFirst { folders }
         }
         .disabled(busy)
         .task(id: refresh) {
@@ -223,7 +262,7 @@ struct OwlSymbolShelf: View {
                             Button("改名…") { draftName = pack.name; renaming = pack.id }
                             Menu("移至符号集") {
                                 Button("未分组") { move(pack.id, to: nil) }
-                                ForEach(sets) { set in Button(set.name) { move(pack.id, to: set.id) } }
+                                ForEach(sets) { set in Button(OwlSymbolSets.title(set.id, in: sets)) { move(pack.id, to: set.id) } }
                             }
                             if let i = peers.firstIndex(where: { $0.id == pack.id }) {
                                 if i > 0 { Button("前移") { update(pack.id, .swap(peers[i - 1].id)) } }
@@ -321,7 +360,9 @@ struct OwlSymbolShelf: View {
         // Place each chosen symbol at the view centre in turn; the stamp
         // overlay stays for the last one so it can still be nudged.
         for pack in picked.dropLast() {
-            session.owlPlaceStamp(OwlSymbolStamp(pack: pack, continuous: false, includeMovie: false), at: centre)
+            let stamp = OwlSymbolStamp(pack: pack, continuous: false, includeMovie: false)
+            session.owlSymbolStamp = stamp
+            session.owlPlaceStamp(stamp, at: centre)
         }
         if let last = picked.last { start(last, target: centre, includeMovie: false) }
         chosen.removeAll()

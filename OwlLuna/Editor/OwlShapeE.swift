@@ -401,6 +401,7 @@ extension EditorSession {
         }
         let preview = target.map { Self.pagePreviewLines($0, notebook: document.id) } ?? []
         updateSelectedShape { spec in
+            if kind != nil { spec.schedule = nil }
             spec.windowKind = kind
             spec.windowPageID = target?.id
             spec.windowPreview = preview

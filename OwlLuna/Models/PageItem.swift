@@ -598,6 +598,12 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["shapeKind"] = .string(spec.kind.rawValue)
             object["sides"] = .number(Double(spec.sides))
             object["corner"] = .number(Double(spec.cornerRadius))
+            func value<T: Encodable>(_ v: T) -> JSONValue? {
+                guard let data = try? JSONEncoder().encode(v) else { return nil }
+                return .string(data.base64EncodedString())
+            }
+            object["profile"] = spec.profile == OwlShapeProfile() ? nil : value(spec.profile)
+            object["schedule"] = spec.schedule.flatMap { value($0) }
             object["stroke"] = .number(Double(spec.stroke))
             object["strokeW"] = .number(Double(spec.strokeWidth))
             object["fill"] = spec.fill.map { .number(Double($0)) }
@@ -644,6 +650,12 @@ struct PageItem: Sendable, Hashable, Identifiable {
         var spec = OwlShapeSpec()
         spec.kind = object["shapeKind"]?.stringValue.flatMap(OwlShapeSpec.Kind.init(rawValue:)) ?? .rectangle
         spec.sides = min(max(object["sides"]?.intValue ?? 5, 3), 12)
+        func decode<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
+            guard let raw = object[key]?.stringValue, let data = Data(base64Encoded: raw) else { return nil }
+            return try? JSONDecoder().decode(type, from: data)
+        }
+        spec.profile = decode("profile", OwlShapeProfile.self) ?? OwlShapeProfile()
+        spec.schedule = decode("schedule", OwlShapeSchedule.self)
         spec.cornerRadius = object["corner"]?.doubleValue.map { CGFloat(min(max($0, 0), 400)) } ?? 0
         spec.stroke = object["stroke"]?.doubleValue.map { UInt32(clamping: Int64(min(max($0, 0), 4_294_967_295))) } ?? spec.stroke
         spec.strokeWidth = object["strokeW"]?.doubleValue.map { CGFloat(min(max($0, 0), 40)) } ?? 2

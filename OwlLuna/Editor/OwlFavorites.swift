@@ -387,6 +387,34 @@ enum OwlSymbolSets {
     struct Set_: Identifiable, Codable, Hashable {
         var id = UUID()
         var name: String
+        var parentID: UUID?
+    }
+
+    static func path(_ id: UUID, in list: [Set_]) -> [Set_] {
+        var seen = Set<UUID>()
+        var result = [Set_]()
+        var cursor: UUID? = id
+        while let current = cursor, seen.insert(current).inserted,
+              let set = list.first(where: { $0.id == current }) {
+            result.append(set)
+            cursor = set.parentID
+        }
+        return result.reversed()
+    }
+
+    static func title(_ id: UUID, in list: [Set_]) -> String {
+        path(id, in: list).map(\.name).joined(separator: " › ")
+    }
+
+    static func reparent(_ id: UUID, to target: UUID?, defaults: UserDefaults = .standard) {
+        var list = sets(defaults: defaults)
+        guard let row = list.firstIndex(where: { $0.id == id }) else { return }
+        if let target {
+            let ancestors = path(target, in: list)
+            guard !ancestors.isEmpty, !ancestors.contains(where: { $0.id == id }) else { return }
+        }
+        list[row].parentID = target
+        save(list, defaults: defaults)
     }
 
     private static let setsKey = "owlSymbolSets"
@@ -395,12 +423,21 @@ enum OwlSymbolSets {
     static func sets(defaults: UserDefaults = .standard) -> [Set_] {
         guard let data = defaults.data(forKey: setsKey),
               let list = try? JSONDecoder().decode([Set_].self, from: data) else { return [] }
-        return list
+        var seen = Set<UUID>()
+        var clean = list.filter { seen.insert($0.id).inserted }
+        for i in clean.indices {
+            guard let parent = clean[i].parentID else { continue }
+            let id = clean[i].id
+            if !seen.contains(parent) || path(parent, in: clean).contains(where: { $0.id == id }) {
+                clean[i].parentID = nil
+            }
+        }
+        return clean
     }
 
     @discardableResult
-    static func create(name: String, defaults: UserDefaults = .standard) -> Set_ {
-        let set = Set_(name: name)
+    static func create(name: String, parentID: UUID? = nil, defaults: UserDefaults = .standard) -> Set_ {
+        let set = Set_(name: name, parentID: parentID)
         save(sets(defaults: defaults) + [set], defaults: defaults)
         return set
     }
@@ -423,7 +460,11 @@ enum OwlSymbolSets {
     }
 
     static func remove(_ id: UUID, defaults: UserDefaults = .standard) {
-        save(sets(defaults: defaults).filter { $0.id != id }, defaults: defaults)
+        var list = sets(defaults: defaults)
+        let parent = list.first(where: { $0.id == id })?.parentID
+        list.removeAll { $0.id == id }
+        for i in list.indices where list[i].parentID == id { list[i].parentID = parent }
+        save(list, defaults: defaults)
         var members = membership(defaults: defaults)
         members = members.filter { $0.value != id.uuidString }
         storeMembership(members, defaults: defaults)
@@ -495,7 +536,7 @@ struct OwlSymbolSetPicker: View {
                 HStack(spacing: Space.x2) {
                     chip("未分组", id: nil)
                     ForEach(sets) { set in
-                        chip(set.name, id: set.id)
+                        chip(OwlSymbolSets.title(set.id, in: sets), id: set.id)
                     }
                 }
             }

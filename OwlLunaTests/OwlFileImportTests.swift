@@ -8,6 +8,35 @@ import UniformTypeIdentifiers
 
 final class OwlFileImportTests: XCTestCase {
     @MainActor
+    func testZ5ShapeAndSymbolRoundTrip() throws {
+        var spec = OwlShapeSpec()
+        spec.cornerRadius = 20
+        spec.profile.corners = [0: 0, 2: 32]
+        spec.schedule = OwlShapeSchedule(reminders: true, calendarID: "sample", tag: "#物理")
+        let size = CGSize(width: 200, height: 140)
+        let path = spec.outline(in: size)
+        XCTAssertTrue(path.contains(CGPoint(x: 1, y: 1)))
+        XCTAssertFalse(path.contains(CGPoint(x: 199, y: 139)))
+        spec.profile.form = .trapezoid
+        let point = CGPoint(x: 200, y: 180)
+        let host = PageItem(content: .shape(spec), center: point, size: size, rotation: 0.35)
+        let restored = try XCTUnwrap(PageItem(json: host.json))
+        XCTAssertEqual(restored.shape, spec)
+        let bounds = CGRect(x: 12, y: 18, width: 40, height: 20)
+        let fit = try XCTUnwrap(OwlSymbolLayout.fittedBox(restored, at: point, bounds: bounds))
+        XCTAssertNil(OwlSymbolLayout.fittedBox(restored, at: .zero, bounds: bounds))
+        XCTAssertEqual(fit.width / fit.height, 2, accuracy: 0.001)
+        XCTAssertEqual(fit.midX, point.x, accuracy: 0.001)
+        XCTAssertGreaterThan(fit.width, bounds.width)
+        let model = try XCTUnwrap(OwlSymbolLayout(bounds: bounds, visible: fit, point: point, fit: fit))
+        let child = PageItem(content: .shape(spec), center: CGPoint(x: 32, y: 28), size: bounds.size)
+        let stamp = model.place(child, group: nil)
+        XCTAssertEqual(stamp.size.width, fit.width, accuracy: 0.001)
+        let corner = try XCTUnwrap(stamp.shape?.profile.corners[2])
+        XCTAssertEqual(corner, Double(model.scale) * 32, accuracy: 0.001)
+    }
+
+    @MainActor
     private func newSession() async throws -> (URL, EditorSession) {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appending(path: UUID().uuidString)
@@ -573,5 +602,10 @@ final class OwlFileImportTests: XCTestCase {
         let shot = try XCTUnwrap(stored.first { $0.id == chip.owlVideoShotID })
         XCTAssertEqual(chip.center.y - chip.size.height / 2 - shot.center.y - shot.size.height / 2, 2, accuracy: 0.01)
         XCTAssertEqual(chip.size.height, PageLinkArt.compactSize(for: shotLink.label).height)
+        let name = try XCTUnwrap(shot.assetFile)
+        let data = try Data(contentsOf: document.package.assetURL(name))
+        let restored = try XCTUnwrap(UIImage(data: data))
+        XCTAssertEqual(restored.size.width / restored.size.height, 16.0 / 9.0, accuracy: 0.01)
+        XCTAssertEqual(chip.link?.owlVideoID, shotLink.owlVideoID)
     }
 }

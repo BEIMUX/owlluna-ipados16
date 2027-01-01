@@ -13,6 +13,30 @@ struct OwlSymbolStamp: Identifiable {
 }
 
 extension OwlSymbolLayout {
+    /// Search in page space. The stamp stays upright even when its host rotates.
+    static func fittedBox(_ item: PageItem, at point: CGPoint, bounds: CGRect) -> CGRect? {
+        guard let shape = item.shape, !bounds.isEmpty else { return nil }
+        var transform = CGAffineTransform(translationX: item.center.x, y: item.center.y)
+            .rotated(by: item.rotation).translatedBy(x: -item.size.width / 2, y: -item.size.height / 2)
+        guard let path = shape.outline(in: item.size).copy(using: &transform),
+              path.contains(point, using: .evenOdd) else { return nil }
+        let origin = path.contains(item.center, using: .evenOdd) ? item.center : point
+        let region = path.normalized(using: .evenOdd)
+        let box = path.boundingBoxOfPath
+        var lower: CGFloat = 0
+        var upper = min(box.width / bounds.width, box.height / bounds.height)
+        for _ in 0..<12 {
+            let scale = (lower + upper) / 2
+            let w = scale * bounds.width, h = scale * bounds.height
+            let rect = CGRect(x: origin.x - w / 2, y: origin.y - h / 2, width: w, height: h)
+            if CGPath(rect: rect, transform: nil).subtracting(region).isEmpty { lower = scale }
+            else { upper = scale }
+        }
+        let w = bounds.width * lower * 0.9, h = bounds.height * lower * 0.9
+        guard w >= 1, h >= 1 else { return nil }
+        return CGRect(x: origin.x - w / 2, y: origin.y - h / 2, width: w, height: h)
+    }
+
     func place(_ item: PageItem, group: UUID?) -> PageItem {
         var copy = item
         copy.center = map(item.center)
@@ -29,6 +53,7 @@ extension OwlSymbolLayout {
         if var shape = item.shape {
             shape.strokeWidth *= scale
             shape.cornerRadius *= scale
+            shape.profile.corners = shape.profile.corners.mapValues { $0 * Double(scale) }
             copy.content = .shape(shape)
         }
         if var line = item.connector {
@@ -45,7 +70,9 @@ extension OwlSymbolLayout {
 
 extension OwlSymbolPack {
     static func snapshot(items: [PageItem], ink: PKDrawing?, notebook: UUID, folder: URL) throws -> Self {
-        let clip = try OwlClip.snapshot(items: items, ink: ink, notebook: notebook, folder: folder)
+        let resize = UserDefaults.standard.object(forKey: "owlSymbolResize") as? Bool ?? true
+        let clip = try OwlClip.snapshot(items: items, ink: ink, notebook: notebook, folder: folder,
+                                        resizeImages: resize)
         guard clip.thumbnailPNG != nil else { throw OwlDocumentError("无法生成符号预览，请调整选区") }
         return Self(name: clip.name, itemJSONs: clip.itemJSON,
                     assets: (clip.resources ?? [:]).mapValues { $0.base64EncodedString() },

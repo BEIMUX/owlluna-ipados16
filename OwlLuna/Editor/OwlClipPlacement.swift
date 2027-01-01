@@ -1,11 +1,13 @@
 import UIKit
+import ImageIO
 import PencilKit
 
 extension OwlClip {
     /// Capture editable items, one drawing and one copy per image. Local
     /// movies, audio and time marks remain notebook references, never a
     /// silent copy of an entire recording into a device-wide history.
-    static func snapshot(items: [PageItem], ink: PKDrawing?, notebook: UUID, folder: URL) throws -> OwlClip {
+    static func snapshot(items: [PageItem], ink: PKDrawing?, notebook: UUID, folder: URL,
+                         resizeImages: Bool = false) throws -> OwlClip {
         guard !items.isEmpty || ink?.strokes.isEmpty == false,
               Set(items.map(\.id)).count == items.count,
               items.isEmpty || OwlClipboard.payloadIsSound(items) else { throw OwlClipFailure.invalid }
@@ -28,9 +30,21 @@ extension OwlClip {
                       let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
                     throw OwlDocumentError("图片缺失，未保存不完整剪辑")
                 }
-                guard size <= available else { throw OwlClipFailure.tooLarge }
-                let bytes = try Data(contentsOf: url)
-                guard bytes.count == size, UIImage(data: bytes) != nil else { throw OwlClipFailure.invalid }
+                let bytes: Data
+                if resizeImages, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                   CGImageSourceGetCount(source) == 1,
+                   let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+                   let width = info[kCGImagePropertyPixelWidth] as? Int,
+                   let height = info[kCGImagePropertyPixelHeight] as? Int,
+                   max(width, height) > Int(PhotoImport.limit) {
+                    bytes = try PhotoImport.picture(PhotoImport.decoded(url)).data
+                } else {
+                    guard size <= available else { throw OwlClipFailure.tooLarge }
+                    bytes = try Data(contentsOf: url)
+                    guard bytes.count == size else { throw OwlClipFailure.invalid }
+                }
+                guard bytes.count <= available else { throw OwlClipFailure.tooLarge }
+                guard UIImage(data: bytes) != nil else { throw OwlClipFailure.invalid }
                 available -= bytes.count
                 images[name] = bytes
             }
@@ -143,7 +157,9 @@ extension EditorSession {
                     existing.map { (try? Data(contentsOf: $0)) == bytes } ?? false
                 }.value
                 if reuse { files[file] = file; continue }
-                let ext = (file as NSString).pathExtension.lowercased()
+                var ext = (file as NSString).pathExtension.lowercased()
+                if bytes.starts(with: [137,80,78,71,13,10,26,10]) { ext = "png" }
+                if bytes.starts(with: [255,216,255]) { ext = "jpg" }
                 let imageTypes = ["jpg", "jpeg", "png", "gif", "heic", "tif", "tiff", "webp"]
                 let name = try await package.writeAsset(bytes, ext: imageTypes.contains(ext) ? ext : "img")
                 staged.append(name)
@@ -236,10 +252,22 @@ extension EditorSession {
             return result
         }
         var fitted = false
+        var inShape = false
         if asSymbol {
             let visible = canvas?.visibleRect(ofPage: i) ?? CGRect(origin: .zero, size: page.size)
             let bounds = items.map(\.owlBounds).reduce(ink?.bounds ?? .null) { $0.union($1) }
-            guard let layout = OwlSymbolLayout(bounds: bounds, visible: visible, point: target.point)
+            var fit: CGRect?
+            if UserDefaults.standard.bool(forKey: "owlSymbolShapeFit") {
+                for host in page.items.reversed() where host.shape != nil && !host.owlLocked {
+                    guard LassoObjects.isSelectable(host, notebook: document.id, page: page) else { continue }
+                    fit = OwlSymbolLayout.fittedBox(host, at: target.point, bounds: bounds)
+                    if fit != nil { break }
+                }
+            }
+            inShape = fit != nil
+            let auto = UserDefaults.standard.object(forKey: "owlSymbolAutoScale") as? Bool ?? true
+            guard let layout = OwlSymbolLayout(bounds: bounds, visible: visible, point: target.point,
+                                              fit: fit, autoScale: auto)
             else { throw OwlClipFailure.destination }
             let group = items.count > 1 ? UUID() : nil
             items = items.map { layout.place($0, group: group) }
@@ -252,7 +280,8 @@ extension EditorSession {
         else { throw OwlClipFailure.invalid }
         staged.removeAll()
         if asSymbol {
-            owlNotice("已放置「\(clip.name)」" + (fitted ? "，已等比缩小至可见区域" : "")
+            let hint = inShape ? "，已适配形状" : (fitted ? "，已等比缩小至可见区域" : "")
+            owlNotice("已放置「\(clip.name)」" + hint
                       + (partial ? "，部分媒体或链接需回原笔记使用" : ""))
         }
         return partial

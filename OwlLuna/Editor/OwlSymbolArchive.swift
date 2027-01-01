@@ -107,10 +107,23 @@ struct OwlSymbolLayout {
     let tx: CGFloat
     let ty: CGFloat
 
-    init?(bounds: CGRect, visible: CGRect, point: CGPoint) {
+    init?(bounds: CGRect, visible: CGRect, point: CGPoint, fit: CGRect? = nil, autoScale: Bool = true) {
         guard !bounds.isNull, !visible.isEmpty, !visible.isNull,
               [bounds.width, bounds.height, bounds.midX, bounds.midY, visible.width, visible.height,
                visible.midX, visible.midY, point.x, point.y].allSatisfy(\.isFinite) else { return nil }
+        if let fit, !fit.isEmpty, !fit.isNull {
+            scale = min(fit.width / max(bounds.width, 1), fit.height / max(bounds.height, 1))
+            tx = fit.midX - bounds.midX * scale
+            ty = fit.midY - bounds.midY * scale
+            guard scale > 0, scale.isFinite, tx.isFinite, ty.isFinite else { return nil }
+            return
+        }
+        if !autoScale {
+            scale = 1
+            tx = point.x - bounds.midX
+            ty = point.y - bounds.midY
+            return
+        }
         let factor = min(1, visible.width * 0.9 / max(bounds.width, 1),
                          visible.height * 0.9 / max(bounds.height, 1))
         let dx = bounds.width * factor / 2, dy = bounds.height * factor / 2

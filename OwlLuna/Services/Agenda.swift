@@ -231,7 +231,9 @@ enum OwlEventPermissions {
     enum State: Equatable, Sendable { case notAsked, allowed, refused }
     static func state(for kind: OwlLocalEvent.Kind) -> State {
         let status = EKEventStore.authorizationStatus(for: kind == .event ? .event : .reminder)
-        if status == .authorized || status.rawValue >= 4 { return .allowed }
+        if #available(iOS 17, *) {
+            if status == .fullAccess { return .allowed }
+        } else if status == .authorized { return .allowed }
         if status == .denied || status == .restricted { return .refused }
         return .notAsked
     }

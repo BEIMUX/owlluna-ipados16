@@ -1,4 +1,5 @@
 import UIKit
+import EventKit
 
 /// One picture, sticker, text box or link in the editor, under the canvas, or a strip of study tape over it.
 /// Its frame follows the page's baked scale.
@@ -106,7 +107,44 @@ final class PageItemView: UIView {
         return min(screen, (budget / max(size.width * size.height, 1)).squareRoot(), side / max(size.width, size.height, 1))
     }
 
+    private var scheduleTask: Task<Void, Never>?
+    private var scheduleLines: [String] = []
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshSchedule()
+    }
+
+    private func refreshSchedule() {
+        guard item.shape?.schedule != nil || scheduleTask != nil else { return }
+        scheduleTask?.cancel()
+        scheduleTask = nil
+        scheduleLines = []
+        art?.setNeedsDisplay()
+        let center = NotificationCenter.default
+        let notifications: [Notification.Name] = [.EKEventStoreChanged, UIApplication.didBecomeActiveNotification,
+                                                  UIApplication.significantTimeChangeNotification, .NSCalendarDayChanged]
+        for name in notifications { center.removeObserver(self, name: name, object: nil) }
+        guard let query = item.shape?.schedule, window != nil else { return }
+        for name in notifications {
+            center.addObserver(self, selector: #selector(scheduleChanged(_:)), name: name, object: nil)
+        }
+        scheduleTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            let lines = await OwlScheduleReader.lines(query)
+            guard !Task.isCancelled, let self, self.item.shape?.schedule == query else { return }
+            self.scheduleLines = lines
+            self.art?.setNeedsDisplay()
+        }
+    }
+
+    @objc nonisolated private func scheduleChanged(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.refreshSchedule() }
+    }
+
     private func reload() {
+        refreshSchedule()
         accessibilityHint = String(localized: "Touch and hold to move or resize")
         accessibilityTraits = .image
         accessibilityValue = nil
@@ -265,7 +303,26 @@ final class PageItemView: UIView {
         case .tape(let color):
             TapeArt.draw(color, lifted: isLifted, in: ctx, rect: rect)
         case .shape(let spec):
-            OwlShapeArt.draw(spec, in: ctx, rect: rect, scale: rect.width / max(item.size.width, 1))
+            let unit = rect.width / max(item.size.width, 1)
+            OwlShapeArt.draw(spec, in: ctx, rect: rect, scale: unit)
+            if spec.schedule != nil, !scheduleLines.isEmpty {
+                ctx.saveGState()
+                ctx.translateBy(x: rect.minX, y: rect.minY)
+                ctx.scaleBy(x: unit, y: unit)
+                ctx.addPath(spec.outline(in: item.size))
+                ctx.clip(using: .evenOdd)
+                let box = CGRect(origin: .zero, size: item.size).insetBy(dx: 8, dy: 6)
+                let style = NSMutableParagraphStyle()
+                style.alignment = .center
+                let attributes: [NSAttributedString.Key:Any] = [
+                    .font: UIFont.systemFont(ofSize: 13), .paragraphStyle: style,
+                    .foregroundColor: onDark ? UIColor.white : UIColor.black
+                ]
+                if !box.isEmpty {
+                    (scheduleLines.joined(separator: "\n") as NSString).draw(in: box, withAttributes: attributes)
+                }
+                ctx.restoreGState()
+            }
         case .connector(let spec):
             OwlShapeArt.draw(spec, item: item, in: ctx, rect: rect, scale: rect.width / max(item.size.width, 1))
         case .image, .unknown:
