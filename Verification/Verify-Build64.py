@@ -8,10 +8,34 @@ root = Path(__file__).resolve().parents[1]
 def read(name):
     return (root / name).read_text()
 
+for file in (root / "OwlLuna").rglob("*.swift"):
+    assert not re.search(r"@ViewBuilder\s+@ViewBuilder\b", file.read_text()), file
+menus = read("OwlLuna/Editor/OwlInsertTools.swift")
+for name in ("folderActions", "savedStrip"):
+    assert re.search(r"@ViewBuilder\s+private func " + name + r"\(", menus), name
+
 sets = read("OwlLuna/Editor/OwlFavorites.swift")
 sets = sets[sets.index("enum OwlSymbolSets {"):sets.index("    /// Overwrite a saved symbol")] + "}\n"
 layout = read("OwlLuna/Editor/OwlSymbolArchive.swift")
 code = read("OwlLuna/Models/OwlShapeProfile.swift") + "\n" + sets + layout[layout.index("struct OwlSymbolLayout"):]
+# 验证编译器会拒绝重复注解，语法解析本身不会报错。
+menu = menus[menus.index("    @ViewBuilder\n    private func folderActions"):menus.index("    /// One set strip:")]
+code += """
+protocol View {}
+struct Item: View {}
+@resultBuilder enum ViewBuilder {
+    static func buildBlock(_ elements: any View...) -> Item { Item() }
+    static func buildOptional(_ element: Item?) -> Item { Item() }
+}
+func Button(_ title: String, action: () -> Void) -> Item { Item() }
+func Menu(_ title: String, @ViewBuilder content: () -> Item) -> Item { content() }
+func ForEach(_ list: [OwlSymbolSets.Set_], @ViewBuilder content: (OwlSymbolSets.Set_) -> Item) -> Item { Item() }
+class MenuHarness {
+    var sets: [OwlSymbolSets.Set_] = []
+    var newSetParent: UUID?
+    var setNameDraft = ""
+    var creatingSet = false
+""" + menu + "}\n"
 code += r"""
 var profile = OwlShapeProfile()
 let size = CGSize(width: 100, height: 60)
@@ -67,6 +91,58 @@ with TemporaryDirectory() as tmp:
     file.write_text(code)
     subprocess.run(["swiftc", "-swift-version", "6", str(file), "-o", tmp + "/verify"], check=True)
     subprocess.run([tmp + "/verify"], check=True)
+# Linux 没有 EventKit。用隔离数据替身执行真实读取器，确保来源失效不回退到全部日历。
+reader = read("OwlLuna/Services/OwlScheduleReader.swift").replace("@preconcurrency import EventKit", "")
+stubs = """
+import Foundation
+enum EKEntityType { case event, reminder }
+enum OwlEventPermissions {
+    enum State { case allowed, refused }
+    static func state(for kind: EKEntityType) -> State { .allowed }
+}
+class EKCalendar { let calendarIdentifier = "active" }
+struct Entry {
+    var title: String?
+    var notes: String?
+    var startDate: Date = .now
+    var isAllDay = false
+    var dueDateComponents: DateComponents?
+}
+final class EKEventStore {
+    func calendars(for type: EKEntityType) -> [EKCalendar] { [EKCalendar()] }
+    func predicateForIncompleteReminders(withDueDateStarting: Date, ending: Date, calendars: [EKCalendar]?) -> Int { 0 }
+    func predicateForEvents(withStart: Date, end: Date, calendars: [EKCalendar]?) -> Int { 1 }
+    func fetchReminders(matching: Int, completion: @Sendable ([Entry]?) -> Void) {
+        let day = Calendar.current.dateComponents([.year, .month, .day], from: Date.now)
+        completion([Entry(title: "交作业", notes: "#物理", dueDateComponents: day),
+                    Entry(title: "无日期", notes: "#物理")])
+    }
+    func events(matching: Int) -> [Entry] { [Entry(title: "力学", notes: "#物理"), Entry(title: "语文")] }
+}
+@main struct Run {
+    static func main() async {
+        var filter = OwlShapeSchedule(calendarID: "active", tag: "#物理")
+        let disabled = await OwlScheduleReader.lines(filter)
+        precondition(disabled == ["请在形状面板中关联日程"])
+        OwlScheduleReader.enable(filter)
+        let events = await OwlScheduleReader.lines(filter)
+        precondition(events.count == 1 && events[0].contains("力学"))
+        filter.reminders = true
+        let reminders = await OwlScheduleReader.lines(filter)
+        precondition(reminders.count == 1 && reminders[0].contains("交作业"))
+        filter.calendarID = "gone"
+        let missing = await OwlScheduleReader.lines(filter)
+        precondition(missing == ["来源不可用，请重新选择"])
+        UserDefaults.standard.removeObject(forKey: "owlSchedule." + filter.id.uuidString)
+    }
+}
+"""
+with TemporaryDirectory() as tmp:
+    file = Path(tmp) / "sources.swift"
+    file.write_text(read("OwlLuna/Models/OwlShapeProfile.swift") + "\n" + reader + "\n" + stubs)
+    subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library", str(file), "-o", tmp + "/verify"], check=True)
+    subprocess.run([tmp + "/verify"], check=True)
+print("PASS 日程读取器的来源失效、标签与提醒日期过滤（模拟数据）")
 ledger = read("OwlLuna-Codex-Handoff-ZH.md").split("## 2026-12-23 Build 47 真机实测")[1].split("## 最新排期")[0]
 assert set(map(int, re.findall(r"^\| (\d+) \|", ledger, re.M))) == set(range(1,31))
 assert all("W57-" + str(i) in read("Docs/ZoomNotesParity/Feedback.md") for i in range(1,5))

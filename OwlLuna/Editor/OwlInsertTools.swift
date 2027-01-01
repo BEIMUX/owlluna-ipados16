@@ -1133,10 +1133,8 @@ struct OwlSymbolPanel: View {
         .padding(.vertical, 6)
     }
 
-    /// One set strip: its name and count, its … menu, and every symbol in
-    /// the set tiled under it.
     @ViewBuilder
-    @ViewBuilder private func folderActions(_ set: OwlSymbolSets.Set_) -> some View {
+    private func folderActions(_ set: OwlSymbolSets.Set_) -> some View {
         Button("新建子文件夹") {
             newSetParent = set.id
             setNameDraft = ""
@@ -1157,6 +1155,9 @@ struct OwlSymbolPanel: View {
         sets = OwlSymbolSets.sets()
     }
 
+    /// One set strip: its name and count, its … menu, and every symbol in
+    /// the set tiled under it.
+    @ViewBuilder
     private func savedStrip(name: String, setID: UUID?, set: OwlSymbolSets.Set_?) -> some View {
         let members = symbols(in: setID)
         if search.isEmpty || !members.isEmpty {
