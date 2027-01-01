@@ -340,8 +340,10 @@ final class OwlFileImportTests: XCTestCase {
         let key = seedExtentStroke(document, pageID: pageID)
         let target = OwlPageExtent(base: document.pages[0].size, horizontal: 20, vertical: 10, wide: true)
         NSLog("OWL_EXTENT=apply")
-        let applied = await document.applyExtent(target, on: document.pages[0])
+        let applied = document.applyExtent(target, on: document.pages[0])
+        NSLog("OWL_EXTENT=applied")
         XCTAssertTrue(applied)
+        XCTAssertEqual(document.undoManager.groupingLevel, 0)
         try checkExtentUndo(document, pageID: pageID, key: key)
         NSLog("OWL_EXTENT=flush")
         let saved = await document.flush()
@@ -385,10 +387,55 @@ final class OwlFileImportTests: XCTestCase {
         NSLog("OWL_EXTENT=undo")
         document.undoManager.undo()
         XCTAssertEqual(document.pages[0].size, originalSize)
+        XCTAssertFalse(document.undoManager.canUndo)
+        XCTAssertTrue(document.undoManager.canRedo)
         XCTAssertEqual(document.loadedInk(pageID)?.strokes.first?.transform, .identity)
         NSLog("OWL_EXTENT=redo")
         document.undoManager.redo()
         XCTAssertEqual(document.pages[0].size, CGSize(width: 1200, height: 720))
+        XCTAssertEqual(document.loadedInk(pageID)?.strokes.first?.transform.tx, 100)
+        XCTAssertEqual(document.loadedInk(pageID)?.strokes.first?.transform.ty, 60)
+    }
+
+    @MainActor
+    func testExtentWithUpdatedInkHashAndText() async throws {
+        let (_, session) = try await newSession()
+        let document = session.document
+        let id = document.pages[0].id
+        let neighbour = document.pages[1]
+        _ = await document.ink(id)
+        let key = seedExtentStroke(document, pageID: id)
+        let center = CGPoint(x: 110, y: 80)
+        document.undoManager.beginUndoGrouping()
+        document.updatePage(id, actionName: "添加文本") { page in
+            page.items = [PageItem(content: .text(TextBox(string: "批注")), center: center,
+                                   size: CGSize(width: 100, height: 40))]
+        }
+        document.undoManager.endUndoGrouping()
+        let original = document.pages[0]
+        let saved = await document.flush()
+        XCTAssertTrue(saved)
+        XCTAssertNotEqual(document.pages[0].inkHash, original.inkHash)
+        var board = original.extent
+        board.board = true
+        var stale = original
+        stale.items = []
+        XCTAssertFalse(document.applyExtent(board, on: stale))
+        XCTAssertTrue(document.applyExtent(board, on: original))
+        let shifted = CGPoint(x: center.x + board.origin.x, y: center.y + board.origin.y)
+        XCTAssertEqual(document.pages[0].items.first?.center, shifted)
+        let moved = try XCTUnwrap(document.loadedInk(id)?.strokes.first)
+        XCTAssertEqual(OwlLayers.strokeKey(moved), key)
+        XCTAssertEqual(moved.transform.tx, board.origin.x)
+        XCTAssertEqual(moved.transform.ty, board.origin.y)
+        document.undoManager.undo()
+        XCTAssertEqual(document.pages[0].items.first?.center, center)
+        XCTAssertEqual(document.loadedInk(id)?.strokes.first?.transform, .identity)
+        document.undoManager.redo()
+        XCTAssertTrue(document.applyExtent(original.extent, on: document.pages[0]))
+        XCTAssertEqual(document.pages[0].items.first?.center, center)
+        XCTAssertEqual(document.loadedInk(id)?.strokes.first?.transform, .identity)
+        XCTAssertEqual(document.pages[1], neighbour)
     }
 
     @MainActor

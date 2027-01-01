@@ -837,44 +837,70 @@ final class NotebookDocument: ObservableObject {
             registerInkUndo(pageID, restoring: ink, then: scaled)
             replaceInk(pageID, with: scaled)
         }
-        undoManager.endUndoGrouping()
         undoManager.setActionName(String(localized: "页面设置"))
+        undoManager.endUndoGrouping()
     }
 
     /// 页边移动只做平移。笔画创建时间、随机种子及图层归属保持不变。
-    func applyExtent(_ target: OwlPageExtent, on original: NotebookPage) async -> Bool {
+    func applyExtent(_ target: OwlPageExtent, on original: NotebookPage) -> Bool {
         let id = original.id
-        guard !isReadOnly, !isSetAside, index(of: id) != nil,
-              target.bounded.width <= Whiteboard.side, target.bounded.height <= Whiteboard.side else { return false }
-        _ = await ink(id)
-        guard !isReadOnly, !isSetAside, let i = index(of: id), pages[i] == original,
+        guard !isReadOnly, !isSetAside, let i = index(of: id) else { return false }
+        // 冷加载和自动保存会更新校验值，只有页面内容或设置变更才使这次请求过期。
+        var expected = original
+        expected.inkHash = pages[i].inkHash
+        guard pages[i] == expected,
+              target.base == original.extent.base, target.base.width > 0, target.base.height > 0,
+              (0...100).contains(target.horizontal), (0...100).contains(target.vertical),
+              target.bounded.width <= Whiteboard.side, target.bounded.height <= Whiteboard.side,
               !damagedPages.contains(id), let drawing = loadedInk(id) else { return false }
         let old = original.extent
+        guard target != old else { return true }
         let dx = target.origin.x - old.origin.x
         let dy = target.origin.y - old.origin.y
         let shift = CGAffineTransform(translationX: dx, y: dy)
         let moves = dx != 0 || dy != 0
         if target.board, let content = Whiteboard.contentBounds(of: original, ink: drawing),
            !CGRect(origin: .zero, size: target.size).contains(content.offsetBy(dx: dx, dy: dy)) { return false }
-        undoManager.beginUndoGrouping()
-        updatePage(id, actionName: "调整页面留白") { page in
-            page.extent = target
-            if moves && page.hasItems {
-                page.items = page.items.map { item in
-                    var copy = item
-                    copy.center = item.center.applying(shift)
-                    return copy
-                }
+        var page = expected
+        page.extent = target
+        if moves && original.hasItems {
+            page.items = original.items.map { item in
+                var copy = item
+                copy.center = item.center.applying(shift)
+                return copy
             }
         }
-        if moves && !drawing.strokes.isEmpty {
-            let shifted = drawing.transformed(using: shift)
-            registerInkUndo(id, restoring: drawing, then: shifted)
-            replaceInk(id, with: shifted)
-        }
-        undoManager.endUndoGrouping()
-        undoManager.setActionName("调整页面留白")
+        let changesInk = moves && !drawing.strokes.isEmpty
+        let before = ExtentSnapshot(page: expected, ink: changesInk ? drawing : nil)
+        let after = ExtentSnapshot(page: page, ink: changesInk ? drawing.transformed(using: shift) : nil)
+        undoManager.beginUndoGrouping()
+        defer { undoManager.endUndoGrouping() }
+        installExtent(after, restoring: before)
         return true
+    }
+
+    private struct ExtentSnapshot {
+        let page: NotebookPage
+        let ink: PKDrawing?
+    }
+
+    /// 一次登记同时还原纸张、对象和笔迹。通知画布前两份数据均已就位。
+    private func installExtent(_ next: ExtentSnapshot, restoring previous: ExtentSnapshot) {
+        let id = next.page.id
+        guard !isReadOnly, !isSetAside, let i = index(of: id) else { return }
+        var page = next.page
+        page.inkHash = manifest.pages[i].inkHash
+        if let drawing = next.ink { setInk(id, PKDrawing(strokes: drawing.strokes)) }
+        manifest.pages[i] = page
+        undoManager.registerUndo(withTarget: self) { document in
+            document.installExtent(previous, restoring: next)
+        }
+        undoManager.setActionName("调整页面留白")
+        structureChanged()
+        if next.ink != nil {
+            inkObserver?.document(self, didReplaceInkOf: id)
+            inkChanged()
+        }
     }
 
     // MARK: Layer content

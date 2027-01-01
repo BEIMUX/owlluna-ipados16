@@ -1338,9 +1338,14 @@ private struct OwlExtentControls: View {
                 do {
                     if let failure = try await splitBoard(document) { message = failure; return }
                 } catch { message = "无法写入拆分页，请检查可用空间。"; return }
-            } else if !(await document.applyExtent(draft, on: page)) {
-                message = "页面已变化或超出画布范围。请重新打开设置或缩小留白。"
-                return
+            } else {
+                let original = page
+                let target = draft
+                if document.loadedInk(original.id) == nil { _ = await document.ink(original.id) }
+                guard !Task.isCancelled, document.applyExtent(target, on: original) else {
+                    message = "页面已变化、笔迹无法读取或超出画布范围。请重新打开设置或缩小留白。"
+                    return
+                }
             }
             dismiss()
             await Task.yield()
