@@ -27,6 +27,18 @@ final class OwlFileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testZ4WebKitReaderReturnsCSVPages() async throws {
+        let (folder, _) = try await newSession()
+        let file = folder.appendingPathComponent("layout.csv")
+        try Data("Name,Count\nOwlBridge,63\n".utf8).write(to: file)
+        let converted = try await OwlDocumentImport.convert(file, title: "分页测试", progress: nil)
+        let pdf = try XCTUnwrap(PDFDocument(data: converted.pdf))
+        XCTAssertEqual(pdf.pageCount, 1)
+        XCTAssertEqual(converted.titles.count, pdf.pageCount)
+        XCTAssertTrue(pdf.string?.contains("OwlBridge") == true)
+    }
+
+    @MainActor
     func testZ4ImageDecodeAndPDFOptions() async throws {
         let previous = UserDefaults.standard.object(forKey: "owlImageLongSide")
         defer { UserDefaults.standard.set(previous, forKey: "owlImageLongSide") }

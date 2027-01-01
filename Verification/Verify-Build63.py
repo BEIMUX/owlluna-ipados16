@@ -12,6 +12,21 @@ def src(path):
 ws = src("Settings/OwlWorkspaces.swift")
 backup = src("Services/LibraryBackup.swift")
 model = src("Library/FolderTree.swift")
+sidebar = src("Library/LibrarySidebar.swift")
+rows = sidebar[sidebar.index("    private struct FolderEntry"):sidebar.index("    private func folderCell")]
+model += """
+struct FolderRecord { let id: UUID }
+struct Sidebar {
+    let folders: [FolderRecord]
+    let collapsed: Set<UUID>
+    var filterText: String
+    var counts: [UUID: Int]
+    func folderTags(_ tree: FolderTree) -> [UUID: [String]] { [:] }
+""" + rows.replace("counts.byFolder", "counts") + """
+    func summary(_ tree: FolderTree) -> [Int] { entries(in: tree).map { $0.count } }
+}
+"""
+assert ".moveDisabled(!filterText.isEmpty)\n            }\n            .onMove" in sidebar
 model += "\n" + ws[ws.index("    enum Value:"):ws.index("    private struct Stored:")]
 model = model.replace("OwlTrayStyle.single.rawValue", '"single"')
 model += """
@@ -34,6 +49,11 @@ precondition(tree.matchingRows("笔记", collapsed: [parent]).map(\.id) == [pare
 precondition(tree.matchingRows(" ", collapsed: [parent]).map(\.id) == [parent])
 precondition(tree.matchingRows("无匹配", collapsed: []).isEmpty)
 precondition(!tree.canMove(parent, into: leaf))
+var list = Sidebar(folders: tree.ordered.map { FolderRecord(id: $0) }, collapsed: [parent],
+                   filterText: "", counts: [parent: 1, child: 2, leaf: 4])
+precondition(list.summary(tree) == [7])
+list.filterText = "笔记"
+precondition(list.summary(tree) == [7, 6, 4])
 let a = Profile(name: "绘图"), b = Profile(name: "上课")
 var m = Manager(profiles: [a, b], currentID: b.id)
 m.bind(a.id, folder: parent)
@@ -83,6 +103,9 @@ for title in ["顶栏", "调色栏", "全屏栏", "页面栏", "文本栏", "底
     assert f'.init(id: "{title}"' in ws
 for file in ["EditorView", "ToolTray", "ZNLeftEdgePagesBar", "TypeStrip", "ZNPencilQuickPanel", "OwlFavorites"]:
     assert ".current.shows(" in src("Editor/" + file + ".swift")
+reader = src("Library/OwlDocumentImport.swift")
+assert "try await web.callAsyncJavaScript(" not in reader
+assert "web.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { result in" in reader
 assert "OwlBackupHistory.record" in src("Library/LibraryStore.swift")
 assert "kCGImageSourceThumbnailMaxPixelSize" in src("Services/PhotoImport.swift")
 assert "if !options.inkOnly" in src("Services/NotebookExporter.swift")

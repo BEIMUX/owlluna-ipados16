@@ -215,9 +215,26 @@ enum OwlDocumentImport {
             }
         }
         guard ready else { throw OwlDocumentError("本机排版器启动失败，请重试") }
+        @MainActor
         func run(_ script: String, _ args: [String: Any]) async throws -> [String: Any] {
-            let result = try await web.callAsyncJavaScript(script, arguments: args, in: nil, in: .page)
-            guard let object = result as? [String: Any] else { throw OwlDocumentError("未能完成文档排版") }
+            // 明确接收 WebKit 回调，避免无返回值重载。跨异步边界只传递可发送的数据。
+            let data: Data = try await withCheckedThrowingContinuation { continuation in
+                web.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { result in
+                    do {
+                        let value = try result.get()
+                        guard JSONSerialization.isValidJSONObject(value) else {
+                            throw OwlDocumentError("文档排版器没有返回有效的页面信息")
+                        }
+                        continuation.resume(returning: try JSONSerialization.data(withJSONObject: value))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            try Task.checkCancellation()
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw OwlDocumentError("未能完成文档排版")
+            }
             if let message = object["error"] as? String { throw OwlDocumentError(message) }
             return object
         }

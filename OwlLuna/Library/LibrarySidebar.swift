@@ -116,79 +116,122 @@ struct LibrarySidebar: View {
         return (favorites, recent, unfiled, byFolder)
     }
 
-    var body: some View {
-        let counts = counts, tags = Tags.counts(notebooks)
-        let tree = FolderTree(folders: folders)
-        let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    @ViewBuilder
+    private var librarySection: some View {
+        let summary = counts
+        Section {
+            row(String(localized: "All notebooks"), icon: "books.vertical", count: notebooks.count).scoped(.all, chosen: scope)
+            row("最近打开", icon: "clock.arrow.circlepath", count: summary.recent).scoped(.recent, chosen: scope)
+                .accessibilityIdentifier("sidebar.recent")
+            row("未分类", icon: "tray", count: summary.unfiled).scoped(.unfiled, chosen: scope)
+                .accessibilityIdentifier("sidebar.unfiled")
+            row(String(localized: "Favourites"), icon: "star", count: summary.favorites).scoped(.favorites, chosen: scope)
+            row(String(localized: "Recently deleted"), icon: "trash", count: nil, bounces: changes.trashBumps).scoped(.trash, chosen: scope)
+        }
+    }
+
+    private struct FolderEntry: Identifiable {
+        let row: FolderTree.Row
+        let folder: FolderRecord
+        let strip: [String]
+        let count: Int
+        var id: UUID { row.id }
+    }
+
+    private func entries(in tree: FolderTree) -> [FolderEntry] {
+        let byID: [UUID: FolderRecord] = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let strips = folderTags(tree)
-        let rows = tree.matchingRows(filterText, collapsed: collapsed).compactMap { row in byID[row.id].map { (row: row, folder: $0) } }
+        let totals = counts.byFolder
+        let matches = tree.matchingRows(filterText, collapsed: collapsed)
+        var entries: [FolderEntry] = []
+        for row in matches {
+            guard let folder = byID[row.id] else { continue }
+            let count = tree.subtree(row.id).reduce(0) { sum, id in sum + (totals[id] ?? 0) }
+            entries.append(FolderEntry(row: row, folder: folder, strip: strips[row.id] ?? [], count: count))
+        }
+        return entries
+    }
+
+    private func folderCell(_ entry: FolderEntry, tree: FolderTree) -> some View {
+        let folder = entry.folder
+        let presented = Binding<Bool>(get: { addingTo == folder.id }, set: { if !$0 { addingTo = nil } })
+        return folderRow(folder, row: entry.row, tree: tree, strip: entry.strip, count: entry.count)
+            .scoped(.folder(folder.id), chosen: scope)
+            .dropDestination(for: NotebookReference.self) { items, _ in
+                let ids = Set(items.map(\.id))
+                let moved = notebooks.filter { ids.contains($0.id) }
+                changes.move(moved, to: folder, in: store, undoManager: undoManager)
+                return !moved.isEmpty
+            } isTargeted: { springLoad(folder.id, held: $0) }
+            .heldMenu(Text(folder.name)) { folderMenu(folder, tree: tree) }
+            .addToShelf(folder, isPresented: presented) {
+                changes.move($0, to: folder, in: store, undoManager: undoManager)
+            }
+    }
+
+    private var folderSection: some View {
+        let tree = FolderTree(folders: folders)
+        let rows = entries(in: tree)
+        return Section {
+            ForEach(rows) { entry in
+                folderCell(entry, tree: tree)
+                    .moveDisabled(!filterText.isEmpty)
+            }
+            .onMove { offsets, destination in
+                guard filterText.isEmpty else { return }
+                store.moveFolders(rows.map(\.folder), from: offsets, to: destination)
+            }
+            Button { folderName = ""; creatingInside = nil; creatingFolder = true } label: {
+                addLabel("New Folder", systemImage: "folder.badge.plus")
+            }
+            .background(CellFocusRing(shown: true))
+            .listRowBackground(Color.clear)
+        } header: {
+            Text("Shelves").metaStyle(.footnote).sidebarInset()
+        }
+    }
+
+    @ViewBuilder
+    private func tagSections(_ tags: [TagCount]) -> some View {
+        // Tags appear once something is tagged; a shelf saved earlier stays reachable after its tags have gone.
+        if !tags.isEmpty || !store.smartShelves.isEmpty {
+            Section {
+                ForEach(store.smartShelves) { shelf in
+                    smartRow(shelf)
+                        .scoped(.smart(shelf.id), chosen: scope)
+                        .heldMenu(Text(shelf.name)) { smartMenu(shelf, tags: tags) }
+                }
+                if !tags.isEmpty {
+                    Button { shelfDraft = SmartShelfDraft(tags: tags.map(\.name)) } label: {
+                        addLabel("New Smart Shelf", systemImage: "plus.rectangle.on.rectangle")
+                    }
+                    .accessibilityIdentifier("sidebar.newSmartShelf")
+                    .background(CellFocusRing(shown: true))
+                    .listRowBackground(Color.clear)
+                }
+            } header: {
+                Text("Smart shelves").metaStyle(.footnote).sidebarInset()
+            }
+        }
+        if !tags.isEmpty {
+            Section {
+                ForEach(tags.filter { filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(filterText) }) { tag in
+                    tagRow(tag)
+                        .scoped(.tag(tag.name), chosen: scope)
+                        .heldMenu(Text(tag.name)) { tagMenu(tag) }
+                }
+            } header: {
+                Text("Tags").metaStyle(.footnote).sidebarInset()
+            }
+        }
+    }
+
+    private var sidebarList: some View {
         List(selection: $scope) {
             Section { filterControls }
-            Section {
-                row(String(localized: "All notebooks"), icon: "books.vertical", count: notebooks.count).scoped(.all, chosen: scope)
-                row("最近打开", icon: "clock.arrow.circlepath", count: counts.recent).scoped(.recent, chosen: scope)
-                    .accessibilityIdentifier("sidebar.recent")
-                row("未分类", icon: "tray", count: counts.unfiled).scoped(.unfiled, chosen: scope)
-                    .accessibilityIdentifier("sidebar.unfiled")
-                row(String(localized: "Favourites"), icon: "star", count: counts.favorites).scoped(.favorites, chosen: scope)
-                row(String(localized: "Recently deleted"), icon: "trash", count: nil, bounces: changes.trashBumps).scoped(.trash, chosen: scope)
-            }
-            Section {
-                ForEach(rows, id: \.row.id) { row, folder in
-                    folderRow(folder, row: row, tree: tree, strip: strips[folder.id] ?? [], count: tree.subtree(folder.id).reduce(0) { $0 + (counts.byFolder[$1] ?? 0) })
-                        .scoped(.folder(folder.id), chosen: scope)
-                        .dropDestination(for: NotebookReference.self) { items, _ in
-                            let ids = Set(items.map(\.id))
-                            let moved = notebooks.filter { ids.contains($0.id) }
-                            changes.move(moved, to: folder, in: store, undoManager: undoManager)
-                            return !moved.isEmpty
-                        } isTargeted: { springLoad(folder.id, held: $0) }
-                        .heldMenu(Text(folder.name)) { folderMenu(folder, tree: tree) }
-                        .addToShelf(folder, isPresented: Binding(get: { addingTo == folder.id }, set: { if !$0 { addingTo = nil } })) {
-                            changes.move($0, to: folder, in: store, undoManager: undoManager)
-                        }
-                }
-                .moveDisabled(!filterText.isEmpty)
-                .onMove { store.moveFolders(rows.map(\.folder), from: $0, to: $1) }
-                Button { folderName = ""; creatingInside = nil; creatingFolder = true } label: {
-                    addLabel("New Folder", systemImage: "folder.badge.plus")
-                }
-                .background(CellFocusRing(shown: true))
-                .listRowBackground(Color.clear)
-            } header: {
-                Text("Shelves").metaStyle(.footnote).sidebarInset()
-            }
-            // Tags appear once something is tagged; a shelf saved earlier stays reachable after its tags have gone.
-            if !tags.isEmpty || !store.smartShelves.isEmpty {
-                Section {
-                    ForEach(store.smartShelves) { shelf in
-                        smartRow(shelf)
-                            .scoped(.smart(shelf.id), chosen: scope)
-                            .heldMenu(Text(shelf.name)) { smartMenu(shelf, tags: tags) }
-                    }
-                    if !tags.isEmpty {
-                        Button { shelfDraft = SmartShelfDraft(tags: tags.map(\.name)) } label: {
-                            addLabel("New Smart Shelf", systemImage: "plus.rectangle.on.rectangle")
-                        }
-                        .accessibilityIdentifier("sidebar.newSmartShelf")
-                        .background(CellFocusRing(shown: true))
-                        .listRowBackground(Color.clear)
-                    }
-                } header: {
-                    Text("Smart shelves").metaStyle(.footnote).sidebarInset()
-                }
-            }
-            if !tags.isEmpty {
-                Section {
-                    ForEach(tags.filter { filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(filterText) }) { tag in
-                        tagRow(tag)
-                            .scoped(.tag(tag.name), chosen: scope)
-                            .heldMenu(Text(tag.name)) { tagMenu(tag) }
-                    }
-                } header: {
-                    Text("Tags").metaStyle(.footnote).sidebarInset()
-                }
-            }
+            librarySection
+            folderSection
+            tagSections(Tags.counts(notebooks))
         }
         .scrollContentBackground(.hidden)
         .background(Color.surface)
@@ -205,6 +248,10 @@ struct LibrarySidebar: View {
                 .keyboardShortcut(",", modifiers: .command)
                 .accessibilityIdentifier("sidebar.settings")
         })
+    }
+
+    private var folderDialogs: some View {
+        sidebarList
         .notice("新建文件夹", isPresented: $creatingFolder, message: creatingInside.map { ("上级文件夹为「\($0.name)」") }) {
             OwlField("名称", text: $folderName)
             OwlAction("取消", role: .cancel) {}
@@ -221,6 +268,10 @@ struct LibrarySidebar: View {
             OwlAction("取消", role: .cancel) {}
             OwlAction("保存") { if let editingFolder { store.renameFolder(editingFolder, to: folderName) } }
         }
+    }
+
+    var body: some View {
+        folderDialogs
         .notice("重命名标签", isPresented: Binding(isPresent: $renamingTag),
                 message: (String(localized: "Every notebook and page carrying it takes the new name."))) {
             OwlField("名称", text: $tagName)
