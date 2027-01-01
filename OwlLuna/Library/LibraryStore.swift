@@ -214,9 +214,14 @@ final class LibraryStore: ObservableObject {
         case .image:
             return try await importPages(folder: folder) { package in
                 let file = try await package.importAsset(from: url, ext: url.pathExtension.lowercased())
-                guard let image = UIImage(contentsOfFile: package.assetURL(file).path(percentEncoded: false)) else { throw ImportError.unreadable }
-                let page = NotebookPage(background: .image(file: file), paperColor: .white, size: image.size)
-                return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: [page])
+                let local = package.assetURL(file)
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try PhotoImport.picture(PhotoImport.decoded(local))
+                }.value
+                let background = try await package.writeAsset(image.data, ext: image.ext)
+                let page = NotebookPage(background: .image(file: background), paperColor: .white, size: image.size)
+                return BroughtNotebook(title: url.deletingPathExtension().lastPathComponent, pages: [page],
+                    sourceFile: file, sourceName: url.lastPathComponent, sourceNotes: "保留导入的图片原件")
             }
         default:
             let ids = try await importZoomNotes(from: url, folder: folder, password: password, progress: progress)
@@ -1711,6 +1716,11 @@ extension LibraryStore {
     /// Where automatic backups land: the chosen folder, or the app's own
     /// Auto Backups folder beside the library.
     static func autoBackupFolder(config: OwlAutoBackupConfig, root: StorageRoot) -> URL {
+        if let bookmark = config.folderBookmark {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: .withoutUI,
+                                  relativeTo: nil, bookmarkDataIsStale: &stale) { return url }
+        }
         if !config.targetFolder.isEmpty {
             return URL(fileURLWithPath: config.targetFolder, isDirectory: true)
         }
@@ -1756,50 +1766,40 @@ extension LibraryStore {
         }
         let records = ((try? context.fetch(FetchDescriptor<NotebookRecord>(
             predicate: { $0.deletedAt == nil }))) ?? [])
-        let tags = Dictionary(records.map { ($0.id, $0.tags) },
-                              uniquingKeysWith: { first, _ in first })
-        await OwlBackupQueue.shared.enqueueAllEligible(records.map(\.id),
-                                                       config: config, tags: tags)
+        let eligible = Set(records.filter { config.includes($0.id, tags: $0.tags) }.map(\.id))
         let folder = Self.autoBackupFolder(config: config, root: root)
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         let root = root
         let format = config.format
-        var failures: [String] = []
+        await OwlBackupQueue.shared.enqueue(Array(eligible))
         await OwlBackupQueue.shared.run { id in
+            guard eligible.contains(id) else { return }
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let stamp = ISO8601DateFormatter().string(from: .now)
-                .replacingOccurrences(of: ":", with: "-")
-            if format == "pdf" {
-                let input = try await NotebookExporter.input(for: id, root: root)
-                let made = try await NotebookExporter.export(input) { _ in }
-                let target = folder.appending(path: "\(input.title) \(stamp).pdf")
-                try FileManager.default.copyItem(at: made, to: target)
-            } else {
+            let stamp = ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-")
+            let suffix = " \(id.uuidString) \(stamp) \(UUID().uuidString.prefix(8))"
+            if format != "pdf" {
                 let made = try LibraryBackup.create(root: root, only: [id],
-                                                    named: "OwlLuna Auto \(id.uuidString.prefix(8)) \(stamp)")
-                let target = folder.appending(path: made.lastPathComponent)
-                if FileManager.default.fileExists(atPath: target.path(percentEncoded: false)) {
-                    try FileManager.default.removeItem(at: target)
-                }
+                    named: "OwlLuna" + suffix + "." + LibraryBackup.fileExtension)
+                let target = folder.appendingPathComponent(made.lastPathComponent)
                 try FileManager.default.copyItem(at: made, to: target)
+                OwlBackupHistory.record(target, notebook: id, keep: config.keepVersions)
+                await ExportFolder.discard([made])
+            }
+            if format == "pdf" || format == "both" {
+                let input = try await NotebookExporter.input(for: id, root: root)
+                let made = try await (config.pdfSettings ?? OwlBackupPDFSettings()).export(input)
+                let name = NotebookExporter.fileName(input.title, number: suffix, extension: "pdf")
+                let target = folder.appendingPathComponent(name)
+                try FileManager.default.copyItem(at: made, to: target)
+                OwlBackupHistory.record(target, notebook: id, keep: config.keepVersions)
+                await ExportFolder.discard([made])
             }
         }
-        let jobs = await OwlBackupQueue.shared.jobs
-        failures = jobs.filter { $0.state == .failed }
-            .map { $0.lastError ?? "备份失败" }
-        if format != "pdf" {
-            LibraryBackup.pruneVersions(in: folder, keep: config.keepVersions)
-        } else {
-            let pdfs = ((try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-                .filter { $0.pathExtension == "pdf" }
-                .sorted { a, b in
-                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    return da > db
-                }
-            for stale in pdfs.dropFirst(max(config.keepVersions, 1)) {
-                try? FileManager.default.removeItem(at: stale)
-            }
+        let jobs = await OwlBackupQueue.shared.jobs.filter { eligible.contains($0.notebookID) }
+        let failures = jobs.filter { $0.state == .failed }.map { $0.lastError ?? "备份失败" }
+        if jobs.contains(where: { $0.state == .paused || $0.state == .waiting || $0.state == .transferring }) {
+            return "备份队列仍有未完成的任务"
         }
         UserDefaults.standard.set(Date.now, forKey: "owlAutoBackupLastRun")
         let status = failures.isEmpty

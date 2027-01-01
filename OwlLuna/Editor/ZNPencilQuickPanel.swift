@@ -228,6 +228,7 @@ struct ZNPencilQuickPanel: View {
 
 /// 对照录屏真图 10、14 顶栏左中区可配置 0–9 个圆形快捷工具位。
 struct ZNTopBarQuickToolsStrip: View {
+    @ObservedObject private var workspace = OwlWorkspaces.shared
     @ObservedObject var session: EditorSession
     let availablePaneWidth: CGFloat
     let use: (ToolExtra) -> Void
@@ -297,10 +298,11 @@ struct ZNTopBarQuickToolsStrip: View {
     }
 
     var body: some View {
-        let count = visibleCount
+        let visible = ordered.filter { workspace.current.shows("quick." + String($0.rawValue)) }
+        let count = min(visibleCount, visible.count)
         if count > 0 {
             HStack(spacing: 4) {
-                ForEach(Array(ordered.prefix(count))) { item in
+                ForEach(Array(visible.prefix(count))) { item in
                     quickCircleButton(item)
                 }
             }
@@ -308,12 +310,12 @@ struct ZNTopBarQuickToolsStrip: View {
             .contextMenu {
                 Button("拍照插入", action: onPhoto)
                 ForEach(0..<count, id: \.self) { index in
-                    Menu("第 \(index + 1) 位 · \(ordered[index].title)") {
-                        ForEach(QuickItem.allCases) { option in
+                    Menu("第 \(index + 1) 位 · \(visible[index].title)") {
+                        ForEach(visible) { option in
                             Button(option.title) {
                                 var order = ordered
-                                if let other = order.firstIndex(of: option) {
-                                    order.swapAt(index, other)
+                                if let other = order.firstIndex(of: option), let position = order.firstIndex(of: visible[index]) {
+                                    order.swapAt(position, other)
                                     slots = order.map { String($0.rawValue) }.joined(separator: ",")
                                 }
                             }

@@ -540,7 +540,73 @@ extension LibraryBackup.Summary {
 // MARK: - H05 automatic backup, queue, restore drill
 
 /// Automatic-backup settings (spec H05 设置）.
+struct OwlBackupPDFSettings: Codable, Equatable, Sendable {
+    var fit = false
+    var inkOnly = false
+    var children = true
+    var ruling = true
+    var markers = false
+    var searchable = true
+    var calendar = true
+    var grid = false
+    var exceptions = ""
+
+    var excludedNames: Set<String> {
+        Set(exceptions.split(whereSeparator: { $0 == "," || $0 == "，" || $0.isNewline })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+    }
+
+    func export(_ source: NotebookExporter.Input) async throws -> URL {
+        var filters = OwlExportOptions()
+        filters.includeSubpages = children
+        filters.includeRuling = ruling
+        filters.includeAgenda = calendar
+        filters.includePrivateCalendar = calendar
+        let names = excludedNames
+        if !names.isEmpty {
+            for page in source.allPages {
+                for layer in OwlLayers.layers(forPage: page, notebook: source.package.id)
+                where names.contains(layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
+                    filters.excludedLayers.insert(layer.id)
+                }
+            }
+        }
+        var options = NotebookExporter.Options()
+        options.fitToPaper = fit
+        options.area = fit ? .everything : .pageOnly
+        options.inkOnly = inkOnly
+        options.tagMarkers = markers
+        options.searchable = searchable
+        options.splitBoards = grid
+        return try await NotebookExporter.export(filters.applied(to: source), options: options) { _ in }
+    }
+}
+
+/// 每本笔记、每种格式分别记账。未登记的文件不参与清理。
+enum OwlBackupHistory {
+    static func record(_ url: URL, notebook: UUID, keep: Int, defaults: UserDefaults = .standard) {
+        let folder = url.deletingLastPathComponent()
+        let key = "owl.backup.history." + notebook.uuidString + "." + url.pathExtension + "." + folder.path
+        let name = url.lastPathComponent
+        var names = (defaults.stringArray(forKey: key) ?? []).filter { $0 != name }
+        names.insert(name, at: 0)
+        let limit = max(1, keep)
+        var retained = Array(names.prefix(limit))
+        for old in names.dropFirst(limit) {
+            guard old.contains(notebook.uuidString), !old.contains("/"),
+                  old.hasSuffix("." + url.pathExtension) else { continue }
+            let stale = folder.appendingPathComponent(old)
+            guard FileManager.default.fileExists(atPath: stale.path) else { continue }
+            do { try FileManager.default.removeItem(at: stale) }
+            catch { retained.append(old) }
+        }
+        defaults.set(retained, forKey: key)
+    }
+}
+
 struct OwlAutoBackupConfig: Codable, Equatable, Sendable {
+    var folderBookmark: Data?
+    var pdfSettings: OwlBackupPDFSettings?
     var enabled = false
     var targetFolder: String = ""       // bookmark-less path; empty = app folder
     var format: String = "project"      // project / pdf
@@ -651,7 +717,7 @@ actor OwlBackupQueue {
         enqueue(ids.filter { config.includes($0, tags: tags[$0] ?? []) })
     }
     func clearQueue() {
-        jobs.removeAll { $0.state != .done }
+        jobs.removeAll { $0.state != .done && $0.state != .transferring }
         persist()
     }
     func retryFailed() {
@@ -669,13 +735,16 @@ actor OwlBackupQueue {
         running = true
         defer { running = false }
         while !paused, let index = jobs.firstIndex(where: { $0.state == .waiting }) {
+            let jobID = jobs[index].id
             jobs[index].state = .transferring
             persist()
             do {
                 try await work(jobs[index].notebookID)
+                guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { continue }
                 jobs[index].state = .done
                 jobs[index].lastError = nil
             } catch {
+                guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { continue }
                 jobs[index].attempts += 1
                 jobs[index].lastError = error.localizedDescription
                 if let delay = jobs[index].nextDelay, delay > 0 {

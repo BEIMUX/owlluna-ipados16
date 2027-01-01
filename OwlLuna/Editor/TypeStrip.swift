@@ -95,6 +95,7 @@ struct AnchoredTextControls: View {
 /// a portrait iPad as well as a landscape one; spare width is shared out
 /// between the groups and taken up by the size slider.
 struct TypeStrip: View {
+    @ObservedObject private var workspace = OwlWorkspaces.shared
     @ObservedObject var session: EditorSession
     let box: TextBox
     let shortcuts: Bool
@@ -172,7 +173,7 @@ struct TypeStrip: View {
                 .accessibilityIdentifier("editor.type.size")
             TextSizeStrip(session: session, box: box)
                 .frame(minWidth: compact ? 96 : 120, maxWidth: 210)
-            ForEach(TextBox.sizes, id: \.points) { preset in
+            ForEach(workspace.current.shows("size") ? TextBox.sizes : [], id: \.points) { preset in
                 choice(selected: box.fontSize == preset.points, identifier: "editor.type.preset.\(Int(preset.points))") {
                     session.updateText { $0.fontSize = preset.points }
                 } label: {
@@ -182,12 +183,12 @@ struct TypeStrip: View {
             }
             Spacer(minLength: 2)
             divider
-            faces
+            if workspace.current.shows("faces") { faces }
             Spacer(minLength: 2)
             divider
-            alignment
+            if workspace.current.shows("alignment") { alignment }
             divider
-            lists
+            if workspace.current.shows("lists") { lists }
             Button { moreShown = true } label: {
                 Label("更多格式", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                     .frame(minWidth: itemWidth, minHeight: 38)
@@ -252,7 +253,7 @@ struct TypeStrip: View {
 
     private var emphasis: some View {
         HStack(spacing: 0) {
-            ForEach(TextEmphasis.allCases) { emphasis in
+            ForEach(TextEmphasis.allCases.filter { workspace.current.shows($0.rawValue) }) { emphasis in
                 choice(selected: box[keyPath: emphasis.path], identifier: "editor.type.\(emphasis.rawValue)") {
                     session.updateText { $0[keyPath: emphasis.path].toggle() }
                 } label: {

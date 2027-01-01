@@ -191,6 +191,7 @@ fileprivate struct EditorContent: View {
     @State private var showingSymbols = false
     @State private var showingWorkspaces = false
     @ObservedObject private var workspaces = OwlWorkspaces.shared
+    @IndexQuery(sort: \FolderRecord.sortIndex) private var workspaceFolders: [FolderRecord]
     @State private var attachingLink = false
     @State private var namingSubpage = false
     @State private var subpageName = ""
@@ -369,6 +370,11 @@ fileprivate struct EditorContent: View {
                     OwlTabStates.restore(session: session)
                 }
             }
+            .legacyOnChange(of: isActivePane, initial: true) { _, active in
+                if active {
+                    workspaces.activate(folder: store.record(document.id)?.folder?.id, tree: FolderTree(folders: workspaceFolders))
+                }
+            }
             .onDisappear { OwlTabStates.capture(session: session) }
             .legacyOnChange(of: scenePhase) { _, phase in
                 if phase != .active, trayDrag != .zero || collectionTrayDrag != .zero {
@@ -396,7 +402,7 @@ fileprivate struct EditorContent: View {
                 showingTripleSettings = true
             }
             .sheet(isPresented: $showingTripleSettings) {
-                NavigationStack { OwlLunaSettingsView() }
+                OwlLunaSettingsView()
                     .presentationBackground(Color.surface)
                     .appModels()
             }
@@ -1019,7 +1025,7 @@ fileprivate struct EditorContent: View {
             .appModels()
         }
         .sheet(isPresented: Binding(
-            get: { showingPages && (!headerPlan.regularLeading || inStrip) },
+            get: { showingPages && (!headerPlan.regularLeading || inStrip || session.mode != .writing || !workspaces.current.shows("pages")) },
             set: { if !$0 { showingPages = false } }
         )) {
             PageNavigator(session: session, startsInOutline: openOutline)
@@ -1040,7 +1046,7 @@ fileprivate struct EditorContent: View {
                 .appModels()
         }
         .sheet(item: Binding(
-            get: { (compactHeader || inStrip) ? export : nil },
+            get: { (compactHeader || inStrip || !workspaces.current.shows("share")) ? export : nil },
             set: { if $0 == nil { export = nil } }
         )) { job in
             ExportSheet(job: job).presentationCornerRadius(Radius.sheet).appModels()
@@ -2073,10 +2079,10 @@ fileprivate struct EditorContent: View {
                     BarGroup {
                         undoButtons
                         if headerPlan.regularLeading {
-                            deleteSelectedButton
-                            toolSettingsButton
-                            ToolsCard(session: session, use: use)
-                            if !compactHeader { AnyView(addMenu) }
+                            if workspaces.current.shows("delete") { deleteSelectedButton }
+                            if workspaces.current.shows("settings") { toolSettingsButton }
+                            if workspaces.current.shows("tools") { ToolsCard(session: session, use: use) }
+                            if !compactHeader, workspaces.current.shows("add") { AnyView(addMenu) }
                         }
                     }
                     if headerPlan.regularLeading && !compactHeader && !session.isEditingText {
@@ -2116,16 +2122,16 @@ fileprivate struct EditorContent: View {
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             BarGroup {
-                if !compactHeader { pageNumberButton }
-                if headerPlan.regularLeading { pagesButton }
+                if !compactHeader, workspaces.current.shows("number") { pageNumberButton }
+                if headerPlan.regularLeading, workspaces.current.shows("pages") { pagesButton }
                 layersButton
-                if !compactHeader { pencilQuickButton }
+                if !compactHeader, workspaces.current.shows("pencil") { pencilQuickButton }
                 if !compactHeader { recordButton }
                 if extendedHeader {
                     recordingsButton
-                    owlVideoButton
+                    if workspaces.current.shows("video") { owlVideoButton }
                 }
-                if !compactHeader { AnyView(exportMenu) }
+                if !compactHeader, workspaces.current.shows("share") { AnyView(exportMenu) }
             }
             .environment(\.panelTopInset, dockedChromeBottom)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.buttons = $0 }
@@ -2146,14 +2152,18 @@ fileprivate struct EditorContent: View {
 
     @ViewBuilder
     private var undoButtons: some View {
-        Button { document.undoManager.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+        if workspaces.current.shows("undo") {
+            Button { document.undoManager.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
             .keyboardShortcut(session.isEditingText ? nil : shortcut("z"))
             .disabled(!session.canUndoFromBar)
             .accessibilityIdentifier("editor.undo")
-        Button { document.undoManager.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+        }
+        if workspaces.current.shows("redo") {
+            Button { document.undoManager.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
             .keyboardShortcut(session.isEditingText ? nil : shortcut("z", [.command, .shift]))
             .disabled(!session.canRedoFromBar)
             .accessibilityIdentifier("editor.redo")
+        }
     }
 
     private func leave() {
@@ -2310,7 +2320,7 @@ fileprivate struct EditorContent: View {
     private var pagesButton: some View {
         Button { showingPages = true } label: { Label("页面", systemImage: "rectangle.stack") }
             .popover(isPresented: Binding(
-                get: { showingPages && headerPlan.regularLeading && !inStrip },
+                get: { showingPages && headerPlan.regularLeading && !inStrip && session.mode == .writing && workspaces.current.shows("pages") },
                 set: { if !$0 { showingPages = false } }
             ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 PageNavigator(session: session, startsInOutline: openOutline)
@@ -2426,7 +2436,7 @@ fileprivate struct EditorContent: View {
         }
         .accessibilityIdentifier("editor.export")
         .popover(item: Binding(
-            get: { (!compactHeader && !inStrip) ? export : nil },
+            get: { (!compactHeader && !inStrip && workspaces.current.shows("share")) ? export : nil },
             set: { if $0 == nil { export = nil } }
         ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) { job in
             ExportSheet(job: job)
@@ -2564,11 +2574,30 @@ fileprivate struct EditorContent: View {
     }
 
     private var focusExit: some View {
-        Button { enter(.writing) } label: { Label("Exit Focus Mode", systemImage: "arrow.down.right.and.arrow.up.left") }
-            .buttonStyle(.plateIcon(lifted: true))
-            .padding(Edge.Set(side.edge), Space.x8)
-            .padding(.top, Space.x2)
-            .accessibilityIdentifier("editor.focus.exit")
+        HStack(spacing: 8) {
+            Button { enter(.writing) } label: { Label("退出全屏", systemImage: "arrow.down.right.and.arrow.up.left") }
+                .accessibilityIdentifier("editor.focus.exit")
+            if workspaces.current.shows("focus.prev") {
+                focusStep(-1, name: "上一页", symbol: "chevron.left")
+            }
+            if workspaces.current.shows("focus.pages") {
+                Button { showingPages = true } label: { Label("页面管理", systemImage: "square.grid.2x2") }
+            }
+            if workspaces.current.shows("focus.next") {
+                focusStep(1, name: "下一页", symbol: "chevron.right")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plateIcon(lifted: true))
+        .padding(Edge.Set(side.edge), Space.x8)
+        .padding(.top, Space.x2)
+    }
+
+    private func focusStep(_ delta: Int, name: String, symbol: String) -> some View {
+        let index = session.owlAdjacentPage(from: session.currentPage, delta: delta)
+        return Button { if let index { session.go(to: index) } } label: {
+            Label(name, systemImage: symbol)
+        }.disabled(index == nil)
     }
 
     /// Shown while something on the page is selected. A text box and a link add their own controls in front.
@@ -3445,12 +3474,16 @@ fileprivate struct EditorContent: View {
     /// catcher over the editor. Keep custom panel styles for actual tools.
     @ViewBuilder
     private var moreMenu: some View {
-        if compactHeader && !inStrip {
-            // The compact navigation bar does not mount addMenu.
+        if needsAddFallback {
+            // 隐藏顶栏添加按钮后，仍需给插入面板保留一个有效的展示位置。
             insertPanels(on: moreButton)
         } else {
             moreButton
         }
+    }
+
+    private var needsAddFallback: Bool {
+        !inStrip && (compactHeader || !headerPlan.history || !headerPlan.regularLeading || !workspaces.current.shows("add"))
     }
 
     private var moreButton: some View {
@@ -3472,7 +3505,7 @@ fileprivate struct EditorContent: View {
             if !headerPlan.showsTitle && !inStrip {
                 Menu { notebookOptions(native: true) } label: { Label(document.title, systemImage: "book.closed") }
             }
-            if compactHeader && !inStrip {
+            if needsAddFallback {
                 Button { showingMediaInsert = true } label: { Label("添加…", systemImage: "plus") }
                     .accessibilityIdentifier("editor.more.add")
                     .disabled(document.isReadOnly)
@@ -3483,14 +3516,16 @@ fileprivate struct EditorContent: View {
                 }
             }
             Section {
-                if !extendedHeader {
+                if !extendedHeader || !workspaces.current.shows("video") {
                     Button { openVideoList() } label: { Label("视频", systemImage: "film") }
+                }
+                if !extendedHeader {
                     Button { showingRecordingsSheet = true } label: { Label("Recordings", systemImage: "waveform") }
                 }
                 if barInMore {
                     if !inStrip || !session.recorder.isRecording { recordButton }
-                    exportMenu
                 }
+                if barInMore || !workspaces.current.shows("share") { exportMenu }
                 if PhotoCamera.isAvailable { cameraButton }
                 toolsButton
                 tabsToggleButton

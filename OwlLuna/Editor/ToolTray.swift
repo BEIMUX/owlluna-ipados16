@@ -5,6 +5,7 @@ import PencilKit
 /// shortcuts chosen to stand beside them. It floats over the desk and takes nothing from the page's width; the page
 /// stack leaves room under the last page for it.
 struct ToolTray: View {
+    @ObservedObject private var workspace = OwlWorkspaces.shared
     @ObservedObject var session: EditorSession
     /// The width of the pane the tray stands in.
     let room: CGFloat
@@ -139,7 +140,7 @@ struct ToolTray: View {
     private var column: some View {
         ScrollView(.vertical) {
             VStack(spacing: 0) {
-                fixedPieces(pens: toolbox.shelf.usable, axis: .vertical)
+                fixedPieces(pens: workspacePens, axis: .vertical)
                 ForEach(shownTrayExtras) { extraButton($0) }
                 customiseButton
             }
@@ -151,7 +152,7 @@ struct ToolTray: View {
     private var row: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                fixedPieces(pens: toolbox.shelf.usable)
+                fixedPieces(pens: workspacePens)
                 rule
                 ForEach(shownTrayExtras) { extraButton($0) }
                 customiseButton
@@ -163,8 +164,12 @@ struct ToolTray: View {
 
     /// The docked column has one scrolling stack and keeps the original
     /// Customise button at its end, even when space is tight.
+    private var workspacePens: [ToolPreset] {
+        toolbox.shelf.usable.filter { workspace.current.shows("pen." + $0.shownKind.rawValue) }
+    }
+
     private var dockedColumn: some View {
-        let pens = toolbox.shelf.usable
+        let pens = workspacePens
         let extras = shownTrayExtras
         let penLength = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1)) * Self.slot
         let toolsLength = penLength + CGFloat(2 + extras.count) * Self.button + Self.rule
@@ -219,7 +224,7 @@ struct ToolTray: View {
         if znTrayCollapsed {
             collapsedTrayCapsule(top: top)
         } else {
-            let pens = toolbox.shelf.usable
+            let pens = workspacePens
             let extras = shownTrayExtras
             let penSlots = CGFloat(pens.count + (toolbox.shelf.isFull ? 0 : 1))
             let hasInlinePalette = znTrayInlinePalette && toolbox.pen?.inkType != nil
@@ -359,7 +364,7 @@ struct ToolTray: View {
         let presetWidths: [Double] = [0.25, 0.5, 1.0, 2.0, 3.5, 6.0, 10.0]
 
         HStack(spacing: 6) {
-            // 1. 真纸纹实时笔触预览块 + 当前线宽直达按钮
+            if workspace.current.shows("preview") {
             Button {
                 editing = pen.id
             } label: {
@@ -385,6 +390,8 @@ struct ToolTray: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("当前笔触预览，线宽 \(pen.widthName)"))
             .accessibilityIdentifier("editor.tools.inlinePreview")
+            }
+            if workspace.current.shows("colours") {
 
             ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 3) {
@@ -415,10 +422,11 @@ struct ToolTray: View {
             .frame(width: 189, height: 30)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor.tools.quickColours")
+            }
 
             // 3. 7 档预设粗细圆点（一键秒切线宽）
             HStack(spacing: 2) {
-                ForEach(Array(presetWidths.enumerated()), id: \.offset) { idx, targetW in
+                ForEach(Array(presetWidths.enumerated()).filter { workspace.current.shows("width." + String($0.offset)) }, id: \.offset) { idx, targetW in
                     let active = abs(pen.width - targetW) < 0.14
                     let dotDiameter = CGFloat(2.5 + Double(idx) * 1.55)
                     Button {

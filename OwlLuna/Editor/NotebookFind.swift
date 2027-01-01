@@ -194,7 +194,7 @@ enum NotebookFind {
     }
 
     /// Read quickly, a dense page of print takes a fourteenth of the time, with about nine words in ten as a careful reading has them.
-    static func read(_ image: UIImage, quickly: Bool = false, language: String? = nil) -> [RecognizedLine]? {
+    static func read(_ image: UIImage, quickly: Bool = false, language: String? = OwlRecognition.chosenLanguage) -> [RecognizedLine]? {
         guard let cgImage = image.cgImage else { return nil }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = quickly ? .fast : .accurate
@@ -640,7 +640,7 @@ enum OwlRecognition {
     /// Languages offered for a chosen-language recognition; "" is automatic.
     static let languages: [(code: String, title: String)] = [
         ("", "自动"), ("zh-Hans", "简体中文"), ("zh-Hant", "繁体中文"),
-        ("en-US", "English"), ("ja-JP", "日本語"), ("ko-KR", "한국어"),
+        ("en-US", "英语"), ("ja-JP", "日语"), ("ko-KR", "韩语"),
     ]
     static var chosenLanguage: String {
         get { UserDefaults.standard.string(forKey: "owlRecognitionLanguage") ?? "" }

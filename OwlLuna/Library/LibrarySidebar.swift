@@ -27,6 +27,77 @@ struct LibrarySidebar: View {
 
     private var collapsed: Set<UUID> { Set(collapsedRaw.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
 
+    @AppStorage(SettingsKey.librarySort) private var sort: LibrarySortOrder = .opened
+    @AppStorage(SettingsKey.librarySortReversed) private var reversed = false
+    @AppStorage("owlTagCloths") private var tagData = Data()
+    @State private var filterText = ""
+    private var colors: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: tagData)) ?? [:]
+    }
+
+    private func setColor(_ cloth: ClothColor?, for name: String) {
+        var values = colors
+        values[Tags.key(name)] = cloth?.rawValue
+        if let encoded = try? JSONEncoder().encode(values) { tagData = encoded }
+    }
+
+    private func cloth(_ name: String) -> ClothColor {
+        let key = Tags.key(name)
+        if let saved = colors[key], let cloth = ClothColor(rawValue: saved) { return cloth }
+        let palette = ClothColor.allCases
+        let index = key.utf8.reduce(0) { ($0 * 31 + Int($1)) % palette.count }
+        return palette[index]
+    }
+
+    private func folderTags(_ tree: FolderTree) -> [UUID: [String]] {
+        var result: [UUID: Set<String>] = [:]
+        for record in notebooks {
+            guard let id = record.folder?.id else { continue }
+            let names = record.tags + (record.isLocked ? [] : record.pageTags)
+            for key in [id] + tree.ancestors(of: id) {
+                result[key, default: []].formUnion(names.map(Tags.key))
+            }
+        }
+        return result.mapValues { Array($0.sorted().prefix(6)) }
+    }
+
+    private var filterControls: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.textSecondary)
+                TextField("搜索文件夹或标签", text: $filterText)
+                    .accessibilityIdentifier("sidebar.filter")
+                if !filterText.isEmpty { Button("清除") { filterText = "" }.buttonStyle(.borderless) }
+            }
+            HStack(spacing: 4) {
+                ForEach([LibrarySortOrder.title, .modified, .created, .size]) { option in
+                    Button {
+                        if sort == option { reversed.toggle() } else { sort = option; reversed = false }
+                    } label: {
+                        HStack(spacing: 1) {
+                            Text(sortName(option)).lineLimit(1).minimumScaleFactor(0.75)
+                            if sort == option {
+                                Image(systemName: (option == .title) != reversed ? "arrow.up" : "arrow.down").font(.caption2)
+                            }
+                        }.font(.caption).frame(maxWidth: .infinity, minHeight: 34)
+                        .background(sort == option ? Color.accentColor.opacity(0.14) : Color.well,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.borderless).accessibilityIdentifier("sidebar.sort." + option.rawValue)
+                }
+            }
+        }
+    }
+
+    private func sortName(_ option: LibrarySortOrder) -> String {
+        switch option {
+        case .title: return "名称"
+        case .created: return "创建"
+        case .modified: return "修改"
+        case .size: return "大小"
+        case .opened: return "打开"
+        }
+    }
+
     private func toggle(_ folder: FolderRecord) {
         var ids = collapsed
         if !ids.insert(folder.id).inserted { ids.remove(folder.id) }
@@ -49,8 +120,10 @@ struct LibrarySidebar: View {
         let counts = counts, tags = Tags.counts(notebooks)
         let tree = FolderTree(folders: folders)
         let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let rows = tree.rows(collapsed: collapsed).compactMap { row in byID[row.id].map { (row: row, folder: $0) } }
+        let strips = folderTags(tree)
+        let rows = tree.matchingRows(filterText, collapsed: collapsed).compactMap { row in byID[row.id].map { (row: row, folder: $0) } }
         List(selection: $scope) {
+            Section { filterControls }
             Section {
                 row(String(localized: "All notebooks"), icon: "books.vertical", count: notebooks.count).scoped(.all, chosen: scope)
                 row("最近打开", icon: "clock.arrow.circlepath", count: counts.recent).scoped(.recent, chosen: scope)
@@ -62,7 +135,7 @@ struct LibrarySidebar: View {
             }
             Section {
                 ForEach(rows, id: \.row.id) { row, folder in
-                    folderRow(folder, row: row, tree: tree, count: tree.subtree(folder.id).reduce(0) { $0 + (counts.byFolder[$1] ?? 0) })
+                    folderRow(folder, row: row, tree: tree, strip: strips[folder.id] ?? [], count: tree.subtree(folder.id).reduce(0) { $0 + (counts.byFolder[$1] ?? 0) })
                         .scoped(.folder(folder.id), chosen: scope)
                         .dropDestination(for: NotebookReference.self) { items, _ in
                             let ids = Set(items.map(\.id))
@@ -75,6 +148,7 @@ struct LibrarySidebar: View {
                             changes.move($0, to: folder, in: store, undoManager: undoManager)
                         }
                 }
+                .moveDisabled(!filterText.isEmpty)
                 .onMove { store.moveFolders(rows.map(\.folder), from: $0, to: $1) }
                 Button { folderName = ""; creatingInside = nil; creatingFolder = true } label: {
                     addLabel("New Folder", systemImage: "folder.badge.plus")
@@ -106,7 +180,7 @@ struct LibrarySidebar: View {
             }
             if !tags.isEmpty {
                 Section {
-                    ForEach(tags) { tag in
+                    ForEach(tags.filter { filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(filterText) }) { tag in
                         tagRow(tag)
                             .scoped(.tag(tag.name), chosen: scope)
                             .heldMenu(Text(tag.name)) { tagMenu(tag) }
@@ -152,7 +226,11 @@ struct LibrarySidebar: View {
             OwlField("名称", text: $tagName)
             OwlAction("取消", role: .cancel) {}
             OwlAction("保存") {
-                if let old = renamingTag, let name = store.renameTag(old, to: tagName), scope == .tag(old) { scope = .tag(name) }
+                if let old = renamingTag, let name = store.renameTag(old, to: tagName) {
+                    if colors[Tags.key(name)] == nil { setColor(cloth(old), for: name) }
+                    if Tags.key(name) != Tags.key(old) { setColor(nil, for: old) }
+                    if scope == .tag(old) { scope = .tag(name) }
+                }
             }
         }
         .notice((removingTag.map { String(localized: "Remove “\($0)” from every notebook and page?") } ?? ""),
@@ -162,6 +240,7 @@ struct LibrarySidebar: View {
                 guard let tag = removingTag else { return }
                 if scope == .tag(tag) { scope = .all }
                 store.renameTag(tag, to: nil)
+                setColor(nil, for: tag)
             }
         }
         .sheet(item: $shelfDraft) { draft in
@@ -188,7 +267,10 @@ struct LibrarySidebar: View {
     }
 
     private func tagRow(_ tag: TagCount) -> some View {
-        row(tag.name, icon: "tag", count: tag.count)
+        HStack {
+            RoundedRectangle(cornerRadius: 3).fill(cloth(tag.name).color).frame(width: 14, height: 14)
+            row(tag.name, icon: "tag", count: tag.count)
+        }
             .accessibilityLabel(String(localized: "\(tag.name), tag, \(tag.count) notebooks"))
             .accessibilityIdentifier("tag.\(tag.name)")
     }
@@ -202,6 +284,13 @@ struct LibrarySidebar: View {
 
     @ViewBuilder
     private func tagMenu(_ tag: TagCount) -> some View {
+        OwlLunaMenu {
+            ForEach(ClothColor.allCases) { choice in
+                Button { setColor(choice, for: tag.name) } label: {
+                    Label { Text(choice.displayName) } icon: { SpineChip(cloth: choice, width: 12) }
+                }
+            }
+        } label: { Label("标签颜色", systemImage: "paintpalette") }
         Button { tagName = tag.name; renamingTag = tag.name } label: { Label("Rename Tag…", systemImage: "pencil") }
         Button(role: .destructive) { removingTag = tag.name } label: { Label("Remove Tag from Everything", systemImage: "tag.slash") }
     }
@@ -260,11 +349,20 @@ struct LibrarySidebar: View {
     }
 
     /// A folder inside another is indented under it; one that holds folders has a chevron that folds them away.
-    private func folderRow(_ folder: FolderRecord, row: FolderTree.Row, tree: FolderTree, count: Int) -> some View {
+    private func folderRow(_ folder: FolderRecord, row: FolderTree.Row, tree: FolderTree, strip: [String], count: Int) -> some View {
         let folded = collapsed.contains(folder.id)
         return HStack(spacing: Space.x3) {
             SpineChip(cloth: folder.cloth)
-            Text(folder.name).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(folder.name).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                if !strip.isEmpty {
+                    HStack(spacing: 3) {
+                        ForEach(strip, id: \.self) { key in
+                            RoundedRectangle(cornerRadius: 2).fill(cloth(key).color).frame(width: 12, height: 6)
+                        }
+                    }.accessibilityHidden(true)
+                }
+            }
             Spacer()
             countLabel(count)
             if row.hasChildren {

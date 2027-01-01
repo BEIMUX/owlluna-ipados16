@@ -45,10 +45,14 @@ final class OwlWorkspaces: ObservableObject {
         var name: String
         var isMain = false
         var snapshot = Snapshot()
+        var folderID: UUID?
+        var hidden: Set<String>?
+        var quickCount: Int?
+        func shows(_ key: String) -> Bool { hidden?.contains(key) != true }
     }
 
     enum Preset: String, CaseIterable {
-        case classRoom = "上课", drawing = "绘图", reading = "阅读"
+        case classRoom = "上课", drawing = "绘图", reading = "阅读", review = "批注"
     }
 
     private struct Stored: Codable {
@@ -101,7 +105,44 @@ final class OwlWorkspaces: ObservableObject {
         guard id != currentID, let target = profiles.first(where: { $0.id == id }) else { return }
         captureLive()
         currentID = id
+        defaults.set(target.quickCount ?? 5, forKey: ZNPencilQuickKeys.topBarQuickCount)
         apply(target.snapshot)
+        persist()
+    }
+
+    func bind(_ id: UUID, folder: UUID?) {
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        var edited = profiles
+        if let folder {
+            for j in edited.indices where edited[j].folderID == folder { edited[j].folderID = nil }
+        }
+        edited[i].folderID = folder
+        profiles = edited
+        persist()
+    }
+
+    func activate(folder: UUID?, tree: FolderTree) {
+        guard let folder else { return }
+        for id in [folder] + tree.ancestors(of: folder) {
+            if let match = profiles.first(where: { $0.folderID == id }) {
+                switchTo(match.id)
+                return
+            }
+        }
+    }
+
+    func show(_ key: String, in id: UUID, enabled: Bool) {
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        var hidden = profiles[i].hidden ?? []
+        if enabled { hidden.remove(key) } else { hidden.insert(key) }
+        profiles[i].hidden = hidden
+        persist()
+    }
+
+    func setCount(_ count: Int, in id: UUID) {
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        profiles[i].quickCount = min(9, max(0, count))
+        if id == currentID { defaults.set(profiles[i].quickCount, forKey: ZNPencilQuickKeys.topBarQuickCount) }
         persist()
     }
 
@@ -111,7 +152,7 @@ final class OwlWorkspaces: ObservableObject {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         captureLive()
-        let profile = Profile(name: name, snapshot: current.snapshot)
+        let profile = Profile(name: name, snapshot: current.snapshot, hidden: current.hidden, quickCount: current.quickCount)
         profiles.append(profile)
         persist()
         return profile
@@ -147,6 +188,7 @@ final class OwlWorkspaces: ObservableObject {
     /// applies at once; editing another only changes its saved snapshot.
     func setExtra(_ id: UUID, _ extra: ToolExtra, shown: Bool) {
         guard extra != .layers, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
+        if id == currentID { captureLive() }
         var extras = Set(profiles[index].snapshot.extras)
         if shown { extras.insert(extra.rawValue) } else { extras.remove(extra.rawValue) }
         profiles[index].snapshot.extras = ToolExtra.allCases.filter { extras.contains($0.rawValue) }.map(\.rawValue)
@@ -157,7 +199,11 @@ final class OwlWorkspaces: ObservableObject {
     /// Back to the main workspace's snapshot, keeping name and identity.
     func resetToMain(_ id: UUID) {
         guard let index = profiles.firstIndex(where: { $0.id == id }), !profiles[index].isMain else { return }
-        profiles[index].snapshot = main.snapshot
+        if main.id == currentID { captureLive() }
+        let original = main
+        profiles[index].snapshot = original.snapshot
+        profiles[index].hidden = original.hidden
+        setCount(original.quickCount ?? 5, in: id)
         if id == currentID { apply(profiles[index].snapshot) }
         persist()
     }
@@ -175,6 +221,7 @@ final class OwlWorkspaces: ObservableObject {
 
     private func captureLive() {
         guard let index = profiles.firstIndex(where: { $0.id == currentID }) else { return }
+        profiles[index].quickCount = defaults.object(forKey: ZNPencilQuickKeys.topBarQuickCount) as? Int ?? 5
         profiles[index].snapshot = Self.liveSnapshot(defaults: defaults)
     }
 
@@ -349,6 +396,9 @@ final class OwlWorkspaces: ObservableObject {
             snapshot.gestures[SettingsKey.circleSelects] = .bool(true)
             snapshot.bars["owlFavoritesBarShown"] = .bool(false)
             snapshot.bars["owlToolTrayEdge"] = .string("trailing")
+        case .review:
+            tools([.text, .penColor, .picture, .shapes, .link, .layers], orderFirst: [.penColor, .text, .shapes, .picture, .link])
+            snapshot.bars["owlFavoritesBarShown"] = .bool(true)
         case .reading:
             tools([.text, .link, .tape, .zoomWindow, .layers],
                   orderFirst: [.text, .link, .tape, .zoomWindow])
@@ -484,7 +534,127 @@ struct OwlWorkspacesView: View {
     }
 }
 
+private struct OwlBarRegion: Identifiable {
+    struct Entry: Identifiable {
+        let id: String
+        let title: String
+        init(_ id: String, _ title: String) { self.id = id; self.title = title }
+    }
+    let id: String
+    let entries: [Entry]
+    static let all: [OwlBarRegion] = [
+        .init(id: "顶栏", entries: [
+            Entry("undo", "撤销"),
+            Entry("redo", "重做"),
+            Entry("delete", "删除选区"),
+            Entry("settings", "工具设置"),
+            Entry("tools", "工具总表"),
+            Entry("add", "添加"),
+            Entry("number", "页码"),
+            Entry("pages", "页面管理"),
+            Entry("pencil", "触控笔"),
+            Entry("video", "视频"),
+            Entry("share", "分享"),
+            Entry("quick.0", "扫描"),
+            Entry("quick.1", "尺规"),
+            Entry("quick.2", "插图"),
+            Entry("quick.3", "链接"),
+            Entry("quick.4", "原始比例"),
+            Entry("quick.5", "书签"),
+            Entry("quick.6", "子页"),
+            Entry("quick.7", "表格"),
+            Entry("quick.8", "形状")
+        ]),
+        .init(id: "调色栏", entries: [
+            Entry("preview", "笔触预览"),
+            Entry("colours", "快捷颜色"),
+            Entry("width.0", "线宽 0.25"),
+            Entry("width.1", "线宽 0.5"),
+            Entry("width.2", "线宽 1"),
+            Entry("width.3", "线宽 2"),
+            Entry("width.4", "线宽 3.5"),
+            Entry("width.5", "线宽 6"),
+            Entry("width.6", "线宽 10")
+        ]),
+        .init(id: "全屏栏", entries: [
+            Entry("focus.prev", "上一页"),
+            Entry("focus.next", "下一页"),
+            Entry("focus.pages", "页面管理")
+        ]),
+        .init(id: "页面栏", entries: [
+            Entry("prev", "上一页"),
+            Entry("pageNumber", "跳转页码"),
+            Entry("nextOrAdd", "下一页或加页"),
+            Entry("exitSubpage", "回到上级"),
+            Entry("outlines", "目录"),
+            Entry("pageSettings", "纸张设置"),
+            Entry("properties", "文档属性")
+        ]),
+        .init(id: "文本栏", entries: [
+            Entry("bold", "粗体"),
+            Entry("italic", "斜体"),
+            Entry("underline", "下划线"),
+            Entry("faces", "字体"),
+            Entry("size", "字号预设"),
+            Entry("alignment", "对齐"),
+            Entry("lists", "列表")
+        ]),
+        .init(id: "底栏", entries: OwlFavorite.allCases.map { Entry("favorite." + $0.rawValue, $0.title) })
+    ]
+}
+
 private struct OwlWorkspaceDetailView: View {
+    @IndexQuery(sort: \FolderRecord.sortIndex) private var folders: [FolderRecord]
+    @State private var query = ""
+    private func matches(_ name: String) -> Bool {
+        query.isEmpty || name.localizedCaseInsensitiveContains(query)
+    }
+
+    private func visibility(_ profile: OwlWorkspaces.Profile, _ key: String) -> Binding<Bool> {
+        Binding(get: { profile.shows(key) }, set: { workspaces.show(key, in: profile.id, enabled: $0) })
+    }
+
+    @ViewBuilder private func configuration(_ profile: OwlWorkspaces.Profile) -> some View {
+        let tree = FolderTree(folders: folders)
+        Section {
+            Picker("绑定文件夹", selection: Binding<UUID?>(get: { profile.folderID }, set: {
+                workspaces.bind(profile.id, folder: $0)
+            })) {
+                Text("不绑定").tag(nil as UUID?)
+                ForEach(tree.ordered, id: \.self) { id in Text(tree.path(of: id)).tag(Optional(id)) }
+            }
+        } footer: {
+            Text("打开文件夹内的笔记时自动切换工作台。优先采用子文件夹的绑定，同一文件夹的新绑定会取代原绑定。")
+        }
+        Section("画笔") {
+            ForEach(OwlPenKind.allCases.filter { matches($0.displayName) }) { kind in
+                Toggle(kind.displayName, isOn: visibility(profile, "pen." + kind.rawValue))
+            }
+        }
+        Section("界面按钮") {
+            ForEach(OwlBarRegion.all) { region in
+                DisclosureGroup(region.id, isExpanded: expansion(region.id)) {
+                    if region.id == "顶栏" {
+                        Stepper("快捷按钮数量 \(profile.quickCount ?? 5)", value: Binding(
+                            get: { profile.quickCount ?? 5 },
+                            set: { workspaces.setCount($0, in: profile.id) }), in: 0...9)
+                    }
+                    ForEach(region.entries.filter { matches($0.title) || matches(region.id) }) { entry in
+                        Toggle(entry.title, isOn: visibility(profile, entry.id))
+                            .accessibilityIdentifier("workspace.button." + entry.id)
+                    }
+                }
+            }
+        }
+    }
+
+    @State private var expanded = Set<String>()
+    private func expansion(_ region: String) -> Binding<Bool> {
+        Binding(get: { expanded.contains(region) || !query.isEmpty }, set: { open in
+            if open { expanded.insert(region) } else { expanded.remove(region) }
+        })
+    }
+
     let profileID: UUID
     @ObservedObject private var workspaces = OwlWorkspaces.shared
     @Environment(\.dismiss) private var dismiss
@@ -511,7 +681,7 @@ private struct OwlWorkspaceDetailView: View {
                 }
 
                 Section {
-                    ForEach(ToolExtra.allCases.filter { $0 != .layers }) { extra in
+                    ForEach(ToolExtra.allCases.filter { $0 != .layers && matches($0.title) }) { extra in
                         Toggle(isOn: Binding(
                             get: { profile.snapshot.extras.contains(extra.rawValue) },
                             set: { workspaces.setExtra(profile.id, extra, shown: $0) })) {
@@ -525,6 +695,7 @@ private struct OwlWorkspaceDetailView: View {
                     Text("关掉的工具从工具栏隐藏，页面里已有的同类内容（例如表格）不会丢。图层入口始终保留。")
                 }
 
+                configuration(profile)
                 Section {
                     LabeledContent("手势", value: workspaces.inheritsGestures(profile) ? "继承主工作区" : "已覆盖")
                     LabeledContent("栏布局", value: workspaces.inheritsBars(profile) ? "继承主工作区" : "已覆盖")
@@ -547,6 +718,7 @@ private struct OwlWorkspaceDetailView: View {
             }
         }
         .toggleStyle(.owlLuna)
+        .searchable(text: $query, prompt: "搜索工具和按钮")
         .navigationTitle(profile?.name ?? "工作区")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { name = profile?.name ?? "" }

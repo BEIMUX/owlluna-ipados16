@@ -19,6 +19,9 @@ enum NotebookExporter {
         var imageScale: CGFloat = 2
         var fitToPaper = false
         var solidInk = false
+        var inkOnly = false
+        var tagMarkers = false
+        var splitBoards = false
         var quality = Quality.sharper
         var searchable = true
         var markdown = false
@@ -113,8 +116,60 @@ enum NotebookExporter {
         }
     }
 
-    private static func writePDF(_ input: Input, to url: URL, options: Options, cancelled: OSAllocatedUnfairLock<Bool>,
+    /// 仅改变输出页。第一个分片沿用原页标识，后续分片仅在本次导出中存在。
+    private struct PDFTile {
+        let source: NotebookPage
+        let rect: CGRect
+    }
+
+    private static func pdfSheets(_ source: Input, options: Options,
+                                  cancelled: OSAllocatedUnfairLock<Bool>) throws -> (Input, [UUID: PDFTile]) {
+        guard options.splitBoards else { return (source, [:]) }
+        var input = source
+        input.notebook = source.allPages
+        input.pages = []
+        var tiles: [UUID: PDFTile] = [:]
+        for original in source.pages {
+            guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+            guard original.isBoard, original.cut == nil else { input.pages.append(original); continue }
+            let (page, ink) = source.exportContent(for: original)
+            let imported = original.extra["owlGridBoard"]?.boolValue == true
+            let sheet = imported ? original.size : original.extent.base
+            var bounds = Whiteboard.contentBounds(of: page, ink: ink) ?? .null
+            if !options.inkOnly, imported || original.extra["owlExtent"] != nil {
+                let anchor = imported ? CGPoint.zero : original.extent.origin
+                bounds = bounds.union(CGRect(origin: anchor, size: sheet))
+            }
+            if bounds.isNull { input.pages.append(original); continue }
+            let cells = OwlPageExtent.grid(bounds, sheet: sheet)
+            guard !cells.isEmpty else { throw OwlDocumentError("白板拆分超过 100 页，请先关闭网格分页或缩小内容范围。") }
+            for (index, rect) in cells.enumerated() {
+                var copy = original
+                if index > 0 { copy.id = UUID(); copy.bookmark = nil }
+                tiles[copy.id] = PDFTile(source: original, rect: rect)
+                input.pages.append(copy)
+            }
+        }
+        return (input, tiles)
+    }
+
+    private static func drawTags(_ tags: [String], bounds: CGRect, in context: CGContext) {
+        guard !tags.isEmpty, bounds.width > 36, bounds.height > 24 else { return }
+        let label = Tags.line(tags) as NSString
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let rect = CGRect(x: 8, y: 6, width: bounds.width - 16, height: 16)
+        context.saveGState()
+        label.draw(in: rect, withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: UIColor.darkGray, .backgroundColor: UIColor.white.withAlphaComponent(0.85),
+            .paragraphStyle: style])
+        context.restoreGState()
+    }
+
+    private static func writePDF(_ source: Input, to url: URL, options: Options, cancelled: OSAllocatedUnfairLock<Bool>,
                                  progress: @escaping @Sendable (Double) async -> Void) throws {
+        guard !source.pages.isEmpty else { throw ImportError.empty }
+        let (input, tiles) = try pdfSheets(source, options: options, cancelled: cancelled)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: input.title, kCGPDFContextCreator as String: "OwlLuna"]
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: input.pages.first?.shownSize ?? PageSize.letter.points), format: format)
@@ -140,13 +195,21 @@ enum NotebookExporter {
                 for (index, page) in input.pages.enumerated() {
                     if cancelled.withLock({ $0 }) { return }
                     autoreleasepool {
-                        let unsaved = input.inMemoryInk[page.id]
-                        // Hidden layers never reach the file: objects, ink, link
-                        // annotations and the searchable text layer all use this copy.
-                        let (exported, ink) = input.exportContent(for: page,
-                                                                   ink: unsaved ?? savedInk(page, in: input.package))
-                        // A whiteboard goes out as one sheet, as large as what is on it.
-                        let page = Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
+                        let tile = tiles[page.id]
+                        let source = tile?.source ?? page
+                        let unsaved = input.inMemoryInk[source.id]
+                        // 先过滤图层，再生成页面和识别文字，避免泄露隐藏内容。
+                        var (exported, ink) = input.exportContent(for: source,
+                                                                   ink: unsaved ?? savedInk(source, in: input.package))
+                        exported.id = page.id
+                        if options.inkOnly {
+                            exported.items = []
+                            exported.background = .template(.blank)
+                            exported.paperID = nil
+                            exported.owlPDFNotes = []
+                        }
+                        let page = tile.map { Whiteboard.piece(of: exported, in: $0.rect) }
+                            ?? Whiteboard.exportPage(exported, ink: ink, includingSurroundings: options.area == .everything)
                         let bounds = CGRect(origin: .zero, size: page.size)
                         let origin = page.cut ?? .zero
                         origins[page.id] = origin
@@ -162,13 +225,21 @@ enum NotebookExporter {
                         // ink interleaved layer by layer (bottom first), so
                         // a lower layer's ink never covers an upper layer's
                         // objects. Tape keeps its over-ink place at the end.
-                        PageRenderer.drawBackground(page, assets: assets, in: context.cgContext, size: page.size, items: false, links: links, paper: options.paper, originalPaper: exported.size)
+                        if !options.inkOnly {
+                            var paper = page
+                            if tile != nil && source.extra["owlGridBoard"]?.boolValue == true {
+                                paper.extra["owlGridBoard"] = nil
+                            }
+                            PageRenderer.drawBackground(paper, assets: assets, in: context.cgContext, size: page.size,
+                                                        items: false, links: links, paper: options.paper, originalPaper: exported.size)
+                        }
                         drawInterleaved(page: page, original: exported, ink: ink,
                                         notebook: input.package.id, assets: assets,
                                         links: links, options: options, in: context.cgContext)
                         if options.searchable {
-                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil || !input.excludedLayers.isEmpty, originalPaper: exported.size), in: context.cgContext)
+                            PageWords.draw(PageWords.read(page, ink: ink, package: input.package, unsaved: unsaved != nil || options.inkOnly || tile != nil || !input.excludedLayers.isEmpty, originalPaper: exported.size), in: context.cgContext)
                         }
+                        if options.tagMarkers && !options.inkOnly { drawTags(exported.tags, bounds: bounds, in: context.cgContext) }
                         context.cgContext.restoreGState()
                         var hotspotBoxes: [CGRect] = []
                         if page.hasItems {
@@ -413,8 +484,8 @@ enum NotebookExporter {
 
     /// Ink is drawn as it is on its paper; without the paper, as on white.
     static func inkStyle(for page: NotebookPage, options: Options) -> InkVectors.Style {
-        let dark = options.paper && page.effectivePaperColor.isDark
-        return InkVectors.Style(appearance: options.paper ? page.effectivePaperColor.inkAppearance : .light, multipliesHighlighter: !dark,
+        let dark = options.paper && !options.inkOnly && page.effectivePaperColor.isDark
+        return InkVectors.Style(appearance: options.paper && !options.inkOnly ? page.effectivePaperColor.inkAppearance : .light, multipliesHighlighter: !dark,
                                 pictureScale: options.inkScale, evenHighlights: options.evenHighlights, solidInk: options.solidInk)
     }
 

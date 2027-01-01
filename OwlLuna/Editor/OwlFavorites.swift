@@ -211,6 +211,7 @@ enum OwlFavoritesStore {
 /// collection, the slider, or a long-press opens the editor, where the full
 /// 39-function pool is added from, removed and reordered (persisted).
 struct OwlFavoritesBar: View {
+    @ObservedObject private var workspace = OwlWorkspaces.shared
     @ObservedObject var session: EditorSession
     /// Standing on a side edge: the same strip in a column.
     var vertical = false
@@ -222,8 +223,12 @@ struct OwlFavoritesBar: View {
     @State private var favorites: [OwlFavorite] = OwlFavoritesStore.load()
     @State private var gate = TrayHoldGate()
 
+    private var visibleFavorites: [OwlFavorite] {
+        favorites.filter { workspace.current.shows("favorite." + $0.rawValue) }
+    }
+
     private var barLength: CGFloat {
-        let needed = CGFloat(favorites.count) * (vertical ? ToolTray.button : 56) + 128
+        let needed = CGFloat(visibleFavorites.count) * (vertical ? ToolTray.button : 56) + 128
         let available = vertical ? room.height : room.width
         return available > 0 ? min(available, max(280, needed)) : max(280, needed)
     }
@@ -579,7 +584,7 @@ private extension OwlFavoritesBar {
     var favoritesStrip: some View {
         ScrollView(vertical ? .vertical : .horizontal) {
             (vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
-                ForEach(favorites) { favorite in
+                ForEach(visibleFavorites) { favorite in
                     favoriteButton(favorite)
                 }
                 if favorites.isEmpty {

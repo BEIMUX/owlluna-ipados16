@@ -367,10 +367,7 @@ extension EditorSession {
         case .image:
             let local = package.assetURL(file)
             let image = try await Task.detached(priority: .userInitiated) {
-                guard let image = UIImage(contentsOfFile: local.path(percentEncoded: false)) else {
-                    throw ImportError.unreadable
-                }
-                return image
+                try PhotoImport.decoded(local)
             }.value
             try await addPicture(image, onPage: position())
             return // addPicture wrote its own scaled asset

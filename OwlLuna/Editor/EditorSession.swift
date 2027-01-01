@@ -1262,7 +1262,7 @@ final class EditorSession: ObservableObject {
         }
         var pages: [NotebookPage] = []
         for image in images {
-            let picture = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(image, longSide: 2400) }.value
+            let picture = try await Task.detached(priority: .userInitiated) { try PhotoImport.picture(image) }.value
             let file = try await document.package.writeAsset(picture.data, ext: picture.ext)
             pages.append(DocumentScan.page(file: file, pictureSize: picture.size))
         }
@@ -1329,7 +1329,7 @@ final class EditorSession: ObservableObject {
     /// Returns a receipt only once the photo file and the page's image item both exist.
     func insertCapturedPhoto(_ image: UIImage, at target: CameraTarget) async throws -> CameraReceipt {
         let picture = try await Task.detached(priority: .userInitiated) {
-            try PhotoImport.picture(image, longSide: 2400)
+            try PhotoImport.picture(image)
         }.value
         guard !picture.data.isEmpty else { throw CameraInsertionError.noAsset }
         guard !document.isReadOnly, !document.isSetAside, document.index(of: target.pageID) != nil else {
@@ -1425,8 +1425,7 @@ final class EditorSession: ObservableObject {
     private func placePhoto(_ data: Data, runID: UUID) async throws {
         _ = try photoInsertion(runID)
         let picture = try await Task.detached(priority: .userInitiated) {
-            guard let image = UIImage(data: data) else { throw ImportError.unreadable }
-            return try PhotoImport.picture(image, longSide: 2400)
+            try PhotoImport.picture(PhotoImport.decoded(data))
         }.value
         _ = try photoInsertion(runID)
         let file = try await document.package.writeAsset(picture.data, ext: picture.ext)

@@ -158,9 +158,17 @@ final class OwlVisualAuditTests: XCTestCase {
         _ = element("notebook.Studio Notes 2", in: app).waitForExistence(timeout: 12)
         capture("01_home_library", note: "首页书架与侧边栏分类（保留原首页卡片+最近打开/未分类）", in: app, records: &records)
 
-        // 2. 外层八大类主设置
+        // 2. 九类双栏设置
         if tapIfHittable("sidebar.settings", in: app, timeout: 2) || tapIfHittable("index.settings", in: app, timeout: 2) {
-            capture("02_main_settings", note: "外层八大分类主设置弹窗（对标 ZoomNotes 9.5.0 p.126）", in: app, records: &records)
+            XCTAssertTrue(element("settings.search", in: app).waitForExistence(timeout: 5))
+            if app.frame.width > 900 {
+                for category in ["general", "palm", "stylus", "interface", "drawing", "recognition", "workspaces", "backup", "about"] {
+                    XCTAssertTrue(element("settings.category." + category, in: app).exists, category)
+                }
+                XCTAssertTrue(tapIfHittable("settings.category.interface", in: app, timeout: 2))
+                XCTAssertTrue(element("settings.appearance", in: app).waitForExistence(timeout: 3))
+            }
+            capture("02_main_settings", note: "九类双栏设置、搜索与范围切换", in: app, records: &records)
             if !tapIfHittable("settings.done", in: app, timeout: 1.5) {
                 closeActivePanel(in: app)
             }

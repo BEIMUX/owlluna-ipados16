@@ -97,6 +97,17 @@ struct FolderTree: Sendable {
     }
 
     /// Every folder, parents before their children.
+    func matchingRows(_ query: String, collapsed: Set<UUID>) -> [Row] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return rows(collapsed: collapsed) }
+        var matches = Set<UUID>()
+        for node in nodes.values where node.name.localizedCaseInsensitiveContains(term) {
+            matches.insert(node.id)
+            matches.formUnion(ancestors(of: node.id))
+        }
+        return rows().filter { matches.contains($0.id) }
+    }
+
     var ordered: [UUID] { rows().map(\.id) }
 
     /// The sidebar's rows: a collapsed folder keeps its children out of sight.

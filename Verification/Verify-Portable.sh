@@ -43,6 +43,7 @@ python3 -B Verification/Verify-StrokeWidths.py
 python3 -B Verification/Verify-Build60.py
 python3 -B Verification/Verify-Build61.py
 python3 -B Verification/Verify-Build62.py
+python3 -B Verification/Verify-Build63.py
 run_suite FineInkSample OwlLuna/Canvas/FineInkSample.swift
 # Compile the production geometry without the UIKit views or NotebookPage adapter.
 mkdir -p "$scratch/zoom"

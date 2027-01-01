@@ -59,6 +59,7 @@ final class ExportJob: Identifiable, ObservableObject {
         format = value
         extra.excludedLayers = []
         options.fitToPaper = false
+        options.inkOnly = false
         if value == .timelapse {
             beforeVideo = OwlExportSelectionSnapshot(scope: scope, range: range, order: pageOrder)
             if currentPage != nil { setScope(.current) }
@@ -661,7 +662,7 @@ struct OwlExportOptions: Equatable, Sendable {
                     }
                     if !includeMaster, OwlLayers.isMaster(item, notebook: notebookID) { return nil }
                     if !includeComments, item.raw["owlCommentFor"] != nil { return nil }
-                    if (!includeAgenda || !includePrivateCalendar), item.isPrintedAgenda { return nil }
+                    if (!includeAgenda || !includePrivateCalendar), (item.isPrintedAgenda || item.owlEventID != nil) { return nil }
                     if !includeLocation, item.raw["owlLocation"] != nil { return nil }
                     if !includeMedia {
                         // Ordinary photos and still screenshots are page content.

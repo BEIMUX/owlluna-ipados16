@@ -35,8 +35,8 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: false
-    # 55–62 沿用标准 Intel 运行器。
-    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57' || github.ref_name == 'codex/ipad16-build58' || github.ref_name == 'codex/ipad16-build59' || github.ref_name == 'codex/ipad16-build60' || github.ref_name == 'codex/ipad16-build61' || github.ref_name == 'codex/ipad16-build62') && 'macos-15-intel') || 'macos-15' }}
+    # 55–63 沿用标准 Intel 运行器。
+    runs-on: ${{ inputs.runner || ((github.ref_name == 'codex/ipad16-build55' || github.ref_name == 'codex/ipad16-build56' || github.ref_name == 'codex/ipad16-build57' || github.ref_name == 'codex/ipad16-build58' || github.ref_name == 'codex/ipad16-build59' || github.ref_name == 'codex/ipad16-build60' || github.ref_name == 'codex/ipad16-build61' || github.ref_name == 'codex/ipad16-build62' || github.ref_name == 'codex/ipad16-build63') && 'macos-15-intel') || 'macos-15' }}
     # Allow a cold simulator build and independent test windows after IPA publication.
     timeout-minutes: 110
     steps:

@@ -2,13 +2,15 @@
 
 [ZoomNotes 调研与开发规格书原件（153 页）](iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [直接下载已核验的 PDF](https://raw.githubusercontent.com/BEIMUX/owlluna-ipados16/03b0f11f68777c0257eb89997dc9a7400dc37521/iPadOS16.6-ZoomNotes-Development-Spec-ZH.pdf) · [Antigravity 与 Codex 协作指南](OwlLuna-MultiAgent-Guide-ZH.md)
 
-[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [最近完成的源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build62)
+[固定交接入口](https://github.com/BEIMUX/owlluna-ipados16/blob/codex/owlluna-handoff/OwlLuna-Codex-Handoff-ZH.md) · [查看最新交接快照](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/owlluna-handoff) · [当前源码阶段](https://github.com/BEIMUX/owlluna-ipados16/tree/codex/ipad16-build63)
 
 ## 首先看这里
 
+**Build 63 · Z4**　设置、工作台、左侧分类和 PDF 导出已接入，包含 B62-1 修复候选。已通过本地检查，设备包及原生验证待核对。
+
 **B62-1 尚未关闭**　[专项 53026848947](https://github.com/BEIMUX/owlluna-ipados16/blob/a3050e7/ci-report-53026848947.md) 用原应用代码复现了两次异常。当前交接分支已改为先加载后同步提交，页面与笔迹合并为一次撤销，待 Xcode 及真机验证。原 IPA 未包含这次改动，重要笔记请先备份，只用副本测试双宽、留白与白板转换。
 
-**当前 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，[12b79d4 设备构建通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52790921588)。[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-62/OwlLuna-Build62-iPadOS16.6-12b79d481d85-unsigned.ipa) 已回下载验真，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/d21bf9d/ci-report-52790921588.md) 未全部通过，页面留白的笔迹回读测试中断，先用副本试用。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
+**历史 Build 62 · Z3**　从 e263009 创建 codex/ipad16-build62，已完成图层裁切修正、调色盘、页面及目录代码和本地测试，[12b79d4 设备构建通过](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52790921588)。[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-62/OwlLuna-Build62-iPadOS16.6-12b79d481d85-unsigned.ipa) 已回下载验真，[模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/d21bf9d/ci-report-52790921588.md) 未全部通过，页面留白的笔迹回读测试中断，先用副本试用。原白板保留，网格拆分生成可继续批注的图片页。Build 61 [模拟器报告](https://github.com/BEIMUX/owlluna-ipados16/blob/435f7fb/ci-report-52769867224.md) 12 项单测、3 项界面通过。截图 08 仍有裁切，触控笔和外部文件真机验收保留。
 
 **Build 61 进度**　[下载未签名 IPA](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-61/OwlLuna-Build61-iPadOS16.6-d88327ac0618-unsigned.ipa) · [构建 52769867224](https://github.com/BEIMUX/owlluna-ipados16/actions/runs/52769867224)。d88327a 设备包已回下载校验通过，模拟器通过，图 08 裁切由 62 跟进，真机反馈保留。
 
@@ -75,6 +77,17 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 [单主线接力总纲](OwlLuna-MultiAgent-Guide-ZH.md) · [资料库与 153 页去伪存真硬规范](Docs/ZoomNotesParity/README-资料与去伪存真规范.md) · [ZoomNotes 适配规范与流程](#zoomnotes-适配最高原则与防退化工作流程antigravity--codex-强制遵守) · [30 项实机总账](#2026-12-23-build-47-真机实测-30-项问题总账与根因定位) · [最新排期](#最新排期) · [双 Agent 复核讨论](#双-agent-协作复核与讨论antigravity--codex) · [每版改动](#版本记录) · [操作日志](#操作日志)
 
 ## 当前接力棒交接卡（下一任 Agent 先读这里）
+
+### Build 63 · Z4 复核顺序
+
+基线 a653dc0，工作分支 codex/ipad16-build63。保持原首页右侧、录音栏和笔迹引擎。参考 docs/zoomnotes-reference 中图 01 至 05、22、23。本版沿用原手势、可用工具和文件选择器，未添加第三方网盘登录。
+
+1. 首先看 B62-1 的 testPageExtentAndInkRoundTrip、testExtentWithUpdatedInkHashAndText。必须有两项通过和 OWL_EXTENT=done，不能只看设备包成功。重要笔记先复制后实测。
+2. 打开设置，宽屏左右并排，窄屏分类菜单。用「分辨率」「识别」「手势」搜索分类，切换基本和一切。导入超大图片测试 2048 默认值，重开验证自定义限制。老图片不改。
+3. 工作台在名称旁进入详情。上课、绘图、阅读、批注四种预设，旧配置可以补加批注。选父、子文件夹，切换笔记检查最近一级的绑定优先。顶栏、调色栏、全屏栏、页面栏、文本栏、常用底栏分别隐藏按钮后重开。更多、图层和退出全屏保留。常用底栏仅过滤已添加到常用集合的命令。
+4. 左侧搜索折叠文件夹的后代，清空后恢复。长按标签改颜色，点标签筛选，点名称、修改、创建或大小，再点一次反转。检查右侧卡片与原版保持一致。
+5. 导出 PDF 对照仅笔迹和实边墨迹，勾选展开子文档，再查格线、标签、可搜索文字、日历、裁切、白板网格与排除图层。网格按原纸张拆分，每块白板最多 100 页。手动按图层选择，自动备份按名字批量排除。新加 testZ4ImageDecodeAndPDFOptions 用 PDFKit 回读。检查目标文件夹权限，工程文件、PDF 和双格式分别试验。只清理已登记的本笔记同格式历史，旧备份不自动清除。
+6. 上述均保留 iPad 真机验收。下一阶段按总计划 Z5 推进，已有的导入、视频、画笔反馈继续保留。
 
 **下一步先复验页面留白与笔迹往返。** 设备包 12b79d4，专项 8ea172e 仅改测试和流程。两次运行都在 apply 到 check 之间中断，尚未进入撤销、持久化和回读。栈在 Swift 并发运行时和 XCTest，不能据此断言特定源码行是根因。其余 7 项存储测试通过，原截图和设备包未替换。
 
@@ -195,7 +208,7 @@ Build 59 [报告](https://github.com/BEIMUX/owlluna-ipados16/blob/b64252d/ci-rep
 | **Z1 + 五大 P0 · Build 60** | [五大 P0 根因与修复](Docs/ZoomNotesParity/cards/Build60-P0五大阻塞Bug根因与强制修复方案.md) + [录屏 Z1 多级壳层、迷你图层窗、触控笔面板与全量指令树](Docs/ZoomNotesParity/Z1-Z5-录屏重铸总计划与Codex汇合指南.md) | [IPA 461cc51](https://github.com/BEIMUX/owlluna-ipados16/raw/refs/heads/ipa-build-60/OwlLuna-Build60-iPadOS16.6-a214ddcab9db-unsigned.ipa) 双 Agent 二次验真通过，[模拟器 cd89572](https://github.com/BEIMUX/owlluna-ipados16/blob/cd89572c880ab64e967ca39d198cecb97a69a997/ci-report-52737972892.md) 10/10 单元 + 3/3 界面 + 17 图全过，待真机验收 |
 | **Z2 · Build 61** | **[Build 61 · Z2 实施与验收规格卡](Docs/ZoomNotesParity/cards/Build61-Z2书写图层路由与统一合集Dock.md)**：修复 `08c`/`06` 两处底栏叠压、橡皮 5 项按笔型精细过滤与可选擦对象、画笔/文本按图层名称跨本自动归层+缺失自动/一键建层、统一合集 `Dock` 条（`→N` 免弹窗轮换+JSON 导入导出）、选区对齐吸附虚线与局部抓图「仅底图」 | d88327a 已出包，真机待验 |
 | **Z3 · Build 62** | 五合一调色盘 + 剪贴板图片聚类建命名色盘并停靠；单页双倍宽 / 四边百分比外扩留白虚线 / 单页无限白板及网格拆页；大纲拖拽父子嵌套多级目录树（对标图 `16`、`17`） | 12b79d4 已出包，B62-1 修复候选待原生复验 |
-| **Z4 · Build 63** | 居中双栏 9 类主设置大卡片 + 搜索 + `基本\|一切`；工作台按功能与 6 大界面区域逐按钮显隐；9 项精细 PDF 导出（含排除指定图层）与导入图片 2048 限幅；**首页仅升级左侧多级文件夹树、彩色标签条与四维排序（右侧书架/日历/打卡/闪卡/日记不改）**（对标图 `01`–`05`、`22`、`23`） | 待推进 |
+| **Z4 · Build 63** | 居中双栏 9 类主设置大卡片 + 搜索 + `基本\|一切`；工作台按功能与 6 大界面区域逐按钮显隐；9 项精细 PDF 导出（含排除指定图层）与导入图片 2048 限幅；**首页仅升级左侧多级文件夹树、彩色标签条与四维排序（右侧书架/日历/打卡/闪卡/日记不改）**（对标图 `01`–`05`、`22`、`23`） | 本地通过，待原生与真机复核 |
 | **Z5 · Build 64** | 形状四角独立圆角与绑定系统日历/提醒事项、符号库多级文件夹嵌套、B 站/YouTube/本地视频浮窗全量回归与 30 项历史总账终验（对标图 `13`、`22`；**录音栏全程保持现状不改**） | 待推进 |
 
 ### 旧排期
@@ -940,3 +953,11 @@ python3 Verification/Run-EditorSmoke.py
 | 2027-01-01 14:56 | [Codex] 恢复 B62-1，工作区仍有六份待提交文件，基线 8ea172e。上次全套测试进程已无法读取退出码。 | 重新运行本地可移植套件，复核撤销分组、页面加载、原生断言和远端两分支。仅同步源码及交接，不触发模拟器及设备包。 |
 | 2027-01-01 14:57 | [Codex] 拉取成功，两个远端仍为 8ea172e。核对 finishLoading 发现冷加载可回填 inkHash，旧整页判等会把只更新存档校验值的页面误判为过期。 | 仅在快照比较中对齐当前笔迹校验值，保留其他字段的过期保护。补充校验值变化、对象移动、白板切换与相邻页的本地和原生测试。 |
 | 2027-01-01 14:58 | [Codex] 本地可移植全套退出码 0。校验值修正后单独重跑 Build 62 事务和目录用例通过。Swift 全仓解析、13 项 Python 测试、四处版本 62 和差异检查通过。核对上次 J 工程默认检查汇总全部通过。 | 更新交接卡与 B62-1 验收清单，移出本轮生成的 Python 缓存，再核对中文和反馈。普通提交后原子推送两个分支并核对远端，不触发新构建。 |
+| 2027-01-01 15:46 | [Codex] 已核实 a653dc0 同步成功，拉取远端未见更新。按最新总计划接续 Build 63 的 Z4，B62-1 随本次集成复验。 | 从交接分支创建工作分支，核对录屏图 01 至 05、22、23，检查设置、工作台、导出、侧栏现有实现及回归门禁。 |
+| 2027-01-01 15:47 | [Codex] 已建 codex/ipad16-build63，核对七张原图与 Z4 总计划。原代码已有多级文件夹、排序、笔迹识别和导出图层过滤。 | 先补九类设置、搜索与基本模式，接入原有识别语言和图像解码上限。保留旧设置路径与首页右侧。 |
+| 2027-01-01 15:48 | [Codex] 九类设置与窄屏菜单、分类搜索、识别语言和图片解码上限已接入，Swift 解析通过。 | 按图 03、04 对照六处实际工具栏，增加可持久化的按钮显隐、预设、按文件夹切换和旧配置兼容。 |
+| 2027-01-01 15:52 | [Codex] 六区开关已连至顶栏、笔栏、全屏、页面条、文本栏和常用栏，增加批注预设与文件夹继承。核查发现隐藏页面按钮时弹窗锚点会消失。 | 补无锚点时的系统表单路径。沿用左栏原有树和标签筛选，补搜索、持久化色块、文件夹标签预览与排序入口。锁定笔记不取页面标签。 |
+| 2027-01-01 15:54 | [Codex] 侧栏复用原书架排序和标签，增加文件夹路径搜索、颜色与标签条。发现旧 PDF 备份保留策略会遍历目标目录下所有 PDF。 | 对照图 05 补齐手动导出和自动备份设置，分离仅笔迹与实边墨迹，核查网格分页、搜索和图层隐私。仅清理由本应用写入并登记的对应笔记备份。 |
+| 2027-01-01 15:56 | [Codex] 已接入仅笔迹、标签、网格分页及双格式备份。保留已授权文件夹书签，按笔记与扩展名隔离备份历史。解析与中文检查通过。 | 检查页面按钮的弹窗路径和主线程隔离，增加真实文件清理、分类、配置回读、原生 PDF 与图像、设置界面测试。核对版本及工作流。 |
+| 2027-01-01 15:58 | [Codex] 新增 Verify-Build63.py，首次编译发现测试辅助函数缺少主线程隔离，补齐后 Swift 6 实测通过。四处版本已升至 63，工作流沿用 macos-15-intel。 | 增加图像采样和 PDFKit 回读、九类设置界面核查。运行全套可移植测试与 J 组、版本、中文、反馈、工程差异检查。 |
+| 2027-01-01 16:01 | [Codex] 全仓 Swift 解析、中文、四处版本、反馈、13 项 Python、可移植套件均通过。J 独立脚本在 Linux 缺 CoreGraphics，由可移植套件实编同组 Swift，隔离副本上默认 J 汇总全部通过。补齐隐藏添加、视频或分享按钮的备用入口后复核导入和 Z4 测试。 | 核对远端及暂存清单，限公开仓库以 [ipa] Build 63 一次编译。检查设备包、B62-1 原生用例和图集，不重编旧版。 |

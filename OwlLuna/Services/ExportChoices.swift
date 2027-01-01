@@ -174,7 +174,7 @@ struct ExportChoices: View {
             }
             Toggle("书签", isOn: $job.extra.includeBookmarks)
             Toggle("评论批注", isOn: $job.extra.includeComments)
-            Toggle("日程快照", isOn: $job.extra.includeAgenda)
+            Toggle("日历事件与提醒", isOn: $job.extra.includeAgenda)
             Toggle("子页", isOn: $job.extra.includeSubpages)
             Toggle("展开子文档（入口+返回链接）", isOn: $job.extra.expandSubdocuments)
                 .disabled(!job.extra.includeSubpages)
@@ -289,6 +289,14 @@ struct ExportChoices: View {
                 job.options.fitToPaper = enabled
                 if enabled { job.options.area = .everything }
             })).toggleStyle(.owlLuna)
+            Toggle("仅导出笔迹", isOn: $job.options.inkOnly).toggleStyle(.owlLuna)
+                .accessibilityIdentifier("export.inkOnly")
+            if job.options.inkOnly { note("不含底图、页面对象、标签和链接。可保留笔迹的搜索文字层。") }
+            Toggle("显示页面标签", isOn: $job.options.tagMarkers).toggleStyle(.owlLuna)
+                .disabled(job.options.inkOnly)
+            Toggle("白板按网格分页", isOn: $job.options.splitBoards).toggleStyle(.owlLuna)
+                .accessibilityIdentifier("export.splitBoards")
+            if job.options.splitBoards { note("按原纸张大小从左到右、从上到下分页，每块白板最多拆为 100 页。") }
             Toggle("实边墨迹（将软笔边缘转为实线）", isOn: $job.options.solidInk).toggleStyle(.owlLuna)
             PlatePair(title: "Quality", selection: $job.options.quality, first: (.smaller, "Smaller File"), second: (.sharper, "Sharper Ink"),
                       identifier: "export.quality")

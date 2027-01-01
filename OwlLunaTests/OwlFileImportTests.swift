@@ -27,6 +27,62 @@ final class OwlFileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testZ4ImageDecodeAndPDFOptions() async throws {
+        let previous = UserDefaults.standard.object(forKey: "owlImageLongSide")
+        defer { UserDefaults.standard.set(previous, forKey: "owlImageLongSide") }
+        UserDefaults.standard.set(512, forKey: "owlImageLongSide")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 2048, height: 512), format: format)
+            .pngData { context in
+                UIColor.blue.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 2048, height: 512))
+            }
+        let decoded = try PhotoImport.decoded(bytes)
+        XCTAssertEqual(decoded.size, CGSize(width: 512, height: 128))
+
+        let (_, session) = try await newSession()
+        let document = session.document
+        var page = document.pages[0]
+        page.tags = ["ZFour"]
+        page.items = [PageItem(content: .text(TextBox(string: "PrivateText")), center: CGPoint(x: 140, y: 80),
+                               size: CGSize(width: 220, height: 50))]
+        _ = await document.ink(page.id)
+        _ = seedExtentStroke(document, pageID: page.id)
+        var input = NotebookExporter.Input(document: document, pages: [page])
+        var options = NotebookExporter.Options()
+        options.tagMarkers = true
+        options.searchable = false
+        let normal = try await NotebookExporter.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([normal]) }
+        let marked = try XCTUnwrap(PDFDocument(url: normal))
+        XCTAssertEqual(marked.pageCount, 1)
+        XCTAssertTrue(marked.string?.contains("ZFour") == true)
+        options.inkOnly = true
+        let only = try await NotebookExporter.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([only]) }
+        let plain = try XCTUnwrap(PDFDocument(url: only))
+        XCTAssertEqual(plain.pageCount, 1)
+        XCTAssertFalse(plain.string?.contains("ZFour") == true)
+        XCTAssertFalse(plain.string?.contains("PrivateText") == true)
+
+        page.extra["owlGridBoard"] = .bool(true)
+        var objects = page.items
+        objects[0].center.x = 740
+        page.items = objects
+        input.pages = [page]
+        options.inkOnly = false
+        options.splitBoards = true
+        let tiled = try await NotebookExporter.export(input, options: options) { _ in }
+        defer { ExportFolder.discard([tiled]) }
+        let grid = try XCTUnwrap(PDFDocument(url: tiled))
+        XCTAssertEqual(grid.pageCount, 2)
+        XCTAssertEqual(grid.page(at: 0)?.bounds(for: .mediaBox).size, page.size)
+        XCTAssertEqual(document.pages.count, 2)
+        XCTAssertTrue(document.pages[0].items.isEmpty)
+    }
+
+    @MainActor
     private func insert(_ url: URL, into page: UUID, using session: EditorSession) async throws {
         let undo = session.document.undoManager
         undo.beginUndoGrouping()

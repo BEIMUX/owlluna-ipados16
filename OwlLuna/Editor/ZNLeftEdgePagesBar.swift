@@ -3,6 +3,7 @@ import SwiftUI
 /// 对照录屏真图 10、14、17、20 画布左下边缘紧凑页面快捷竖条：
 /// 自上而下依次为：`上一页 | 页码(1/N) | 下一页/+加页 | 退子页/链接 | 大纲/页面 | 单页纸张设置 | 文档与页面属性`，并支持一键贴边折叠为微胶囊。
 struct ZNLeftEdgePagesBar: View {
+    @ObservedObject private var workspace = OwlWorkspaces.shared
     @ObservedObject var session: EditorSession
     var onOpenPageNavigator: () -> Void
     var onGoToPageNumber: () -> Void
@@ -56,6 +57,7 @@ struct ZNLeftEdgePagesBar: View {
                     }
 
                     // 2. 当前页码 (1/N)
+                    if workspace.current.shows("pageNumber") {
                     Button(action: onGoToPageNumber) {
                         VStack(spacing: 1) {
                             Image(systemName: "doc.on.doc")
@@ -72,6 +74,7 @@ struct ZNLeftEdgePagesBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("第 \(pageNum) 页，共 \(pageCount) 页，点按跳转页码"))
                     .accessibilityIdentifier("editor.leftPagesBar.pageNumber")
+                    }
 
                     // 3. 下一页 / 末页一键新建加页
                     railButton(
@@ -159,6 +162,7 @@ struct ZNLeftEdgePagesBar: View {
         }
     }
 
+    @ViewBuilder
     private func railButton(
         symbol: String,
         label: String,
@@ -166,6 +170,7 @@ struct ZNLeftEdgePagesBar: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
+        if workspace.current.shows(String(id.split(separator: ".").last ?? "")) {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
@@ -177,5 +182,6 @@ struct ZNLeftEdgePagesBar: View {
         .disabled(disabled)
         .accessibilityLabel(Text(label))
         .accessibilityIdentifier(id)
+        }
     }
 }

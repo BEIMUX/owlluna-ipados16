@@ -68,10 +68,16 @@ struct OwlLunaSettingsView: View {
     private let author = URL(string: "https://github.com/owaisazmal")!
     private let website = URL(string: "https://owaisazmal.github.io/OwlLuna")!
 
-    /// ZoomNotes 9.5.0 p.126 主设置分类（通用/防误触/触控笔/界面/绘图/工作区/自动备份/关于）：
-    /// 首页只列分类、点行进子页；既有设置与存储键一项不丢，仅按 REF-C 迁移表归类。
+    @State private var selected = Category.general
+    @State private var search = ""
+    @AppStorage("owlSettingsAdvanced") private var advanced = true
+    @AppStorage("owlRecognitionLanguage") private var recognitionLanguage = ""
+    @AppStorage("owlImageLongSide") private var resolution = 2048
+    @AppStorage("owlShowTabs") private var tabs = true
+    @AppStorage("owlFavoritesBarShown") private var favorites = false
+
     private enum Category: String, CaseIterable, Identifiable {
-        case general, palm, stylus, interface, drawing, workspaces, backup, about
+        case general, palm, stylus, interface, drawing, recognition, workspaces, backup, about
         var id: String { rawValue }
         var title: LocalizedStringKey {
             switch self {
@@ -79,8 +85,9 @@ struct OwlLunaSettingsView: View {
             case .palm: return "防误触"
             case .stylus: return "触控笔"
             case .interface: return "界面"
-            case .drawing: return "绘图"
-            case .workspaces: return "工作区"
+            case .drawing: return "文档编辑"
+            case .recognition: return "手写识别"
+            case .workspaces: return "工作台"
             case .backup: return "自动备份"
             case .about: return "关于"
             }
@@ -92,6 +99,7 @@ struct OwlLunaSettingsView: View {
             case .stylus: return "pencil.tip"
             case .interface: return "rectangle.3.group"
             case .drawing: return "scribble.variable"
+            case .recognition: return "text.viewfinder"
             case .workspaces: return "square.grid.2x2"
             case .backup: return "icloud.and.arrow.up"
             case .about: return "info.circle"
@@ -99,39 +107,92 @@ struct OwlLunaSettingsView: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: Space.x8) {
-                SettingsSection("分类") {
-                    ForEach(Category.allCases) { category in
-                        NavigationLink {
-                            categoryPage(category)
-                        } label: {
-                            HStack(spacing: Space.x3) {
-                                Label(category.title, systemImage: category.systemImage)
-                                Spacer(minLength: 0)
-                                if category == .workspaces {
-                                    Text(workspaces.current.name).foregroundStyle(Color.textSecondary)
-                                }
-                                SettingsRowGlyph(systemName: "chevron.forward")
-                            }
+    private func matches(_ category: Category) -> Bool {
+        let words: String
+        switch category {
+        case .general: words = "通用 纸张 模板 日记 回收站 录音 转录 搜索 同步 云端 历史"
+        case .palm: words = "防误触 手掌 左手 手势 双击 三指 输入 手指"
+        case .stylus: words = "触控笔 双击 捏合 橡皮擦"
+        case .interface: words = "界面 主题 深色 外观 图标 笔栏 常用栏 标签栏 文件栏"
+        case .drawing: words = "文档编辑 绘图 平滑 修整 荧光笔 拉直 形状 套索 图片 导入 分辨率"
+        case .recognition: words = "手写识别 文字 语言 索引 OCR"
+        case .workspaces: words = "工作台 工作区 工具 顶栏 页面栏 文本栏 全屏 底栏 调色 文件夹"
+        case .backup: words = "自动备份 恢复 还原 导出 PDF 图层 子页"
+        case .about: words = "关于 版本 帮助 致谢"
+        }
+        return search.split(whereSeparator: { $0.isWhitespace }).allSatisfy { words.localizedCaseInsensitiveContains(String($0)) }
+    }
+
+    private var categories: [Category] { Category.allCases.filter { matches($0) } }
+
+    private var categoryList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(categories) { item in
+                    Button { selected = item } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.systemImage).frame(width: 23)
+                            Text(item.title).font(.subheadline).multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.settingsRow)
-                        .accessibilityIdentifier("settings.category.\(category.rawValue)")
+                        .padding(.horizontal, 9).frame(minHeight: 46)
+                        .background(selected == item ? Color.accentColor.opacity(0.14) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.category.\(item.rawValue)")
+                    .accessibilityAddTraits(selected == item ? .isSelected : [])
                 }
+            }.padding(8)
+        }
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            if categories.isEmpty {
+                Spacer()
+                Text("没有找到相关设置").foregroundStyle(Color.textSecondary)
+                Spacer()
+            } else {
+                NavigationStack {
+                    categoryPage(selected)
+                }.id(selected)
+                Divider()
+                Picker("设置范围", selection: $advanced) {
+                    Text("基本").tag(false)
+                    Text("一切").tag(true)
+                }.pickerStyle(.segmented).frame(maxWidth: 210).padding(9)
             }
-            .settingsPage("Settings")
-            .toggleStyle(.owlLuna)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.owlLuna(.primary, inBar: true))
-                        .accessibilityIdentifier("settings.done")
+        }.frame(maxWidth: .infinity)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                HStack {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("settings.done")
+                    if proxy.size.width < 540 {
+                        Menu {
+                            ForEach(categories) { item in Button(item.title) { selected = item } }
+                        } label: { Label(selected.title, systemImage: "list.bullet") }
+                    }
+                    TextField("搜索设置", text: $search).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("settings.search")
+                    if !search.isEmpty { Button("清除") { search = "" } }
+                }.padding(12)
+                Divider()
+                HStack(spacing: 0) {
+                    if proxy.size.width >= 540 {
+                        categoryList.frame(width: min(200, proxy.size.width * 0.29))
+                        Divider()
+                    }
+                    detail
                 }
-                .boardBackground()
-            }
+            }.background(Color.surface)
+        }
+        .legacyOnChange(of: search) { _, _ in
+            if !matches(selected), let first = categories.first { selected = first }
         }
         .tint(Color.accentColor)
         .sheet(item: $sharedBackup) { file in ShareSheet(items: [file.url]).presentationCornerRadius(Radius.sheet).appModels() }
@@ -154,7 +215,7 @@ struct OwlLunaSettingsView: View {
                 paperSection
                 recordingsSection
                 journalSection
-                historySection
+                if advanced || !search.isEmpty { historySection }
                 trashSection
                 searchSection
                 syncSection
@@ -165,12 +226,32 @@ struct OwlLunaSettingsView: View {
                 stylusSection
             case .interface:
                 appearanceSection
-                penTraySection
-                if UIApplication.shared.supportsAlternateIcons {
+                SettingsSection("编辑器") {
+                    Toggle("显示文档标签栏", isOn: $tabs).settingsRow()
+                    Toggle("显示常用栏", isOn: $favorites).settingsRow()
+                }
+                if advanced || !search.isEmpty { penTraySection }
+                if (advanced || !search.isEmpty) && UIApplication.shared.supportsAlternateIcons {
                     SettingsSection("App Icon") { AppIconPicker().settingsRow() }
                 }
             case .drawing:
                 drawingSection
+                SettingsSection("导入图片", note: "按长边限制像素数，小图保留原尺寸。只影响之后导入的图片。") {
+                    Picker("最大分辨率", selection: $resolution) {
+                        ForEach([512, 1024, 1536, 2048, 3072, 4096], id: \.self) { pixels in
+                            Text("\(pixels) 像素").tag(pixels)
+                        }
+                    }.pickerStyle(.menu).settingsRow()
+                }
+            case .recognition:
+                SettingsSection("手写识别", note: "使用设备上的文字识别功能。系统不支持所选语言时自动检测。") {
+                    Picker("识别语言", selection: $recognitionLanguage) {
+                        ForEach(OwlRecognition.languages, id: \.code) { option in
+                            Text(option.title).tag(option.code)
+                        }
+                    }.pickerStyle(.menu).settingsRow()
+                }
+                searchSection
             case .workspaces:
                 workspaceSection
             case .backup:
@@ -292,8 +373,10 @@ struct OwlLunaSettingsView: View {
     /// 自原 Apple Pencil 区拆出，开关与存储键不变。
     private var drawingSection: some View {
         SettingsSection("绘图", note: "Draw a line, arrow, circle, rectangle or triangle and hold still before lifting to straighten it, or draw a loop round ink and hold still to select it. When Scribble to Erase is enabled, scribble back and forth over ink with a pen to erase it; Undo brings it back. A highlighter drawn along a line of a PDF's text is laid straight over that line.") {
-            Toggle("抬笔后修整原生笔迹", isOn: $allowLiftSmoothing).settingsRow()
-            if allowLiftSmoothing { LineSmoothnessSetting(level: $lineSmoothness) }
+            if advanced || !search.isEmpty {
+                Toggle("抬笔后修整原生笔迹", isOn: $allowLiftSmoothing).settingsRow()
+                if allowLiftSmoothing { LineSmoothnessSetting(level: $lineSmoothness) }
+            }
             Toggle("Straighten Shapes", isOn: $snapsShapes).settingsRow()
             Toggle("Snap Highlighter to PDF Text", isOn: $snapsHighlighter).settingsRow()
             Toggle("Circle and Hold to Select", isOn: $circleSelects)
@@ -499,6 +582,34 @@ struct OwlLunaSettingsView: View {
         }
     }
 
+    private func pdfOption<T>(_ key: WritableKeyPath<OwlBackupPDFSettings, T>) -> Binding<T> {
+        Binding(get: { (autoBackup.pdfSettings ?? OwlBackupPDFSettings())[keyPath: key] }, set: { value in
+            var settings = autoBackup.pdfSettings ?? OwlBackupPDFSettings()
+            settings[keyPath: key] = value
+            autoBackup.pdfSettings = settings
+        })
+    }
+
+    private var pdfBackupControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("备份中的 PDF").font(.headline)
+            Picker("页面范围", selection: pdfOption(\.fit)) {
+                Text("按纸张裁切").tag(false)
+                Text("适合全部内容").tag(true)
+            }.pickerStyle(.segmented)
+            Toggle("仅导出笔迹", isOn: pdfOption(\.inkOnly))
+            Toggle("包含子页", isOn: pdfOption(\.children))
+            Toggle("纸张格线", isOn: pdfOption(\.ruling))
+            Toggle("显示页面标签", isOn: pdfOption(\.markers))
+            Toggle("可搜索手写文字", isOn: pdfOption(\.searchable))
+            Toggle("日历事件与提醒", isOn: pdfOption(\.calendar))
+            Toggle("白板按网格分页", isOn: pdfOption(\.grid))
+            TextField("排除的图层名称，用逗号分隔", text: pdfOption(\.exceptions)).textFieldStyle(.roundedBorder)
+            Text("所有笔记中同名的图层都将排除。以上选项只影响 PDF，不改变可编辑的工程文件。")
+                .font(.footnote).foregroundStyle(Color.textSecondary)
+        }.padding(.vertical, 8).settingsRow()
+    }
+
     private var backupSection: some View {
         SettingsSection("Backup", note: "A backup is one file holding your whole library: every notebook, locked or recently deleted ones included, with your folders, smart shelves, stickers and writing history. It is not encrypted, so keep it somewhere you trust. Restoring adds what is missing and never replaces a notebook: one that differs from the backup comes back beside yours as a copy.") {
             SettingsActionRow(title: "Back Up Library…", systemImage: "externaldrive", isBusy: backupWork == .backingUp && backupTicks == nil, action: backUp)
@@ -524,8 +635,10 @@ struct OwlLunaSettingsView: View {
                 Picker("自动备份格式", selection: $autoBackup.format) {
                     Text("工程文件").tag("project")
                     Text("PDF").tag("pdf")
+                    Text("工程文件和 PDF").tag("both")
                 }
                 .settingsRow()
+                if autoBackup.format != "project" { pdfBackupControls }
                 Stepper("每 \(Int(autoBackup.frequencyHours)) 小时备份一次",
                         value: $autoBackup.frequencyHours, in: 1...168, step: 1)
                     .settingsRow()
@@ -540,7 +653,7 @@ struct OwlLunaSettingsView: View {
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                         .filter { !$0.isEmpty } }))
                     .settingsRow()
-                Text("目标文件夹：\(autoBackup.targetFolder.isEmpty ? "应用内 Auto Backups" : autoBackup.targetFolder)")
+                Text("目标文件夹：\(autoBackup.targetFolder.isEmpty ? "应用内自动备份目录" : autoBackup.targetFolder)")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                     .settingsRow()
                 SettingsActionRow(title: "选择目标文件夹…", systemImage: "folder") {
@@ -581,6 +694,9 @@ struct OwlLunaSettingsView: View {
                         Spacer()
                         Button("恢复演练") {
                             Task { @MainActor in
+                                let folder = LibraryStore.autoBackupFolder(config: autoBackup, root: store.root)
+                                let scoped = folder.startAccessingSecurityScopedResource()
+                                defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
                                 let check = await LibraryBackup.drill(version.url)
                                 autoBackupStatus = check.summary
                                 refreshAutoBackupVersions()
@@ -602,6 +718,15 @@ struct OwlLunaSettingsView: View {
         .owlFilePicker(isPresented: $choosingAutoBackupFolder,
                       allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    autoBackup.folderBookmark = try url.bookmarkData(options: .minimalBookmark,
+                        includingResourceValuesForKeys: nil, relativeTo: nil)
+                } catch {
+                    backupMessage = "无法保留此文件夹的访问权限，请重新选择。"
+                    return
+                }
                 autoBackup.targetFolder = url.path(percentEncoded: false)
                 autoBackup.save()
                 refreshAutoBackupVersions()
@@ -611,6 +736,8 @@ struct OwlLunaSettingsView: View {
 
     private func refreshAutoBackupVersions() {
         let folder = LibraryStore.autoBackupFolder(config: autoBackup, root: store.root)
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         autoBackupVersions = LibraryBackup.versions(in: folder)
     }
 
